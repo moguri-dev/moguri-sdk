@@ -1,12 +1,14 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # Every branch, so pull request heads are verified before merging. Tags never trigger CI; release.yml verifies them.
+    branches: ["**"]
 permissions:
   contents: read
-# One group per commit: a later push to main must not cancel another commit's verification.
+# Main keeps one group per commit, so a later push cannot cancel another commit's verification.
+# Other branches share one group per ref, so a new push cancels the superseded run.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.sha }}
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: true
 jobs:
   # Audit and types are the same on every runner, so they run once.
