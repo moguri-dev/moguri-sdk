@@ -33,7 +33,7 @@ test("shared settings default dark, prompt edits need acknowledgement and restor
     assert.match(JSON.stringify(messages[0]), /Generated custom instructions/);
     assert.match(JSON.stringify(messages[0]), /moguri-execution-contract/);
     assert.match(JSON.stringify(messages[0]), /moguri-product-context/);
-    assert.match(JSON.stringify(messages[0]), /https:\/\/github\.com\/mbianchidev\/moguri/);
+    assert.match(JSON.stringify(messages[0]), /https:\/\/github\.com\/moguri-dev\/moguri-tui/);
     assert.match(JSON.stringify(messages[0]), /npm ci/);
     assert.match(JSON.stringify(messages[0]), /npm run build/);
     assert.match(JSON.stringify(messages[0]), /npm start -- --project/);
@@ -75,7 +75,8 @@ test("a project-free Moguri installation question receives first-party TUI facts
     assert.match(system, /docs\/setup\.md/);
     assert.match(system, /macOS.*alpha/);
     assert.match(system, /Node\.js.*26/);
-    assert.match(system, /private/);
+    assert.match(system, /brew install mbianchidev\/tap\/moguri-tui/);
+    assert.match(system, /read:packages/);
     assert.match(system, /npm start -- --project/);
     assert.match(system, /no active project/);
     assert.equal(system.includes(fixture.project), false);

@@ -94,10 +94,11 @@ implemented by Moguri.
 
 The service appends a bounded `moguri-product-context` block to the effective
 prompt before snapshotting/sizing/admission. It identifies the host application,
-canonical source/setup guide, executable source-install/entrypoint commands,
-input controls and current macOS arm64 alpha limits. It does not infer that a
+canonical sources and setup guide, the published release, Homebrew and GitHub
+Packages install channels, executable source-install/entrypoint commands, input
+controls and current macOS arm64 prerelease limits. It does not infer that a
 session has only one UI, confuse execution Env with a client, inspect installed
-versions/accounts, invent a public registry/formula/release or grant permission
+versions/accounts, invent another registry/formula/release or grant permission
 to install. Known first-party setup does not depend on workspace access,
 optional repository memory or an external lookup.
 

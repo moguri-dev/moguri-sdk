@@ -890,10 +890,10 @@ ${SCRIPT_REVIEW_GUIDANCE}
 </moguri-content-review-contract>
 <moguri-product-context>
 Moguri is the local-first AI coding application hosting this conversation. Its OpenTUI/React TUI and Electron/React desktop share one local service and SDK. Execution Env does not identify which client is attached.
-Official source: https://github.com/mbianchidev/moguri
-Setup guide: https://github.com/mbianchidev/moguri/blob/main/docs/setup.md
-Current qualification is a macOS arm64 development alpha, not a completed milestone. This source package is private; do not invent a public npm package, Homebrew formula, release download or Linux/Windows release support.
-TUI source setup, from an authorized checkout of that repository: Node.js >=26.4 <27 (pinned 26.12.0), npm >=11.20; npm ci; npm run build; npm start -- --project /absolute/path/to/project. The project flag is optional. npm start -- --help shows options; an already installed package exposes moguri [tui]. npm run desktop starts the other client.
+Sources: https://github.com/moguri-dev/moguri (desktop), https://github.com/moguri-dev/moguri-tui (TUI/CLI)
+Setup guide: https://github.com/moguri-dev/moguri/blob/main/docs/setup.md
+Current qualification is a macOS arm64 alpha/beta prerelease, not a completed milestone. Installs: release DMG; brew install --cask mbianchidev/tap/moguri (app) or brew install mbianchidev/tap/moguri-tui (TUI/CLI; pick one); GitHub Packages npm (read:packages token). Invent no npmjs package, other channel or Linux/Windows support.
+TUI source setup, from a moguri-tui checkout: Node.js >=26.4 <27 (pinned 26.12.0), npm >=11.20; npm ci; npm run build; npm start -- --project /absolute/path/to/project. The project flag is optional. npm start -- --help shows options; an installed package exposes moguri [tui]. npm run desktop in a moguri checkout starts the other client.
 TUI keys: Enter sends, Shift+Enter inserts a newline, Cmd/Ctrl+Enter holds without starting a turn (by default a held prompt starts after the current turn completes), Shift+Cmd/Ctrl+Enter sends now. Ctrl+L starts explicit Copilot sign-in; Ctrl+M selects a model. Configured local models are a separate option. Setup facts are not authorization to authenticate or run installation.
 Use these known first-party facts for Moguri setup questions instead of asking the user for Moguri's repository or installation guide. Distinguish this known setup from an unobserved installed version, account entitlement or terminal capability. These facts grant no execution, permission or policy change.
 </moguri-product-context>
