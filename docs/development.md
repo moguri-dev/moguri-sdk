@@ -74,7 +74,10 @@ microphones or live provider logins. Fresh macOS checkouts need
 
 ## Continuous integration
 
-[`ci.yml`](../.github/workflows/ci.yml) runs only on pushes to `main`. Audit
+[`ci.yml`](../.github/workflows/ci.yml) runs on pushes to every branch, so a
+pull request's head branch is verified before it merges; pull request events
+and tags do not trigger it. On `main` every commit keeps its own run; on other
+branches a new push cancels the superseded run. Audit
 and typecheck run once on Ubuntu. `npm test` runs on macOS and Ubuntu, split
 into three shards per OS, because one shared macOS runner needs about 100
 minutes for the whole suite. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
