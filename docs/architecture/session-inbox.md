@@ -209,7 +209,7 @@ Existing Vite chunk-size, OpenTUI FFI, dependency-deprecation, optional modern
 `.icon` and generated native Git-template warnings remain disclosed. The
 workload build also reported a newer npm major; the pinned toolchain was not
 silently upgraded. CI remains main-push-only. Main
-[run 42610288497](https://github.com/mbianchidev/moguri/actions/runs/42610288497)
+[run 42610288497](https://github.com/moguri-dev/moguri/actions/runs/42610288497)
 remains account payment/spending-eligibility blocked before either OS job
 starts, with runner-capacity/Ubuntu-label notices. Absent branch checks are
 not green CI. The broader skills-safety issue remains open; this follow-up

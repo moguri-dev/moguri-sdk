@@ -1,6 +1,6 @@
 # Dependency update roundups
 
-Protocol 119 delivers [#8](https://github.com/mbianchidev/moguri/issues/8): a
+Protocol 119 delivers [#8](https://github.com/moguri-dev/moguri/issues/8): a
 read-only, model-free roundup of open dependency and security update PRs from
 Dependabot, Renovate and any other configured update bot. The decision record
 is [D66](decisions.md#d66-dependency-update-roundups-over-my-work). Roundups

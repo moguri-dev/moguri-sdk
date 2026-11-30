@@ -1,6 +1,6 @@
 # Automations: recurring schedules and declarative workflows
 
-Protocol 115 delivers [#6](https://github.com/mbianchidev/moguri/issues/6):
+Protocol 115 delivers [#6](https://github.com/moguri-dev/moguri/issues/6):
 service-owned automations that run a prompt or a declarative combination of
 prompts and repository-trusted scripts once or on a recurring schedule. The
 decision record is [D50](decisions.md#d50-recurring-automations-and-declarative-workflows);

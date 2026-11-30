@@ -1,6 +1,6 @@
 # Taggable personas
 
-Protocol 119 delivers [#10](https://github.com/mbianchidev/moguri/issues/10):
+Protocol 119 delivers [#10](https://github.com/moguri-dev/moguri/issues/10):
 opt-in, named personas with stable `@handle`s that work in linked subsessions
 when tagged. The decision record is
 [D67](decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).

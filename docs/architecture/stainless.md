@@ -1,8 +1,8 @@
 # Stainless browser integration
 
 Optional, off by default. Protocol and store schema **111**
-(`stainless_integration_schema`). Tracks [#12](https://github.com/mbianchidev/moguri/issues/12);
-the MCP follow-up [#80](https://github.com/mbianchidev/moguri/issues/80) is closed
+(`stainless_integration_schema`). Tracks [#12](https://github.com/moguri-dev/moguri/issues/12);
+the MCP follow-up [#80](https://github.com/moguri-dev/moguri/issues/80) is closed
 as not planned ([D74](decisions.md#d74-roadmap-39-closes)); it depended on [mbianchidev/stainless#22](https://github.com/mbianchidev/stainless/issues/22).
 
 ## Qualification of the Stainless contract (2026-11-17)
