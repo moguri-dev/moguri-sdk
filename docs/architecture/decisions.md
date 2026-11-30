@@ -87,7 +87,7 @@ countdowns, overdue one-time scheduled admission and explicitly enabled
 automatic text compaction. None is a permission or source-acceptance grant.
 
 **D31 revision, 2026-11-17: smart compaction is the default.** The owner asked
-for default smart compaction ([#55](https://github.com/mbianchidev/moguri/issues/55)),
+for default smart compaction ([#55](https://github.com/moguri-dev/moguri/issues/55)),
 replacing "compaction is explicit opt-in". Automatic text compaction now starts
 on for every profile: fixed-model chats summarize older complete turns with
 their own model, and Kupo inherits the shared setting unless its reviewed policy
@@ -1354,7 +1354,7 @@ questions, exact arbitrary windows, mixed attachments, finite native critique,
 oversized witnesses and the conditional/failure criteria) keep proving per-axis
 behavior.
 
-The [`docs/implementation.md`](https://github.com/mbianchidev/moguri/blob/main/docs/implementation.md#milestone-acceptance-criteria)
+The [`docs/implementation.md`](https://github.com/moguri-dev/moguri/blob/main/docs/implementation.md#milestone-acceptance-criteria)
 criterion requires every supported combination to use the same control-plane
 authorization and events; it never required exhaustive per-cell execution. The
 full product stays available as `npm run test:matrix`, with the native
@@ -1380,7 +1380,7 @@ default, tested only on exact listed builds, and other builds need a user-run
 check. No new dependency (`playwright-core` is already pinned, Apache-2.0) and
 Stainless itself is never bundled. Protocol/schema 111 adds a metadata marker
 and an optional setting; no event type changes. Integrating a future Stainless
-MCP was [#80](https://github.com/mbianchidev/moguri/issues/80), closed as not planned (D74). Contract and
+MCP was [#80](https://github.com/moguri-dev/moguri/issues/80), closed as not planned (D74). Contract and
 evidence: [Stainless integration](stainless.md).
 
 ## D40. OWASP Agentic Skills Top 10 follow-up (#45)
@@ -1579,7 +1579,7 @@ reason, with marker `tool_suggestion_automation_schema`. Contract:
 ## D50. Recurring automations and declarative workflows
 
 **Decision, 2026-11-19, chosen by the project owner from concrete options for
-[#6](https://github.com/mbianchidev/moguri/issues/6).** Protocol 115 adds
+[#6](https://github.com/moguri-dev/moguri/issues/6).** Protocol 115 adds
 service-owned automations: a name, an explicit project, a `once`, `interval`,
 `daily` or `weekly` schedule in an IANA timezone, 1 to 10 prompt or script
 steps and controls captured once from the project defaults plus explicit
@@ -1691,8 +1691,8 @@ one stroke weight; model brand marks stay drawn. An **Amber** palette joins
 the shared catalog, with the same measured contrast checks as the others; the
 Moguri palette stays the factory default. Protocol 117 (unreleased) carries
 the two optional settings: no event type, marker or row migration.
-Contracts: [design](https://github.com/mbianchidev/moguri/blob/main/docs/design.md), [General](https://github.com/mbianchidev/moguri/blob/main/docs/settings/general.md) and
-[Appearance](https://github.com/mbianchidev/moguri/blob/main/docs/settings/appearance.md).
+Contracts: [design](https://github.com/moguri-dev/moguri/blob/main/docs/design.md), [General](https://github.com/moguri-dev/moguri/blob/main/docs/settings/general.md) and
+[Appearance](https://github.com/moguri-dev/moguri/blob/main/docs/settings/appearance.md).
 
 ## D55. Kupo classes models by published price and adds Dynamic
 
@@ -1722,7 +1722,7 @@ with one eligible model, Balanced's rules apply. A fixed mode the user chose is
 never replaced. Protocol 117 (unreleased) carries the new mode value and
 optional capability fields: no event type, marker or row migration. Contracts:
 [automatic Kupo](automatic-kupo.md) and
-[Kupo routing settings](https://github.com/mbianchidev/moguri/blob/main/docs/settings/kupo-routing.md).
+[Kupo routing settings](https://github.com/moguri-dev/moguri/blob/main/docs/settings/kupo-routing.md).
 
 ## D56. Kupo workflows: price-class Cascade, cross-lab Critique and Council
 
@@ -1794,7 +1794,7 @@ stay valid; they are no longer the only way in.
 Protocol 117 (unreleased) carries the optional settings, plan, routing-turn,
 capability and selection fields: no event type, marker or row migration.
 Contracts: [automatic Kupo](automatic-kupo.md) and
-[Kupo routing settings](https://github.com/mbianchidev/moguri/blob/main/docs/settings/kupo-routing.md).
+[Kupo routing settings](https://github.com/moguri-dev/moguri/blob/main/docs/settings/kupo-routing.md).
 
 ## D57. Skills list, per-skill switches and marketplace trust
 
@@ -1842,7 +1842,7 @@ Protocol 117 (unreleased) adds the optional `skillSwitches` setting, the
 optional `personal` flag on remote sources, `skills.list`,
 `skill.source.toggle`, `skill.trust` and the optional
 `CapabilityEntry.installedFrom`: no event type, marker or row migration.
-Contracts: [Skills settings](https://github.com/mbianchidev/moguri/blob/main/docs/settings/skills.md) and
+Contracts: [Skills settings](https://github.com/moguri-dev/moguri/blob/main/docs/settings/skills.md) and
 [skills, tools and artifacts](skills-tools-artifacts.md).
 
 ## D58. Project-free automations and automation runs in Inbox
@@ -1906,7 +1906,7 @@ lists change presentation only; no capability, permission or save rule changes.
 
 Protocol 117 (unreleased) carries the optional `modelPrices` snapshot field and
 offering prices: no event type, marker or row migration. Contracts:
-[design](https://github.com/mbianchidev/moguri/blob/main/docs/design.md) and [Providers](https://github.com/mbianchidev/moguri/blob/main/docs/settings/providers.md).
+[design](https://github.com/moguri-dev/moguri/blob/main/docs/design.md) and [Providers](https://github.com/moguri-dev/moguri/blob/main/docs/settings/providers.md).
 
 ## D60. Autonomy and Remote host labels, /ssh
 
@@ -2119,7 +2119,7 @@ because existing rows stay valid.
 
 ## D66. Dependency update roundups over My Work
 
-**Decision, 2026-11-21, delivers [#8](https://github.com/mbianchidev/moguri/issues/8).**
+**Decision, 2026-11-21, delivers [#8](https://github.com/moguri-dev/moguri/issues/8).**
 A dependency roundup is a read-only, model-free view of open update-bot PRs
 built from My Work's retained observations (the
 [My Work contract](my-work.md)), not a second GitHub reader. The profile owns one
@@ -2160,7 +2160,7 @@ Protocol 119 adds `dependency_roundups_schema`, `dependency_roundup.recorded`,
 
 ## D67. Taggable personas under an implicit orchestrator
 
-**Decision, 2026-11-21, delivers [#10](https://github.com/mbianchidev/moguri/issues/10).**
+**Decision, 2026-11-21, delivers [#10](https://github.com/moguri-dev/moguri/issues/10).**
 A persona is a profile-owned definition (handle, name, instructions, scope,
 model, tools, skills, budget, time limit, output, mention trigger) that runs on
 the existing session and coordination model, not a second agent engine.
@@ -2327,8 +2327,8 @@ No protocol or schema change.
 ## D74. Roadmap #39 closes
 
 **Decision, 2026-11-22, by the project owner.** Parent roadmap issue
-[#39](https://github.com/mbianchidev/moguri/issues/39) closes once its
-canonical record, the [roadmap closure](https://github.com/mbianchidev/moguri/blob/main/docs/remaining-milestone-gaps.md#roadmap-closure-2026-11-22),
+[#39](https://github.com/moguri-dev/moguri/issues/39) closes once its
+canonical record, the [roadmap closure](https://github.com/moguri-dev/moguri/blob/main/docs/remaining-milestone-gaps.md#roadmap-closure-2026-11-22),
 is on `main`. Every issue it tracked is closed. The owner closed the last
 children between 2026-11-19 and 2026-11-22 without closing comments; this
 decision records what each closure means.
@@ -2348,10 +2348,10 @@ decision records what each closure means.
   D12's decision-adapter contract is unchanged.
 - **Folded into #93:** #26 Homebrew distribution. #93 owns the
   launcher-symlink and Homebrew-managed-updater prerequisites in
-  [releasing](https://github.com/mbianchidev/moguri/blob/main/docs/releasing.md#homebrew-cask) and the tap changes after public
+  [releasing](https://github.com/moguri-dev/moguri/blob/main/docs/releasing.md#homebrew-cask) and the tap changes after public
   releases.
 - **Not planned:** #77 app-wide accessibility verification, #80 the Stainless
-  MCP gateway and #54 GetMoshi. [ACCESSIBILITY.md](https://github.com/mbianchidev/moguri/blob/main/ACCESSIBILITY.md)
+  MCP gateway and #54 GetMoshi. [ACCESSIBILITY.md](https://github.com/moguri-dev/moguri/blob/main/ACCESSIBILITY.md)
   keeps the known limitations and claims no audit; D39's revisit condition
   still covers a future Stainless MCP.
 - **Open follow-on:** #93 (SDK and TUI split, transition-safe repository
@@ -2359,7 +2359,7 @@ decision records what each closure means.
   issue exists after #39; the roadmap rules in `AGENTS.md` apply again if one
   is filed.
 
-Milestone 1's [not-claimed list](https://github.com/mbianchidev/moguri/blob/main/docs/remaining-milestone-gaps.md#not-claimed)
+Milestone 1's [not-claimed list](https://github.com/moguri-dev/moguri/blob/main/docs/remaining-milestone-gaps.md#not-claimed)
 is unchanged. Revisit if the owner reopens one of these issues or files a new
 parent roadmap issue.
 
@@ -2368,7 +2368,7 @@ No protocol or schema change.
 ## D75. SDK and TUI split, repository moves and Homebrew prerequisites
 
 **Decision, 2026-11-22, by the project owner**, tracked by
-[#93](https://github.com/mbianchidev/moguri/issues/93).
+[#93](https://github.com/moguri-dev/moguri/issues/93).
 
 - **Split.** The embedded SDK (`packages/sdk`, `packages/protocol`,
   `packages/client` and `apps/service`, including the SDK-side plugin and
@@ -2425,7 +2425,7 @@ must be reinstalled by hand.
 ## D76. Reviewed profile imports and live disk usage
 
 **Decision, 2026-11-22, by the project owner**, tracked by
-[#97](https://github.com/mbianchidev/moguri/issues/97). Protocol 122.
+[#97](https://github.com/moguri-dev/moguri/issues/97). Protocol 122.
 
 - **Profile imports.** A profile can copy chosen items from another ready
   profile: hosted providers with an API key, model endpoints with their keys,

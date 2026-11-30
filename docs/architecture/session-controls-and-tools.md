@@ -276,7 +276,7 @@ Raw qualification logs are retained in the implementation session's `files/`:
 `session-controls-remote-qualification.log`.
 
 The latest observed main GitHub run,
-[41405993889](https://github.com/mbianchidev/moguri/actions/runs/41405993889),
+[41405993889](https://github.com/moguri-dev/moguri/actions/runs/41405993889),
 is completed/cancelled at the original base. Both Linux/macOS jobs completed
 install, audit, typecheck and build, then were cancelled during tests; their
 SDK and desktop steps were skipped. The cancellation cause is unknown, not an

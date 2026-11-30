@@ -173,7 +173,7 @@ inspection digest; partial work never becomes completed through acknowledgement.
 `prune` and `pruneCapture` revoke only reviewed snapshot compartments, preserving
 history witnesses, actual filesystem backups, independent artifacts and costs.
 Restart never fabricates old captures or replays tools/model calls.
-See [CLI/TUI/desktop usage](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#local-skill-admission-and-per-turn-rewind).
+See [CLI/TUI/desktop usage](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#local-skill-admission-and-per-turn-rewind).
 
 Protocol **94** added authenticated exact-project GitHub
 search/read tools and native single-Enter input. The metadata-only upgrade
@@ -531,7 +531,7 @@ It retains protocol-54 exact-scoped session PR observations
 and [shared session-status indicators](architecture/session-interactions.md#session-status-and-linked-pr-indicators), and combining
 [the separate Agent terminal](architecture/agent-terminal.md),
 [chat activity and compact usage](architecture/chat-activity.md),
-[desktop interactions](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#desktop-interactions),
+[desktop interactions](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#desktop-interactions),
 protocol-52 [managed Sandbox](architecture/managed-sandbox.md), protocol-51
 [session interactions](architecture/session-interactions.md), and the
 protocol-44 through 50 settings/native lifecycle slices. It retains protocol-43
@@ -542,7 +542,7 @@ protocol-41 owner-requested
 The prior issue-17 source used protocol **40** for shared model windows/scoped
 paste, native execution, reviewed Local compound workflows, finite Local
 wind-down and owned bounded decisions. It does not replace the immutable qualified archives listed below.
-See [native source qualification](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#native-servicesdk-development-checkpoint)
+See [native source qualification](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#native-servicesdk-development-checkpoint)
 for the actual generated VM evidence and remaining client/environment gates.
 
 `sdk.browser.state(sessionId)` reports the actual desktop-owned pane and its
@@ -907,7 +907,7 @@ original intent and actual-user inspection confirmation. CI attention uses
 the existing event stream with reason `ci` and the real terminal operation
 revision, never a solver completion, answer or approval. See
 [the complete contract](architecture/github-workflows.md#pr-bound-retained-watches-protocol-93)
-and [usage](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#retained-pull-request-ci-watches).
+and [usage](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#retained-pull-request-ci-watches).
 
 ## Remembered approvals and GitHub entry points
 
@@ -1220,7 +1220,7 @@ Draft consumption is an exact optional CAS; unrelated drafts stay intact.
 The four lowercase shared slash presets investigate/fix within current policy.
 Shared `/tools`, `/tool`, `/tool-result`, `/state`, `/watch` and `/coordinate`
 also reach CLI/TUI/desktop; CLI accepts the corresponding non-slash names with
-`--session ID`. See [setup usage](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#lean-tools-and-coordinated-work).
+`--session ID`. See [setup usage](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#lean-tools-and-coordinated-work).
 
 ## Agent command output
 
@@ -1834,14 +1834,14 @@ The qualified 0.22 delivery uses protocol/database **29** for the shared
 [Local reviewed-candidate workflow](architecture/candidate-workflows.md),
 following the protocol-28 event/retention foundation and private compound/file
 prerequisites. Its exact SDK and actual packaged app are independently
-qualified; [setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#current-qualified-0220-alpha1-checkpoint) preserves
+qualified; [setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#current-qualified-0220-alpha1-checkpoint) preserves
 immutable delivery identities. Public kupo remains the qualified Single subset.
 The qualified 0.23 delivery uses protocol/database **31** for independent planned
 capacity and one bounded Local [owned draft](architecture/candidate-generations.md)
 with shared generation/review/stop inspection, without enabling public finite kupo.
 Its exact installed SDK and actual native runtime pass independent
 generation/staging/application/restart qualification, including missing
-original receipts; [setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#current-qualified-0230-alpha1-checkpoint)
+original receipts; [setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#current-qualified-0230-alpha1-checkpoint)
 records its immutable identities.
 Qualified 0.25 uses protocol **32** for independently retained
 [role observations](architecture/role-sequences.md), read-only SDK/CLI/native
@@ -1849,7 +1849,7 @@ inspection and version-4 history. This adds no model-start, acceptance or
 public compound workflow command. Its exact installed archive and actual
 bundled runtime pass role inspection, source deletion/reopen, version-4 export
 and deletion-intent qualification without inference;
-[setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#current-qualified-0250-alpha1-checkpoint) records immutable
+[setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#current-qualified-0250-alpha1-checkpoint) records immutable
 identities. Restart old running services explicitly; do not delete their state.
 The 0.26 source reuses protocol 32 for an internal actual owned-role executor
 over complete source/model/policy/input envelopes. Its Node controller primitive
@@ -1867,7 +1867,7 @@ their exports use version 5. Editing loses verified attribution, and applying
 still needs a separate actual-user review. This does not expose a public
 compound workflow creator. Restart incompatible services explicitly, never
 delete their state. Its exact installed SDK and bundled runtime are independently
-qualified; [setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#current-qualified-0270-alpha1-checkpoint) records
+qualified; [setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#current-qualified-0270-alpha1-checkpoint) records
 immutable identities. Frozen qualified 0.25 remains protocol 32.
 The qualified 0.28 delivery adds explicit `models.evidence(modelId)` inspection. Its
 version-1 provider-declared report is ephemeral and does not rewrite ModelInfo,
@@ -1875,7 +1875,7 @@ select a model or grant lineage/quality/approval. The additive schema-34 marker
 preserves actual schema-33 candidate origins and independent raw-copy grants.
 Its exact installed SDK and actual bundled default Copilot adapter use the
 same generated, memory-only keyring/catalogue qualification, not a substituted
-adapter or a personal account. [Setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md#current-qualified-0280-alpha1-checkpoint)
+adapter or a personal account. [Setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#current-qualified-0280-alpha1-checkpoint)
 records frozen native/SDK identities and limits.
 The 0.29 delivery adds optional exact output/context contracts to the
 internal owned executor, version-2 retained inputs and immutable input-version
@@ -1910,7 +1910,7 @@ Explicit peer/resource grants are deny-by-default.
 Source SDK model/external calls now use the owned SSH worker, encrypted
 intent/result retention and no-replay crash reconciliation; shared native
 clients share the same review and inspection APIs. Exact archive identities
-and qualification are recorded in [setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md); older immutable
+and qualification are recorded in [setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md); older immutable
 deliveries are not repacked.
 The qualified 0.19 delivery extends this with protocol-25 immutable Remote
 owner/binding state, schema-preserving migration and original-PTY recovery
@@ -1932,7 +1932,7 @@ npm pack
 
 Install the resulting `moguri-dev-sdk-<version>.tgz` in a Node 26 consumer with
 npm. Exact delivered filenames/checksums and qualification records live in
-[setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md). A newer development manifest is not another qualified
+[setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md). A newer development manifest is not another qualified
 archive until its exact bytes are independently checked.
 Releases are published as the public `@moguri-dev/sdk` package on GitHub
 Packages (installs need a token with `read:packages`) and as release tarballs;
@@ -3788,4 +3788,4 @@ starting desktop from source requires the development Electron dependency.
 The TUI's **Ctrl+G** exposes shared settings. Its JSON editor includes all
 sections and rejects stale revisions. **Ctrl+Enter** explicitly acknowledges
 prompt risk and saves; **Ctrl+R** restores; **Esc** discards that local editor.
-See [setup](https://github.com/mbianchidev/moguri/blob/main/docs/setup.md) for terminal commands, dictation and supported limitations.
+See [setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md) for terminal commands, dictation and supported limitations.

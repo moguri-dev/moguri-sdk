@@ -30,7 +30,7 @@ be explicitly restarted before expecting corrected observations.
 
 ## Prerequisites, 2026-11-07
 
-The clean worktree started at merged [#56](https://github.com/mbianchidev/moguri/pull/56),
+The clean worktree started at merged [#56](https://github.com/moguri-dev/moguri/pull/56),
 `2f5eabe2766927f4844bb66f280fc8f882170fc8`. Missing development dependencies
 were restored with `npm ci`; its audit reported zero vulnerabilities.
 

@@ -178,7 +178,7 @@ The packed consumer still reports upstream `whatwg-encoding` /
 capture diagnostics in its retained lifecycle probes. The command exits zero;
 those diagnostics are not new positive checkpoint/physical evidence.
 Current hosted-CI account failure and runner notices are recorded in the
-[refreshed acceptance audit](https://github.com/mbianchidev/moguri/blob/main/docs/remaining-milestone-gaps.md).
+[refreshed acceptance audit](https://github.com/moguri-dev/moguri/blob/main/docs/remaining-milestone-gaps.md).
 
 ## Supported Local source contract
 
@@ -678,7 +678,7 @@ revoked source, weaken current policy, replay paid work or refund spent/unknown
 capacity.
 
 Hosted CI is not green. The final target remains `b1612e1`; its
-[main run 42610288497](https://github.com/mbianchidev/moguri/actions/runs/42610288497)
+[main run 42610288497](https://github.com/moguri-dev/moguri/actions/runs/42610288497)
 failed before either OS job ran a step because GitHub reported account
 payment/spending-limit eligibility failure. Both jobs have empty step lists.
 Additional notices disclose macOS arm64 runner capacity and the

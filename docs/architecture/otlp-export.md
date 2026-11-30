@@ -1,7 +1,7 @@
 # Metadata-only OTLP export
 
 This is the bounded, user-approved OpenTelemetry cut of
-[#23](https://github.com/mbianchidev/moguri/issues/23), not a new accounting
+[#23](https://github.com/moguri-dev/moguri/issues/23), not a new accounting
 engine, hosted telemetry service, content recorder or auto-instrumentation
 framework. Protocol 97 delivered traces and metrics; protocol 112 adds an
 opt-in diagnostic log signal, secret-backend credential headers, finite

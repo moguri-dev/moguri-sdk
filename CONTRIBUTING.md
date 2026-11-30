@@ -9,7 +9,7 @@ merged.
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in every project space.
 - **Security issues:** do not open a public issue. Follow
   [SECURITY.md](SECURITY.md).
-- Read the [AI policy](https://github.com/mbianchidev/moguri#ai-policy): you
+- Read the [AI policy](https://github.com/moguri-dev/moguri#ai-policy): you
   are responsible for everything you submit, however it was produced.
 - **Coding agents:** read [AGENTS.md](AGENTS.md) before editing anything. It
   holds the repository's binding architecture rules and verified commands.
@@ -18,7 +18,7 @@ merged.
 
 - Search [existing issues](https://github.com/moguri-dev/moguri-sdk/issues)
   first. Product-wide planning lives in the
-  [Moguri desktop repository](https://github.com/mbianchidev/moguri/issues).
+  [Moguri desktop repository](https://github.com/moguri-dev/moguri/issues).
 - **Bugs:** include the SDK version, your macOS version, the client or
   consumer, the environment (Local, Sandbox or Remote), what you
   expected, and the smallest steps that reproduce it. Use generated data;

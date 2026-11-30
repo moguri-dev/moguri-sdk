@@ -396,7 +396,7 @@ diagnostics in generated state; that is not managed Sandbox readiness or proof
 of the supplied personal log's `sandbox_setup_cancelled` provenance.
 
 The separate main-only CI run
-[41602139750](https://github.com/mbianchidev/moguri/actions/runs/41602139750),
+[41602139750](https://github.com/moguri-dev/moguri/actions/runs/41602139750),
 on base `60197e5`, ended with **both jobs exceeding their 30-minute maximum
 during tests**. Annotations also disclosed the Ubuntu-26 label migration and
 macOS-arm64 capacity queues. It was not a successful full-source qualification;

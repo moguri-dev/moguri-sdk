@@ -186,7 +186,7 @@ in the [final qualification record](milestone-combination-matrix.md#final-qualif
 
 The reported 60-second dialog came from an installed protocol-94 desktop and
 service, not the protocol-95 source merged in
-[#58](https://github.com/mbianchidev/moguri/pull/58). The installed service SHA-256
+[#58](https://github.com/moguri-dev/moguri/pull/58). The installed service SHA-256
 was `d5828fc0ccb7f5e9d03981ec75fa5c0bce7e15c4e68e1f3cb5fe714d671a9886`;
 its bundled Node was 26.12.0. The package version alone did not identify its
 source commit. The historical missing-entrypoint message in the append-only
