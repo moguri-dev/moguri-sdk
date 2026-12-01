@@ -168,7 +168,7 @@ test("a public runtime update is unpacked, signature-checked and prepared for se
     { path: "guest/aarch64/bundle/manifest.json", content: Buffer.from(JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), pair.privateKey).toString("hex") })), mode: 0o444 },
     { path: "guest/aarch64/bundle/bin/sendbox-guest", content: guest, mode: 0o555 },
   ];
-  const blocks: Buffer[] = [];
+  const blocks: Uint8Array[] = [];
   for (const file of files) {
     const header = new Header({ path: `sendbox-0.2.8-macos-arm64/${file.path}`, type: "File", size: file.content.length, mode: file.mode });
     header.encode(); if (!header.block) throw new Error("Generated update archive has no TAR header.");
