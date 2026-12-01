@@ -23,7 +23,8 @@ async function page(body = "Generated Stainless page"): Promise<{ url: string; s
   const server = createServer((request, response) => {
     if (request.url === "/missing") { response.writeHead(404).end(); return; }
     response.writeHead(200, { "content-type": "text/html" });
-    response.end(`<main>${body}</main><script>console.log("generated-console");fetch("/missing")</script>`);
+    // A parser-blocking script request settles its 404 before DOMContentLoaded, so diagnostics always observe it (an async fetch raced the actions).
+    response.end(`<main>${body}</main><script>console.log("generated-console")</script><script src="/missing"></script>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
