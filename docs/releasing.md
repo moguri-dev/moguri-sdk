@@ -17,23 +17,56 @@ public package cannot be made private again.
 
 ## Steps
 
-1. Update `version` in `package.json` and `package-lock.json` on a branch, run
-   the full local checks (`npm ci`, `npm audit --audit-level=moderate`,
-   `npm run typecheck`, `npm run build`, `npm test`, `npm run verify:sdk`,
-   `npm run check:prices`) and merge it. `check:prices` refuses a bundled
-   provider price table checked more than 14 days ago; refresh it from the
-   official pages first
-   ([D77](architecture/decisions.md#d77-provider-price-refresh-dated-prices-and-freshness)).
-2. Tag the merge commit `v<version>` (annotated) and push the tag.
-3. [`release.yml`](../.github/workflows/release.yml) reruns `check:prices`, rebuilds on macOS,
-   verifies the packed tarball in an external consumer, publishes it to GitHub
-   Packages with the matching dist-tag, and creates the GitHub release with the
-   tarball and `SHA512SUMS`. It does not rerun the full suite: that runs
-   locally before tagging and on `main` CI, and macOS Actions minutes are
-   scarce. Product latency budgets are enforced by the local `npm test` and
-   `verify:sdk` in step 1. The shared runner that verifies the tag only
-   reports them, because it can be several times slower than a developer Mac
-   ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)).
+Every merge to `main` ships a release
+([D85](architecture/decisions.md#d85-every-merge-ships-a-stable-release)):
+
+1. [`auto-release.yml`](../.github/workflows/auto-release.yml) runs
+   [`scripts/auto-release.mjs`](../scripts/auto-release.mjs) on each push to
+   `main`. If the merge changed `package.json`'s version (an explicit bump, or
+   a `release: X.Y.Z` PR), it tags that commit as it is. Otherwise it opens a
+   `release: X.Y.Z` PR that bumps the patch version, squash-merges it and tags
+   the merge commit. A prerelease's patch step releases it as stable, so
+   `0.32.0-alpha.13` becomes `0.32.0`.
+2. Tags and merges made with the workflow token never trigger other
+   workflows, so the script dispatches
+   [`release.yml`](../.github/workflows/release.yml) for the tag. Tags you
+   push yourself still trigger it directly.
+3. `release.yml` checks the tag against `package.json`, reruns
+   `check:prices`, the audit, typecheck and build on macOS, verifies the packed
+   tarball in an external consumer, publishes it to GitHub Packages with the
+   matching dist-tag (`latest` for stable versions) and creates the GitHub
+   release with the tarball and `SHA512SUMS`. It does not rerun the full
+   suite: that runs on every branch push before merging, and macOS Actions
+   minutes are scarce. The shared runner only reports the product latency
+   budgets ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)).
+
+Releases are serialized and never cancelled, so quick merges ship one patch
+each, in order. The workflow needs **Allow GitHub Actions to create and
+approve pull requests** (repository Settings > Actions > General) and a `main`
+ruleset that requires no approving reviews.
+
+### Minor, major or exact versions
+
+Cut those by hand with [`scripts/release.mjs`](../scripts/release.mjs):
+
+```sh
+node scripts/release.mjs --dry-run minor
+node scripts/release.mjs minor            # or major, patch, or an exact 0.33.0
+```
+
+It bumps the version in a fresh worktree of `origin/main` (your checkout is
+untouched), runs `npm ci`, `npm audit --audit-level=moderate`,
+`npm run check:prices`, `npm run typecheck`, `npm run build`, `npm test` and
+`npm run verify:sdk`, then opens and merges the `release: X.Y.Z` PR with your
+GitHub login. Auto release tags it, and the script waits for `release.yml` to
+publish. It refuses a version that is not greater than `main`'s or already
+tagged.
+
+### Build identity
+
+The build stamps `SDK_BUILD` (`@moguri-dev/sdk`, exact version, full commit)
+from `package.json` and `git rev-parse HEAD`, or `MOGURI_BUILD_COMMIT` when
+set. Clients show it in About and `/about`.
 
 When Actions cannot run, a maintainer may publish the same tag locally with
 `npm publish --tag <dist-tag>` from a clean checkout of the tag after the

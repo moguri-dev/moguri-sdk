@@ -2220,6 +2220,18 @@ Automatic and `/compact` entries carry their origin: `automatic.actor` is
 `default-policy` or `user-policy` (with `automatic.scope: "session-model"` for
 fixed-model chats), and `/compact` entries set `applyOnSuccess: true`.
 
+### Build identity and `/about`
+
+`SDK_BUILD` is `{ name: "@moguri-dev/sdk", version, commit }`: the exact
+SemVer version and the full 40-character Git commit the package was built
+from (`commit` is null when the build had no Git checkout; unbuilt sources
+report version `source`). `formatBuild(build)` gives `0.32.1 (0123456789ab)`
+and `aboutText(components, protocolVersion)` the block that `/about` and
+`moguri about` print. The shared `/about` slash command returns
+`{ kind: "client-view", name: "about", text }` with the SDK and protocol; the
+desktop opens **Settings > About**, and the TUI prints the text after its own
+build. See [D85](architecture/decisions.md#d85-every-merge-ships-a-stable-release).
+
 ### Built-in slash precedence
 
 `builtinSlashClash(name)` returns the built-in command (shared or TUI-local)

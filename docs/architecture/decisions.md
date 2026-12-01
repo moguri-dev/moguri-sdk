@@ -2757,3 +2757,22 @@ entrypoints is not executable by a standalone Node process.
   group-level persona tagging, or groups across projects.
 - **Migration.** Step 126 adds the `session_group_stop_schema` marker; Stop
   group events cannot be relabelled as pre-126 history.
+
+## D85. Every merge ships a stable release
+
+**Decision, 2026-12-02.** No protocol change.
+
+- **Stable from 0.32.0.** Moguri is usable software, so releases are no
+  longer previews. The first automatic release after `0.32.0-alpha.13` is
+  `0.32.0`, published as `latest`.
+- **Patch per merge.** Each merge to `main` that does not change the version
+  gets a `release: X.Y.Z` patch bump PR that the Auto release workflow opens,
+  squash-merges and tags; a merge that changed the version is tagged as it is.
+  The workflow token cannot push to `main` (the ruleset requires a PR) and its
+  tags never trigger workflows, so the bump goes through a PR and the tag
+  dispatches `release.yml`.
+- **Other bumps.** Minor, major and exact versions are cut by hand with
+  `scripts/release.mjs`, which runs the full checks and merges the release PR.
+- **Build identity.** `SDK_BUILD` carries the exact version and full commit,
+  and `/about` shows it with the protocol version.
+

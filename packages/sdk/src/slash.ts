@@ -1,6 +1,6 @@
 import { ClientError } from "../../client/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
-import { AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING } from "../../protocol/src/index.ts";
+import { AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
 import { workspaceFeatureSlash } from "./workspace-features.ts";
 import { resolveSessionReference } from "./session-ids.ts";
 import { integrationSlash } from "./integration-slash.ts";
@@ -62,6 +62,10 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "stop":
       if (command.argument) throw new ClientError("stop_input", "Use /stop for this exact session.");
       await sdk.command({ type: "session.stop", sessionId }); return { kind: "ok", message: "Stop requested. Inspect actual owned cancellation and cleanup; no success or replay was inferred." };
+    case "about":
+      if (command.argument) throw new ClientError("about_input", "Use /about without arguments.");
+      // The client adds its own build (desktop or TUI) in front of this text; the SDK only knows itself and the protocol.
+      return { kind: "client-view", name: "about", argument: "", text: aboutText([SDK_BUILD], PROTOCOL_VERSION) };
     case "session": case "sessions": case "work-items": case "code-requests": case "sidebar": case "quit": {
       if (command.name === "sidebar" ? command.argument && !["open", "close"].includes(command.argument) : command.argument) throw new ClientError("navigation_input", "Navigation takes no arguments; use /sidebar [open|close].");
       if (command.name === "quit" && client !== "tui") throw new ClientError("command_client", "This quit action belongs to a compatible TUI; no desktop or service process was closed.");

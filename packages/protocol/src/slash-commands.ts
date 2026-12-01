@@ -59,6 +59,7 @@ export const slashCommands = [
   { name: "roundups", description: "Dependency update roundup over configured My Work sources; read-only, no model call", argument: "[show [FILTERS_JSON]|status|refresh|stop RUN_ID|configure SOURCE_IDS [BOTS]|schedule on|off]" },
   { name: "personas", description: "List, add, enable, pause or stop custom agents (personas); tag one with @handle in a message", argument: "[list|runs|presets|add PRESET|enable @HANDLE|pause @HANDLE|delete @HANDLE [stop-running]|stop RUN_ID]" },
   { name: "sidebar", description: "Open, close or focus this client's session sidebar", argument: "[open|close]" },
+  { name: "about", description: "Show the installed Moguri versions and commits: this client, the SDK and the protocol" },
   { name: "new", description: "Create an idle chat in this project, or explicitly without a project", argument: "[global]" },
   { name: "open", description: "Register an explicit Local project and create an idle chat", argument: "ABSOLUTE_PATH" },
   { name: "connect", description: "Start Copilot sign-in, or Sign in with ChatGPT/OpenRouter, without opening a browser", argument: "[chatgpt|openrouter]" },
