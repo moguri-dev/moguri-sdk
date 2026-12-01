@@ -2731,3 +2731,29 @@ entrypoints is not executable by a standalone Node process.
 - **Migration.** Step 125 adds the `question_batches_schema` marker; batched
   questions or saved drafts cannot be relabelled as pre-125 history.
 
+## D84. Session group overview and Stop group
+
+**Decision, 2026-12-01.** Protocol 126.
+
+- **One aggregate.** The service computes a group's overview from retained
+  `session.organized`, `session.deleted`, turn and `budget.recorded` events and
+  the canonical budget ledger, and exposes it through one query, so desktop,
+  TUI and CLI show the same numbers. No usage or membership state is
+  duplicated in new events.
+- **Membership windows.** A call counts for the group its chat was in when the
+  call was admitted, and running time is clipped to membership. A chat moved in
+  counts from that moment; a chat moved out or deleted stops counting when it
+  leaves and keeps its history on the chat. Group totals are the exact sum of
+  per-chat totals; unknown and unpriced calls are counted, never zeroed.
+- **Stop group.** One reviewed command binds the exact member set through a
+  digest of the membership revision and member IDs. The service records the
+  request, stops each member through the existing `session.stop` path and
+  records each member's outcome separately. Outcomes derive from the member's
+  own turn result, so partial cancellation is reported as failed, never as
+  success. A restart mid-stop records the missing members as not stopped and
+  replays nothing. Moving chats into or out of a group while its stop settles
+  is refused.
+- **Not included.** No orchestrator session, group budgets or caps,
+  group-level persona tagging, or groups across projects.
+- **Migration.** Step 126 adds the `session_group_stop_schema` marker; Stop
+  group events cannot be relabelled as pre-126 history.

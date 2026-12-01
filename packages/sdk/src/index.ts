@@ -15,6 +15,7 @@ import { createGithubApi } from "./github.ts";
 import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
+import { createSessionGroupsApi } from "./session-groups.ts";
 import { createGitApi } from "./git.ts";
 import { createLinearWorkflowApi } from "./linear.ts";
 import type { BrowserHostOwner, BrowserResult } from "../../protocol/src/browser.ts";
@@ -39,6 +40,7 @@ export { executeStainlessCommand, type StainlessCommandOutput } from "./stainles
 export { automationsSummary, executeAutomationsCommand } from "./automations.ts";
 export { roundupSummary, roundupsSlash } from "./roundups.ts";
 export { personaRunLine, personasSummary, personasSlash } from "./personas.ts";
+export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
@@ -167,6 +169,8 @@ export class MoguriSdk extends TransportClient {
   readonly roundups = createRoundupsApi(this);
   /** Taggable personas (protocol 119): start disabled; tagging an enabled @handle starts a linked subsession. */
   readonly personas = createPersonasApi(this);
+  /** Session group overview and reviewed Stop group (D84). */
+  readonly sessionGroups = createSessionGroupsApi(this);
   readonly git = createGitApi(this);
   readonly prices = {
     catalog: () => this.query({ type: "pricing.catalog" }),

@@ -39,6 +39,7 @@ import {
   attachmentBytes, attachmentDigests, documentDescriptor, isDocumentTool,
   canonicalModelResponse, CommandSchema, isPlatformCommand, isQuestionCommand, isRecord, isPasteFilePath, MAX_TEXT, modelContextWindows, supportsModelContextWindow, modelSelection, MoguriError, parse, pasteLineCount, PROFILE_ID, projectEvents, PROTOCOL_VERSION, resolveControls, automaticApprovalsEnabled, selectAutonomyControls, SKIPPED_ANSWER, selectModelControls, AskUserCallSchema, askUserQuestions,
   type CommandEnvelope, type CommandResult, type Controls, type EventInput, type Project, type Session, type Snapshot, type StoredEvent, type ToolCall,
+  SESSION_GROUP_STOP_LIMIT, type GroupStopRecorded,
   type SessionMode, type ControlDefaults, type RememberApproval, type ChatWriter,
   type ExecutionCommand, type RemoteExecution, type Usage, type ProjectArtifactChoice, type QuestionCommand, type QuestionAnswer, type UserQuestion,
   type GlobalBudgetCapacity, type ModelAdviceSource, type RoutingTurn, KUPO_MODEL_ID,
@@ -85,6 +86,7 @@ import { CommandJobReadSchema, retainedToolText, type ToolingQuery, type Tooling
 import { publicToolResults } from "./retained-tool-results.ts";
 import { SessionCoordination, coordinatedMessageContext } from "./session-coordination.ts";
 import { previewSessionBulk } from "./session-bulk.ts";
+import { SESSION_GROUP_EVENT_TYPES, memberStatus, sessionGroupOverview } from "./session-groups.ts";
 import { sessionWaiting, type SessionControlsCommand } from "../../../packages/protocol/src/session-controls.ts";
 import { ToolDeliveriesSchema } from "../../../packages/protocol/src/chat-outputs.ts";
 import { SessionStateSql } from "./session-state-sql.ts";
@@ -529,6 +531,8 @@ export class ControlPlane extends EventEmitter {
       sessionControlsQuery: (query) => query.type === "session.wait.preview" ?
         { type: query.type, preview: this.coordination.waitPreview(query.sessionId, query.targetSessionId) } :
         { type: query.type, preview: previewSessionBulk(this.snapshot(), query.input) },
+      sessionGroupQuery: (groupId) => ({ type: "session.group.overview", overview: this.groupOverview(groupId) }),
+      groupStopping: (groupId) => this.groupStopping(groupId),
       generationCommand: (command, finish) => this.generations.execute(command, finish),
       roleProposal: (id) => this.ownedRoles.proposal(id),
       compoundProposal: (id, stepId) => this.compound.proposal(id, stepId),
@@ -860,6 +864,8 @@ export class ControlPlane extends EventEmitter {
     const scriptNotifications = scriptReviewAttention({ profileId: this.profileId, scriptReviews: this.projection.scriptReviews,
       attention: this.projection.attention, sessions: this.projection.sessions });
     if (scriptNotifications.length) this.commit(scriptNotifications);
+    const interruptedGroupStops = this.recoverGroupStops();
+    if (interruptedGroupStops.length) this.commit(interruptedGroupStops);
     const interruptedCommands = this.queuedCommands.recover();
     if (interruptedCommands.length) this.commit(interruptedCommands);
     this.candidateCleanup.migrate();
@@ -3003,6 +3009,56 @@ export class ControlPlane extends EventEmitter {
       throw error;
     } finally { for (const id of locked) this.deletingSessions.delete(id); }
   }
+  private groupEvents(): StoredEvent[] {
+    const types = new Set<string>(SESSION_GROUP_EVENT_TYPES);
+    return this.history.filter((event) => event.profile_id === this.profileId && types.has(event.event_type));
+  }
+  private groupOverview(groupId: string) { return sessionGroupOverview(this.snapshot(), this.groupEvents(), groupId); }
+  private groupStopping(groupId: string): boolean {
+    if (!this.projection.sessionGroups.some((group) => group.id === groupId)) return false;
+    const stop = this.groupOverview(groupId).lastStop;
+    return Boolean(stop && !stop.settled);
+  }
+  /** Stop group (D84): one reviewed request, then each member through the ordinary session.stop path, each outcome recorded on its own. */
+  private stopGroup(groupId: string, expectedDigest: string, finish: WorkspaceFinish): CommandResult {
+    const overview = this.groupOverview(groupId);
+    if (overview.stop.digest !== expectedDigest) throw new MoguriError("session_group_stale", "The group's chats changed after review. Review the group again; nothing was stopped.", 409);
+    if (overview.lastStop && !overview.lastStop.settled) throw new MoguriError("session_group_stopping", "A Stop group request for this group is still settling. No second request was made.", 409);
+    if (!overview.stop.sessionIds.length) throw new MoguriError("session_group_empty", "This group has no chats to stop. Nothing was requested.", 409);
+    if (overview.stop.sessionIds.length > SESSION_GROUP_STOP_LIMIT) throw new MoguriError("session_group_limit", `Stop group handles at most ${SESSION_GROUP_STOP_LIMIT} chats. Nothing was stopped.`, 409);
+    const stopId = randomUUID(), base = { profile_id: this.profileId, project_id: overview.projectId };
+    finish([{ ...base, event_type: "session.group_stop_requested", payload: { stopId, groupId, membershipRevision: overview.membershipRevision, sessionIds: overview.stop.sessionIds } }], { id: stopId });
+    for (const sessionId of overview.stop.sessionIds) {
+      let outcome: GroupStopRecorded["outcome"], diagnostic: string | null = null;
+      try {
+        const session = this.session(sessionId), status = memberStatus(session), waiting = sessionWaiting(session);
+        if (status !== "running" && status !== "waiting_approval" && status !== "queued" && !waiting) outcome = "already_idle";
+        else {
+          if (waiting) this.coordination.waitCommand({ type: "session.wait.cancel", sessionId, waitId: session.wait!.id, expectedRevision: session.wait!.revision },
+            Object.assign((events: EventInput[], result: CommandResult = {}) => { this.commit(events); return result; }, {}));
+          this.stop(sessionId);
+          outcome = "stop_requested";
+        }
+      } catch (error) {
+        console.error("Stop group could not stop one member chat:", error instanceof MoguriError ? error.code : "group_member_stop");
+        outcome = "failed";
+        diagnostic = error instanceof MoguriError ? error.message : "Stopping this chat failed. Inspect it; nothing was reported as stopped.";
+      }
+      this.commit([{ ...base, event_type: "session.group_stop_recorded", payload: { stopId, groupId, sessionId, outcome, diagnostic } }]);
+    }
+    this.wake();
+    return { id: stopId };
+  }
+  /** A restart mid-stop never re-sends cancellation: members without an outcome are recorded as not stopped by this request. */
+  private recoverGroupStops(): EventInput[] {
+    const events = this.groupEvents(), requests = events.flatMap((event) => event.event_type === "session.group_stop_requested" ? [event] : []);
+    const recorded = new Set(events.flatMap((event) => event.event_type === "session.group_stop_recorded" ? [`${event.payload.stopId}:${event.payload.sessionId}`] : []));
+    return requests.flatMap((request) => request.payload.sessionIds.filter((sessionId) => !recorded.has(`${request.payload.stopId}:${sessionId}`)).map((sessionId): EventInput => ({
+      event_type: "session.group_stop_recorded", profile_id: this.profileId, project_id: request.project_id,
+      payload: { stopId: request.payload.stopId, groupId: request.payload.groupId, sessionId, outcome: "failed",
+        diagnostic: "Moguri restarted before this chat's stop was requested. Nothing was replayed; stop it again if it is still running." },
+    })));
+  }
   private async bulkSessions(command: Extract<SessionControlsCommand, { type: "sessions.bulk" }>, finish: WorkspaceFinish): Promise<CommandResult> {
     const preview = previewSessionBulk(this.snapshot(), command.input);
     if (preview.digest !== command.expectedDigest) throw new MoguriError("session_bulk_stale", "The entire selected set or tree changed after review. Review it again; no partial action was applied.", 409);
@@ -4588,6 +4644,7 @@ export class ControlPlane extends EventEmitter {
     }
     if (command.type === "session.wait" || command.type === "session.wait.cancel") return this.coordination.waitCommand(command, finish);
     if (command.type === "sessions.bulk") return this.bulkSessions(command, finish);
+    if (command.type === "session.group.stop") return this.stopGroup(command.groupId, command.expectedDigest, finish);
     if (command.type === "coordination.grant" || command.type === "coordination.message" || command.type === "coordination.control") return this.coordination.execute(command, finish);
     if (command.type === "repository.trust.approve" || command.type === "repository.trust.revoke") {
       owner?.guard();

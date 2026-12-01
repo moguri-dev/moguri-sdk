@@ -28,6 +28,8 @@ export type WorkspaceFinish = ((events: EventInput[], result?: CommandResult, fo
 export interface SessionWorkspaceOptions { terminal?: TerminalOptions; now?: () => number; power?: PowerDriver }
 export interface SessionWorkspaceHost {
   snapshot(): Snapshot;
+  /** True while a Stop group request for this group has members that have not settled (D84). */
+  groupStopping(groupId: string): boolean;
   /** Creates a default managed worktree and commits its intent atomically with the session events built for it. */
   withDefaultWorktree(projectId: string, title: string, sessionId: string, events: (workspaceId: string) => EventInput[], finish: WorkspaceFinish): Promise<CommandResult>;
   commit(events: EventInput[], forget?: ForgetRequest): void;
@@ -332,6 +334,10 @@ export class SessionWorkspace {
             descendants.add(next.id);
             for (const child of this.snapshot().sessions.filter((child) => child.parentSessionId === next.id)) pending.push({ id: child.id, depth: next.depth + 1 });
           }
+        }
+        if (command.changes.groupId !== undefined && command.changes.groupId !== (session.groupId ?? null) &&
+          [session.groupId, command.changes.groupId].some((groupId) => groupId && this.host.groupStopping(groupId))) {
+          throw new MoguriError("session_group_stopping", "A Stop group request for this group is still settling. Wait for every chat's outcome before moving chats in or out; nothing was moved.", 409);
         }
         if (command.changes.groupId && !this.snapshot().sessionGroups.some((group) => group.id === command.changes.groupId && group.projectId === session.projectId)) throw new MoguriError("session_group", "Choose a group in this project.");
         if (command.changes.prUrl) {

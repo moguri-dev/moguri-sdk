@@ -57,6 +57,8 @@ import { CoordinationCommandSchema, CoordinationQuerySchema, type CoordinationRe
 export * from "./coordination.ts";
 import { SessionControlsCommandSchema, SessionControlsQuerySchema, type SessionControlsResponse } from "./session-controls.ts";
 export * from "./session-controls.ts";
+import { SessionGroupCommandSchema, SessionGroupQuerySchema, type SessionGroupResponse } from "./session-group-overview.ts";
+export * from "./session-group-overview.ts";
 import { WorkflowCommandSchema } from "./workflows.ts";
 export * from "./workflows.ts";
 import { ScriptReviewCommandSchema, ScriptReviewQuerySchema, type ScriptReviewResponse, type ScriptReviewsSnapshot } from "./script-reviews.ts";
@@ -381,6 +383,7 @@ export const PlatformCommandSchema = Type.Union([
   WorkspaceFolderCommandSchema,
   PrAutomationCommandSchema,
   SessionControlsCommandSchema,
+  SessionGroupCommandSchema,
   ScriptReviewCommandSchema,
   RepositoryTrustCommandSchema,
   QueuedCommandCommandSchema,
@@ -470,6 +473,7 @@ export const QuerySchema = Type.Union([
   RepositoryImportQuerySchema,
   WorkspaceFolderQuerySchema,
   SessionControlsQuerySchema,
+  SessionGroupQuerySchema,
   object({ type: Type.Literal("routing.modes"), sessionId: id }),
   KupoOptionsQuerySchema,
   ModelRuntimePreviewQuerySchema,
@@ -695,6 +699,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | AnalyticsResponse
   | CoordinationResponse
   | SessionControlsResponse
+  | SessionGroupResponse
   | ToolingResponse
   | BrowserResponse
   | StainlessResponse

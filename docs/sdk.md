@@ -437,6 +437,41 @@ which tokens count). `personaTask`, `stricterBudget`, `personasSummary` and
 `personasSlash` are exported. See the [personas contract](architecture/personas.md)
 and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).
 
+### Session group overview and Stop group (protocol 126)
+
+| Surface | Contract |
+|---|---|
+| `sessionGroups.list(projectId?)` | Read `Snapshot.sessionGroups`. Groups never cross projects. |
+| `sessionGroups.overview(groupId)` | Query `session.group.overview`: the service-computed `SessionGroupOverview` every client shows. |
+| `sessionGroups.stop(overview, true)` | Command `session.group.stop` with the reviewed `overview.stop.digest`. Refused with `session_group_stale` when the member set changed, and with `session_group_stopping` while an earlier stop is still settling. |
+
+Each member has a status (`running`, `waiting_approval`, `queued`, `idle`,
+`failed`, `completed`), its elapsed running time, its held-or-unheld queue count
+and `BudgetTotals` from the budget ledger. A chat counts only while it is a
+member: a call counts for the group the chat was in when the call was admitted,
+and running time is clipped to membership. Chats that left (moved out or
+deleted) are listed under `former` with what they counted while members; their
+own history stays on the chat. `totals` equals the sum over `members` and
+`former`, and unknown or unpriced calls stay visible as counts, never zero.
+`wallMs` is the union of member running time; `elapsedMs` is the plain sum.
+`pendingApprovals` lists each open approval with its chat; approving still
+happens per request in that chat.
+
+Stop group records one `session.group_stop_requested` event, then sends each
+member through the ordinary `session.stop` path and records one
+`session.group_stop_recorded` event per chat (`stop_requested`, `already_idle`
+or `failed`). `lastStop.members[].outcome` reports `stopping`, `stopped`,
+`already_idle` or `failed`; a member is `stopped` only when its own turn ended
+`stopped`, and a partial or failed cancellation is `failed`. Queued prompts are
+held, not deleted. A restart before a member's outcome was recorded records it
+as `failed` and never re-sends cancellation. While a stop is settling, moving a
+chat into or out of that group is refused. `sessionGroupSummary`,
+`sessionGroupStopReview`, `groupStopToken`, `formatGroupTokens`,
+`formatGroupUsd`, `formatElapsed` and `groupSlash` (`/group [show [GROUP_ID]|stop|stop TOKEN]`)
+are exported for the TUI and CLI. See the
+[session group overview](architecture/session-group-overview.md) and
+[D84](architecture/decisions.md#d84-session-group-overview-and-stop-group).
+
 `ScheduledTiming` is `{kind:"delay",minutes,timeZone}` or
 `{kind:"at",at,timeZone,localTime,offsetMinutes}`. Use
 `scheduleLocalChoices("2030-10-27T02:30","Europe/Rome")` to review both DST
