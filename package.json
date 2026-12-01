@@ -1,6 +1,6 @@
 {
   "name": "@moguri-dev/sdk",
-  "version": "0.32.0-alpha.11",
+  "version": "0.32.0-alpha.12",
   "license": "MIT",
   "description": "Shared APIs and integrations for building on Moguri: the typed SDK, the local control-plane service and its workers.",
   "type": "module",
@@ -138,7 +138,7 @@
     "tsx": "4.23.15"
   },
   "overrides": {
-    "glob": "14.0.3",
+    "glob": "14.0.6",
     "minimatch": "11.0.3",
     "encoding-sniffer": "1.0.2",
     "node-fetch": "npm:node-fetch-native@1.6.7",
