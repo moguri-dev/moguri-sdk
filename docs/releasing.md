@@ -25,8 +25,8 @@ Every merge to `main` ships a release
    `main`. If the merge changed `package.json`'s version (an explicit bump, or
    a `release: X.Y.Z` PR), it tags that commit as it is. Otherwise it opens a
    `release: X.Y.Z` PR that bumps the patch version, squash-merges it and tags
-   the merge commit. A prerelease's patch step releases it as stable, so
-   `0.32.0-alpha.13` becomes `0.32.0`.
+   the merge commit. A prerelease's patch step releases it as stable (for
+   example `0.32.0-alpha.13` would become `0.32.0`).
 2. Tags and merges made with the workflow token never trigger other
    workflows, so the script dispatches
    [`release.yml`](../.github/workflows/release.yml) for the tag. Tags you

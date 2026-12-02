@@ -2763,8 +2763,8 @@ entrypoints is not executable by a standalone Node process.
 **Decision, 2026-12-02.** No protocol change.
 
 - **Stable from 0.32.0.** Moguri is usable software, so releases are no
-  longer previews. The first automatic release after `0.32.0-alpha.13` is
-  `0.32.0`, published as `latest`.
+  longer previews. This change itself releases `0.32.0`, published as
+  `latest`; every later merge ships a patch.
 - **Patch per merge.** Each merge to `main` that does not change the version
   gets a `release: X.Y.Z` patch bump PR that the Auto release workflow opens,
   squash-merges and tags; a merge that changed the version is tagged as it is.
