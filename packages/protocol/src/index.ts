@@ -124,7 +124,7 @@ import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWor
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
 /** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). */
-export const PROTOCOL_VERSION = 125;
+export const PROTOCOL_VERSION = 126;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 export const PROFILE_ID = "default";
@@ -559,6 +559,9 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "project.folder_saved": { folder: NavigationFolder };
   "project.folder_removed": { folderId: string; expectedRevision: number };
   "session.group_saved": { group: SessionGroup };
+  /** Protocol 126 (D84): a reviewed Stop group request over an exact member set. */
+  "session.group_stop_requested": import("./session-group-overview.ts").GroupStopRequested;
+  "session.group_stop_recorded": import("./session-group-overview.ts").GroupStopRecorded;
   "artifact.saved": { artifact: LegacyRetainedArtifact };
   "artifact.revised": { artifact: LegacyVersionedArtifact };
   "artifact.deleted": { artifactId: string; candidateIntents?: { commandId: string; commandDigest: string }[]; generationIntent?: { commandId: string; commandDigest: string }; roleSequenceIntent?: { commandId: string; commandDigest: string }; compoundIntent?: { commandId: string; commandDigest: string }; decisionIntent?: { sessionId: string; turnId: string; sourceDigest: string } };
@@ -646,6 +649,7 @@ export const eventTypes: readonly EventType[] = [
   ...agentEventTypes,
   ...workspaceFolderEventTypes,
   ...prAutomationEventTypes,
+  "session.group_stop_requested", "session.group_stop_recorded",
 ];
 
 const issueLinkChecks = new WeakMap<GithubIssueLink, GithubIssueLink>();

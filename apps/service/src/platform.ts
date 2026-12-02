@@ -226,6 +226,9 @@ export interface PlatformHost {
   kanbanCommand(command: KanbanCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   coordinationQuery?(query: CoordinationQuery): CoordinationResponse;
   sessionControlsQuery?(query: Extract<import("../../../packages/protocol/src/session-controls.ts").SessionControlsQuery, { type: "session.wait.preview" | "sessions.bulk.preview" }>): import("../../../packages/protocol/src/session-controls.ts").SessionControlsResponse;
+  /** Protocol 126 (D84): the authoritative group overview and whether a Stop group request for it is still settling. */
+  sessionGroupQuery?(groupId: string): import("../../../packages/protocol/src/session-group-overview.ts").SessionGroupResponse;
+  groupStopping?(groupId: string): boolean;
   generationCommand(command: CandidateGenerationCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleProposal(id: string): import("../../../packages/protocol/src/index.ts").CandidateRoleProposalRead;
   compoundProposal(workflowId: string, stepId: string): CompoundCandidateProposal;
@@ -462,6 +465,7 @@ export class PlatformRuntime {
     }, store, stateDir, options);
     this.sessions = new SessionWorkspace({
       snapshot: () => this.snapshot(), commit: (events, forget) => this.host.commit(events, forget),
+      groupStopping: (groupId) => this.host.groupStopping?.(groupId) ?? false,
       withDefaultWorktree: async (projectId, title, sessionId, events, finish) => {
         const plan = await this.managed.defaultSession(projectId, title, sessionId);
         if (!plan) throw new MoguriError("project_read_only", "Moguri couldn't find this project's Git repository, so it can't create a worktree. It never works in the folder directly.", 409);
@@ -1027,6 +1031,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       if (!this.host.sessionControlsQuery) throw new MoguriError("session_controls_authority", "The authoritative session controls are unavailable. No client-only operation was substituted.", 409);
       return this.host.sessionControlsQuery(query);
     }
+    if (query.type === "session.group.overview") {
+      if (!this.host.sessionGroupQuery) throw new MoguriError("session_group_authority", "The authoritative session group overview is unavailable. No client-only totals were substituted.", 409);
+      return this.host.sessionGroupQuery(query.groupId);
+    }
     if (query.type === "routing.modes") {
       if (!this.host.routingModes) throw new MoguriError("routing_authority", "This host has no qualified shared mode reader. No eligibility was guessed.", 409);
       return { type: "routing.modes", modes: this.host.routingModes(query.sessionId) };
@@ -1538,6 +1546,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
   async execute(command: PlatformCommand, finish: PlatformHost["finish"]): Promise<CommandResult> {
     if (command.type === "model.runtime.review") throw new MoguriError("model_readiness_user_authority",
       "Runtime executable review requires the actual-user controller command and canonical receipt, not a script/plugin delegate.", 403);
+    if (command.type === "session.group.stop") throw new MoguriError("session_group_authority", "Stop group requires the authoritative controller and the actual user's review. No script/plugin delegate was used.", 403);
     if (command.type === "session.wait" || command.type === "session.wait.cancel" || command.type === "sessions.bulk") {
       throw new MoguriError("session_controls_authority", "Session waits and whole-set lifecycle actions require the authoritative controller. No partial client operation was substituted.", 409);
     }

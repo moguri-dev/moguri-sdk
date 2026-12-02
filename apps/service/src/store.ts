@@ -69,6 +69,8 @@ export const personasSchemaMarker = PERSONAS_SCHEMA;
 /** Protocol 124 marker: cloud and catalogue hosted providers with their connection options, and the ACP agent harnesses (D79). */
 export const hostedCloudAcpSchemaMarker = "hosted_cloud_acp_schema";
 export const questionBatchesSchemaMarker = "question_batches_schema";
+/** Protocol 126 marker: session group overview and its reviewed Stop group events (D84). */
+export const sessionGroupStopSchemaMarker = "session_group_stop_schema";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -840,6 +842,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=125; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 126 (D84) adds the session group overview query and the reviewed Stop group request/outcome events.
+      if (version < 126) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(sessionGroupStopSchemaMarker);
+          this.db.exec("PRAGMA user_version=126; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1178,6 +1188,11 @@ export class EventStore {
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='question.asked' ORDER BY seq").iterate(), true, version < 10)
           .some((event) => event.event_type === "question.asked" && event.payload.question.batch !== undefined))) {
         throw new Error("Actual batched questions or saved answer drafts cannot become a pre-125 lineage. Original state was preserved.");
+      }
+      if (version < 126 && marker(sessionGroupStopSchemaMarker) !== undefined) throw new Error("Premature session group stop schema marker. Original state was preserved.");
+      if (version >= 126) require(sessionGroupStopSchemaMarker, "session group stop");
+      if (version >= 4 && version < 126 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('session.group_stop_requested','session.group_stop_recorded') LIMIT 1").get()) {
+        throw new Error("Actual Stop group requests or outcomes cannot become a pre-126 lineage. Original state was preserved.");
       }
     };
     const model = marker("model_selection_continuity_schema"), theme = marker("theme_catalog_schema"), convergence = marker("theme_model_workspace_convergence_schema");
