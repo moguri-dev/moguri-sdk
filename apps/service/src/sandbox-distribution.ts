@@ -2,7 +2,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { Parser, Unpack } from "tar";
+import { entries, extract } from "tar";
 import {
   isRecord, MoguriError, parse, PROTOCOL_VERSION, SandboxDistributionSchema,
   type SandboxConfiguration, type SandboxDistribution, type SandboxVendor,
@@ -75,42 +75,33 @@ export async function installedSandboxRelease(config: SandboxConfiguration, vend
   }
   return true;
 }
-async function consumeArchive(archive: string, parser: Parser, signal: AbortSignal, completed: "end" | "close") {
+const cancelled = (signal: AbortSignal) => signal.reason instanceof Error ? signal.reason :
+  new MoguriError("sandbox_release_cancelled", "Original release processing was cancelled; private partial files remain retained.", 409);
+/** Reads the archive through an abortable stream: tar 8 has no signal option, so cancellation destroys its input. */
+async function withArchive<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
   signal.throwIfAborted();
-  const source = createReadStream(archive, { signal });
-  const abort = () => parser.abort(signal.reason instanceof Error ? signal.reason : new MoguriError("sandbox_release_cancelled", "Original release processing was cancelled; private partial files remain retained.", 409));
-  signal.addEventListener("abort", abort, { once: true });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      parser.once(completed, resolve);
-      parser.once("error", (error: Error) => { source.destroy(); reject(error); });
-      source.once("error", (error) => parser.abort(error));
-      source.pipe(parser);
-    });
-    signal.throwIfAborted();
-  } finally { signal.removeEventListener("abort", abort); source.destroy(); }
+  try { return await read(); }
+  catch (error) { if (signal.aborted) throw cancelled(signal); throw error; }
 }
 export async function extractSandboxRelease(archive: string, destination: string, version: string, expected: string, signal: AbortSignal): Promise<string> {
   if (await sandboxFileHash(archive, "sha256", signal) !== expected) throw new MoguriError("sandbox_release", "The public release archive failed its exact SHA-256 gate. No extraction or executable was started.", 409);
   const prefix = `sendbox-${version}-macos-arm64`, names = new Set<string>();
   let expanded = 0;
-  const parser = new Parser({ strict: true });
-  parser.on("entry", (entry) => {
-    try {
+  await withArchive(signal, async () => {
+    for await (const entry of entries(createReadStream(archive, { signal }), { strict: true, file: archive })) {
       const path = entry.path.replace(/\/$/, ""); relativeArtifact(path);
       if (!(path === prefix || path.startsWith(`${prefix}/`)) || !["File", "Directory"].includes(entry.type) ||
         typeof entry.mode !== "number" || entry.mode & 0o7022 || entry.size > 64 * 1024 * 1024 || (expanded += entry.size) > 512 * 1024 * 1024 ||
         names.size >= 10_000 || names.has(path.normalize("NFC").toLowerCase())) {
         throw new MoguriError("sandbox_release", "The release archive contains unsupported paths, links, ownership modes, duplicate names or oversized entries. Nothing was extracted.", 409);
       }
-      names.add(path.normalize("NFC").toLowerCase()); entry.resume();
-    } catch (error) { parser.abort(error instanceof Error ? error : new Error("Unsupported native release archive metadata.")); }
+      names.add(path.normalize("NFC").toLowerCase());
+    }
   });
-  await consumeArchive(archive, parser, signal, "end");
   signal.throwIfAborted(); await mkdir(destination, { mode: 0o700 });
-  const unpack = new Unpack({ cwd: destination, strict: true, preserveOwner: false, noMtime: true,
-    filter: (path) => names.has(path.replace(/\/$/, "").normalize("NFC").toLowerCase()) });
-  await consumeArchive(archive, unpack, signal, "close");
+  await withArchive(signal, () => extract({ input: createReadStream(archive, { signal }), file: archive, cwd: destination, strict: true, preserveOwner: false, noMtime: true,
+    filter: (path) => names.has(path.replace(/\/$/, "").normalize("NFC").toLowerCase()) }));
+  signal.throwIfAborted();
   return realpath(join(destination, prefix));
 }
 export async function inspectSandboxRelease(root: string, version: string, trustedKeySha256: string, archiveSha256: string, signal: AbortSignal): Promise<Omit<SandboxVendor, "installer">> {
