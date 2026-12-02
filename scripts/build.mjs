@@ -13,7 +13,13 @@ const speech = await prepareSpeech(), transcribe = await prepareTranscribe();
 await cp(new URL("../.native/speech", import.meta.url), "dist/native/speech", { recursive: true, dereference: true });
 await cp(new URL("../.native/transcribe", import.meta.url), "dist/native/transcribe", { recursive: true, dereference: true });
 const version = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
-const define = { __MOGURI_BUILD_VERSION__: JSON.stringify(version) };
+// The exact source commit, so About can name it. CI and release builds set MOGURI_BUILD_COMMIT; a local build reads Git.
+const commit = (() => {
+  if (process.env.MOGURI_BUILD_COMMIT) return process.env.MOGURI_BUILD_COMMIT;
+  try { return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+})();
+if (commit && !/^[a-f0-9]{40}$/.test(commit)) throw new Error("MOGURI_BUILD_COMMIT must be a full 40-character Git commit.");
+const define = { __MOGURI_BUILD_VERSION__: JSON.stringify(version), __MOGURI_BUILD_COMMIT__: JSON.stringify(commit) };
 await buildCache();
 await mkdir("dist/worker-image", { recursive: true });
 for (const manifest of ["package.json", "package-lock.json"]) await cp(manifest, `dist/worker-image/${manifest}`);
@@ -67,7 +73,7 @@ const bundled = await Promise.all([
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/playwright-worker.ts"], outfile: "dist/playwright-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/speech-host.ts"], outfile: "dist/speech-host.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/transcribe-host.ts"], outfile: "dist/transcribe-host.mjs" }),
-  bundle({ entryPoints: ["packages/sdk/src/index.ts"], outfile: "dist/sdk/index.mjs", bundle: true, platform: "browser", format: "esm", target: "es2024", packages: "external" }),
+  bundle({ entryPoints: ["packages/sdk/src/index.ts"], outfile: "dist/sdk/index.mjs", bundle: true, platform: "browser", format: "esm", target: "es2024", packages: "external", define }),
   bundle({ ...nodeBuild, entryPoints: ["packages/sdk/src/node.ts"], outfile: "dist/sdk/node.mjs", plugins: [...nodeBuild.plugins, sharedRoot()] }),
   bundle({ ...nodeBuild, entryPoints: ["packages/sdk/src/mcp-server.ts"], outfile: "dist/sdk/mcp.mjs", plugins: [...nodeBuild.plugins, sharedRoot()] }),
   bundle({ entryPoints: ["packages/sdk/src/react.ts"], outfile: "dist/sdk/react.mjs", bundle: true, platform: "browser", format: "esm", target: "es2024", packages: "external", plugins: [sharedRoot()] }),

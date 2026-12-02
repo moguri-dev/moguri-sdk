@@ -2,18 +2,29 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # The Auto release workflow dispatches this for the tags it pushes, since its token cannot trigger tag pushes.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, vX.Y.Z
+        required: true
+        type: string
 permissions:
   contents: write
   packages: write
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 jobs:
   publish:
     name: Verify and publish
     runs-on: macos-15
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
@@ -22,8 +33,9 @@ jobs:
           scope: "@moguri-dev"
       - name: Check the tag matches the package version
         run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$TAG is not a vX.Y.Z release tag."; exit 1; }
           version="$(node -p 'require("./package.json").version')"
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match package version $version."; exit 1; }
+          [ "v$version" = "$TAG" ] || { echo "::error::Tag $TAG does not match package version $version."; exit 1; }
       - run: npm ci --no-fund --no-progress
       # Installs mark bundled prices stale after 30 days by default, so a release must ship a recently checked table (D77).
       - run: npm run check:prices
@@ -64,8 +76,8 @@ jobs:
         run: |
           version="$(node -p 'require("./package.json").version')"
           prerelease="$(node -p 'require("semver").prerelease(require("./package.json").version) ? "--prerelease" : ""')"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "::notice::Release $GITHUB_REF_NAME already exists; it was not replaced."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists; it was not replaced."
           else
-            gh release create "$GITHUB_REF_NAME" "${{ steps.pack.outputs.file }}" SHA512SUMS --title "Moguri SDK $version" --generate-notes $prerelease
+            gh release create "$TAG" "${{ steps.pack.outputs.file }}" SHA512SUMS --title "Moguri SDK $version" --generate-notes $prerelease
           fi
