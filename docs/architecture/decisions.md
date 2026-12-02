@@ -2733,7 +2733,7 @@ entrypoints is not executable by a standalone Node process.
 
 ## D84. Session group overview and Stop group
 
-**Decision, 2026-12-01.** Protocol 126.
+**Decision, 2026-12-01.** Protocol 126; `@moguri-dev/sdk` 0.32.0-alpha.13.
 
 - **One aggregate.** The service computes a group's overview from retained
   `session.organized`, `session.deleted`, turn and `budget.recorded` events and
