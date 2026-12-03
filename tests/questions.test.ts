@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { MoguriSdk, PROTOCOL_VERSION, type UserQuestion } from "../packages/sdk/src/index.ts";
-import { EventStore, questionBatchesSchemaMarker, sessionGroupStopSchemaMarker } from "../apps/service/src/store.ts";
+import { EventStore, phoneGatewaySchemaMarker, questionBatchesSchemaMarker, sessionGroupStopSchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { assertCurrentSchema, writeLegacyState } from "./fixtures/legacy-state.ts";
@@ -230,7 +230,7 @@ test("protocol 125 adds the question batches marker and refuses batched question
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${questionBatchesSchemaMarker}','${sessionGroupStopSchemaMarker}'); PRAGMA user_version=124;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${questionBatchesSchemaMarker}','${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}'); PRAGMA user_version=124;`); raw.close();
     const store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(questionBatchesSchemaMarker)?.value, "1");

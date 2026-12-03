@@ -42,6 +42,7 @@ export { roundupSummary, roundupsSlash } from "./roundups.ts";
 export { personaRunLine, personasSummary, personasSlash } from "./personas.ts";
 export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
+export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
 export { createLinearWorkflowApi };
@@ -1141,6 +1142,19 @@ export class MoguriSdk extends TransportClient {
       current: () => this.getState().disk,
       /** A size in GiB creates or resizes Moguri's virtual disk for session worktrees; null turns it off. */
       configure: (sizeGiB: number | null, expectedRevision: number) => this.command({ type: "application.virtual_disk.configure", sizeGiB, expectedRevision }),
+    },
+    /** D86. The phone gateway: a second loopback listener a paired phone reaches through Tailscale Serve, with its own scoped device tokens. */
+    phone: {
+      status: () => this.query({ type: "application.phone.status" }),
+      configure: (changes: { enabled?: boolean; port?: number; allowedLogins?: string[] }, expectedRevision: number) =>
+        this.command({ type: "application.phone.configure", changes, expectedRevision }),
+      /** A one-time pairing code for this profile. Only this reply carries it; a lost reply means asking for a new one. */
+      pair: async (): Promise<{ code: string; expiresAt: string }> => {
+        const result = await this.command({ type: "application.phone.pair" });
+        if (!result.phonePairing?.code) throw new ClientError("phone_pairing_code", "The one-time pairing code was not delivered. Ask for a new code; nothing was paired.");
+        return { code: result.phonePairing.code, expiresAt: result.phonePairing.expiresAt };
+      },
+      revoke: (deviceId: string) => this.command({ type: "application.phone.revoke", deviceId }),
     },
     storage: {
       status: () => this.query({ type: "application.storage.status" }),

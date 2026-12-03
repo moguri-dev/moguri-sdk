@@ -23,6 +23,7 @@ import type { CommandEnvelope, CommandResult, PlatformQuery, PlatformResponse } 
 import { assertOwnedServiceFile, readPrivateServiceFile, readServiceGeneration, readServiceLock, removeOwnedServiceFile, rotateServiceGeneration, type PrivateServiceFile, type ServiceLaunch } from "../../../packages/client/src/service-files.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
 import { LoopDelay } from "./loop-delay.ts";
+import { PhoneGateway, type PhoneGatewayOptions } from "./phone-gateway.ts";
 
 const authenticateSchema = Type.Object({
   type: Type.Literal("authenticate"), protocolVersion: Type.Literal(PROTOCOL_VERSION),
@@ -94,6 +95,8 @@ export interface ServiceOptions {
   storage?: StorageOptions;
   updates?: UpdateOptions;
   virtualDisk?: VirtualDiskOptions;
+  /** D86. The phone gateway listener: a port override (0 in tests) and the built mobile client it serves. */
+  phone?: PhoneGatewayOptions;
 }
 // One event type dominating a large history means a background writer is appending unchanged state, which slows every start.
 export const HISTORY_WARNING = { events: 50_000, dominantShare: 0.5, bytes: 1024 ** 3, readyMs: 5_000 };
@@ -131,6 +134,7 @@ export async function startService(options: ServiceOptions) {
   let profiles: ProfileRuntime | undefined;
   let application: ApplicationRuntime | undefined;
   let virtualDisk: VirtualDiskRuntime | undefined;
+  let phone: PhoneGateway | undefined;
   let releaseIdentity: (() => Promise<void>) | undefined;
   let closeEndpoints: (() => Promise<void>) | undefined;
   let publishedConnection: PrivateServiceFile | undefined;
@@ -197,6 +201,7 @@ export async function startService(options: ServiceOptions) {
       for (const socket of authenticated.keys()) sendDisk(socket);
     };
     const changed = (profileId: string, events: StoredEvent[]) => {
+      phone?.publish(profileId, events);
       for (const [socket, scope] of authenticated) {
         if (profileId === GLOBAL_PROFILE_ID) { send(socket, { type: "invalidate" }); continue; }
         if (profileId !== scope) continue;
@@ -251,13 +256,31 @@ export async function startService(options: ServiceOptions) {
     const control = controller;
     const rootProfiles = profiles;
     let quiescing: Promise<void> | undefined;
+    const ready = (profileId: string) => rootProfiles.catalog().profiles.some((profile) => profile.id === profileId && profile.status === "ready");
+    const pendingCommands = new Map<string, { digest: string; result: Promise<CommandResult> }>();
+    const readReceipt = async (command: CommandEnvelope): Promise<{ status: "committed"; result: CommandResult } | { status: "pending" | "unknown" }> => {
+      const profileId = command.profileId, control = await rootProfiles.control(profileId);
+      const result = isApplicationCommand(command.command) ? rootApplication.receipt(command) :
+        isProfileCommand(command.command) ? rootProfiles.receipt(command) : control.store.receipt(command.id, digest(JSON.stringify(command.command)));
+      if (result !== undefined) return { status: "committed", result };
+      const pending = pendingCommands.get(`${profileId}:${command.id}`);
+      if (pending && pending.digest !== digest(JSON.stringify(command.command))) throw new MoguriError("idempotency_conflict", "The pending command has different original arguments.", 409);
+      return { status: pending ? "pending" : "unknown" };
+    };
+    phone = new PhoneGateway(store.view(GLOBAL_PROFILE_ID), {
+      profileReady: ready,
+      snapshot: (profileId) => rootProfiles.snapshot(profileId),
+      events: async (profileId, after) => (await rootProfiles.control(profileId)).events(after),
+      execute: (envelope) => executeCommand(envelope),
+      receipt: readReceipt,
+    }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
+    const phoneGateway = phone;
     application = new ApplicationRuntime(store, () => changed(GLOBAL_PROFILE_ID, []), {
-      resourceBase, storage, updates: options.updates, facts: () => rootProfiles.maintenanceFacts(), disk,
+      resourceBase, storage, updates: options.updates, facts: () => rootProfiles.maintenanceFacts(), disk, phone: phoneGateway,
       quiesce: () => { quiescing ??= rootProfiles.close({ preserveTerminals: true }); void quiescing.catch((error: unknown) => console.error("Relocation quiescence is unconfirmed:", error instanceof Error ? error.message : "owned profile cleanup failed")); },
     });
     const rootApplication = application;
     await rootApplication.updates.initialize();
-    const pendingCommands = new Map<string, { digest: string; result: Promise<CommandResult> }>();
     const performCommand = async (envelope: CommandEnvelope, owner?: CommandOwner): Promise<CommandResult> => {
       if (owner && owner.profileId !== envelope.profileId) throw new MoguriError("command_profile", "The queued command cannot change its immutable owning profile.", 403);
       owner?.guard();
@@ -287,6 +310,7 @@ export async function startService(options: ServiceOptions) {
           query.type === "application.storage.status" ? { type: query.type, storage: rootApplication.storage.status() } :
           query.type === "application.storage.preview" ? { type: query.type, review: await rootApplication.storage.preview(query.path) } :
           query.type === "application.virtual_disk.status" ? { type: query.type, disk: disk.status() } :
+          query.type === "application.phone.status" ? { type: query.type, gateway: phoneGateway.status(profileId) } :
           { type: query.type, configuration: rootApplication.configuration() };
       } else if (isProfileQuery(query)) {
         if (!rootProfiles.catalog().profiles.some((profile) => profile.id === profileId && profile.status === "ready")) throw new MoguriError("profile_missing", "This profile is missing/unready. No registry fallback was used.", 404);
@@ -426,16 +450,7 @@ export async function startService(options: ServiceOptions) {
         const command = parse(CommandSchema, body);
         context = failureContext(command.command);
         if (command.profileId !== profileId) throw new MoguriError("profile_scope", "Request scope and command profile differ. No foreign receipt or effect was used.", 403);
-        if (request.url === "/v1/command-receipt") {
-          await rootProfiles.control(profileId);
-          const result = isApplicationCommand(command.command) ? rootApplication.receipt(command) :
-            isProfileCommand(command.command) ? rootProfiles.receipt(command) :
-            (await rootProfiles.control(profileId)).store.receipt(command.id, digest(JSON.stringify(command.command)));
-          if (result !== undefined) { json({ status: "committed", result }); return; }
-          const pending = pendingCommands.get(`${profileId}:${command.id}`);
-          if (pending && pending.digest !== digest(JSON.stringify(command.command))) throw new MoguriError("idempotency_conflict", "The pending command has different original arguments.", 409);
-          json({ status: pending ? "pending" : "unknown" }); return;
-        }
+        if (request.url === "/v1/command-receipt") { json(await readReceipt(command)); return; }
         json(await executeCommand(command));
       };
       void handle().catch((caught: unknown) => {
@@ -451,6 +466,7 @@ export async function startService(options: ServiceOptions) {
     let socketsClosed = false, serverClosed = false;
     const closeServer = async () => {
       responsiveness.close();
+      await phone?.close();
       if (!socketsClosed) {
         for (const socket of websockets.clients) socket.terminate();
         await new Promise<void>((resolve) => websockets.close(() => resolve()));
@@ -533,6 +549,7 @@ export async function startService(options: ServiceOptions) {
     await rename(pendingConnection, connectionPath);
     publishedConnection = ownedConnection; pendingConnectionFile = undefined;
     await assertOwnedServiceFile(connectionPath, ownedConnection);
+    await phoneGateway.start();
     commandEnvironment.resolve({ connection, command: executeCommand, query: (profileId, query, owner, signal) => executeQuery(profileId, query, signal, owner) });
     try {
       const health = startupHealth(store.historyHealth(), Date.now() - startedAt);

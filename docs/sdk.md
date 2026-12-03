@@ -437,6 +437,14 @@ which tokens count). `personaTask`, `stricterBudget`, `personasSummary` and
 `personasSlash` are exported. See the [personas contract](architecture/personas.md)
 and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).
 
+### Phone gateway (protocol 127)
+
+`application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`
+and `revoke(deviceId)` manage the phone gateway, and `phoneSlash`/`/phone` wrap
+them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
+what a paired phone may send. Routes, events and threat model:
+[phone gateway](architecture/phone-gateway.md).
+
 ### Session group overview and Stop group (protocol 126)
 
 | Surface | Contract |

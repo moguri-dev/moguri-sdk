@@ -1,8 +1,9 @@
-import { defaultApplicationPreferences, normalizeApplicationPreferences, GLOBAL_PROFILE_ID, MoguriError, type ApplicationCommand, type ApplicationConfiguration, type CommandEnvelope, type CommandResult, type EventInput, type UpdateQuery, type UpdateResponse } from "../../../packages/protocol/src/index.ts";
+import { isPhoneGatewayCommand, defaultApplicationPreferences, normalizeApplicationPreferences, GLOBAL_PROFILE_ID, MoguriError, type ApplicationCommand, type ApplicationConfiguration, type CommandEnvelope, type CommandResult, type EventInput, type UpdateQuery, type UpdateResponse } from "../../../packages/protocol/src/index.ts";
 import { digest, EventStore } from "./store.ts";
 import { StorageRelocation, type StorageOptions, type MaintenanceFacts } from "./storage-relocation.ts";
 import { ApplicationUpdates, type UpdateOptions } from "./updates.ts";
 import type { VirtualDiskRuntime } from "./virtual-disk.ts";
+import type { PhoneGateway } from "./phone-gateway.ts";
 
 export class ApplicationRuntime {
   private readonly global: EventStore;
@@ -12,8 +13,10 @@ export class ApplicationRuntime {
   readonly storage: StorageRelocation;
   readonly updates: ApplicationUpdates;
   private readonly disk?: VirtualDiskRuntime;
-  constructor(store: EventStore, private readonly changed: () => void, native: { resourceBase: string; storage?: StorageOptions; updates?: UpdateOptions; facts: () => MaintenanceFacts; quiesce: () => void; disk?: VirtualDiskRuntime }) {
+  private readonly phone?: PhoneGateway;
+  constructor(store: EventStore, private readonly changed: () => void, native: { resourceBase: string; storage?: StorageOptions; updates?: UpdateOptions; facts: () => MaintenanceFacts; quiesce: () => void; disk?: VirtualDiskRuntime; phone?: PhoneGateway }) {
     this.disk = native.disk;
+    this.phone = native.phone;
     this.global = store.view(GLOBAL_PROFILE_ID);
     const event = this.global.events().findLast((event) => event.event_type === "application.configured");
     if (event?.event_type === "application.configured" && (!Number.isSafeInteger(event.payload.revision) || event.payload.revision < 0)) {
@@ -34,7 +37,7 @@ export class ApplicationRuntime {
   receipt(envelope: CommandEnvelope): CommandResult | undefined {
     return this.global.receipt(envelope.id, digest(JSON.stringify({ profileId: envelope.profileId, command: envelope.command })));
   }
-  dispatch(envelope: CommandEnvelope, command: ApplicationCommand): CommandResult {
+  dispatch(envelope: CommandEnvelope, command: ApplicationCommand): CommandResult | Promise<CommandResult> {
     if (this.closed) throw new MoguriError("shutting_down", "Application maintenance is closing. No global preference was changed.", 503);
     const hash = digest(JSON.stringify({ profileId: envelope.profileId, command }));
     const receipt = this.global.receipt(envelope.id, hash); if (receipt) return receipt;
@@ -45,6 +48,10 @@ export class ApplicationRuntime {
       if (command.type === "application.virtual_disk.configure") {
         if (!this.disk) throw new MoguriError("virtual_disk_unsupported", "This service has no virtual disk runtime. Nothing was created.", 409);
         return this.disk.configure(command, finish);
+      }
+      if (isPhoneGatewayCommand(command)) {
+        if (!this.phone) throw new MoguriError("phone_gateway_unsupported", "This service has no phone gateway. Nothing was changed.", 409);
+        return this.phone.dispatch(envelope, command, finish);
       }
       return this.updates.execute(command, finish);
     }

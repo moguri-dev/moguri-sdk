@@ -51,6 +51,7 @@ export const slashCommands = [
   { name: "yolo", description: "Live session-only automatic tool delegation, with qualified Autopilot when available; hard policy still applies" },
   { name: "stop", description: "Live stop request for this exact session, holding undispatched input without claiming cleanup" },
   { name: "group", description: "Show this chat's session group (status, time, tokens, USD) or review and stop all of it", argument: "[show [GROUP_ID]|stop|stop TOKEN]" },
+  { name: "phone", description: "Phone gateway over Tailscale Serve: turn on/off, allowed logins, pair a phone, list or revoke devices", argument: "[status|on|off|allow LOGIN|disallow LOGIN|port NUMBER|pair|devices|revoke DEVICE_ID]" },
   { name: "session", description: "Return to this command's actual conversation view" },
   { name: "sessions", description: "Open this client's session list without a model call" },
   { name: "work-items", description: "Open work-item navigation for this exact session" },

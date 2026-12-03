@@ -352,7 +352,14 @@ export function removeSessionGroupStopFixtureMarker(db: DatabaseSync, events: re
   if (events.some((event) => event.event_type === "session.group_stop_requested" || event.event_type === "session.group_stop_recorded")) {
     throw new Error("Generate genuine pre-126 history; actual Stop group requests and outcomes cannot be relabelled.");
   }
+  removePhoneGatewayFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='session_group_stop_schema'");
+}
+export function removePhoneGatewayFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type.startsWith("application.phone_"))) {
+    throw new Error("Generate genuine pre-127 history; actual phone gateway settings, devices and commands cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='phone_gateway_schema'");
 }
 export function removeExternalVoiceModelFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
   if (events.some((event) => event.event_type === "job.started" && event.payload.job.kind === "voice.inspect" ||

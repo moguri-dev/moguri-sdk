@@ -22,6 +22,7 @@ import { myWorkSlash } from "./my-work-slash.ts";
 import { roundupsSlash } from "./roundups.ts";
 import { personasSlash } from "./personas.ts";
 import { groupSlash } from "./session-groups.ts";
+import { phoneSlash } from "./phone.ts";
 import { checkpointSlash } from "./checkpoint-slash.ts";
 import { SkillAdmissionCommandSchema } from "../../protocol/src/skill-admission.ts";
 
@@ -277,6 +278,7 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "roundups": return roundupsSlash(sdk, command.argument, client);
     case "personas": return personasSlash(sdk, command.argument);
     case "group": return groupSlash(sdk, session.groupId, command.argument);
+    case "phone": return phoneSlash(sdk, command.argument);
     case "knowledge":
     case "marketplace":
     case "hooks":
