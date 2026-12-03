@@ -2776,3 +2776,46 @@ entrypoints is not executable by a standalone Node process.
 - **Build identity.** `SDK_BUILD` carries the exact version and full commit,
   and `/about` shows it with the protocol version.
 
+
+## D86. Phone gateway over Tailscale Serve
+
+**Decision, 2026-12-03.** Protocol 127. Part of moguri-dev/moguri-mobile-client#3;
+design in moguri-dev/moguri-mobile-client#1.
+
+- **Separate listener.** The phone reaches a second HTTP/WebSocket listener on
+  `127.0.0.1` (default port 47821), never the main service port or its
+  full-authority token. It is off by default. Moguri never enables Tailscale
+  Funnel or changes Tailscale configuration; it only shows the
+  `tailscale serve` command for the user to run.
+- **Root-owned, profile-bound.** Settings (on/off, port, allowed Tailscale
+  logins) are root-owned like the virtual disk, because one machine has one
+  listener. Each pairing code and device is bound to the profile that issued
+  it, and a device only reads and acts in that profile.
+- **Three checks per request.** An allowed `Tailscale-User-Login`, a live
+  device token, and the same login and profile the device was paired with.
+  Identity headers alone are refused, because any local process can forge them
+  on loopback. Cross-site `Origin` headers are refused.
+- **Secrets.** Pairing codes are 8 characters, single use, valid for five
+  minutes and kept only in memory; ten wrong guesses burn every open code. The
+  command receipt for `application.phone.pair` stores the expiry with a null
+  code. The service keeps only the SHA-256 digest of each device token, so no
+  secret-backend entry is needed and a leaked store cannot recreate a token.
+- **Scope.** A phone may send `draft.save`, `message.send`, `queue.send-now`,
+  `session.stop`, `approval.respond` (never with `remember`),
+  `question.answer`, `question.answer_batch` and `attention.acknowledge`. The
+  list lives in the protocol (`PHONE_COMMAND_TYPES`) and is checked before
+  schema validation. Settings, permissions, policy, credentials, autonomy,
+  Envs and terminals stay out of reach.
+- **Provenance.** Before a phone command runs, the gateway records
+  `application.phone_command_admitted` with the device, profile, command ID,
+  type and digest. A resent command ID returns its receipt and is not admitted
+  or applied again.
+- **Revocation.** Revoking a device (from the computer or the phone itself),
+  removing its login from the allowlist or turning the gateway off closes its
+  event sockets with code 1008 at once. Reconnects replay events, never
+  commands.
+- **Not included.** The end-to-end relay for users without Tailscale, Web Push
+  and real-device Serve measurements; the desktop Settings page follows in the
+  desktop repository.
+- **Migration.** Step 127 adds the `phone_gateway_schema` marker; phone gateway
+  events cannot be relabelled as pre-127 history.
