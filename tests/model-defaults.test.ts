@@ -301,15 +301,20 @@ test("last explicit selection stays profile-private while a fixed global default
   } finally { await fixture.close(); }
 });
 
-test("an unavailable saved default remains selected and fails admission instead of choosing another model or losing the draft", async () => {
+test("a retired saved default falls back to the latest chat's offered model, or to no model, never losing the draft", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await sdk.profiles.defaults({ modelId: "generated-unavailable-fixed-model" }, (await sdk.profiles.list()).catalog.globalDefaults.revision);
     const created = await sdk.sessions.create(null, "Generated unavailable default"), current = () => sdk.getState().snapshot!.sessions.find((entry) => entry.id === created.id)!;
-    assert.equal(current().controls.modelId, "generated-unavailable-fixed-model");
+    assert.equal(current().controls.modelId, null); assert.equal(current().defaults?.sources.modelId, "factory");
     await sdk.command({ type: "draft.save", sessionId: current().id, expectedRevision: current().draft.revision, text: "Generated unavailable-model draft stays intact.", attachments: [] });
-    await assert.rejects(() => sdk.command({ type: "message.send", sessionId: current().id, expectedRevision: current().draft.revision, delivery: "queue" }), /available model|not.*available/i);
-    assert.equal(current().draft.text, "Generated unavailable-model draft stays intact.");
-    assert.equal(current().controls.modelId, "generated-unavailable-fixed-model"); assert.equal(fixture.requests.length, 0);
+    await assert.rejects(() => sdk.command({ type: "message.send", sessionId: current().id, expectedRevision: current().draft.revision, delivery: "queue" }), /model/i);
+    assert.equal(current().draft.text, "Generated unavailable-model draft stays intact."); assert.equal(fixture.requests.length, 0);
+
+    await sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelId: fixture.modelId, modelOptions: { thinkingEffort: "high" } });
+    const next = await sdk.sessions.create(null, "Generated fallback default"), fallback = sdk.getState().snapshot!.sessions.find((entry) => entry.id === next.id)!;
+    assert.equal(fallback.controls.modelId, fixture.modelId); const latest = fixture.session().controls;
+    assert.deepEqual(fallback.controls.modelOptions, latest.modelOptions); assert.equal(fallback.controls.preferredThinkingEffort, latest.preferredThinkingEffort);
+    assert.equal(fallback.defaults?.sources.modelId, "last-used"); assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
