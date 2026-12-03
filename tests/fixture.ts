@@ -1,4 +1,5 @@
 import { createServer, type ServerResponse } from "node:http";
+import type { PhoneGatewayOptions } from "../apps/service/src/phone-gateway.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -287,7 +288,7 @@ export async function fixtureProvider(options: GeneratedProviderOptions = {}) {
     },
   };
 }
-export async function setupFixture(options: GeneratedProviderOptions & { workerPath?: string; platform?: PlatformOptions; legacyCandidateJournal?: boolean; legacySessionControlsJournal?: boolean; legacyTurnCheckpointJournal?: boolean; nodePrimitives?: boolean; virtualDisk?: VirtualDiskOptions } = {}) {
+export async function setupFixture(options: GeneratedProviderOptions & { workerPath?: string; platform?: PlatformOptions; legacyCandidateJournal?: boolean; legacySessionControlsJournal?: boolean; legacyTurnCheckpointJournal?: boolean; nodePrimitives?: boolean; virtualDisk?: VirtualDiskOptions; phone?: PhoneGatewayOptions } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-"));
   const project = join(directory, "project"), home = join(directory, "home");
   const resources: Array<() => void | Promise<void>> = [];
@@ -325,7 +326,9 @@ export async function setupFixture(options: GeneratedProviderOptions & { workerP
       if (!hdiutilDriver.mounted(mount)) return;
       await hdiutilDriver.detach(mount, AbortSignal.timeout(120_000)).catch(() => runProgram("/usr/bin/hdiutil", ["detach", "-force", mount], { cwd: "/", signal: AbortSignal.timeout(60_000), label: "Generated virtual disk cleanup" }));
     });
-    const service = await startService({ stateDir: join(directory, "state"), provider: fixture.provider, workerPath: options.workerPath, platform, retentionKey: GENERATED_RETENTION_KEY, virtualDisk: options.virtualDisk });
+    const service = await startService({ stateDir: join(directory, "state"), provider: fixture.provider, workerPath: options.workerPath, platform, retentionKey: GENERATED_RETENTION_KEY, virtualDisk: options.virtualDisk,
+      // Generated services never bind the fixed phone gateway port.
+      phone: options.phone ?? { port: 0 } });
     let restoreControlsJournal = () => {}, restoreJournal = () => {}, restoreSnapshot = () => {}, restoreCheckpoints = () => {};
     resources.push(async () => {
       try { await service.close(); } finally { restoreJournal(); restoreControlsJournal(); restoreCheckpoints(); restoreSnapshot(); }

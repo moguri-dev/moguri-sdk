@@ -71,6 +71,8 @@ export const hostedCloudAcpSchemaMarker = "hosted_cloud_acp_schema";
 export const questionBatchesSchemaMarker = "question_batches_schema";
 /** Protocol 126 marker: session group overview and its reviewed Stop group events (D84). */
 export const sessionGroupStopSchemaMarker = "session_group_stop_schema";
+/** Protocol 127 marker: the phone gateway, its paired devices and phone command provenance (D86). */
+export const phoneGatewaySchemaMarker = "phone_gateway_schema";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -850,6 +852,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=126; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 127 (D86) adds the root-owned phone gateway settings, paired devices (token digests only) and phone command provenance.
+      if (version < 127) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(phoneGatewaySchemaMarker);
+          this.db.exec("PRAGMA user_version=127; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1193,6 +1203,11 @@ export class EventStore {
       if (version >= 126) require(sessionGroupStopSchemaMarker, "session group stop");
       if (version >= 4 && version < 126 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('session.group_stop_requested','session.group_stop_recorded') LIMIT 1").get()) {
         throw new Error("Actual Stop group requests or outcomes cannot become a pre-126 lineage. Original state was preserved.");
+      }
+      if (version < 127 && marker(phoneGatewaySchemaMarker) !== undefined) throw new Error("Premature phone gateway schema marker. Original state was preserved.");
+      if (version >= 127) require(phoneGatewaySchemaMarker, "phone gateway");
+      if (version >= 4 && version < 127 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_configured','application.phone_device_paired','application.phone_device_revoked','application.phone_command_admitted') LIMIT 1").get()) {
+        throw new Error("Actual phone gateway settings, paired phones or phone commands cannot become a pre-127 lineage. Original state was preserved.");
       }
     };
     const model = marker("model_selection_continuity_schema"), theme = marker("theme_catalog_schema"), convergence = marker("theme_model_workspace_convergence_schema");

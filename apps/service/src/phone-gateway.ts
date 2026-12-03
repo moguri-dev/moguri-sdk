@@ -1,0 +1,340 @@
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, join, sep } from "node:path";
+import { Type } from "typebox";
+import { WebSocket, WebSocketServer } from "ws";
+import {
+  CommandSchema, defaultPhoneGatewaySettings, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
+  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
+  type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
+} from "../../../packages/protocol/src/index.ts";
+import { digest, type EventStore } from "./store.ts";
+
+/** What the gateway needs from the service. It reaches the same command, receipt, snapshot and event paths as the main listener. */
+export interface PhoneGatewayHost {
+  profileReady(profileId: string): boolean;
+  snapshot(profileId: string): Promise<Snapshot>;
+  events(profileId: string, after: number): Promise<StoredEvent[]>;
+  execute(envelope: CommandEnvelope): Promise<CommandResult>;
+  receipt(envelope: CommandEnvelope): Promise<{ status: "committed"; result: CommandResult } | { status: "pending" | "unknown" }>;
+}
+export interface PhoneGatewayOptions {
+  /** Overrides the configured port, for example 0 in tests. */
+  port?: number;
+  /** The built mobile client served at `/`. Without it, `/` explains how to install one. */
+  staticDir?: string;
+}
+type Finish = (events: EventInput[], result?: CommandResult) => CommandResult;
+
+const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10;
+const PairSchema = Type.Object({
+  code: Type.String({ minLength: 8, maxLength: 16 }), deviceName: Type.String({ minLength: 1, maxLength: 64 }), protocolVersion: Type.Integer(),
+}, { additionalProperties: false });
+const AuthenticateSchema = Type.Object({
+  type: Type.Literal("authenticate"), protocolVersion: Type.Literal(PROTOCOL_VERSION), token: Type.String({ minLength: 1, maxLength: 256 }),
+  after: Type.Integer({ minimum: 0 }), profileId: Type.String({ minLength: 1, maxLength: 128 }),
+}, { additionalProperties: false });
+const contentTypes: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+  ".png": "image/png", ".webmanifest": "application/manifest+json", ".json": "application/json", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8" };
+const placeholder = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Moguri</title>
+<body style="font-family:system-ui;margin:2rem;max-width:36rem"><h1>Moguri phone gateway</h1>
+<p>The gateway is on, but this Moguri install has no mobile client to serve. Install a Moguri build that bundles it, or set <code>MOGURI_PHONE_CLIENT_DIR</code> to a built client.</p></body>`;
+
+const normalizeCode = (code: string) => code.toUpperCase().replace(/[\s-]/g, "");
+const login = (request: IncomingMessage) => { const value = request.headers["tailscale-user-login"]; return typeof value === "string" ? value : null; };
+const bearer = (request: IncomingMessage) => /^Bearer ([A-Za-z0-9_-]{16,256})$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
+const publicDevice = ({ tokenDigest: _digest, ...device }: PhoneDeviceRecord): PhoneDevice => device;
+
+export class PhoneGateway {
+  private revision = 0;
+  private settings: PhoneGatewaySettings = defaultPhoneGatewaySettings();
+  private readonly devices = new Map<string, PhoneDeviceRecord>();
+  private readonly byDigest = new Map<string, string>();
+  private readonly pairings = new Map<string, { code: string; expiresAt: number }>();
+  private pairingFailures = 0;
+  private server: Server | null = null;
+  private sockets = new Map<WebSocket, PhoneDeviceRecord>();
+  private websockets: WebSocketServer | null = null;
+  private listening: { host: "127.0.0.1"; port: number } | null = null;
+  private diagnostic: string | null = null;
+  private transition: Promise<void> = Promise.resolve();
+  private closed = false;
+
+  constructor(private readonly global: EventStore, private readonly host: PhoneGatewayHost, private readonly changed: () => void, private readonly options: PhoneGatewayOptions = {}) {
+    for (const event of global.events()) {
+      if (event.event_type === "application.phone_configured") { this.revision = event.payload.revision; this.settings = { ...event.payload.settings }; }
+      else if (event.event_type === "application.phone_device_paired") { this.devices.set(event.payload.device.id, { ...event.payload.device }); this.byDigest.set(event.payload.device.tokenDigest, event.payload.device.id); }
+      else if (event.event_type === "application.phone_device_revoked") {
+        const device = this.devices.get(event.payload.deviceId);
+        if (device) Object.assign(device, { revokedAt: event.payload.revokedAt, revokedBy: event.payload.revokedBy });
+      }
+    }
+  }
+
+  /** Starts the listener when the retained settings have it on. A bind failure is reported in status, never fatal to the service. */
+  start(): Promise<void> { return this.reconcile(); }
+
+  status(profileId: string): PhoneGatewayStatus {
+    const pairing = this.livePairing(profileId), port = this.listening?.port ?? this.options.port ?? this.settings.port;
+    return {
+      revision: this.revision, settings: structuredClone(this.settings), listening: this.listening ? { ...this.listening } : null, diagnostic: this.diagnostic,
+      devices: [...this.devices.values()].filter((device) => device.profileId === profileId).map(publicDevice).sort((a, b) => b.pairedAt.localeCompare(a.pairedAt)),
+      pairingExpiresAt: pairing ? new Date(pairing.expiresAt).toISOString() : null, serveCommand: phoneServeCommand(port),
+    };
+  }
+
+  async dispatch(envelope: CommandEnvelope, command: PhoneGatewayCommand, finish: Finish): Promise<CommandResult> {
+    if (this.closed) throw new MoguriError("shutting_down", "The phone gateway is closing. Nothing was changed.", 503);
+    switch (command.type) {
+      case "application.phone.configure": {
+        if (command.expectedRevision !== this.revision) throw new MoguriError("phone_gateway_changed", "Phone gateway settings changed. Reload them before saving.", 409);
+        const settings = { ...this.settings, ...command.changes }, revision = this.revision + 1;
+        if (settings.enabled && !settings.allowedLogins.length) throw new MoguriError("phone_allowlist_empty", "Add at least one Tailscale login before turning the phone gateway on.");
+        finish([{ event_type: "application.phone_configured", profile_id: GLOBAL_PROFILE_ID, payload: { revision, settings } }], { revision });
+        this.revision = revision; this.settings = settings;
+        if (!settings.enabled) this.pairings.clear();
+        for (const [socket, device] of this.sockets) if (!settings.enabled || !settings.allowedLogins.includes(device.login)) socket.close(1008, "Phone gateway access changed.");
+        await this.reconcile();
+        this.changed();
+        return { revision };
+      }
+      case "application.phone.pair": {
+        if (!this.settings.enabled) throw new MoguriError("phone_gateway_off", "Turn the phone gateway on before pairing a phone.", 409);
+        if (this.activeDevices(envelope.profileId).length >= PHONE_MAX_DEVICES) throw new MoguriError("phone_device_limit", `This profile already has ${PHONE_MAX_DEVICES} paired phones. Revoke one first.`, 409);
+        const code = Array.from({ length: 8 }, () => PHONE_CODE_ALPHABET[randomInt(PHONE_CODE_ALPHABET.length)]).join("");
+        const expiresAt = Date.now() + PHONE_PAIRING_TTL_MS, expiry = new Date(expiresAt).toISOString();
+        // The receipt keeps only the expiry: a one-time code is never written to durable state.
+        finish([], { phonePairing: { code: null, expiresAt: expiry } });
+        this.pairings.set(envelope.profileId, { code, expiresAt }); this.pairingFailures = 0;
+        this.changed();
+        return { phonePairing: { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt: expiry } };
+      }
+      case "application.phone.revoke": {
+        const device = this.devices.get(command.deviceId);
+        if (!device || device.profileId !== envelope.profileId) throw new MoguriError("phone_device_missing", "That phone is not paired with this profile.", 404);
+        if (device.revokedAt) return finish([]);
+        this.revoke(device, "computer", finish);
+        return {};
+      }
+    }
+  }
+
+  /** Fans service changes out to the phone sockets of the same profile, like the main event stream. */
+  publish(profileId: string, events: StoredEvent[]): void {
+    for (const [socket, device] of this.sockets) {
+      if (profileId === GLOBAL_PROFILE_ID) { this.send(socket, { type: "invalidate" }); continue; }
+      if (profileId !== device.profileId) continue;
+      if (events.length) { for (const event of events) if (event.profile_id === device.profileId) this.send(socket, { type: "event", event }); }
+      else this.send(socket, { type: "invalidate" });
+    }
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    this.pairings.clear();
+    await this.stopListener();
+  }
+
+  private activeDevices(profileId: string) { return [...this.devices.values()].filter((device) => device.profileId === profileId && !device.revokedAt); }
+
+  private livePairing(profileId: string) {
+    const pairing = this.pairings.get(profileId);
+    if (pairing && pairing.expiresAt <= Date.now()) { this.pairings.delete(profileId); return null; }
+    return pairing ?? null;
+  }
+
+  private revoke(device: PhoneDeviceRecord, revokedBy: "computer" | "device", finish?: Finish): void {
+    const revokedAt = new Date().toISOString(), event: EventInput = { event_type: "application.phone_device_revoked", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: device.id, revokedAt, revokedBy } };
+    if (finish) finish([event]); else this.global.commit([event]);
+    Object.assign(device, { revokedAt, revokedBy });
+    for (const [socket, owner] of this.sockets) if (owner.id === device.id) socket.close(1008, "This phone was unpaired.");
+    this.changed();
+  }
+
+  private reconcile(): Promise<void> {
+    this.transition = this.transition.catch(() => undefined).then(async () => {
+      const port = this.options.port ?? this.settings.port;
+      if (this.closed || !this.settings.enabled) { await this.stopListener(); this.diagnostic = null; return; }
+      if (this.server && (this.options.port !== undefined || this.listening?.port === port)) return;
+      await this.stopListener();
+      await this.startListener(port);
+    });
+    return this.transition;
+  }
+
+  private async startListener(port: number): Promise<void> {
+    const server = createServer((request, response) => void this.handle(request, response));
+    const websockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+    server.on("upgrade", (request, socket, head) => {
+      if (request.url !== "/phone/v1/events" || !this.sameOrigin(request) || !this.allowedLogin(login(request))) { socket.destroy(); return; }
+      websockets.handleUpgrade(request, socket, head, (ws) => this.accept(ws, login(request)!));
+    });
+    try {
+      await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
+    } catch (error) {
+      websockets.close();
+      this.diagnostic = `The phone gateway could not listen on 127.0.0.1:${port} (${error instanceof Error && "code" in error ? String(error.code) : "bind failed"}). Choose another port.`;
+      console.error(this.diagnostic);
+      return;
+    }
+    const address = server.address();
+    this.server = server; this.websockets = websockets; this.diagnostic = null;
+    this.listening = { host: "127.0.0.1", port: typeof address === "object" && address ? address.port : port };
+  }
+
+  private async stopListener(): Promise<void> {
+    const server = this.server, websockets = this.websockets;
+    this.server = null; this.websockets = null; this.listening = null;
+    for (const socket of this.sockets.keys()) socket.terminate();
+    this.sockets.clear();
+    if (websockets) await new Promise<void>((resolve) => websockets.close(() => resolve()));
+    if (server?.listening) await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); });
+  }
+
+  private sameOrigin(request: IncomingMessage): boolean {
+    const origin = request.headers.origin;
+    return origin === undefined || origin === `https://${request.headers.host}` || origin === `http://${request.headers.host}`;
+  }
+
+  private allowedLogin(value: string | null): value is string { return value !== null && this.settings.enabled && this.settings.allowedLogins.includes(value); }
+
+  /** Identity headers alone are forgeable on loopback, so every request also needs a live device token bound to the same login. */
+  private device(token: string | null, requestLogin: string, profileId: unknown): PhoneDeviceRecord {
+    const id = token ? this.byDigest.get(digest(token)) : undefined, device = id ? this.devices.get(id) : undefined;
+    if (!device) throw new MoguriError("device_unknown", "This phone is not paired with Moguri. Pair it again from Settings → Integrations → Phone.", 401);
+    if (device.revokedAt) throw new MoguriError("device_revoked", "This phone was unpaired in Moguri. Pair it again to reconnect.", 401);
+    if (device.login !== requestLogin) throw new MoguriError("device_identity", "This phone was paired by a different Tailscale user.", 403);
+    if (profileId !== device.profileId) throw new MoguriError("device_profile", "This phone is paired with a different Moguri profile.", 403);
+    if (!this.host.profileReady(device.profileId)) throw new MoguriError("profile_missing", "The profile this phone is paired with is not available.", 404);
+    return device;
+  }
+
+  private async body(request: IncomingMessage): Promise<unknown> {
+    if (!request.headers["content-type"]?.startsWith("application/json")) throw new MoguriError("content_type", "Requests require application/json.", 415);
+    const chunks: Buffer[] = []; let bytes = 0;
+    for await (const chunk of request) {
+      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += data.length;
+      if (bytes > MAX_BODY) throw new MoguriError("body_limit", "Request body exceeds 1 MiB.", 413);
+      chunks.push(data);
+    }
+    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new MoguriError("invalid_json", "Request body is not valid JSON."); }
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    const path = new URL(request.url ?? "/", "http://phone.invalid").pathname;
+    const json = (status: number, value: unknown) => {
+      if (response.headersSent) return;
+      response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(value));
+    };
+    try {
+      if (!this.sameOrigin(request)) throw new MoguriError("origin_denied", "Cross-site requests are refused.", 403);
+      if (!path.startsWith("/phone/")) { await this.serveStatic(path, request, response); return; }
+      const requestLogin = login(request);
+      if (!this.allowedLogin(requestLogin)) throw new MoguriError("identity_not_allowed", "This Tailscale user may not use Moguri's phone gateway. Add the login in Settings → Integrations → Phone.", 403);
+      if (path === "/phone/v1/pair" && request.method === "POST") { json(200, this.pair(parse(PairSchema, await this.body(request)), requestLogin)); return; }
+      const device = this.device(bearer(request), requestLogin, request.headers["x-moguri-profile"]);
+      if (path === "/phone/v1/snapshot" && request.method === "GET") { json(200, await this.host.snapshot(device.profileId)); return; }
+      if (path === "/phone/v1/device/revoke" && request.method === "POST") { this.revoke(device, "device"); json(200, { revoked: true }); return; }
+      if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
+      const body = await this.body(request);
+      // Scope comes before schema validation, so an out-of-scope command never gets shape feedback.
+      const requested = typeof body === "object" && body !== null && "command" in body && typeof body.command === "object" && body.command !== null ? body.command as { type?: unknown; remember?: unknown } : null;
+      const violation = typeof requested?.type === "string" ? phoneScopeViolation({ type: requested.type, remember: requested.remember }) : null;
+      if (violation) throw new MoguriError("phone_scope", violation, 403);
+      const envelope = parse(CommandSchema, body);
+      if (envelope.profileId !== device.profileId) throw new MoguriError("device_profile", "This phone is paired with a different Moguri profile.", 403);
+      if (path === "/phone/v1/command-receipt") { json(200, await this.host.receipt(envelope)); return; }
+      json(200, await this.command(device, envelope));
+    } catch (error) {
+      const known = error instanceof MoguriError;
+      if (!known) console.error("Phone gateway request failed:", error instanceof Error ? error.message : "unknown error");
+      json(known ? error.status : 500, { error: { code: known ? error.code : "internal_error", message: known ? error.message : "The phone gateway request failed. No success was recorded." } });
+    }
+  }
+
+  private pair(input: { code: string; deviceName: string; protocolVersion: number }, requestLogin: string) {
+    if (input.protocolVersion !== PROTOCOL_VERSION) throw new MoguriError("protocol_mismatch", `This phone app speaks protocol ${input.protocolVersion}; Moguri speaks ${PROTOCOL_VERSION}. Update the older one.`, 409);
+    const code = normalizeCode(input.code);
+    const match = [...this.pairings].find(([profileId, pairing]) => this.livePairing(profileId) && pairing.code === code);
+    if (!match) {
+      // Repeated wrong guesses burn every open code instead of letting an attacker keep trying.
+      if (++this.pairingFailures >= MAX_PAIRING_FAILURES) { this.pairings.clear(); this.pairingFailures = 0; this.changed(); }
+      throw new MoguriError("pairing_code", "That pairing code is not valid or has expired. Create a new one in Moguri.", 403);
+    }
+    const [profileId] = match;
+    if (!this.host.profileReady(profileId)) throw new MoguriError("profile_missing", "The profile this code belongs to is not available.", 404);
+    if (this.activeDevices(profileId).length >= PHONE_MAX_DEVICES) throw new MoguriError("phone_device_limit", "This profile has too many paired phones. Revoke one first.", 409);
+    this.pairings.delete(profileId);
+    const token = randomBytes(32).toString("base64url");
+    const device: PhoneDeviceRecord = { id: `phone-${randomUUID()}`, profileId, name: input.deviceName.trim().slice(0, 64) || "Phone", login: requestLogin,
+      pairedAt: new Date().toISOString(), revokedAt: null, revokedBy: null, tokenDigest: digest(token) };
+    this.global.commit([{ event_type: "application.phone_device_paired", profile_id: GLOBAL_PROFILE_ID, payload: { device } }]);
+    this.devices.set(device.id, device); this.byDigest.set(device.tokenDigest, device.id);
+    this.changed();
+    return { deviceId: device.id, token, profileId, protocolVersion: PROTOCOL_VERSION };
+  }
+
+  private async command(device: PhoneDeviceRecord, envelope: CommandEnvelope): Promise<CommandResult> {
+    const existing = await this.host.receipt(envelope);
+    if (existing.status === "committed") return existing.result;
+    if (existing.status === "unknown") {
+      // Provenance is durable before the command can take effect: this exact command came from this paired device.
+      this.global.commit([{ event_type: "application.phone_command_admitted", profile_id: GLOBAL_PROFILE_ID, payload: {
+        deviceId: device.id, profileId: device.profileId, commandId: envelope.id, commandType: envelope.command.type as PhoneCommandType,
+        commandDigest: digest(JSON.stringify(envelope.command)) } }]);
+    }
+    return this.host.execute(envelope);
+  }
+
+  private accept(socket: WebSocket, requestLogin: string): void {
+    const timer = setTimeout(() => socket.close(1008, "Authentication required."), 5000);
+    socket.on("error", () => console.error("A phone event connection failed."));
+    socket.once("message", (data) => {
+      void (async () => {
+        try {
+          const auth = parse(AuthenticateSchema, JSON.parse(data.toString()));
+          const device = this.device(auth.token, requestLogin, auth.profileId);
+          if ([...this.sockets.values()].filter((owner) => owner.id === device.id).length >= MAX_SOCKETS_PER_DEVICE) throw new Error("Too many live connections for this phone.");
+          const replay = await this.host.events(device.profileId, auth.after);
+          if (socket.readyState !== WebSocket.OPEN || device.revokedAt) { socket.close(1008, "This phone was unpaired."); return; }
+          clearTimeout(timer);
+          for (const event of replay) this.send(socket, { type: "event", event });
+          this.sockets.set(socket, device);
+          this.send(socket, { type: "ready", snapshot: await this.host.snapshot(device.profileId) });
+          socket.on("message", () => socket.close(1008, "Unexpected client event."));
+        } catch {
+          socket.close(1008, "Authentication, profile or protocol negotiation failed.");
+        }
+      })();
+    });
+    socket.on("close", () => { clearTimeout(timer); this.sockets.delete(socket); });
+  }
+
+  private send(socket: WebSocket, value: unknown): void {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (socket.bufferedAmount > 4 * 1024 * 1024) { socket.close(1013, "Reconnect to replay missed events."); return; }
+    socket.send(JSON.stringify(value));
+  }
+
+  private async serveStatic(path: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (request.method !== "GET" && request.method !== "HEAD") throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
+    const headers = { "Content-Security-Policy": "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" };
+    const base = this.options.staticDir ? await realpath(this.options.staticDir).catch(() => null) : null;
+    if (!base) { response.writeHead(200, { ...headers, "Content-Type": contentTypes[".html"], "Cache-Control": "no-store" }).end(placeholder); return; }
+    const read = async (relative: string) => {
+      const file = await realpath(join(base, relative));
+      if (file !== base && !file.startsWith(base + sep)) throw new MoguriError("not_found", "Not found.", 404);
+      return { file, body: await readFile(file) };
+    };
+    let found: { file: string; body: Buffer };
+    try { found = await read(path === "/" ? "index.html" : decodeURIComponent(path)); }
+    catch { found = await read("index.html"); }
+    const type = contentTypes[extname(found.file)] ?? "application/octet-stream";
+    response.writeHead(200, { ...headers, "Content-Type": type, "Cache-Control": found.file.endsWith("index.html") || found.file.endsWith("sw.js") ? "no-cache" : "public, max-age=3600" });
+    response.end(request.method === "HEAD" ? undefined : found.body);
+  }
+}

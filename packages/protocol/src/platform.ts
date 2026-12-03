@@ -84,6 +84,7 @@ export * from "./notification-sounds.ts";
 import { ApplicationCommandSchema, ApplicationQuerySchema, type ApplicationResponse } from "./application.ts";
 import { StorageQuerySchema, type StorageResponse } from "./storage-location.ts";
 import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk.ts";
+import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
 export * from "./application.ts";
 import { RemoteTargetSchema, ExecutionCommandSchema, ExecutionQuerySchema, type ExecutionResponse, type RemoteExecution } from "./execution.ts";
@@ -499,6 +500,7 @@ export const QuerySchema = Type.Union([
   UpdateQuerySchema,
   StorageQuerySchema,
   VirtualDiskQuerySchema,
+  PhoneGatewayQuerySchema,
   ApplicationQuerySchema,
   NotificationSoundQuerySchema,
   object({ type: Type.Literal("runtime.status") }),
@@ -708,6 +710,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | UpdateResponse
   | StorageResponse
   | VirtualDiskResponse
+  | PhoneGatewayResponse
   | ApplicationResponse
   | NotificationSoundResponse
   | { type: "runtime.status"; runtime: { directory: string; power: PowerStatus } }
