@@ -5,6 +5,7 @@ import { Value } from "typebox/value";
 import { chatTitlePrompt, type ChatTitleRecord } from "../../../packages/protocol/src/chat-titles.ts";
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
 import { commandFollowUpFacts, followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
+import { existingProjectFor } from "./project-identity.ts";
 import { ACP_AGENT_SPECS, ACP_HARNESSES, acpAgentModelName, agentHarnessName, agentHarnessOf, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
@@ -2106,7 +2107,7 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.jobs.some((job) => job.projectClone?.path === path && ["running", "waiting_input"].includes(job.status))) throw new MoguriError("clone_pending", "This destination still belongs to its original clone job. Finish or cancel it before explicitly importing its files.", 409);
     if (this.projection.repositoryImports.some((batch) => batch.status === "running" && batch.items.some((item) =>
       item.path === path && ["pending", "running"].includes(item.status)) || batch.items.some((item) => item.path === path && item.status === "partial" && !item.inspection))) throw new MoguriError("repository_import_pending", "This destination belongs to its original import batch or uninspected partial intent. Inspect that exact owner before explicitly importing its files.", 409);
-    const existing = this.projection.projects.find((project) => project.path === path);
+    const existing = existingProjectFor(this.projection.projects, path);
     if (existing) return { project: existing, added: false };
     if (name && this.projection.projects.some((project) => project.name.toLowerCase() === name.toLowerCase())) throw new MoguriError("project_name", "Choose a unique local project name containing only letters, numbers, hyphens or underscores.", 409);
     return { project: { id: randomUUID(), name: name ?? projectIdentifier(basename(path), this.projection.projects.map((project) => project.name)), path }, added: true };
@@ -2206,8 +2207,10 @@ export class ControlPlane extends EventEmitter {
       if (!existing && this.projection.settings.values.interactions.confirmRepositoryImport !== false) continue;
       try {
         if (sessionSubtree(this.projection.sessions, session.id).some((value) => this.repositoryBindBlocker(value))) continue;
-        const identity = this.observedRepositoryRoot(proposal);
+        let identity = this.observedRepositoryRoot(proposal);
         const { project, added } = existing ? { project: existing, added: false } : this.projectAddition(identity.root);
+        // Another checkout or worktree of an existing project binds to that project's own folder, never a numbered copy.
+        if (project.path !== identity.root) identity = sourceRootSync(project.path);
         this.commit([...(added ? [this.projectAddedEvent(project)] : []), ...this.repositoryBindEvents(session, project, identity, "service")]);
       } catch (error) {
         const key = `${session.id}:${proposal.observedAt}`;
@@ -4587,6 +4590,7 @@ export class ControlPlane extends EventEmitter {
         if (proposal?.status !== "pending" || proposal.root.root !== command.path) throw new MoguriError("chat_repository_proposal", "Import only the exact repository this chat is currently proposing. No other directory was imported.", 409);
         identity = this.observedRepositoryRoot(proposal);
         ({ project, added } = this.projectAddition(identity.root));
+        if (project.path !== identity.root) identity = sourceRootSync(project.path);
       }
       const events = [...(added ? [this.projectAddedEvent(project)] : []), ...this.repositoryBindEvents(session, project, identity, "user")];
       const result = finish(events, { id: project.id, revision: session.revision + 1 });
