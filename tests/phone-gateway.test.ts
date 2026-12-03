@@ -13,7 +13,6 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 const owner = "owner@generated.invalid", stranger = "stranger@generated.invalid";
-type Fixture = Awaited<ReturnType<typeof setupFixture>>;
 
 async function enable(sdk: MoguriSdk, logins = [owner]) {
   const status = (await sdk.application.phone.status()).gateway;
