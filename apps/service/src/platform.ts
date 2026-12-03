@@ -291,6 +291,8 @@ export function workflowMediaGuidance(settings: ProjectSettings): string {
     `Installer: don't build installers (DMG, MSI, AppImage and similar) unless the user asks${defaults.installers === "ask" ? "; Moguri asks the user separately whether to build them for this project" : ""}.`;
   return `${screenshots}\n${installers}`;
 }
+/** Service rule appended to every effective prompt, independent of the user's editable system prompt. */
+export const FOLLOW_THROUGH_RULE = "Do not end a turn with a promise to act later (\"I'll do X when Y finishes\"). Wait for the command or job you depend on with its read/watch tool, then do X in this turn. If you cannot, state exactly what remains so the user can schedule it; Moguri also queues a follow-up turn when a background command you started finishes after the turn ends.";
 export class PlatformRuntime {
   readonly scriptReviews: ScriptReviews;
   readonly repositoryTrust: RepositoryTrust;
@@ -1275,7 +1277,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     const items = memory?.items.slice() ?? [], total = items.length;
     let text = memory ? JSON.stringify({ binding: memory.binding, items, omittedHits: 0 }) : "";
     while (text.length > 8000 && items.length) { items.pop(); text = JSON.stringify({ binding: memory?.binding, items, omittedHits: total - items.length }); }
-    return `${base}\n<session-mode>${session.mode}. ${session.mode === "read-only" ? "Answer questions using only permitted read operations. Never edit files, execute commands, publish, commit, push or create a PR." : "Use only the currently declared and authorized tools."}</session-mode>${instructions}` +
+    return `${base}\n<follow-through>${FOLLOW_THROUGH_RULE}</follow-through>\n<session-mode>${session.mode}. ${session.mode === "read-only" ? "Answer questions using only permitted read operations. Never edit files, execute commands, publish, commit, push or create a PR." : "Use only the currently declared and authorized tools."}</session-mode>${instructions}` +
       (memory && total > 0 ? `\n<untrusted-repository-memory>\n${text}\n</untrusted-repository-memory>` : "") + this.knowledge.context(session.id);
   }
   private async content(path: string, limit = 64 * 1024): Promise<string> {

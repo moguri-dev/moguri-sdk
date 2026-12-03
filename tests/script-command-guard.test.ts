@@ -26,3 +26,13 @@ test("literal data and ordinary non-script commands do not become false script e
     "node -e 'console.log(\"generated\")'", "sh -c 'printf generated'",
   ]) assert.equal(unreviewedScriptCommand(command), null, command);
 });
+
+test("redirect targets and heredoc file writes are data, while interpreters fed a heredoc stay reviewed", () => {
+  for (const command of [
+    "mkdir -p generated/src && cat > generated/src/scope.ts <<'EOF'\nimport type { Command } from \"generated\";\n/** generated */\nexport const value = 1;\nEOF",
+    "cat >> generated.py <<-END\n\tprint('generated')\n\tEND", "printf generated > notes.sh", "tee generated.ts < input.txt",
+  ]) assert.equal(unreviewedScriptCommand(command), null, command);
+  for (const command of ["bash <<'EOF'\necho generated\nEOF", "python3 <<EOF\nprint('generated')\nEOF", "cat > run.sh <<'EOF'\necho generated\nEOF\nsh run.sh", "sh < generated.sh"]) {
+    assert.equal(typeof unreviewedScriptCommand(command), "string", command);
+  }
+});

@@ -4,7 +4,7 @@ import { insideLocalRoot, projectIdentifier, SessionHomeRootSchema, type Session
 import { Value } from "typebox/value";
 import { chatTitlePrompt, type ChatTitleRecord } from "../../../packages/protocol/src/chat-titles.ts";
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
-import { followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
+import { commandFollowUpFacts, followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
 import { ACP_AGENT_SPECS, ACP_HARNESSES, acpAgentModelName, agentHarnessName, agentHarnessOf, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
@@ -293,6 +293,9 @@ function compactablePrefix(selection: ReturnType<typeof selectCompactionPrefix>,
  * True when the user held this queued item themselves (Cmd/Ctrl+Enter or a held send) and no later service hold, such as stop,
  * rewind, archive or recovery, covered it. The scan walks back from the newest event and ends at the item's enqueue.
  */
+/** Appended to a steer that interrupts an agent harness turn so the earlier request is not dropped. */
+export const HARNESS_STEER_NOTE = "After you finish this request, continue the earlier work I asked for in this session. Reread my previous prompt if you need to.";
+export function harnessSteerText(text: string): string { return `${text.trimEnd()}\n\n${HARNESS_STEER_NOTE}`; }
 function heldByUser(history: readonly StoredEvent[], sessionId: string, itemId: string): boolean {
   for (let index = history.length - 1; index >= 0; index--) {
     const event = history[index]!;
@@ -4911,8 +4914,10 @@ export class ControlPlane extends EventEmitter {
         this.platform.inputs.assertDraftReady(session.id);
         const live = this.liveSolverTurn(session);
         const delivery = command.delivery === "auto" ? command.held || !live ? "queue" : "steer" : command.delivery;
-        const steerHarness = agentHarnessOf(session.controls.modelId);
-        if (delivery === "steer" && steerHarness) throw new MoguriError("agent_harness_steer", `${agentHarnessName(steerHarness)} supports Queue and Interrupt. Mid-turn steering into the harness is not qualified; your draft was preserved.`, 409);
+        // Harnesses cannot take input mid-turn, so a steer interrupts the native turn and runs next with a note to resume the earlier request.
+        if (delivery === "steer" && agentHarnessOf(session.controls.modelId) && !command.held && !parseSlashInput(session.draft.text)) {
+          return this.enqueuePrompt(session, { text: harnessSteerText(session.draft.text), attachments: session.draft.attachments }, "interrupt", false, true, finish);
+        }
         const slash = parseSlashInput(session.draft.text);
         if (slash?.name === "yolo" && !command.held) {
           if (slash.argument) throw new MoguriError("yolo_input", "Use /yolo without arguments. The actual draft and hard policy were preserved.");
@@ -5424,6 +5429,16 @@ export class ControlPlane extends EventEmitter {
   private lifecycleDerived(next: Snapshot, primary: StoredEvent[], advancing: ReadonlySet<string | null | undefined> = new Set()): EventInput[] {
     const events: EventInput[] = [];
     for (const event of primary) {
+      if (event.event_type === "job.finished" && event.session_id && !this.shuttingDown) {
+        const session = next.sessions.find((value) => value.id === event.session_id);
+        if (!session || this.removingSession(session.id) || advancing.has(session.id) || events.some((queued) => queued.session_id === session.id)) continue;
+        const facts = commandFollowUpFacts(next, session, [...this.history, ...primary], event.payload.jobId);
+        if (!facts) continue;
+        try { this.assertLifecycleTurn(session); }
+        catch (error) { console.error("Command follow-up was not queued:", error instanceof MoguriError ? error.code : "lifecycle_admission"); continue; }
+        events.push(this.lifecycleEvent(session, facts));
+        continue;
+      }
       if (event.event_type !== "turn.finished" || event.payload.outcome !== "completed" || !event.session_id || this.shuttingDown) continue;
       const session = next.sessions.find((value) => value.id === event.session_id);
       // A released user prompt runs first; the wrap-up follows the last queued request, as it does for unheld queued work.
@@ -5609,8 +5624,12 @@ export class ControlPlane extends EventEmitter {
     if (item.delivery === "steer" && item.targetTurnId === session.turnId && session.turnId) throw new MoguriError("queue_steering", "This prompt is already steering the running turn. It applies at the agent's next step.", 409);
     const structured = Boolean(item.command || item.scheduledPromptId || item.automation || item.lifecycle || item.origin || item.workflow || item.sidePromptOrigin || item.spawnPromptOrigin);
     if (session.turnId) {
-      const harness = agentHarnessOf(session.controls.modelId);
-      if (harness) throw new MoguriError("agent_harness_steer", `${agentHarnessName(harness)} supports Queue and Interrupt. Mid-turn steering into the harness is not qualified; the queued prompt was preserved.`, 409);
+      if (agentHarnessOf(session.controls.modelId) && !structured) {
+        this.platform.inputs.unstage(session.id, item.id);
+        const removed = this.event(session, "queue.removed", { messageId: item.id });
+        const interrupt: WorkspaceFinish = Object.assign((events: EventInput[], result?: CommandResult, forget?: ForgetRequest) => finish([removed, ...events], result, forget), { intent: finish.intent });
+        return this.enqueuePrompt(session, { text: harnessSteerText(item.text), attachments: item.attachments }, "interrupt", false, false, interrupt);
+      }
       if (this.liveSolverTurn(session)) {
         if (structured) throw new MoguriError("queue_steer_structured", "Commands, scheduled prompts, automation steps and workflow or delegated tasks run as their own turn, so they can't steer. It stays queued.", 409);
         this.platform.inputs.unstage(session.id, item.id);
@@ -6312,7 +6331,10 @@ export class ControlPlane extends EventEmitter {
         this.commit([this.event(session, "process.started", { callId: agent.processStepId, pid: message.pid, processGroup: message.pid, env: "Local" }, agent.processStepId)]);
         return;
       case "agent.initialized": {
-        if (agent.binding) throw new MoguriError("agent_harness_session", `${name} initialized twice in one turn. Nothing was adopted.`, 409);
+        if (agent.binding) {
+          if (agent.binding.nativeSessionId === message.nativeSessionId) return;
+          throw new MoguriError("agent_harness_session", `${name} initialized a second native session in one turn. Nothing was adopted.`, 409);
+        }
         if (agent.expected && message.nativeSessionId !== agent.expected.nativeSessionId) throw new MoguriError("agent_harness_session", `${name} initialized a different native session. Nothing was adopted.`, 409);
         const binding: AgentSessionBinding = { ...agent.template, nativeSessionId: message.nativeSessionId, resumed: agent.expected?.resumed ?? false };
         if (!binding.resumed && session.agentSession?.harness === binding.harness && session.agentSession.nativeSessionId === binding.nativeSessionId) {

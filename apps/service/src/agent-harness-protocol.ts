@@ -2,6 +2,12 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { ClaudeAgentTransportSchema } from "../../../packages/protocol/src/index.ts";
 
+/** Work rules every agent harness receives with Moguri's own instructions. */
+export const MOGURI_HARNESS_WORK_RULES = [
+  "Create and change files with your native file tools (for example Write and Edit), never with shell redirection, heredocs or cat/echo/printf into files.",
+  "Stay inside this session's working directory. If the work belongs to a different repository or folder, stop and ask the user to import or create that project in Moguri (from its remote or a local folder) and move this session there; do not edit it from here.",
+  "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
+].join(" ");
 const id = Type.String({ minLength: 1, maxLength: 256 });
 const text = Type.String({ maxLength: 512 * 1024 });
 const call = Type.Object({ id, name: Type.String({ minLength: 1, maxLength: 256 }), arguments: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false });

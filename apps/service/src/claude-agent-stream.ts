@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentWorkerMessage, ClaudeWorkerStart } from "./agent-harness-protocol.ts";
+import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -8,7 +8,7 @@ const bounded = (value: string, limit: number) => value.length > limit ? `${valu
 export const CLAUDE_HOOK_ID = "moguri_pre_tool_use";
 /** Every tool call is routed to Moguri's approval path, including calls the user's Claude settings would auto-allow. */
 export const preToolUseAsk = () => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "ask" as const, permissionDecisionReason: "Moguri records and authorizes every Claude Agent tool call." } });
-export const MOGURI_CLAUDE_INSTRUCTIONS = "You are running inside Moguri, which records this session and authorizes every tool call. If Moguri denies a tool, do not retry it through another tool or a workaround; explain what you need instead.";
+export const MOGURI_CLAUDE_INSTRUCTIONS = `You are running inside Moguri, which records this session and authorizes every tool call. If Moguri denies a tool, do not retry it through another tool or a workaround; explain what you need instead. ${MOGURI_HARNESS_WORK_RULES}`;
 
 export function claudeStreamArgs(start: ClaudeWorkerStart): string[] {
   return ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--include-partial-messages",
@@ -86,6 +86,8 @@ export class ClaudeStreamNormalizer {
     const subagent = typeof raw.parent_tool_use_id === "string";
     if (raw.type === "system" && raw.subtype === "init") {
       if (raw.session_id !== this.nativeSessionId) throw new Error("Claude Code started a different native session than Moguri bound. No session was adopted.");
+      // Claude Code repeats init for internal follow-up turns (for example after a background task ends); the binding is already adopted.
+      if (this.initialized) return;
       this.initialized = true;
       this.emit({ kind: "agent.initialized", nativeSessionId: this.nativeSessionId, model: typeof raw.model === "string" ? raw.model.slice(0, 256) : null });
       return;

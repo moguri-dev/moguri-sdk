@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentWorkerMessage } from "./agent-harness-protocol.ts";
+import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
 import { isJson } from "./codex-app-server.ts";
 
 type Json = Record<string, unknown>;
@@ -114,4 +114,4 @@ export function acpUsdEstimate(update: Json): number | null {
   const cost = isJson(update.cost) ? update.cost : null;
   return cost && cost.currency === "USD" && typeof cost.amount === "number" && Number.isFinite(cost.amount) && cost.amount >= 0 ? cost.amount : null;
 }
-export const MOGURI_ACP_INSTRUCTIONS = "You are running inside Moguri, which records this session and reviews every tool call you ask permission for. If Moguri rejects a request, do not retry it through another tool or a workaround; explain what you need instead.";
+export const MOGURI_ACP_INSTRUCTIONS = `You are running inside Moguri, which records this session and reviews every tool call you ask permission for. If Moguri rejects a request, do not retry it through another tool or a workaround; explain what you need instead. ${MOGURI_HARNESS_WORK_RULES}`;
