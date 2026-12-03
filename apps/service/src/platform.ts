@@ -292,7 +292,8 @@ export function workflowMediaGuidance(settings: ProjectSettings): string {
   return `${screenshots}\n${installers}`;
 }
 /** Service rule appended to every effective prompt, independent of the user's editable system prompt. */
-export const FOLLOW_THROUGH_RULE = "Do not end a turn with a promise to act later (\"I'll do X when Y finishes\"). Wait for the command or job you depend on with its read/watch tool, then do X in this turn. If you cannot, state exactly what remains so the user can schedule it; Moguri also queues a follow-up turn when a background command you started finishes after the turn ends.";
+/** Kept short: it is in every Moguri system prompt. Background commands that finish after the turn get a lifecycle follow-up turn. */
+export const FOLLOW_THROUGH_RULE = "Finish work in this turn; never promise it for later.";
 export class PlatformRuntime {
   readonly scriptReviews: ScriptReviews;
   readonly repositoryTrust: RepositoryTrust;
