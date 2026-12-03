@@ -33,7 +33,8 @@ test("a cancelled clone keeps partial files and original intent rather than regi
     const started = await fixture.service.controller.dispatch(command);
     await waitFor(source.held);
     await assert.rejects(() => sdk.projects.add(path), /original clone job/);
-    if (process.platform === "darwin") await assert.rejects(() => sdk.terminal.openGlobal(path), /owned writer/);
+    // The user's own console may open in any folder, including one a clone is still writing.
+    if (process.platform === "darwin") { const opened = await sdk.terminal.openGlobal(path); await sdk.terminal.close(opened.id!); }
     await sdk.jobs.cancel(started.id!);
     const job = await sdk.jobs.wait(started.id!);
     assert.equal(job.status, "partial"); assert.equal(job.resultDigest, null);
