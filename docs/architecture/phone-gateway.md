@@ -42,7 +42,7 @@ they also need `Authorization: Bearer <device token>` and
 | `POST /phone/v1/command-receipt` | The exact receipt of a phone-scope command |
 | `POST /phone/v1/device/revoke` | The phone unpairs itself |
 | `WS /phone/v1/events` | `authenticate` frame, then replayed events, `ready`, `event` and `invalidate` frames |
-| `GET /*` | The built mobile client from `ServiceOptions.phone.staticDir` (`MOGURI_PHONE_CLIENT_DIR`, or `Contents/Resources/moguri-phone` in the app); unknown paths fall back to `index.html`, and nothing outside that folder is served |
+| `GET /*` | The built mobile client from `ServiceOptions.phone.staticDir` (`MOGURI_PHONE_CLIENT_DIR`, which the client launcher passes to a service it starts, or `Contents/Resources/moguri-phone` in the app); unknown paths fall back to `index.html`, and nothing outside that folder is served |
 
 Error codes: `identity_not_allowed`, `origin_denied`, `device_unknown`,
 `device_revoked`, `device_identity`, `device_profile`, `pairing_code`,
