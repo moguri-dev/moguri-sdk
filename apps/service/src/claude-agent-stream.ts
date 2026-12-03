@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentWorkerMessage, ClaudeWorkerStart } from "./agent-harness-protocol.ts";
+import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -8,7 +8,7 @@ const bounded = (value: string, limit: number) => value.length > limit ? `${valu
 export const CLAUDE_HOOK_ID = "moguri_pre_tool_use";
 /** Every tool call is routed to Moguri's approval path, including calls the user's Claude settings would auto-allow. */
 export const preToolUseAsk = () => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "ask" as const, permissionDecisionReason: "Moguri records and authorizes every Claude Agent tool call." } });
-export const MOGURI_CLAUDE_INSTRUCTIONS = "You are running inside Moguri, which records this session and authorizes every tool call. If Moguri denies a tool, do not retry it through another tool or a workaround; explain what you need instead.";
+export const MOGURI_CLAUDE_INSTRUCTIONS = `You are running inside Moguri, which records this session and authorizes every tool call. If Moguri denies a tool, do not retry it through another tool or a workaround; explain what you need instead. ${MOGURI_HARNESS_WORK_RULES}`;
 
 export function claudeStreamArgs(start: ClaudeWorkerStart): string[] {
   return ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--include-partial-messages",
@@ -86,6 +86,8 @@ export class ClaudeStreamNormalizer {
     const subagent = typeof raw.parent_tool_use_id === "string";
     if (raw.type === "system" && raw.subtype === "init") {
       if (raw.session_id !== this.nativeSessionId) throw new Error("Claude Code started a different native session than Moguri bound. No session was adopted.");
+      // Claude Code repeats init for internal follow-up turns (for example after a background task ends); the binding is already adopted.
+      if (this.initialized) return;
       this.initialized = true;
       this.emit({ kind: "agent.initialized", nativeSessionId: this.nativeSessionId, model: typeof raw.model === "string" ? raw.model.slice(0, 256) : null });
       return;
@@ -119,4 +121,25 @@ export class ClaudeStreamNormalizer {
     }
     if (raw.type === "result") this.result = summarizeResult(raw, this.nativeSessionId);
   }
+}
+
+/** Arguments for the separate naming call: print mode, the same model, no tools, no saved Claude Code session. */
+export const claudeTitleArgs = (start: ClaudeWorkerStart & { title: NonNullable<ClaudeWorkerStart["title"]> }) => ["-p", "--model", start.model,
+  "--output-format", "json", "--max-turns", "1", "--tools", "", "--no-session-persistence", "--system-prompt", start.title.systemPrompt];
+/** Reads Claude Code's print-mode JSON result into a bounded title and its usage. Returns null when no valid title came back. */
+export function claudeTitleResult(output: string): { title: string; inputTokens: number | null; outputTokens: number | null; harnessEstimatedUsd: number | null } | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(output); } catch { return null; }
+  if (!isObject(parsed) || parsed.is_error === true || typeof parsed.result !== "string") return null;
+  const text = parsed.result.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  let title: unknown;
+  try { const value: unknown = JSON.parse(text); title = isObject(value) ? value.title : null; } catch { return null; }
+  if (typeof title !== "string") return null;
+  const clean = title.trim();
+  if (!clean || clean.length > 80 || !clean.isWellFormed() || /[\u0000-\u001f\u007f]/.test(clean)) return null;
+  const usage = isObject(parsed.usage) ? parsed.usage : {};
+  const input = integer(usage.input_tokens);
+  return { title: clean, inputTokens: input === null ? null : input + (integer(usage.cache_read_input_tokens) ?? 0) + (integer(usage.cache_creation_input_tokens) ?? 0),
+    outputTokens: integer(usage.output_tokens),
+    harnessEstimatedUsd: typeof parsed.total_cost_usd === "number" && Number.isFinite(parsed.total_cost_usd) && parsed.total_cost_usd >= 0 ? parsed.total_cost_usd : null };
 }

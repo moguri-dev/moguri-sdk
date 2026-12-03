@@ -3,7 +3,8 @@ import { createInterface } from "node:readline";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { CLAUDE_HOOK_ID, ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { CLAUDE_HOOK_ID, ClaudeStreamNormalizer, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { spawn, type ChildProcess } from "node:child_process";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -105,9 +106,32 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
   } finally { input.resolve(); }
 }
 
+let titleProcess: ChildProcess | undefined;
+/** The chat title from one separate tool-less call of the same model. Failures only log; the chat keeps its factory title. */
+function nameChat(start: ClaudeWorkerStart): Promise<void> {
+  if (!start.title) return Promise.resolve();
+  const title = start.title;
+  return new Promise<void>((resolve) => {
+    let output = "";
+    const child = spawn(start.executable, claudeTitleArgs({ ...start, title }), { cwd: start.root, env: start.environment, stdio: ["pipe", "pipe", "ignore"] });
+    titleProcess = child;
+    const timer = setTimeout(() => child.kill("SIGTERM"), 60_000);
+    child.stdout?.on("data", (chunk: Buffer) => { if (output.length < 256 * 1024) output += chunk.toString("utf8"); });
+    child.once("error", () => { clearTimeout(timer); console.error("Claude Code chat naming could not start; the factory title was kept."); resolve(); });
+    child.once("close", (code) => {
+      clearTimeout(timer); titleProcess = undefined;
+      const result = code === 0 && !stopRequested ? claudeTitleResult(output) : null;
+      if (result) send({ kind: "agent.title", ...result });
+      else if (!stopRequested) console.error(`Claude Code chat naming returned no valid title (exit ${code ?? "signal"}); the factory title was kept.`);
+      resolve();
+    });
+    child.stdin?.end(title.prompt);
+  });
+}
 async function run(start: ClaudeWorkerStart): Promise<void> {
   const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null;
+  const naming = nameChat(start);
   try {
     if (start.transport === "sdk") await runSdk(start, normalizer);
     else await runStreamJson(start, normalizer);
@@ -124,11 +148,14 @@ async function run(start: ClaudeWorkerStart): Promise<void> {
     outcome = stopRequested ? "stopped" : normalizer.initialized ? "partial" : "failed";
     diagnostic = error instanceof Error ? error.message.slice(0, 2000) : "Claude Agent worker failed.";
   }
+  await Promise.race([naming, new Promise((resolve) => setTimeout(resolve, 15_000))]);
+  titleProcess?.kill("SIGTERM");
   await claude.finish(outcome, diagnostic, escalations);
 }
 function stop(): void {
   if (stopRequested) return;
   stopRequested = true; send({ kind: "ack" });
+  titleProcess?.kill("SIGTERM");
   failPending(approvalRequests, "The Moguri turn is stopping. No tool was approved.");
   void interrupt?.().catch(() => {});
   escalations.push(setTimeout(() => claude.signal("SIGTERM"), 2500), setTimeout(() => claude.signal("SIGKILL"), 3500));

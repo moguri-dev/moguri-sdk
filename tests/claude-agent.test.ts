@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { envelope } from "../apps/service/src/controller.ts";
+import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { ClaudeStreamNormalizer, claudeStreamArgs, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
 import { claudeAgentEnvironment, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
@@ -139,7 +139,12 @@ test("Claude Agent denial, stop and missing sign-in keep truthful outcomes witho
 
     await fixture.send("generated claude hang");
     await waitFor(() => fixture.session().messages.some((message) => message.text === "Generated Claude is working."), 20_000);
-    await assert.rejects(fixture.send("generated steer", "steer"), /Queue and Interrupt/);
+    // A harness cannot take input mid-turn: a steer interrupts it and runs next, asking the agent to continue the earlier work.
+    await fixture.send("generated steer", "steer");
+    const steered = await waitFor(() => { const value = fixture.session(); return !value.turnId && value.messages.some((message) => message.role === "assistant" && message.text === `Generated Claude reply: ${HARNESS_STEER_NOTE}`) ? value : false; }, 20_000);
+    assert.ok(steered.messages.some((message) => message.role === "user" && message.text.startsWith("generated steer") && message.text.includes(HARNESS_STEER_NOTE)));
+    await fixture.send("generated claude hang");
+    await waitFor(() => fixture.session().messages.filter((message) => message.text === "Generated Claude is working.").length === 2, 20_000);
     await fixture.service.controller.dispatch(envelope({ type: "session.stop", sessionId: fixture.sessionId }));
     const stopped = await fixture.terminal();
     assert.equal(stopped.status, "stopped");

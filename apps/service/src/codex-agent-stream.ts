@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentWorkerMessage } from "./agent-harness-protocol.ts";
+import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
 import { CODEX_TOOLS } from "./codex-agent.ts";
 import { isJson } from "./codex-app-server.ts";
 
@@ -136,4 +136,4 @@ export function codexTokenTotals(params: Json): CodexTokenTotals | null {
   const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return { inputTokens: count(total.inputTokens), outputTokens: count(total.outputTokens), cacheReadTokens: count(total.cachedInputTokens), cacheWriteTokens: count(total.cacheWriteInputTokens) };
 }
-export const MOGURI_CODEX_INSTRUCTIONS = "You are running inside Moguri, which records this session and reviews every command and file change Codex asks to make. If Moguri declines a request, do not retry it through another tool or a workaround; explain what you need instead.";
+export const MOGURI_CODEX_INSTRUCTIONS = `You are running inside Moguri, which records this session and reviews every command and file change Codex asks to make. If Moguri declines a request, do not retry it through another tool or a workaround; explain what you need instead. ${MOGURI_HARNESS_WORK_RULES}`;

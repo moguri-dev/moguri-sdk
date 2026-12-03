@@ -89,6 +89,20 @@ export function wrapUpFacts(snapshot: Snapshot, session: Session, events: readon
   const facts = baseFacts(snapshot, session, round);
   return facts.workspace === "managed-worktree" && facts.edits > 0 || facts.skills.length ? facts : null;
 }
+/**
+ * A background command job (run_command watch) that finished while its session was idle. Its round gets one follow-up turn per job,
+ * at most LIFECYCLE_LIMITS.commandFollowUps per round, so promises like "I'll continue when the build finishes" are kept.
+ */
+export function commandFollowUpFacts(snapshot: Snapshot, session: Session, events: readonly StoredEvent[], jobId: string): LifecycleFacts | null {
+  const job = snapshot.jobs.find((value) => value.id === jobId && value.sessionId === session.id && value.kind === "command.watch" && value.commandJob);
+  if (!job?.commandJob || job.status === "running" || job.status === "waiting_input" || job.commandJob.inspected || !sessionLifecycle(snapshot.settings.values).followUps || !ordinary(session) || !lifecycleIdle(session)) return null;
+  const round = lifecycleRound(events, session.id);
+  if (!round || !job.parentTurnId || !round.turnIds.has(job.parentTurnId)) return null;
+  const earlier = round.lifecycle.filter((facts) => facts.trigger === "command");
+  if (earlier.length >= LIFECYCLE_LIMITS.commandFollowUps || earlier.some((facts) => facts.command?.jobId === job.id)) return null;
+  return { ...baseFacts(snapshot, session, round), trigger: "command", edits: 0, skills: [],
+    command: { jobId: job.id, command: job.commandJob.command.slice(0, 2000), status: job.status as NonNullable<LifecycleFacts["command"]>["status"] } };
+}
 /** A follow-up may only join the same round while the session is still idle and ordinary. */
 export const followUpAllowed = (snapshot: Snapshot, session: Session, events: readonly StoredEvent[], facts: LifecycleFacts): boolean =>
   (facts.trigger === "conflicts" ? sessionAutomation(snapshot, session)?.conflictResolution.value === true : sessionLifecycle(snapshot.settings.values).followUps) &&

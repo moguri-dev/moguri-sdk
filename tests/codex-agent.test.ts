@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { envelope } from "../apps/service/src/controller.ts";
+import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { CodexItemNormalizer, codexCall, codexTokenTotals } from "../apps/service/src/codex-agent-stream.ts";
 import { codexAgentEnvironment, codexAuthMethod, codexAutonomousReads, codexModels, codexPolicyCalls } from "../apps/service/src/codex-agent.ts";
 import { parseCodexVersion } from "../apps/service/src/codex-app-server.ts";
@@ -171,7 +171,12 @@ test("Codex Agent declines, flags unapproved tools, stops with group cleanup and
 
     await fixture.send("generated codex hang");
     await waitFor(() => fixture.session().messages.some((message) => message.text === "Generated Codex is working."), 20_000);
-    await assert.rejects(fixture.send("generated steer", "steer"), /Queue and Interrupt/);
+    // A harness cannot take input mid-turn: a steer interrupts it and runs next, asking the agent to continue the earlier work.
+    await fixture.send("generated steer", "steer");
+    const steered = await waitFor(() => { const value = fixture.session(); return !value.turnId && value.messages.some((message) => message.role === "assistant" && message.text.startsWith("Generated Codex reply: generated steer")) ? value : false; }, 20_000);
+    assert.ok(steered.messages.some((message) => message.role === "user" && message.text.startsWith("generated steer") && message.text.includes(HARNESS_STEER_NOTE)));
+    await fixture.send("generated codex hang");
+    await waitFor(() => fixture.session().messages.filter((message) => message.text === "Generated Codex is working.").length === 2, 20_000);
     await fixture.service.controller.dispatch(envelope({ type: "session.stop", sessionId: fixture.sessionId }));
     const stopped = await fixture.terminal();
     assert.equal(stopped.status, "stopped", stopped.lastError ?? "");

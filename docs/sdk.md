@@ -21,6 +21,11 @@ and qualification verifies v0.2.7's provenance under its original owner
 worktrees adopt an agent's in-worktree branch rename, and chats are named before
 the first solver call
 ([D82](architecture/decisions.md#d82-agent-branch-renames-and-naming-before-work)). Protocol
+**128** adds `agent.title_reported` (Claude Agent chats are named on their first
+turn by the running model), `command` lifecycle follow-ups after background
+commands, harness steers as interrupt-and-continue, and falls back from a
+retired default model to the latest chat's model with source `last-used`
+([D87](architecture/decisions.md#d87-agent-harness-follow-through-and-first-turn-names)). Protocol
 **124** adds the Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI,
 Mistral, Groq and DeepSeek hosted providers with `settings.hostedProviderOptions`
 (Bedrock Region, Azure endpoint and deployments, passed as the fourth argument of

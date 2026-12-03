@@ -14,7 +14,7 @@ export const SessionLifecycleSettingsSchema = Type.Object({
 export type SessionLifecycleSettings = Static<typeof SessionLifecycleSettingsSchema>;
 export const DEFAULT_SESSION_LIFECYCLE: SessionLifecycleSettings = { enabled: true, followUps: true };
 export const sessionLifecycle = (settings: { wrapUp?: SessionLifecycleSettings }): SessionLifecycleSettings => settings.wrapUp ?? DEFAULT_SESSION_LIFECYCLE;
-export const LIFECYCLE_LIMITS = { ciFollowUps: 2, reviewFollowUps: 3, pollMs: 120_000, followUpWindowMs: 24 * 3_600_000, titleRefreshes: 3 } as const;
+export const LIFECYCLE_LIMITS = { ciFollowUps: 2, reviewFollowUps: 3, commandFollowUps: 3, pollMs: 120_000, followUpWindowMs: 24 * 3_600_000, titleRefreshes: 3 } as const;
 /** Successful calls to these tools count as repository edits for the wrap-up decision. */
 export const LIFECYCLE_EDIT_TOOLS: ReadonlySet<string> = new Set(["edit_file", "write_file", "edit_document", "write_document", "git_write"]);
 
@@ -22,7 +22,7 @@ export interface LifecyclePullRequest { url: string; number: number; state: "ope
 /** Service-observed facts captured when a lifecycle turn is queued. They are data for the checklist, not user text. */
 export interface LifecycleFacts {
   version: 1;
-  trigger: "round" | "ci" | "review" | "conflicts";
+  trigger: "round" | "ci" | "review" | "conflicts" | "command";
   /** The last user-request turn of the round this item belongs to. */
   sourceTurnId: string;
   workspace: "managed-worktree" | "checkout" | "none";
@@ -37,12 +37,15 @@ export interface LifecycleFacts {
   automation?: { ciRetry: boolean; conflictResolution: boolean };
   /** Protocol 113: the conflict GitHub reported, bound to its durable conflict resolution record. */
   conflicts?: { id: string; headSha: string; headRef: string; baseRef: string; baseSha: string } | null;
+  /** Protocol 128 (D87): a background command job this round started that finished after its turn ended. */
+  command?: { jobId: string; command: string; status: "completed" | "failed" | "partial" | "cancelled" | "running" } | null;
 }
 
 const list = (values: readonly string[]) => values.length > 6 ? `${values.slice(0, 6).join(", ")} and ${values.length - 6} more` : values.join(", ");
 const short = (sha: string) => sha.slice(0, 7);
 
 export function lifecycleNotice(facts: LifecycleFacts): string {
+  if (facts.trigger === "command") return `Follow-up: background command ${JSON.stringify((facts.command?.command ?? "").slice(0, 80))} ${facts.command?.status ?? "finished"}. Continuing the work that waited on it.`;
   if (facts.trigger === "conflicts") return `Follow-up: PR #${facts.pr?.number ?? "?"} conflicts with ${facts.conflicts?.baseRef ?? "its base"}. Resolving it while keeping both sides' features.`;
   if (facts.trigger === "ci") return facts.ci?.repeated ? `Follow-up: the same CI checks failed again (${list(facts.ci.failing)}). Asking you before retrying.` :
     `Follow-up: CI failed on ${short(facts.ci?.headSha ?? "")} (${list(facts.ci?.failing ?? [])}).`;
@@ -70,6 +73,14 @@ CI failed on head ${json(facts.ci?.headSha)}: ${json(facts.ci?.failing ?? [])}.
 ${facts.ci?.repeated ? "These checks already failed after a previous fix attempt in this round. Do not try another fix. Read the failing logs, summarize the cause in two or three sentences and ask the user how to proceed with ask_user." :
   `Read the failing check logs (github_read checks, runs, jobs and logs on this head). If this change caused the failure, fix it once, validate locally, commit and push. ${ask}`}
 End with a short status: what failed, what you changed and the new head, or why you stopped.
+</moguri-session-follow-up>`;
+  }
+  if (facts.trigger === "command") {
+    return `<moguri-session-follow-up trigger="command">
+${rules}
+A background command job you started in this round ended after your turn finished: ${json(facts.command)}.
+Read its result with read_command_job. If you said you would do something once it finished, do that now and validate it. If nothing waited on it, say so in one line and stop.
+End with a short status: the command result and what you did next.
 </moguri-session-follow-up>`;
   }
   if (facts.trigger === "conflicts") {
