@@ -134,6 +134,8 @@ export class PhoneGateway {
     this.closed = true;
     this.pairings.clear();
     await this.stopListener();
+    // Its own store view must close too, or the encrypted database keeps an uncheckpointed WAL.
+    if (this.global.db.isOpen) this.global.close();
   }
 
   private activeDevices(profileId: string) { return [...this.devices.values()].filter((device) => device.profileId === profileId && !device.revokedAt); }
