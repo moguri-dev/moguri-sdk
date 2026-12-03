@@ -19,3 +19,9 @@ test("agent harness usage reports become labelled token and USD estimates for an
   assert.equal(merged.inputTokens, 1730); assert.equal(merged.estimatedCalls, 2);
   assert.equal(mergeUsageEstimates(null, null), null);
 });
+
+test("the harness naming call's own estimate joins the turn estimate", () => {
+  const title = { event_type: "agent.title_reported", payload: { harness: "claude-agent", title: "Generated title", expectedTitleRevision: 0, inputTokens: 40, outputTokens: 8, harnessEstimatedUsd: 0.001 } } as unknown as StoredEvent;
+  const estimate = harnessUsageEstimate([usage(1000, 200, 0.25), title])!;
+  assert.equal(estimate.inputTokens, 1150); assert.equal(estimate.outputTokens, 208); assert.equal(estimate.estimatedUsd, 0.251);
+});

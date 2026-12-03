@@ -2819,3 +2819,33 @@ design in moguri-dev/moguri-mobile-client#1.
   desktop repository.
 - **Migration.** Step 127 adds the `phone_gateway_schema` marker; phone gateway
   events cannot be relabelled as pre-127 history.
+
+## D87. Agent harness follow-through and first-turn names
+
+**Decision, 2026-12-03.** Protocol 128.
+
+- **Names from the running model.** Claude Agent chats are not named by
+  Moguri's title role. The harness worker runs one tool-less, unsaved
+  `claude -p` call with the session model on the first turn and reports
+  `agent.title_reported`. The projection applies it only at the expected title
+  revision, so a user rename always wins, and its usage joins the harness
+  estimate.
+- **Steer means interrupt.** Harness turns cannot take input mid-turn, so a
+  steer stops the turn and sends the steer with a note to continue the earlier
+  work. A repeated Claude Code init for the same native session is adopted once.
+- **Follow-through.** Every harness and Moguri prompt asks the agent to finish
+  what it starts, use native file tools instead of heredocs, and ask the user to
+  import or create a project before working outside its root. A background
+  command that finishes while the chat is idle starts a `command` lifecycle
+  follow-up (at most three per round, one per job), so "I'll continue when the
+  build finishes" is kept.
+- **Guard.** The script-command guard skips heredoc bodies and redirect
+  targets, so `mkdir -p x && cat > x/a.ts <<EOF` is not flagged as a script.
+- **Unavailable defaults.** A saved default model that discovery no longer
+  offers falls back to the most recent chat's offered model, effort and context
+  window, recorded with source `last-used` so clients can offer to save it.
+- **Projects.** Adding a path that is the same repository as an existing
+  project (same Git common dir or origin) reuses that project instead of making
+  a `-2` copy.
+- **Migration.** Step 128 adds the `harness_titles_schema` marker; title reports
+  and command follow-ups cannot be relabelled as pre-128 history.

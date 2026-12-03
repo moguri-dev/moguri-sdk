@@ -122,3 +122,24 @@ export class ClaudeStreamNormalizer {
     if (raw.type === "result") this.result = summarizeResult(raw, this.nativeSessionId);
   }
 }
+
+/** Arguments for the separate naming call: print mode, the same model, no tools, no saved Claude Code session. */
+export const claudeTitleArgs = (start: ClaudeWorkerStart & { title: NonNullable<ClaudeWorkerStart["title"]> }) => ["-p", "--model", start.model,
+  "--output-format", "json", "--max-turns", "1", "--tools", "", "--no-session-persistence", "--system-prompt", start.title.systemPrompt];
+/** Reads Claude Code's print-mode JSON result into a bounded title and its usage. Returns null when no valid title came back. */
+export function claudeTitleResult(output: string): { title: string; inputTokens: number | null; outputTokens: number | null; harnessEstimatedUsd: number | null } | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(output); } catch { return null; }
+  if (!isObject(parsed) || parsed.is_error === true || typeof parsed.result !== "string") return null;
+  const text = parsed.result.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  let title: unknown;
+  try { const value: unknown = JSON.parse(text); title = isObject(value) ? value.title : null; } catch { return null; }
+  if (typeof title !== "string") return null;
+  const clean = title.trim();
+  if (!clean || clean.length > 80 || !clean.isWellFormed() || /[\u0000-\u001f\u007f]/.test(clean)) return null;
+  const usage = isObject(parsed.usage) ? parsed.usage : {};
+  const input = integer(usage.input_tokens);
+  return { title: clean, inputTokens: input === null ? null : input + (integer(usage.cache_read_input_tokens) ?? 0) + (integer(usage.cache_creation_input_tokens) ?? 0),
+    outputTokens: integer(usage.output_tokens),
+    harnessEstimatedUsd: typeof parsed.total_cost_usd === "number" && Number.isFinite(parsed.total_cost_usd) && parsed.total_cost_usd >= 0 ? parsed.total_cost_usd : null };
+}

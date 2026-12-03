@@ -25,6 +25,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   resume: Type.Boolean(),
   readOnly: Type.Boolean(),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
+  /** Protocol 128: name the chat from this first prompt with one separate tool-less call of the same model. */
+  title: Type.Optional(Type.Object({ prompt: Type.String({ minLength: 1, maxLength: 16 * 1024 }), systemPrompt: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type ClaudeWorkerStart = Static<typeof ClaudeWorkerStartSchema>;
 export const CodexWorkerStartSchema = Type.Object({
@@ -86,6 +88,8 @@ export const AgentWorkerMessageSchema = Type.Union([
   Type.Object({ kind: Type.Literal("agent.result"), nativeSessionId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]),
     inputTokens: tokens, outputTokens: tokens, cacheReadTokens: tokens, cacheWriteTokens: tokens,
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), numTurns: tokens, durationMs: tokens }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal("agent.title"), title: Type.String({ minLength: 1, maxLength: 80 }), inputTokens: tokens, outputTokens: tokens,
+    harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("ack") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("finished"), requestId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]) }, { additionalProperties: false }),
 ]);

@@ -359,7 +359,14 @@ export function removePhoneGatewayFixtureMarker(db: DatabaseSync, events: readon
   if (events.some((event) => event.event_type.startsWith("application.phone_"))) {
     throw new Error("Generate genuine pre-127 history; actual phone gateway settings, devices and commands cannot be relabelled.");
   }
+  removeHarnessTitlesFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='phone_gateway_schema'");
+}
+export function removeHarnessTitlesFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type === "agent.title_reported" || event.event_type === "queue.enqueued" && event.payload.item.lifecycle?.trigger === "command")) {
+    throw new Error("Generate genuine pre-128 history; actual harness titles and command follow-ups cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='harness_titles_schema'");
 }
 export function removeExternalVoiceModelFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
   if (events.some((event) => event.event_type === "job.started" && event.payload.job.kind === "voice.inspect" ||

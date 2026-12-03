@@ -94,3 +94,25 @@ export function resolveControls(layers: { source: Exclude<DefaultSource, "factor
   }
   return { controls, defaults: { sources, ...revisions } };
 }
+/**
+ * A saved default model (global, profile or project) that is no longer offered falls back to the model,
+ * thinking effort and context window of the most recently active chat that still uses an offered model.
+ * The snapshot keeps the source "last-used" so clients can offer to make it the new default.
+ */
+export function fallbackUnavailableDefaultModel(resolved: ResolvedControls, offered: (modelId: string) => boolean,
+  recent: readonly { controls: Controls; updatedAt: string }[]): ResolvedControls {
+  const source = resolved.defaults.sources.modelId, modelId = resolved.controls.modelId;
+  if (!modelId || offered(modelId) || source === "factory" || source === "last-used" || source === "session") return resolved;
+  const latest = recent.filter((entry) => entry.controls.modelId && offered(entry.controls.modelId))
+    .reduce<{ controls: Controls; updatedAt: string } | null>((best, entry) => !best || entry.updatedAt > best.updatedAt ? entry : best, null);
+  const controls = structuredClone(resolved.controls), sources = { ...resolved.defaults.sources };
+  delete controls.modelOptions; delete controls.preferredThinkingEffort; delete controls.kupoMode;
+  controls.modelId = latest?.controls.modelId ?? null; sources.modelId = latest ? "last-used" : "factory";
+  if (latest?.controls.modelOptions) { controls.modelOptions = structuredClone(latest.controls.modelOptions); sources.modelOptions = "last-used"; }
+  else if (sources.modelOptions !== "session") sources.modelOptions = "factory";
+  if (latest?.controls.preferredThinkingEffort !== undefined) { controls.preferredThinkingEffort = latest.controls.preferredThinkingEffort; sources.preferredThinkingEffort = "last-used"; }
+  else delete sources.preferredThinkingEffort;
+  if (latest?.controls.kupoMode !== undefined) { controls.kupoMode = latest.controls.kupoMode; sources.kupoMode = "last-used"; }
+  else delete sources.kupoMode;
+  return { controls, defaults: { ...resolved.defaults, sources } };
+}

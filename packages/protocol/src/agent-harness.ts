@@ -45,8 +45,16 @@ export interface AgentEventPayloads {
   "agent.step_started": { harness: AgentHarness; modelId: string };
   "agent.message": { harness: AgentHarness; message: PublicMessage; contextDigest: string };
   "agent.usage": { usage: AgentUsage };
+  /**
+   * Protocol 128: the chat title the session's own harness model wrote for the first prompt, in a separate tool-less call. Its usage is the
+   * harness's estimate, not a bill. It applies only over the untouched factory title.
+   */
+  "agent.title_reported": { harness: AgentHarness; title: string; expectedTitleRevision: number;
+    inputTokens: number | null; outputTokens: number | null; harnessEstimatedUsd: number | null };
 }
-export const agentEventTypes = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"] as const;
+export const agentEventTypes = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage", "agent.title_reported"] as const;
+/** A bounded single-line chat title: the same shape the naming model must return. */
+export const validChatTitle = (title: string): boolean => title.length > 0 && title.length <= 80 && title === title.trim() && title.isWellFormed() && !/[\u0000-\u001f\u007f]/.test(title);
 const HARNESS_LABELS: Record<AgentHarness, { name: string; product: string; cumulativeUsage: boolean }> = {
   "claude-agent": { name: "Claude Agent", product: "Claude Code", cumulativeUsage: true },
   "codex-agent": { name: "Codex Agent", product: "Codex", cumulativeUsage: true },

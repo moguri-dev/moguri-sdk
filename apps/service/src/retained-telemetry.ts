@@ -69,7 +69,9 @@ function usageEstimate(entries: BudgetEntry[], outputs: Map<string, number>): Us
  * Moguri budget entries, so they join the estimate side of telemetry: labelled estimates, never provider bills.
  */
 export function harnessUsageEstimate(events: readonly StoredEvent[]): UsageEstimate | null {
-  const reports = events.flatMap((event) => event.event_type === "agent.usage" ? [event.payload.usage] : []);
+  type Report = { inputTokens: number | null; outputTokens: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null; harnessEstimatedUsd: number | null };
+  const reports = events.flatMap((event): Report[] => event.event_type === "agent.usage" ? [event.payload.usage] : event.event_type === "agent.title_reported" ?
+    [{ inputTokens: event.payload.inputTokens, outputTokens: event.payload.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, harnessEstimatedUsd: event.payload.harnessEstimatedUsd }] : []);
   if (!reports.length) return null;
   const sum = (values: Array<number | null>) => ({ known: values.reduce<number>((total, value) => total + (value ?? 0), 0), complete: values.every((value) => value !== null) });
   const input = sum(reports.map((usage) => usage.inputTokens === null ? null : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)));

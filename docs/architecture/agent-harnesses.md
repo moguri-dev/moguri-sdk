@@ -33,8 +33,8 @@ approximated:
 - Finite token/USD budgets, including profile and global caps. Claude Code makes
   its own model calls, so Moguri cannot reserve before each dispatch (D25).
 - Sandbox and Remote envs, Autopilot, side, subagent, settings and
-  multi-repository chats, attachments other than pasted text, mid-turn steering
-  and Moguri model options.
+  multi-repository chats, attachments other than pasted text and Moguri model
+  options. A steer interrupts the turn (see Steering).
 - Remembered grants for Claude Code tools. Each prompt is approved once.
 
 ## Authentication and terms
@@ -98,6 +98,21 @@ long-lived streaming session:
    context.
 6. Claude Code's result becomes `agent.usage`, then the worker closes input,
    confirms the process exited and reports the terminal outcome.
+7. Claude Code repeats `system/init` for its own internal follow-up turns. A
+   repeated init for the bound native session is ignored; an init for a
+   different native session fails the turn.
+8. On a chat's first turn, while the title is still the factory title, the
+   worker also runs one separate tool-less `claude -p` call with the same model
+   (`--tools ""`, `--max-turns 1`, `--no-session-persistence`) and the chat-title
+   prompt. A valid title becomes `agent.title_reported` (protocol 128). It costs
+   a few tokens, which join the harness usage estimate. A failed or late naming
+   call is dropped and never fails the turn; a user rename always wins.
+
+### Steering
+
+A steer on a running harness turn interrupts it and sends the steer as the next
+prompt with a note asking the agent to continue the interrupted work afterwards.
+The interrupted native session is resumed when the usual resume rules allow it.
 
 ### Approval policy
 

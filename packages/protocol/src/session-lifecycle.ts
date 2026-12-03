@@ -37,7 +37,7 @@ export interface LifecycleFacts {
   automation?: { ciRetry: boolean; conflictResolution: boolean };
   /** Protocol 113: the conflict GitHub reported, bound to its durable conflict resolution record. */
   conflicts?: { id: string; headSha: string; headRef: string; baseRef: string; baseSha: string } | null;
-  /** Additive (protocol 127): a background command job this round started that finished after its turn ended. */
+  /** Protocol 128 (D87): a background command job this round started that finished after its turn ended. */
   command?: { jobId: string; command: string; status: "completed" | "failed" | "partial" | "cancelled" | "running" } | null;
 }
 

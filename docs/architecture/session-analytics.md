@@ -33,7 +33,10 @@ data lives only in the local service's memory and is short-lived by design.
 
 Token totals only sum provider reports. Calls without a report are counted
 separately as unreported; a gap is never shown as zero usage. Harness
-cumulative usage (`agent.usage`) is not split into per-call bars.
+cumulative usage (`agent.usage`) is not split into per-call bars. Its token
+totals and the harness's own USD estimate (plus a harness naming call's
+`agent.title_reported` usage) join the turn and session estimates, labelled as
+estimates and never as provider bills.
 
 ## Controls
 
