@@ -4,6 +4,7 @@ import { ClaudeAgentTransportSchema } from "../../../packages/protocol/src/index
 
 /** Work rules every agent harness receives with Moguri's own instructions. */
 export const MOGURI_HARNESS_WORK_RULES = [
+  "Read, search and list files with your native tools (for example Read, Grep and Glob) or tools Moguri exposes to you, not shell commands such as cat, head, tail, sed, awk, grep, rg, find or ls; keep the shell for builds, tests, git and programs you need to run.",
   "Create and change files with your native file tools (for example Write and Edit), never with shell redirection, heredocs or cat/echo/printf into files.",
   "Stay inside this session's working directory. If the work belongs to a different repository or folder, stop and ask the user to import or create that project in Moguri (from its remote or a local folder) and move this session there; do not edit it from here.",
   "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
@@ -25,6 +26,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   resume: Type.Boolean(),
   readOnly: Type.Boolean(),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
+  /** PNG images the user attached to this prompt, as base64, in attachment order. */
+  images: Type.Optional(Type.Array(Type.Object({ mediaType: Type.Literal("image/png"), data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }) }, { additionalProperties: false }), { maxItems: 16 })),
   /** Protocol 128: name the chat from this first prompt with one separate tool-less call of the same model. */
   title: Type.Optional(Type.Object({ prompt: Type.String({ minLength: 1, maxLength: 16 * 1024 }), systemPrompt: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false })),
 }, { additionalProperties: false });

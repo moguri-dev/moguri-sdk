@@ -107,22 +107,25 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
 }
 
 let titleProcess: ChildProcess | undefined;
+/** How long the first turn waits for its chat title before starting work; a slower title still applies when it arrives. */
+const TITLE_FIRST_WAIT_MS = 20_000;
 /** The chat title from one separate tool-less call of the same model. Failures only log; the chat keeps its factory title. */
 function nameChat(start: ClaudeWorkerStart): Promise<void> {
   if (!start.title) return Promise.resolve();
   const title = start.title;
   return new Promise<void>((resolve) => {
-    let output = "";
-    const child = spawn(start.executable, claudeTitleArgs({ ...start, title }), { cwd: start.root, env: start.environment, stdio: ["pipe", "pipe", "ignore"] });
+    let output = "", stderr = "";
+    const child = spawn(start.executable, claudeTitleArgs({ ...start, title }), { cwd: start.root, env: start.environment, stdio: ["pipe", "pipe", "pipe"] });
     titleProcess = child;
     const timer = setTimeout(() => child.kill("SIGTERM"), 60_000);
     child.stdout?.on("data", (chunk: Buffer) => { if (output.length < 256 * 1024) output += chunk.toString("utf8"); });
-    child.once("error", () => { clearTimeout(timer); console.error("Claude Code chat naming could not start; the factory title was kept."); resolve(); });
+    child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-1024); });
+    child.once("error", (error) => { clearTimeout(timer); console.error(`Claude Code chat naming could not start (${error.message}); the factory title was kept.`); resolve(); });
     child.once("close", (code) => {
       clearTimeout(timer); titleProcess = undefined;
       const result = code === 0 && !stopRequested ? claudeTitleResult(output) : null;
       if (result) send({ kind: "agent.title", ...result });
-      else if (!stopRequested) console.error(`Claude Code chat naming returned no valid title (exit ${code ?? "signal"}); the factory title was kept.`);
+      else if (!stopRequested) console.error(`Claude Code chat naming returned no valid title (exit ${code ?? "signal"}); the factory title was kept.${stderr.trim() ? ` stderr: ${stderr.trim()}` : ""}`);
       resolve();
     });
     child.stdin?.end(title.prompt);
@@ -131,8 +134,13 @@ function nameChat(start: ClaudeWorkerStart): Promise<void> {
 async function run(start: ClaudeWorkerStart): Promise<void> {
   const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null;
+  // The chat is renamed before Claude Code starts on the request; a slow naming call keeps running alongside the turn.
   const naming = nameChat(start);
+  let waited: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([naming, new Promise((resolve) => { waited = setTimeout(resolve, TITLE_FIRST_WAIT_MS); })]);
+  clearTimeout(waited);
   try {
+    if (stopRequested) throw new Error("Stopped before Claude Code started.");
     if (start.transport === "sdk") await runSdk(start, normalizer);
     else await runStreamJson(start, normalizer);
     const result = normalizer.result;

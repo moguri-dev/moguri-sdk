@@ -116,7 +116,9 @@ test("Codex Agent runs the installed app-server with Moguri approvals, resumes i
     assert.match(binding.nativeSessionId, /^thr_/); assert.equal(binding.root, await realpath(fixture.project));
     assert.ok(first.messages.some((message) => message.role === "assistant" && message.text === "Generated Codex write complete."));
     assert.equal(first.messages.find((message) => message.role === "tool" && message.toolCalls?.[0]?.name === "file_change")?.outcome, "completed");
-    assert.match(first.messages.findLast((message) => message.role === "notice")?.text ?? "", /Codex Agent session totals reported by Codex: 120 input, 30 output, 20 cache-read tokens; no cost estimate/);
+    assert.equal(first.messages.some((message) => message.role === "notice"), false, "harness usage never becomes a chat notice");
+    const estimate = fixture.service.controller.snapshot().sessionTelemetry[fixture.sessionId]!.estimate!;
+    assert.deepEqual([estimate.knownOutputTokens, estimate.cacheReadTokens, estimate.estimatedUsd], [30, 20, null]);
     assert.deepEqual(fixture.service.controller.snapshot().budgetEntries, []);
 
     await fixture.send("generated codex read");

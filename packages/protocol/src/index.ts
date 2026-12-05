@@ -80,7 +80,7 @@ import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLin
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
 import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type KanbanEventPayloads, type ProjectWorkRun } from "./kanban.ts";
-import { AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, agentUsageNotice, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
+import { AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -2404,7 +2404,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       case "agent.title_reported": {
         const payload = event.payload;
         if (!validChatTitle(payload.title) || session.titleSource !== "factory" || session.titleRevision !== payload.expectedTitleRevision ||
-          !session.agentSession || session.agentSession.harness !== payload.harness || !event.turn_id) {
+          (session.agentSession?.harness ?? agentHarnessOf(session.controls.modelId)) !== payload.harness || !event.turn_id) {
           throw new MoguriError("agent_title_corrupt", "A harness-written title lost its factory-title CAS or native session. No user title was overwritten.", 409);
         }
         session.title = payload.title; session.titleSource = "model"; session.titleRevision++; session.revision++;
@@ -2416,7 +2416,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           session.agentSession.harness !== usage.harness) {
           throw new MoguriError("agent_usage_corrupt", "Agent harness usage lost its exact native session or owning turn. No usage was inferred.", 409);
         }
-        session.messages.push({ id: event.id, turnId: event.turn_id, role: "notice", text: agentUsageNotice(usage), timestamp: event.timestamp });
+        // Harness usage feeds the session pricing and turn information views (retained telemetry), never a chat notice.
         break;
       }
       case "routing.response_selected": {

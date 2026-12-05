@@ -69,24 +69,33 @@ function usageEstimate(entries: BudgetEntry[], outputs: Map<string, number>): Us
  * Moguri budget entries, so they join the estimate side of telemetry: labelled estimates, never provider bills.
  */
 export function harnessUsageEstimate(events: readonly StoredEvent[]): UsageEstimate | null {
-  type Report = { inputTokens: number | null; outputTokens: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null; harnessEstimatedUsd: number | null };
-  const reports = events.flatMap((event): Report[] => event.event_type === "agent.usage" ? [event.payload.usage] : event.event_type === "agent.title_reported" ?
-    [{ inputTokens: event.payload.inputTokens, outputTokens: event.payload.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, harnessEstimatedUsd: event.payload.harnessEstimatedUsd }] : []);
+  type Report = { inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; cacheWriteTokens: number | null; harnessEstimatedUsd: number | null; calls: number };
+  const reports = events.flatMap((event): Report[] => event.event_type === "agent.usage" ? [{ ...event.payload.usage, calls: event.payload.usage.numTurns ?? 1 }] :
+    event.event_type === "agent.title_reported" ?
+      [{ inputTokens: event.payload.inputTokens, outputTokens: event.payload.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, harnessEstimatedUsd: event.payload.harnessEstimatedUsd, calls: 1 }] : []);
   if (!reports.length) return null;
   const sum = (values: Array<number | null>) => ({ known: values.reduce<number>((total, value) => total + (value ?? 0), 0), complete: values.every((value) => value !== null) });
+  const total = (values: Array<number | null>) => { const result = sum(values); return result.complete ? result.known : null; };
   const input = sum(reports.map((usage) => usage.inputTokens === null ? null : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)));
   const output = sum(reports.map((usage) => usage.outputTokens)), usd = sum(reports.map((usage) => usage.harnessEstimatedUsd));
   return { inputTokens: input.complete ? input.known : null, outputTokens: output.complete ? output.known : null, estimatedUsd: usd.complete ? usd.known : null,
-    knownInputTokens: input.known, knownOutputTokens: output.known, knownEstimatedUsd: usd.known, estimatedCalls: reports.length };
+    knownInputTokens: input.known, knownOutputTokens: output.known, knownEstimatedUsd: usd.known, estimatedCalls: reports.length,
+    cacheReadTokens: total(reports.map((usage) => usage.cacheReadTokens)), cacheWriteTokens: total(reports.map((usage) => usage.cacheWriteTokens)),
+    harnessCalls: reports.reduce((count, usage) => count + usage.calls, 0) };
 }
 export function mergeUsageEstimates(...estimates: Array<UsageEstimate | null>): UsageEstimate | null {
   const present = estimates.filter((estimate): estimate is UsageEstimate => estimate !== null);
   if (!present.length) return null;
   const add = (pick: (estimate: UsageEstimate) => number | null) => present.some((estimate) => pick(estimate) === null) ? null : present.reduce((total, estimate) => total + pick(estimate)!, 0);
   const known = (pick: (estimate: UsageEstimate) => number) => present.reduce((total, estimate) => total + pick(estimate), 0);
+  const harness = present.filter((estimate) => estimate.harnessCalls !== undefined);
+  const harnessAdd = (pick: (estimate: UsageEstimate) => number | null | undefined) => harness.some((estimate) => pick(estimate) === null || pick(estimate) === undefined) ? null :
+    harness.reduce((total, estimate) => total + pick(estimate)!, 0);
   return { inputTokens: add((estimate) => estimate.inputTokens), outputTokens: add((estimate) => estimate.outputTokens), estimatedUsd: add((estimate) => estimate.estimatedUsd),
     knownInputTokens: known((estimate) => estimate.knownInputTokens), knownOutputTokens: known((estimate) => estimate.knownOutputTokens),
-    knownEstimatedUsd: known((estimate) => estimate.knownEstimatedUsd), estimatedCalls: known((estimate) => estimate.estimatedCalls) };
+    knownEstimatedUsd: known((estimate) => estimate.knownEstimatedUsd), estimatedCalls: known((estimate) => estimate.estimatedCalls),
+    ...(harness.length ? { cacheReadTokens: harnessAdd((estimate) => estimate.cacheReadTokens), cacheWriteTokens: harnessAdd((estimate) => estimate.cacheWriteTokens),
+      harnessCalls: harness.reduce((total, estimate) => total + estimate.harnessCalls!, 0) } : {}) };
 }
 export function retainedSessionTelemetry(snapshot: Snapshot, history: StoredEvent[], global?: () => GlobalBudgetCapacity): Record<string, SessionTelemetry> {
   const budgets = new BudgetRuntime({ snapshot: () => snapshot, events: () => history, global });

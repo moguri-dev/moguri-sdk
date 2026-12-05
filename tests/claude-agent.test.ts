@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
-import { ClaudeStreamNormalizer, claudeStreamArgs, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
+import { ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
 import { claudeAgentEnvironment, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
 import { claudeAgentModelId, defaultClaudeAgentSettings, routingModelReady, claudeAgentModelInfo, type ClaudeAgentTransport, type UserSettings } from "../packages/protocol/src/index.ts";
@@ -78,6 +78,10 @@ test("Claude Agent maps tools onto Moguri policy subjects, curates its environme
   assert.equal(routingModelReady(claudeAgentModelInfo("sonnet"), { allowHosted: true }, "Local"), false);
   const args = claudeStreamArgs({ kind: "claude.start", transport: "stream-json", executable: "/x", environment: {}, root: "/r", prompt: "p", model: "opus",
     nativeSessionId: "11111111-1111-4111-8111-111111111111", resume: true, readOnly: true, appendSystemPrompt: "m" });
+  const message = claudeUserMessage({ kind: "claude.start", transport: "sdk", executable: "/x", environment: {}, root: "/r", prompt: "describe", model: "opus",
+    nativeSessionId: "11111111-1111-4111-8111-111111111111", resume: false, readOnly: false, appendSystemPrompt: "m", images: [{ mediaType: "image/png", data: "iVBORw0KGgo=" }] });
+  assert.deepEqual(message.message.content, [{ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } }, { type: "text", text: "describe" }]);
+  assert.equal(claudeAgentModelInfo("opus").imageInput, true);
   assert.deepEqual([args.at(-2), args.at(-1), args[args.indexOf("--permission-mode") + 1], args[args.indexOf("--model") + 1]], ["--resume", "11111111-1111-4111-8111-111111111111", "plan", "opus"]);
 });
 
@@ -106,7 +110,9 @@ for (const transport of ["stream-json", "sdk"] as const) {
       assert.equal(binding.resumed, false); assert.equal(binding.transport, transport); assert.equal(binding.authMethod, "api_key"); assert.equal(binding.root, await realpath(fixture.project));
       assert.ok(first.messages.some((message) => message.role === "assistant" && message.text === "Generated Claude write complete."));
       assert.equal(first.messages.find((message) => message.role === "tool" && message.toolCalls?.[0]?.name === "Write")?.outcome, "completed");
-      assert.match(first.messages.findLast((message) => message.role === "notice")?.text ?? "", /Claude Code estimate \$0\.0125 \(not a bill\)/);
+      assert.equal(first.messages.some((message) => message.role === "notice"), false, "harness usage never becomes a chat notice");
+      const estimate = fixture.service.controller.snapshot().sessionTelemetry[fixture.sessionId]!.estimate!;
+      assert.equal(estimate.knownEstimatedUsd, 0.0125); assert.ok(estimate.harnessCalls! > 0); assert.notEqual(estimate.inputTokens, null);
       assert.equal(first.processes.at(-1)?.outcome, "completed");
       assert.deepEqual(fixture.service.controller.snapshot().budgetEntries, []);
 
@@ -122,6 +128,27 @@ for (const transport of ["stream-json", "sdk"] as const) {
     } finally { await fixture.close(); }
   });
 }
+
+test("Claude Agent names a new chat before it starts on the request and never keeps Moguri model options", { timeout: ciTime(60_000) }, async () => {
+  const fixture = await claudeFixture("stream-json");
+  try {
+    await waitFor(() => fixture.service.controller.snapshot().provider.models.some((model) => model.id === modelId), 15_000);
+    const created = await fixture.service.controller.dispatch(envelope({ type: "session.create", projectId: fixture.session().projectId }));
+    const sessionId = created.id!, session = () => fixture.service.controller.snapshot().sessions.find((entry) => entry.id === sessionId)!;
+    assert.equal(session().titleSource, "factory");
+    await fixture.service.controller.dispatch(envelope({ type: "session.configure", sessionId, expectedRevision: session().revision,
+      controls: { ...session().controls, modelId, modelOptions: { contextWindow: 200_000 } } }));
+    assert.equal(session().controls.modelOptions, undefined, "Claude Agent owns its thinking and context settings");
+    await fixture.service.controller.dispatch(envelope({ type: "draft.save", sessionId, expectedRevision: session().draft.revision, text: "generated follow-up", attachments: [] }));
+    await fixture.service.controller.dispatch(envelope({ type: "message.send", sessionId, expectedRevision: session().draft.revision, delivery: "queue" }));
+    const done = await waitFor(() => { const current = session(); return !current.turnId && current.status === "completed" ? current : false; }, 30_000);
+    assert.equal(done.title, "Generated title: generated follow-up"); assert.equal(done.titleSource, "model");
+    const events = fixture.service.store.events().filter((event) => event.session_id === sessionId).map((event) => event.event_type);
+    assert.ok(events.indexOf("agent.title_reported") >= 0 && events.indexOf("agent.title_reported") < events.indexOf("agent.session_bound"),
+      "the title lands before Claude Code starts the request");
+    assert.equal(fixture.service.controller.snapshot().sessionTelemetry[sessionId]!.estimate!.harnessCalls, 2, "the naming call counts as a harness model call");
+  } finally { await fixture.close(); }
+});
 
 test("Claude Agent denial, stop and missing sign-in keep truthful outcomes without fallback", { timeout: ciTime(60_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
