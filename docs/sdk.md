@@ -2882,6 +2882,13 @@ durable shutdown/arm acknowledgement before the native owner exits. It never
 replaces a missing helper or retries filesystem effects. Root configuration,
 update and store-relocation intents remain separate from per-profile settings
 and session retention; a pending installation blocks store relocation.
+On restart the service settles a retained installation from actual evidence
+instead of leaving it pending forever: the reviewed destination running the
+target (or a newer) version completes it, and an untouched running app with no
+previous-app backup marks it failed so a new check is admitted. Only a live
+helper, an unverifiable location or a replaced app with a retained backup stays
+unconfirmed. A failed preparation never armed its helper, so it is failed, not
+partial.
 Source/embedded runtimes need explicit `updates` authority to check releases;
 production derives the packaged installation root from the actual pinned Node
 runtime, never a user-selected arbitrary application path.
