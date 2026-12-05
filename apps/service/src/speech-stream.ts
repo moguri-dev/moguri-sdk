@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { stripVTControlCharacters } from "node:util";
@@ -41,6 +41,19 @@ async function verifyListener(response: Response, signal: AbortSignal): Promise<
   }
 }
 
+// Loaded shared macOS runners can stall the service and recognizer hosts for seconds. The SIGKILL escalation leaves the host time to reap
+// its own runtime (it escalates at 1.5s) so no orphan keeps the pipes open, and the deadline only bounds a stuck cleanup: a prompt exit settles at once.
+export const PROCESS_KILL_ESCALATION_MS = 5_000, PROCESS_CLEANUP_DEADLINE_MS = 20_000;
+
+export async function awaitProcessCleanup(child: Pick<ChildProcess, "kill">, exited: Promise<void>, unconfirmed: () => MoguriError,
+  limits = { escalationMs: PROCESS_KILL_ESCALATION_MS, deadlineMs: PROCESS_CLEANUP_DEADLINE_MS }): Promise<void> {
+  const escalation = setTimeout(() => child.kill("SIGKILL"), limits.escalationMs);
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([exited, new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(unconfirmed()), limits.deadlineMs); })]);
+  } finally { clearTimeout(escalation); clearTimeout(deadline); }
+}
+
 export async function startSpeechServer(executable: string, prefix: string[], model: string, backend: string, signal: AbortSignal, own?: (server: SpeechServer) => void): Promise<SpeechServer> {
   signal.throwIfAborted();
   const reservation = createServer();
@@ -61,13 +74,7 @@ export async function startSpeechServer(executable: string, prefix: string[], mo
   const close = () => stopping ??= (async () => {
     if (ended) return;
     child.kill("SIGTERM");
-    const escalation = setTimeout(() => child.kill("SIGKILL"), 3000);
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([exited.promise, new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new MoguriError("speech_partial", "The exact private recognizer did not acknowledge process cleanup. No replacement microphone or recognizer was started.", 409)), 6000);
-      })]);
-    } finally { clearTimeout(escalation); clearTimeout(deadline); }
+    await awaitProcessCleanup(child, exited.promise, () => new MoguriError("speech_partial", "The exact private recognizer did not acknowledge process cleanup. No replacement microphone or recognizer was started.", 409));
   })();
   const owner: SpeechServer = { origin, key, close, get closed() { return ended || Boolean(stopping); } };
   own?.(owner);
