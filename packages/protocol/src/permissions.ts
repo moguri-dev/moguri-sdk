@@ -48,3 +48,20 @@ export function commandFamily(command: string): string | null {
   if (!executable || /^(?:sh|bash|zsh|fish|dash|ksh|eval|exec|env|command|sudo|doas)$/.test(executable)) return null;
   return executable;
 }
+
+/**
+ * Protocol 129 (moguri-sdk#43): read-only dry run of the service's actual tool policy for one session.
+ * Nothing runs, no approval is recorded and the answer is not a grant: the real call is authorized again when it happens.
+ */
+export const PermissionCheckQuerySchema = Type.Object({
+  type: Type.Literal("permissions.check"), sessionId: id,
+  tool: Type.String({ minLength: 1, maxLength: 128 }), arguments: Type.Record(Type.String({ maxLength: 128 }), Type.Unknown(), { maxProperties: 32 }),
+}, { additionalProperties: false });
+export type PermissionCheckQuery = Static<typeof PermissionCheckQuerySchema>;
+export interface PermissionCheck {
+  decision: "allow" | "ask" | "deny"; reason: string; ruleId: string | null;
+  /** `policy` is the service's own policy (hard-policy denials and built-in native permissions such as in-root file edits), `autonomy` the session's automatic approvals, `rule` a remembered or configured user rule, `default` no matching rule. */
+  source: "policy" | "autonomy" | "rule" | "default";
+  root: string | null; env: "Local" | "Sandbox" | "Remote";
+}
+export type PermissionCheckResponse = { type: "permissions.check"; check: PermissionCheck };

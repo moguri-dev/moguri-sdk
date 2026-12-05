@@ -1152,6 +1152,30 @@ Unknown dated reports and cost estimates preserve existing provenance.
 outcomes, valid timing and actual user approval/answer events are measured.
 Control/role turns and stopped/partial work cannot become successful tasks.
 
+Protocol 129 (moguri-sdk#43) adds `dashboard.insights`, computed by the
+service from the same dated ledger entries and event stream:
+
+- `sessions`: up to 20 sessions ranked by known estimated cost, then known
+  tokens, with full `BudgetTotals`; deleted sessions keep their row.
+- `workspaces`: model calls by managed worktree (with branch), project
+  checkout, project-free chats, or `unattributed` (no or removed session).
+  Their call counts add up to `totals.calls`.
+- `languages`: file-writing tool calls (`write_file`, `edit_file`,
+  `write_document`, `edit_document`, harness edits) grouped by extension.
+  Only the extension leaves the service, never the path or content.
+- `skills`: `skill.loaded`/`skill.used` counts split by user and model loads,
+  with distinct sessions.
+- `outcomes`: linked PR states for sessions in range. Sessions without a
+  linked PR are `withoutPullRequest`, never unmerged. Commits pushed straight to
+  a default branch are not in retained events and are not inferred.
+
+`permissions.check(sessionId, tool, args)` (query `permissions.check`) is a
+read-only dry run of the service's actual tool authorization for that
+session: same root, Env, autonomy, remembered rules and hard policy. It
+returns `{ decision, reason, ruleId, source, root, env }` and records,
+approves and runs nothing; the real call is authorized again when it happens.
+CLI/TUI: `/dashboard policy TOOL [ARGUMENTS_JSON]`.
+
 `suggestions.preview(null, true)` is a global local-only preview, including
 deterministic `gaps` and the actual generation `modelId`, without session
 creation. `suggestions.generate(null, digest, true, true)` creates a settings

@@ -743,6 +743,12 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         return { kind: "text", text: JSON.stringify(sessionId ? await sdk.analytics.session(sessionId) : await sdk.analytics.overview(), null, 2) };
       }
       if (command.argument === "storage") return { kind: "text", text: JSON.stringify(await sdk.telemetry.storage(), null, 2) };
+      if (command.argument === "policy" || command.argument.startsWith("policy ")) {
+        const rest = command.argument.slice("policy".length).trim(), space = rest.indexOf(" ");
+        const tool = space < 0 ? rest : rest.slice(0, space), args: unknown = space < 0 ? {} : JSON.parse(rest.slice(space + 1));
+        if (!tool || !isRecord(args)) throw new ClientError("permission_check", "Use /dashboard policy TOOL [ARGUMENTS_JSON], for example /dashboard policy run_command {\"command\":\"npm test\"}.");
+        return { kind: "text", text: JSON.stringify(await sdk.permissions.check(session.id, tool, args), null, 2) };
+      }
       if (command.argument === "operations" || command.argument.startsWith("operations ")) {
         const argument = command.argument.slice("operations".length).trim(), filters: unknown = argument ? JSON.parse(argument) : {};
         if (!isRecord(filters) || Object.hasOwn(filters, "type")) throw new ClientError("telemetry_query", "Use an object of operation filters, without a query type.");

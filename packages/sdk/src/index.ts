@@ -647,6 +647,10 @@ export class MoguriSdk extends TransportClient {
     plans: (filters: Omit<Extract<BudgetQuery, { type: "budget.plans" }>, "type"> = {}) => this.query({ type: "budget.plans", ...filters }),
     policy: (limit: BudgetLimit | null, expectedRevision: number, confirmRisk: true) => this.command({ type: "budget.policy", limit, expectedRevision, confirmRisk }),
   };
+  /** Protocol 129: dry-run the service's actual tool policy for one session. Nothing runs and nothing is approved. */
+  readonly permissions = {
+    check: (sessionId: string, tool: string, args: Record<string, unknown> = {}) => this.query({ type: "permissions.check", sessionId, tool, arguments: args }),
+  };
   readonly dashboard = {
     overview: (filters: Omit<DashboardQuery, "type"> = {}) => this.query({ type: "dashboard.overview", ...filters }),
   };
