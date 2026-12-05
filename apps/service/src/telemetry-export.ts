@@ -1,6 +1,16 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
-import { canonicalOtlpHeaders, canonicalOtlpInput, isRecord, MoguriError, OTLP_LIMITS, otlpCredentialEndpoint, otlpDisclosure, type OtlpConfiguration,
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { googleVertexProvider } from "@earendil-works/pi-ai/providers/google-vertex";
+import { amazonBedrockProvider } from "@earendil-works/pi-ai/providers/amazon-bedrock";
+import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
+import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { canonicalOtlpHeaders, canonicalOtlpInput, isRecord, MoguriError, OTLP_LIMITS, otlpConfiguration, otlpCredentialEndpoint, otlpDisclosure, type OtlpConfiguration,
   type OtlpExportStatus, type OtlpFailureCode, type OtlpInput, type OtlpQuery, type OtlpResponse, type OtlpReview, type CommandResult, type StoredEvent,
   type BudgetEntry, type OperationEntry } from "../../../packages/protocol/src/index.ts";
 import type { OtlpCommand } from "../../../packages/protocol/src/telemetry-export.ts";
@@ -20,6 +30,26 @@ const finishReasons: Record<string, string> = { stop: "completed", toolUse: "com
 const errorOutcomes = new Set(["failed", "partial", "unconfirmed"]);
 const publicTools = new Set(["read_file", "write_file", "apply_patch", "run_command", "fetch_page", "ask_user", "task_progress", "clock", "discover_tools", "read_tool_result"]);
 let publicModels: Set<string> | undefined;
+/** Protocol 129 GenAI mode: OpenTelemetry `gen_ai.provider.name` for providers whose public catalogue identifies the model.
+ * Keys are Moguri hosted-provider IDs and pi-ai provider IDs. Azure deployments are user-named, so Azure is never named. */
+const genAiProviders: Record<string, { name: string; catalogue: () => { getModels(): readonly { id: string }[] } }> = {
+  "github-copilot": { name: "github_copilot", catalogue: githubCopilotProvider },
+  anthropic: { name: "anthropic", catalogue: anthropicProvider }, openai: { name: "openai", catalogue: openaiProvider }, chatgpt: { name: "openai", catalogue: openaiProvider },
+  openrouter: { name: "openrouter", catalogue: openrouterProvider }, gemini: { name: "gcp.gemini", catalogue: googleProvider }, google: { name: "gcp.gemini", catalogue: googleProvider },
+  vertex: { name: "gcp.vertex_ai", catalogue: googleVertexProvider }, "google-vertex": { name: "gcp.vertex_ai", catalogue: googleVertexProvider },
+  bedrock: { name: "aws.bedrock", catalogue: amazonBedrockProvider }, "amazon-bedrock": { name: "aws.bedrock", catalogue: amazonBedrockProvider },
+  xai: { name: "x_ai", catalogue: xaiProvider }, mistral: { name: "mistral_ai", catalogue: mistralProvider }, groq: { name: "groq", catalogue: groqProvider },
+  deepseek: { name: "deepseek", catalogue: deepseekProvider },
+};
+const catalogues = new Map<string, Set<string>>();
+/** Public provider and model names for GenAI attributes, or null when either is configured, private or unknown. */
+export function genAiModel(providerId: string | null, apiModelId: string | null): { provider: string; model: string } | null {
+  const provider = providerId ? genAiProviders[providerId] : undefined;
+  if (!provider || !apiModelId) return null;
+  let models = catalogues.get(providerId!);
+  if (!models) { models = new Set(provider.catalogue().getModels().map((model) => model.id)); catalogues.set(providerId!, models); }
+  return models.has(apiModelId) ? { provider: provider.name, model: apiModelId } : null;
+}
 /** Secret-backend slot for one credential header, bound to the exact collector origin and lowercase header name. */
 export const otlpCredentialSlot = (endpoint: string, name: string) => `otlp-${createHash("sha256").update(`${endpoint}\0${name.toLowerCase()}`).digest("hex")}`;
 const severity = (outcome: string): LogObservation["severity"] => errorOutcomes.has(outcome) ? outcome === "failed" ? "ERROR" : "WARN" : outcome === "denied" ? "WARN" : "INFO";
@@ -124,7 +154,15 @@ export class TelemetryExport {
     }
     if (entry.estimatedUsdMicros !== null) attributes["moguri.cost.estimated_usd"] = entry.estimatedUsdMicros / 1_000_000;
     if (entry.stream?.firstOutputMs !== null && entry.stream?.firstOutputMs !== undefined) attributes["moguri.stream.first_output_ms"] = entry.stream.firstOutputMs;
-    if (entry.providerId === "github-copilot") {
+    const genai = this.current?.genai === true ? genAiModel(entry.providerId, entry.apiModelId) : null;
+    if (genai) {
+      // Protocol 129 (disclosure 3): OpenTelemetry GenAI semantic conventions and agento11y's opt-in generation marker. Metadata only.
+      const session = entry.ownerSessionId ?? entry.sessionId;
+      attributes["gen_ai.operation.name"] = "chat"; attributes["gen_ai.provider.name"] = genai.provider; attributes["gen_ai.request.model"] = genai.model;
+      attributes["gen_ai.agent.name"] = "moguri";
+      if (session) attributes["gen_ai.conversation.id"] = this.alias("conversation", session, 16);
+      attributes["agento11y.record"] = "true";
+    } else if (entry.providerId === "github-copilot") {
       attributes["gen_ai.provider.name"] = "github-copilot";
       publicModels ??= new Set(githubCopilotProvider().getModels().map((model) => model.id));
       if (entry.apiModelId && publicModels.has(entry.apiModelId)) attributes["gen_ai.request.model"] = entry.apiModelId;
@@ -201,15 +239,16 @@ export class TelemetryExport {
     return values;
   }
   private async send(endpoint: string, signal: "traces" | "metrics" | "logs", bytes: Uint8Array, epoch: number, headers: Record<string, string>): Promise<void> {
+    const protobuf = this.current?.encoding === "protobuf", type = protobuf ? "application/x-protobuf" : "application/json";
     if (bytes.byteLength > OTLP_LIMITS.requestBytes) throw new ExportFailure("capacity");
     if (epoch !== this.epoch || !this.current?.enabled) throw new ExportFailure("cancelled");
     const abort = new AbortController(); this.request = abort;
     const timer = setTimeout(() => abort.abort(new ExportFailure("timeout")), OTLP_LIMITS.requestMs); timer.unref();
     try {
       const response = await fetch(`${endpoint}/v1/${signal}`, { method: "POST", redirect: "error", credentials: "omit",
-        headers: { ...headers, "content-type": "application/json" }, body: new Uint8Array(bytes), signal: abort.signal });
+        headers: { ...headers, "content-type": type }, body: new Uint8Array(bytes), signal: abort.signal });
       if (response.status !== 200) { await response.body?.cancel(); throw new ExportFailure("http", response.status); }
-      if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+      if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== type) {
         await response.body?.cancel(); throw new ExportFailure("response", 200);
       }
       const chunks: Uint8Array[] = []; let size = 0;
@@ -225,7 +264,9 @@ export class TelemetryExport {
         } finally { reader.releaseLock(); }
       }
       let value: unknown;
-      try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new ExportFailure("response", 200); }
+      try {
+        value = protobuf ? (await import("./telemetry-export-wire.ts")).protobufResponse(signal, Buffer.concat(chunks)) : JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch { throw new ExportFailure("response", 200); }
       if (!isRecord(value) || Object.keys(value).some((key) => key !== "partialSuccess")) throw new ExportFailure("response", 200);
       if (value.partialSuccess !== undefined) {
         if (!isRecord(value.partialSuccess)) throw new ExportFailure("response", 200);
@@ -255,9 +296,10 @@ export class TelemetryExport {
         try {
           const headers = await this.headers(epoch);
           const wire = await import("./telemetry-export-wire.ts");
-          if (batch.length) { await this.send(endpoint, "traces", wire.tracePayload(batch, instance), epoch, headers); this.acceptedSpans += batch.length; spansAccepted = true; }
-          if (records.length) { await this.send(endpoint, "logs", wire.logPayload(records, instance), epoch, headers); this.acceptedLogs += records.length; logsAccepted = true; }
-          if (metrics && this.source) await this.send(endpoint, "metrics", wire.metricPayload(this.source, instance), epoch, headers);
+          const encoding = this.current.encoding ?? "json";
+          if (batch.length) { await this.send(endpoint, "traces", wire.tracePayload(batch, instance, encoding), epoch, headers); this.acceptedSpans += batch.length; spansAccepted = true; }
+          if (records.length) { await this.send(endpoint, "logs", wire.logPayload(records, instance, encoding), epoch, headers); this.acceptedLogs += records.length; logsAccepted = true; }
+          if (metrics && this.source) await this.send(endpoint, "metrics", wire.metricPayload(this.source, instance, encoding), epoch, headers);
           if (epoch === this.epoch) this.lastFailure = null;
         } catch (error) {
           if (!spansAccepted) this.droppedSpans += batch.length;
@@ -289,7 +331,7 @@ export class TelemetryExport {
   review(input: OtlpInput): OtlpReview {
     const canonical = canonicalOtlpInput(input);
     const fields: Omit<OtlpReview, "digest"> = { ...canonical, profileId: this.profileId, revision: this.configuration().revision,
-      transport: "otlp-http-json", signals: canonical.logs ? ["traces", "metrics", "logs"] : ["traces", "metrics"], disclosureVersion: otlpDisclosure(canonical) };
+      transport: canonical.encoding === "protobuf" ? "otlp-http-protobuf" : "otlp-http-json", signals: canonical.logs ? ["traces", "metrics", "logs"] : ["traces", "metrics"], disclosureVersion: otlpDisclosure(canonical) };
     return { ...fields, digest: digest(JSON.stringify(fields)) };
   }
   private async headerStatus(configuration: OtlpConfiguration): Promise<OtlpExportStatus["headers"]> {
@@ -319,13 +361,11 @@ export class TelemetryExport {
     return { type: query.type, ...this.status(), headers };
   }
   apply(review: OtlpReview, finish: WorkspaceFinish): CommandResult {
-    const input = { enabled: review.enabled, endpoint: review.endpoint, samplingRatio: review.samplingRatio, logs: review.logs, headers: review.headers };
+    const input = { enabled: review.enabled, endpoint: review.endpoint, samplingRatio: review.samplingRatio, logs: review.logs, headers: review.headers, genai: review.genai, encoding: review.encoding };
     const current = this.review(input);
     if (review.profileId !== this.profileId || review.revision !== current.revision || review.digest !== current.digest ||
       review.endpoint !== current.endpoint) throw new MoguriError("otlp_review", "The exact profile, revision or destination review changed. Review again; no exporter was enabled.", 409);
-    const { logs, headers, ...signals } = canonicalOtlpInput(input), disclosureVersion = otlpDisclosure({ logs, headers });
-    const configuration: OtlpConfiguration = disclosureVersion === 1 ? { ...signals, revision: current.revision + 1, disclosureVersion } :
-      { ...signals, logs, headers, revision: current.revision + 1, disclosureVersion };
+    const configuration = otlpConfiguration(canonicalOtlpInput(input), current.revision + 1);
     return finish([{ event_type: "telemetry.export_configured", profile_id: this.profileId,
       payload: { configuration, actor: "user", reviewDigest: current.digest } }], { revision: configuration.revision });
   }

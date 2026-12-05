@@ -79,7 +79,7 @@ import { validateTool, executeTool } from "./tools.ts";
 import { effectiveTools, repositoryTools } from "./tools.ts";
 import { sourceRoot } from "./repository-source.ts";
 import { recoverCachedUsage, RetainedTelemetry } from "./retained-telemetry.ts";
-import type { SideContext } from "../../../packages/protocol/src/index.ts";
+import type { PermissionCheck, SideContext } from "../../../packages/protocol/src/index.ts";
 import { catalogForModel, discoverTools, toolSchemaDigest } from "./tool-catalog.ts";
 import { directMcpTool, directMcpSchema, modelToolName, resolveDirectMcpCall, type DirectMcpTool } from "./direct-mcp-tools.ts";
 import { envLabel, McpToolInfoSchema, type QueueItem } from "../../../packages/protocol/src/index.ts";
@@ -537,6 +537,7 @@ export class ControlPlane extends EventEmitter {
         { type: query.type, preview: previewSessionBulk(this.snapshot(), query.input) },
       sessionGroupQuery: (groupId) => ({ type: "session.group.overview", overview: this.groupOverview(groupId) }),
       groupStopping: (groupId) => this.groupStopping(groupId),
+      permissionCheck: (query) => ({ type: query.type, check: this.permissionCheck(query.sessionId, query.tool, query.arguments) }),
       generationCommand: (command, finish) => this.generations.execute(command, finish),
       roleProposal: (id) => this.ownedRoles.proposal(id),
       compoundProposal: (id, stepId) => this.compound.proposal(id, stepId),
@@ -2394,6 +2395,13 @@ export class ControlPlane extends EventEmitter {
     return { ...common, root: member ? join(workspace.stage.workspace, member.directory) : workspace.stage.workspace,
       native: { workspaceId: workspace.id, inputDigest: workspace.inputDigest, configurationDigest: workspace.configDigest,
         workerDigest: config.qualification.workerDigest, guestRoot: scope.root, ...(executionId ? { executionId } : {}) } };
+  }
+  /** Dry run only: evaluates the same authorization a real call gets, without recording, approving or running anything. */
+  private permissionCheck(sessionId: string, tool: string, args: Record<string, unknown>): PermissionCheck {
+    const session = this.session(sessionId), call: ToolCall = { id: `permission-check-${randomUUID()}`, name: tool, arguments: structuredClone(args) };
+    const root = this.toolScope(session, call).root, authorization = this.authorization(session, call, root);
+    const source = authorization.actor === "policy" ? "policy" : authorization.ruleId === `autonomy:${session.id}` ? "autonomy" : authorization.ruleId ? "rule" : "default";
+    return { decision: authorization.decision, reason: authorization.reason, ruleId: authorization.ruleId ?? null, source, root, env: session.controls.env };
   }
   private authorization(session: Session, call: ToolCall, root: string | null) {
     try { this.platform.skillAdmissions.assertTool(session, call, root); }

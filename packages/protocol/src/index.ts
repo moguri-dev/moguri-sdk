@@ -55,7 +55,7 @@ import type { ContextCompaction } from "./compaction.ts";
 import { AutomaticCompactionOriginSchema, automaticCompactionPolicy } from "./compaction.ts";
 import type { RemotePlanSave } from "./plan-saves.ts";
 import { OperationEntrySchema, type OperationEntry, type OperationCoverage } from "./telemetry.ts";
-import { canonicalOtlpHeaders, canonicalOtlpInput, defaultOtlpConfiguration, OtlpConfigurationSchema, type OtlpConfiguration } from "./telemetry-export.ts";
+import { canonicalOtlpHeaders, canonicalOtlpInput, defaultOtlpConfiguration, otlpPathPrefix, OtlpConfigurationSchema, validOtlpDisclosure3, type OtlpConfiguration } from "./telemetry-export.ts";
 import { RepositoryObservationSchema, type RepositoryObservation, type RepositoryCapture } from "./repositories.ts";
 import { TerminalOwnerSchema, TerminalStateSchema, type TerminalOwner } from "./terminals.ts";
 import { RemoteMcpCallSchema, type RemoteMcpCall } from "./mcp.ts";
@@ -125,8 +125,8 @@ import { prAutomationEventTypes, projectPrAutomationRecord, type PrAutomationEve
 import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWorkspace, type CandidateTransportRecord } from "./candidate-workspaces.ts";
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
-/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). */
-export const PROTOCOL_VERSION = 128;
+/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). */
+export const PROTOCOL_VERSION = 129;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 export const PROFILE_ID = "default";
@@ -1035,9 +1035,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         !/^[a-f0-9]{64}$/.test(reviewDigest) || !Value.Check(OtlpConfigurationSchema, configuration) ||
         configuration.revision !== telemetryExport.revision + 1 ||
         canonicalOtlpInput({ enabled: configuration.enabled, endpoint: configuration.endpoint, samplingRatio: configuration.samplingRatio }).endpoint !== configuration.endpoint ||
-        (configuration.disclosureVersion === 2 ? configuration.logs === undefined || configuration.headers === undefined ||
+        (configuration.disclosureVersion === 3 ? !validOtlpDisclosure3(configuration) :
+          configuration.genai !== undefined || configuration.encoding !== undefined || otlpPathPrefix(configuration.endpoint) !== "" ||
+          (configuration.disclosureVersion === 2 ? configuration.logs === undefined || configuration.headers === undefined ||
           (configuration.headers.length > 0 && configuration.endpoint === null) || JSON.stringify(canonicalOtlpHeaders(configuration.headers)) !== JSON.stringify(configuration.headers) :
-          configuration.logs !== undefined || configuration.headers !== undefined)) {
+          configuration.logs !== undefined || configuration.headers !== undefined))) {
         throw new MoguriError("otlp_corrupt", "Retained OTLP export configuration is invalid or outside its owning profile. State was preserved.", 409);
       }
       telemetryExport = structuredClone(configuration);

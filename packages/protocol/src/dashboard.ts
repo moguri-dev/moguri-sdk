@@ -20,4 +20,22 @@ export interface WorkspaceDashboard {
     coverage: "retained-agent-turns-only";
   };
 }
-export type DashboardResponse = { type: "dashboard.overview"; dashboard: WorkspaceDashboard };
+/** Protocol 129 (moguri-sdk#43): per-session accounting for the range, ranked by known estimated cost, then known tokens. */
+export interface DashboardSession { sessionId: string; title: string; projectId: string | null; deleted: boolean; totals: BudgetTotals }
+/** A repository checkout or managed worktree that owned model calls. `kind: "unattributed"` collects calls with no session or a removed one. */
+export interface DashboardWorkspace {
+  key: string; kind: "worktree" | "project" | "project-free" | "unattributed"; name: string; projectId: string | null; workspaceId: string | null;
+  branch: string | null; sessions: number; totals: BudgetTotals;
+}
+/** File-writing tool calls by file extension. Only the extension is read from the recorded call; paths never leave the service. */
+export interface DashboardLanguage { language: string; extensions: string[]; edits: number; failed: number; sessions: number }
+export interface DashboardSkill { name: string; loads: number; userLoads: number; modelLoads: number; sessions: number }
+/** Linked pull request outcomes for sessions in range. Sessions without a linked PR stay `withoutPullRequest`, never "not merged". */
+export interface DashboardBranchOutcomes {
+  sessions: number; merged: number; open: number; draft: number; closed: number; unknown: number; withoutPullRequest: number;
+}
+export interface DashboardInsights {
+  sessions: DashboardSession[]; workspaces: DashboardWorkspace[]; languages: DashboardLanguage[]; skills: DashboardSkill[]; outcomes: DashboardBranchOutcomes;
+}
+export const DASHBOARD_INSIGHT_LIMITS = { sessions: 20, workspaces: 20, languages: 20, skills: 20 } as const;
+export type DashboardResponse = { type: "dashboard.overview"; dashboard: WorkspaceDashboard & { insights: DashboardInsights } };

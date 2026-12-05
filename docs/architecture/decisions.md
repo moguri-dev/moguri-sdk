@@ -2849,3 +2849,24 @@ design in moguri-dev/moguri-mobile-client#1.
   a `-2` copy.
 - **Migration.** Step 128 adds the `harness_titles_schema` marker; title reports
   and command follow-ups cannot be relabelled as pre-128 history.
+
+## D88. GenAI-aware OTLP export and dashboard insights
+
+**Decision, 2026-12-05.** Protocol 129 (moguri-sdk#42, moguri-sdk#43; from
+moguri#136, agento11y integration).
+
+- **No agento11y dependency.** Moguri stays a plain OTLP producer. Reviewed
+  disclosure 3 adds opt-in OpenTelemetry GenAI attributes plus agento11y's
+  `agento11y.record` marker on model spans, OTLP/HTTP protobuf, and collector
+  path prefixes (`/otlp`), so agento11y, Grafana Cloud or any GenAI-aware
+  backend ingests Moguri directly. GenAI attributes are added only for models
+  in a provider's public catalogue; prompts, outputs and paths never leave.
+- **Insights are service aggregates.** Per-session cost, workspace ranking,
+  languages (extension only), skills and linked-PR outcomes come from
+  `dashboard.overview` so desktop, TUI and CLI show the same numbers. Unknown
+  stays unknown: PR-less sessions are not "unmerged", and direct pushes are
+  not inferred.
+- **Policy dry run.** `permissions.check` evaluates the real authorization path
+  without recording or approving anything. It is advice, not a grant.
+- **Migration.** Step 129 adds the `otlp_genai_schema` marker; disclosure-3
+  export history cannot be relabelled as pre-129 lineage.
