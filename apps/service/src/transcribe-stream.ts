@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { isRecord, MoguriError } from "../../../packages/protocol/src/core.ts";
 import { MAX_SPEECH_SAMPLES } from "../../../packages/protocol/src/audio.ts";
-import type { SpeechStream } from "./speech-stream.ts";
+import { awaitProcessCleanup, type SpeechStream } from "./speech-stream.ts";
 
 export interface TranscribeModelInfo { architecture: string; variant: string; backend: string; sampleRate: number; streaming: boolean; languages: string[] }
 export interface TranscribeHost {
@@ -54,13 +54,7 @@ export function startTranscribeHost(command: string[], signal: AbortSignal, own?
     fail(new MoguriError("speech_server", "The private transcribe host was closed."));
     if (ended) return;
     child.stdin.end(); child.kill("SIGTERM");
-    const escalation = setTimeout(() => child.kill("SIGKILL"), 3000);
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([exited.promise, new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new MoguriError("speech_partial", "The exact transcribe.cpp host did not acknowledge process cleanup. No replacement recognizer was started.", 409)), 6000);
-      })]);
-    } finally { clearTimeout(escalation); clearTimeout(deadline); }
+    await awaitProcessCleanup(child, exited.promise, () => new MoguriError("speech_partial", "The exact transcribe.cpp host did not acknowledge process cleanup. No replacement recognizer was started.", 409));
   })();
   const host: TranscribeHost = {
     get closed() { return ended || Boolean(stopping); },
