@@ -27,7 +27,7 @@ import type { ModelSelection } from "./model.ts";
 import { LocalEndpointSchema, ModelPreferencesSchema, ModelPreferenceCommandSchema } from "./providers.ts";
 import { InputCommandSchema, InputQuerySchema, type InputResponse } from "./inputs.ts";
 import { ProgressQuerySchema, type ProgressResponse } from "./progress.ts";
-import { RememberedApprovalSchema } from "./permissions.ts";
+import { PermissionCheckQuerySchema, RememberedApprovalSchema, type PermissionCheckResponse } from "./permissions.ts";
 import { WebAllowanceSchema } from "./web-policy.ts";
 export * from "./web-policy.ts";
 import { KanbanCommandSchema, KanbanQuerySchema, type KanbanResponse, type KanbanSnapshot } from "./kanban.ts";
@@ -489,6 +489,7 @@ export const QuerySchema = Type.Union([
   SkillAdmissionQuerySchema,
   CheckpointQuerySchema,
   DashboardQuerySchema,
+  PermissionCheckQuerySchema,
   AnalyticsQuerySchema,
   CoordinationQuerySchema,
   ToolingQuerySchema,
@@ -698,6 +699,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | SkillAdmissionResponse
   | CheckpointResponse
   | DashboardResponse
+  | PermissionCheckResponse
   | AnalyticsResponse
   | CoordinationResponse
   | SessionControlsResponse

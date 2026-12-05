@@ -75,6 +75,8 @@ export const sessionGroupStopSchemaMarker = "session_group_stop_schema";
 export const phoneGatewaySchemaMarker = "phone_gateway_schema";
 /** Protocol 128 marker: harness-written chat titles and background-command follow-up turns (D87). */
 export const harnessTitlesSchemaMarker = "harness_titles_schema";
+/** Protocol 129 marker: disclosure-3 OTLP export (GenAI semantic conventions, protobuf encoding, collector path prefix; moguri-sdk#42). */
+export const otlpGenAiSchemaMarker = "otlp_genai_schema";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -870,6 +872,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=128; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 129 adds disclosure-3 OTLP export configuration; no stored row changes shape.
+      if (version < 129) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(otlpGenAiSchemaMarker);
+          this.db.exec("PRAGMA user_version=129; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1223,6 +1233,11 @@ export class EventStore {
       if (version >= 128) require(harnessTitlesSchemaMarker, "harness titles");
       if (version >= 4 && version < 128 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='agent.title_reported' OR json_extract(data,'$.payload.item.lifecycle.trigger')='command' LIMIT 1").get()) {
         throw new Error("Actual harness titles or command follow-ups cannot become a pre-128 lineage. Original state was preserved.");
+      }
+      if (version < 129 && marker(otlpGenAiSchemaMarker) !== undefined) throw new Error("Premature OTLP GenAI schema marker. Original state was preserved.");
+      if (version >= 129) require(otlpGenAiSchemaMarker, "OTLP GenAI export");
+      if (version >= 4 && version < 129 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='telemetry.export_configured' AND json_extract(data,'$.payload.configuration.disclosureVersion')=3 LIMIT 1").get()) {
+        throw new Error("Actual disclosure-3 OTLP export configuration cannot become a pre-129 lineage. Original state was preserved.");
       }
     };
     const model = marker("model_selection_continuity_schema"), theme = marker("theme_catalog_schema"), convergence = marker("theme_model_workspace_convergence_schema");

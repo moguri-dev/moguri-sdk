@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { GLOBAL_PROFILE_ID, PROTOCOL_VERSION, type Snapshot } from "../packages/protocol/src/index.ts";
 import { MoguriSdk, phoneSlash } from "../packages/sdk/src/index.ts";
-import { EventStore, harnessTitlesSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
+import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -208,13 +208,13 @@ test("protocol 127 adds the phone gateway marker and refuses phone history relab
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
     const store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(phoneGatewaySchemaMarker)?.value, "1");
     store.commit([{ event_type: "application.phone_configured", profile_id: GLOBAL_PROFILE_ID, payload: { revision: 1, settings: { enabled: true, port: 47_821, allowedLogins: [owner] } } }]);
     store.close();
-    raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id='${harnessTitlesSchemaMarker}'; PRAGMA user_version=126;`); raw.close();
+    raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
     assert.throws(() => new EventStore(path, key), /Premature phone gateway schema marker/);
     raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id='${phoneGatewaySchemaMarker}';`); raw.close();
     assert.throws(() => new EventStore(path, key), /pre-127 lineage/);

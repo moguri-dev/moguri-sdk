@@ -121,6 +121,13 @@ function period(time: number, bucket: Exclude<BudgetBucket, "all">): { from: str
   else end.setUTCDate(end.getUTCDate() + (bucket === "week" ? 7 : 1));
   return { from: dateText(start.getTime()), to: dateText(end.getTime() - DAY) };
 }
+/** Entries a dated dashboard counts: the same scope and verified call time as `budget.dashboard`, so per-row sums match its totals. */
+export function datedBudgetEntries(entries: readonly BudgetEntry[], bounds: { from: number; to: number }, projectId: string | undefined): BudgetEntry[] {
+  return entries.filter((entry) => {
+    const time = callTime(entry);
+    return (projectId === undefined || entry.projectId === projectId) && time !== null && time >= bounds.from && time < bounds.to;
+  });
+}
 type AccountingScope = Pick<BudgetEntry, "projectId" | "folderId" | "sessionId" | "ownerSessionId" | "turnId" | "ownerTurnId" | "env" | "modelId" | "providerId" | "role">;
 export const matchesScope = (entry: AccountingScope, query: UsageFilters) => (query.projectId === undefined || entry.projectId === query.projectId) &&
   (query.folderId === undefined || entry.folderId === query.folderId) && (query.sessionId === undefined || entry.ownerSessionId === query.sessionId || entry.sessionId === query.sessionId) &&

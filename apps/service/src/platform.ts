@@ -229,6 +229,8 @@ export interface PlatformHost {
   /** Protocol 126 (D84): the authoritative group overview and whether a Stop group request for it is still settling. */
   sessionGroupQuery?(groupId: string): import("../../../packages/protocol/src/session-group-overview.ts").SessionGroupResponse;
   groupStopping?(groupId: string): boolean;
+  /** Protocol 129 (moguri-sdk#43): read-only dry run of the actual tool authorization for one session. */
+  permissionCheck?(query: import("../../../packages/protocol/src/permissions.ts").PermissionCheckQuery): import("../../../packages/protocol/src/permissions.ts").PermissionCheckResponse;
   generationCommand(command: CandidateGenerationCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleProposal(id: string): import("../../../packages/protocol/src/index.ts").CandidateRoleProposalRead;
   compoundProposal(workflowId: string, stepId: string): CompoundCandidateProposal;
@@ -1061,6 +1063,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isPricingQuery(query)) return pricingCatalog(this.snapshot(), this.options.pricing?.now?.());
     if (isKanbanQuery(query)) return this.host.kanbanQuery(query);
     if (isAnalyticsQuery(query)) return this.analytics.query(query);
+    if (query.type === "permissions.check") {
+      if (!this.host.permissionCheck) throw new MoguriError("permission_check_authority", "The authoritative tool policy is unavailable. No decision was guessed.", 409);
+      return this.host.permissionCheck(query);
+    }
     if (query.type === "dashboard.overview") return dashboardOverview(this.snapshot(), this.host.events(), this.budgets, query);
     if (isSkillGatewayQuery(query)) return this.skills.query(query, signal);
     if (isSkillAdmissionQuery(query)) return this.skillAdmissions.query(query, signal);

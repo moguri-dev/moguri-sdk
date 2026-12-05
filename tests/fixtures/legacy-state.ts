@@ -366,7 +366,14 @@ export function removeHarnessTitlesFixtureMarker(db: DatabaseSync, events: reado
   if (events.some((event) => event.event_type === "agent.title_reported" || event.event_type === "queue.enqueued" && event.payload.item.lifecycle?.trigger === "command")) {
     throw new Error("Generate genuine pre-128 history; actual harness titles and command follow-ups cannot be relabelled.");
   }
+  removeOtlpGenAiFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='harness_titles_schema'");
+}
+export function removeOtlpGenAiFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type === "telemetry.export_configured" && event.payload.configuration.disclosureVersion === 3)) {
+    throw new Error("Generate genuine pre-129 history; actual disclosure-3 OTLP export configuration cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='otlp_genai_schema'");
 }
 export function removeExternalVoiceModelFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
   if (events.some((event) => event.event_type === "job.started" && event.payload.job.kind === "voice.inspect" ||
