@@ -14,6 +14,16 @@ if (args[0] === "auth" && args[1] === "status") {
   process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid" })}\n`);
   process.exit(method === "none" ? 1 : 0);
 }
+if (args[0] === "-p") {
+  // Generated naming call: one print-mode JSON result whose text is the title object.
+  let input = "";
+  process.stdin.on("data", (chunk) => { input += chunk; }).on("end", () => {
+    const text = JSON.parse(input).text ?? "";
+    process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify({ title: `Generated title: ${text.slice(0, 40)}` }),
+      usage: { input_tokens: 20, output_tokens: 6 }, total_cost_usd: 0.0005 })}\n`);
+    process.exit(0);
+  });
+} else {
 const option = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1); };
 const sessionId = option("--resume") ?? option("--session-id") ?? "00000000-0000-4000-8000-000000000000";
 const model = option("--model") ?? "sonnet";
@@ -106,3 +116,4 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
   }
 }).on("close", () => setTimeout(() => process.exit(0), 20));
+}

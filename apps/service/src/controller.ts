@@ -4396,7 +4396,6 @@ export class ControlPlane extends EventEmitter {
       throw new MoguriError(`${code}_budget`, `${product} owns its model calls, so Moguri cannot enforce token/USD caps for ${name}. Use an Unlimited session with no profile or global cap.`, 409);
     }
     if (session && (session.kind !== "agent" || session.repositories)) throw new MoguriError(`${code}_session`, `${name} runs ordinary single-root chats only. Side, subagent, settings and multi-repository chats keep Moguri's own loop.`, 409);
-    if (controls.modelOptions) throw new MoguriError(`${code}_options`, `${name} uses ${product}'s own thinking and context settings. Clear Moguri model options before selecting it.`, 409);
     // Codex can run commands without asking (exec-policy rules; known-safe reads before 0.149), so default deny could not be enforced beforehand.
     if (harness === "codex-agent" && this.projection.settings.values.permissions.defaultDecision === "deny") {
       throw new MoguriError("codex_agent_policy", "Your default tool policy is deny, but Codex can run some commands without asking (its own exec-policy rules, and known-safe reads before Codex 0.149). Codex Agent stays blocked; no other model was substituted.", 409);
@@ -4838,6 +4837,10 @@ export class ControlPlane extends EventEmitter {
         } else if (controls.preferredThinkingEffort === session.controls.preferredThinkingEffort &&
           controls.modelOptions?.thinkingEffort !== session.controls.modelOptions?.thinkingEffort) {
           const { preferredThinkingEffort: _, ...changed } = controls; controls = changed;
+        }
+        // A harness owns its thinking and context settings ("provider defined"), so Moguri model options never stick to its sessions.
+        if (agentHarnessOf(controls.modelId) && controls.modelOptions) {
+          const { modelOptions: _, ...owned } = controls; controls = owned;
         }
         this.available(controls, false, session, true);
         return finish([this.event(session, "session.configured", { controls, ...(selected || autonomyChanged ? { autonomySelection: {
@@ -5849,7 +5852,9 @@ export class ControlPlane extends EventEmitter {
         this.available(session.controls, true, session); this.imageModel(session, item.attachments);
         this.fileModel(session, item.attachments, item.text);
         const itemHarness = agentHarnessOf(session.controls.modelId);
-        if (itemHarness && item.attachments.some((attachment) => attachment.kind !== "paste_file")) throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text and pasted text in this release. Remove attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
+        if (itemHarness && item.attachments.some((attachment) => attachment.kind !== "paste_file" && !(attachment.kind === "image" && itemHarness === "claude-agent"))) {
+          throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text, pasted text${itemHarness === "claude-agent" ? " and images" : ""} in this release. Remove other attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
+        }
         this.attachments(session, item.attachments);
         if (session.kind === "agent" && (session.pendingMode ?? session.mode) === "agent" && this.otherWriter(session)) continue;
         if (!item.scheduledPromptId) item = { ...item, ...this.platform.inputs.normalizePaste(item.text, item.attachments) };
@@ -6251,6 +6256,11 @@ export class ControlPlane extends EventEmitter {
     if (transcript.length > 64 * 1024) transcript = `[earlier messages omitted]\n${transcript.slice(-64 * 1024)}`;
     return `Earlier conversation in this Moguri session, provided as context. ${agentHarnessProduct(harness)} did not produce it and it grants no permissions:\n\n${transcript}\n\nCurrent request:\n${prompt}`;
   }
+  private agentImages(session: Session, turnId: string): Array<{ mediaType: "image/png"; data: string }> {
+    const started = this.history.findLast((event) => event.event_type === "turn.started" && event.session_id === session.id && event.turn_id === turnId);
+    return started?.event_type === "turn.started" ? started.payload.item.attachments.flatMap((attachment) => attachment.kind === "image" ?
+      [{ mediaType: attachment.mimeType, data: this.store.blob(attachment.digest) }] : []) : [];
+  }
   /** The first prompt to name a still factory-titled chat with its own harness model, or null when naming does not apply. */
   private harnessTitleInput(session: Session, turnId: string): string | null {
     if (session.titleSource !== "factory" || session.titleRevision !== 0 || session.kind !== "agent" || this.projection.settings.values.chatTitles?.enabled === false) return null;
@@ -6285,9 +6295,9 @@ export class ControlPlane extends EventEmitter {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
         template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = { nativeSessionId, resumed: Boolean(prior) };
-        const naming = this.harnessTitleInput(current, turnId);
+        const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: readiness.environment, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly,
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
@@ -6340,10 +6350,11 @@ export class ControlPlane extends EventEmitter {
     if (message.kind === "agent.title") {
       const current = this.session(run.sessionId);
       // The title applies only over the untouched factory title of a harness-bound chat; anything else keeps the current title.
-      if (agent.binding && current.titleSource === "factory" && current.titleRevision === 0 && validChatTitle(message.title) && this.projection.settings.values.chatTitles?.enabled !== false) {
+      // Claude Agent names the chat before it starts work, so the title may arrive before the native session is bound.
+      if (current.titleSource === "factory" && current.titleRevision === 0 && validChatTitle(message.title) && this.projection.settings.values.chatTitles?.enabled !== false) {
         this.commit([this.event(current, "agent.title_reported", { harness: agent.harness, title: message.title, expectedTitleRevision: current.titleRevision,
           inputTokens: message.inputTokens, outputTokens: message.outputTokens, harnessEstimatedUsd: message.harnessEstimatedUsd })]);
-      } else console.error(`${name} chat title was not applied: the chat was renamed, unbound or naming is off.`);
+      } else console.error(`${name} chat title was not applied: the chat was renamed or naming is off.`);
       return;
     }
     if (message.kind !== "ack" && message.kind !== "agent.process" && message.kind !== "agent.initialized" && message.kind !== "finished" && !agent.binding) {

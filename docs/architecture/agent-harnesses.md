@@ -33,8 +33,10 @@ approximated:
 - Finite token/USD budgets, including profile and global caps. Claude Code makes
   its own model calls, so Moguri cannot reserve before each dispatch (D25).
 - Sandbox and Remote envs, Autopilot, side, subagent, settings and
-  multi-repository chats, attachments other than pasted text and Moguri model
-  options. A steer interrupts the turn (see Steering).
+  multi-repository chats, and attachments other than pasted text and (Claude
+  Agent only) PNG images. Moguri model options never apply: selecting a harness
+  model clears them, and clients show thinking and context as provider defined.
+  A steer interrupts the turn (see Steering).
 - Remembered grants for Claude Code tools. Each prompt is approved once.
 
 ## Authentication and terms
@@ -102,11 +104,29 @@ long-lived streaming session:
    repeated init for the bound native session is ignored; an init for a
    different native session fails the turn.
 8. On a chat's first turn, while the title is still the factory title, the
-   worker also runs one separate tool-less `claude -p` call with the same model
+   worker first runs one separate tool-less `claude -p` call with the same model
    (`--tools ""`, `--max-turns 1`, `--no-session-persistence`) and the chat-title
-   prompt. A valid title becomes `agent.title_reported` (protocol 128). It costs
-   a few tokens, which join the harness usage estimate. A failed or late naming
-   call is dropped and never fails the turn; a user rename always wins.
+   prompt, and waits up to 20 seconds for it before Claude Code starts on the
+   request. A valid title becomes `agent.title_reported` (protocol 128), which
+   may land before the native session is bound. It costs a few tokens, which
+   join the harness usage estimate. A slower naming call keeps running alongside
+   the turn; a failed one is logged with its stderr tail and never fails the
+   turn; a user rename always wins.
+9. Attached PNG images go to Claude Code as base64 image blocks ahead of the
+   prompt text in the same user message.
+10. Harness usage (`agent.usage`, `agent.title_reported`) never becomes a chat
+   notice. Retained telemetry folds it into the session and turn estimates:
+   tokens (cache read/write included), the harness's USD estimate and its model
+   calls (`harnessCalls`), which clients show in the pricing panel and turn
+   information.
+
+### Tool preference
+
+Every harness gets Moguri's work rules with its instructions
+(`MOGURI_HARNESS_WORK_RULES`): read, search and list files with the harness's
+native tools (Claude Code's Read, Grep and Glob) or tools Moguri exposes, not
+shell `cat`, `sed`, `awk`, `grep`, `find` or `ls`; create and change files with
+native file tools; keep the shell for builds, tests, git and programs.
 
 ### Steering
 

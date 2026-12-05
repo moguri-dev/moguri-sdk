@@ -17,8 +17,12 @@ export function claudeStreamArgs(start: ClaudeWorkerStart): string[] {
     "--append-system-prompt", start.appendSystemPrompt,
     ...(start.resume ? ["--resume", start.nativeSessionId] : ["--session-id", start.nativeSessionId])];
 }
+/** The prompt as Claude Code's user message; attached images go first as base64 image blocks, then the text. */
 export const claudeUserMessage = (start: ClaudeWorkerStart) => ({
-  type: "user", message: { role: "user", content: start.prompt }, parent_tool_use_id: null, session_id: start.nativeSessionId,
+  type: "user", message: { role: "user", content: start.images?.length ? [
+    ...start.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } })),
+    { type: "text", text: start.prompt },
+  ] : start.prompt }, parent_tool_use_id: null, session_id: start.nativeSessionId,
 });
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
