@@ -2751,6 +2751,13 @@ Credential values go only to the profile's secret backend, bound to that origin
 and header name; status reports `headers: [{ name, stored }]` and log counters,
 never values.
 
+Protocol 129 adds optional `genai` (OpenTelemetry GenAI attributes plus the
+agento11y generation marker on model spans of public catalogue models),
+`encoding: "json" | "protobuf"` and collector path prefixes such as
+`https://gateway.example.test/otlp`. Any of them needs disclosure 3; reviews
+report `genai`, `encoding` and `transport` (`otlp-http-json` or
+`otlp-http-protobuf`).
+
 The shared `executeOtlpCommand(sdk, argument)` parser implements CLI/TUI
 `status`, `review INPUT_JSON`, `apply REVIEW_JSON confirm-reviewed` and
 `credential remove ENDPOINT NAME`. It refuses `credential set`, because values

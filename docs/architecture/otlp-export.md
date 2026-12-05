@@ -101,6 +101,48 @@ lines. If any configured value is missing or the backend is locked, the
 request is not sent and status reports `credential`; no unauthenticated
 fallback is attempted. Status shows only whether each value is stored.
 
+## GenAI semantic conventions, protobuf and path prefixes (protocol 129)
+
+Disclosure 3 (moguri-sdk#42) lets a reviewed export reach GenAI-aware
+backends such as agento11y without a translating Collector:
+
+- `genai: true` adds OpenTelemetry GenAI attributes to `moguri.model` spans:
+  `gen_ai.operation.name=chat`, `gen_ai.provider.name` (for example
+  `github_copilot`, `anthropic`, `openai`, `gcp.gemini`, `aws.bedrock`),
+  `gen_ai.request.model`, `gen_ai.agent.name=moguri`, a pseudonymous
+  `gen_ai.conversation.id` (the same per-epoch alias scheme as session IDs)
+  and agento11y's `agento11y.record=true` generation marker. Attributes are
+  added only when the model ID is in the provider's public pi-ai catalogue;
+  private deployments, Azure and local models keep the plain Moguri span so
+  deployment names never leave the machine. No prompts, outputs, tool
+  arguments or paths are added.
+- `encoding: "protobuf"` posts OTLP/HTTP protobuf
+  (`application/x-protobuf`) with the official `@opentelemetry/otlp-transformer`
+  serializers and decodes the protobuf partial-success response. JSON stays
+  the default. agento11y's local daemon only ingests protobuf generation spans.
+- The endpoint may carry a path prefix of up to four segments (for example
+  `https://otlp-gateway.example.test/otlp`); `/v1/traces`, `/v1/metrics` and
+  `/v1/logs` are appended after it. Dot segments, query strings, fragments and
+  paths that already end in a signal path are refused. Credential header
+  values are keyed by the full canonical endpoint, so a prefixed endpoint needs
+  its own values.
+
+Any of these needs disclosure 3, which records `genai` and `encoding` in the
+configuration. Earlier configurations keep their exact disclosure-1/2 shape.
+Projection refuses disclosure 3 without both fields, and `genai`, `encoding`
+or a path prefix under disclosure 1 or 2. Protocol/schema 129 adds the
+`otlp_genai_schema` marker; disclosure-3 history cannot be relabelled as
+pre-129 lineage.
+
+Example for the agento11y local daemon:
+
+```ts
+await sdk.telemetry.export.apply((await sdk.telemetry.export.review({
+  enabled: true, endpoint: "http://127.0.0.1:8765/otlp", samplingRatio: 1,
+  genai: true, encoding: "protobuf",
+})).review);
+```
+
 ## Bounded failure and recovery
 
 The intended hard limits are 128 queued spans, 32 spans per batch, 128 queued
@@ -232,6 +274,9 @@ this profile's stored values for the reviewed origin, a missing value blocking
 the request, another profile and a moved collector receiving nothing, and no
 value in events, status or records; disclosure-1 projection and malformed
 disclosure-2 refusal; and stdin-only CLI credential entry.
+`tests/otlp-genai.test.ts` proves disclosure-3 review and path-prefix
+canonicalization, GenAI attributes only for public catalogue models, protobuf
+requests and responses, and malformed disclosure-3 projection refusal.
 Per-profile review, UI/SDK parity, privacy canaries, queue saturation,
 outage/partial response, cancellation/disable, late corrections, migration,
 restart and packaged entrypoints require the integration regression suite
