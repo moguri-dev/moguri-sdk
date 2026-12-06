@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { CLAUDE_HOOK_ID, ClaudeStreamNormalizer, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 
 type Json = Record<string, unknown>;
@@ -17,12 +17,16 @@ let approvals: Promise<unknown> = Promise.resolve();
 function approve(normalizer: ClaudeStreamNormalizer, name: string, input: Json, toolUseId: string): Promise<AgentApprovalReply> {
   const decide = async (): Promise<AgentApprovalReply> => {
     if (stopRequested) return { allow: false, message: "The Moguri turn is stopping. No tool was approved." };
-    const requestId = randomUUID();
+    const requestId = randomUUID(), callId = toolUseId.slice(0, 256) || randomUUID();
     approvalRequests.add(requestId);
     const reply = await request({ kind: "agent.approval", requestId, stepId: normalizer.stepFor(toolUseId),
-      call: { id: toolUseId.slice(0, 256) || randomUUID(), name: name.slice(0, 256), arguments: input } }).finally(() => approvalRequests.delete(requestId));
-    if (reply.error || !Value.Check(AgentApprovalReplySchema, reply.value)) return { allow: false, message: reply.error ?? "Moguri did not authorize this tool call." };
-    return reply.value;
+      call: { id: callId, name: name.slice(0, 256), arguments: input } }).finally(() => approvalRequests.delete(requestId));
+    const decision: AgentApprovalReply = reply.error || !Value.Check(AgentApprovalReplySchema, reply.value) ?
+      { allow: false, message: reply.error ?? "Moguri did not authorize this tool call." } : reply.value;
+    const prompt = CLAUDE_PERMISSION_PROMPTS.get(name);
+    if (prompt) send({ kind: "agent.tool_result", callId, isError: !decision.allow,
+      text: decision.allow ? `Moguri allowed ${prompt(input)}. Its effects belong to the command that asked for it.` : decision.message });
+    return decision;
   };
   const next = approvals.then(decide, decide);
   approvals = next.catch(() => {});

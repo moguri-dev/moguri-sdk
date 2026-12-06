@@ -8,6 +8,13 @@ const bounded = (value: string, limit: number) => value.length > limit ? `${valu
 export const CLAUDE_HOOK_ID = "moguri_pre_tool_use";
 /** Every tool call is routed to Moguri's approval path, including calls the user's Claude settings would auto-allow. */
 export const preToolUseAsk = () => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "ask" as const, permissionDecisionReason: "Moguri records and authorizes every Claude Agent tool call." } });
+/**
+ * Claude Code permission prompts that are not tool calls: they arrive with a fresh id and never get a tool_use block or tool_result.
+ * The worker reports Moguri's decision as their result, so a settled grant is never left as an unconfirmed tool.
+ */
+export const CLAUDE_PERMISSION_PROMPTS: ReadonlyMap<string, (input: Record<string, unknown>) => string> = new Map([
+  ["SandboxNetworkAccess", (input) => `sandbox network access${typeof input.host === "string" ? ` to ${input.host.slice(0, 256)}` : ""}`],
+]);
 export const MOGURI_CLAUDE_INSTRUCTIONS = `You are running inside Moguri, which records this session and authorizes every tool call. If Moguri denies a tool, do not retry it through another tool or a workaround; explain what you need instead. ${MOGURI_HARNESS_WORK_RULES}`;
 
 export function claudeStreamArgs(start: ClaudeWorkerStart): string[] {
