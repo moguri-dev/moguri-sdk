@@ -129,6 +129,29 @@ for (const transport of ["stream-json", "sdk"] as const) {
   });
 }
 
+for (const allowNetwork of [true, false]) {
+  test(`Claude Agent settles a ${allowNetwork ? "granted" : "denied"} sandbox network prompt so the chat can still be archived`, { timeout: ciTime(60_000) }, async () => {
+    const fixture = await claudeFixture("stream-json");
+    try {
+      await waitFor(() => fixture.service.controller.snapshot().provider.models.some((model) => model.id === modelId), 15_000);
+      await fixture.service.controller.dispatch(envelope({ type: "session.configure", sessionId: fixture.sessionId, expectedRevision: fixture.session().revision,
+        controls: { ...fixture.session().controls, modelId } }));
+      await fixture.send("generated claude network");
+      const command = await waitFor(() => fixture.session().pendingApproval?.call.name === "Bash" && fixture.session().pendingApproval, 20_000);
+      await fixture.service.controller.dispatch(envelope({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: command.id, allow: true }));
+      const network = await waitFor(() => fixture.session().pendingApproval?.call.name === "SandboxNetworkAccess" && fixture.session().pendingApproval, 20_000);
+      await fixture.service.controller.dispatch(envelope({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: network.id, allow: allowNetwork }));
+      const done = await fixture.terminal();
+      assert.equal(done.status, "completed", done.lastError ?? "");
+      const prompt = done.messages.find((message) => message.role === "tool" && message.toolCalls?.[0]?.name === "SandboxNetworkAccess");
+      assert.equal(prompt?.outcome, allowNetwork ? "completed" : "denied");
+      assert.ok(done.messages.some((message) => message.role === "assistant" && message.text === `Generated network ${allowNetwork ? "allowed" : "denied"}.`));
+      await fixture.service.controller.dispatch(envelope({ type: "session.archive", sessionId: fixture.sessionId, expectedRevision: fixture.session().revision }));
+      assert.equal(fixture.session().status, "archived");
+    } finally { await fixture.close(); }
+  });
+}
+
 test("Claude Agent names a new chat before it starts on the request and never keeps Moguri model options", { timeout: ciTime(60_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
   try {

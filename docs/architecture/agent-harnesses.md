@@ -154,6 +154,12 @@ for that name or `*` and a default deny apply before autonomy.
   never over an explicit, exact-command or default deny.
 - A tool result for a call Moguri never approved is recorded as `unconfirmed` and
   settles the turn as partial.
+- Permission-only prompts such as `SandboxNetworkAccess` (Claude Code asking to
+  let a sandboxed command reach a host) get a fresh id and never a `tool_use` or
+  `tool_result`. They go through the same review, and the worker then records
+  Moguri's decision as their result: `completed` when allowed, `denied` when not.
+  Any effects belong to the command that asked, so an allowed prompt never
+  leaves the turn partial or blocks archiving and deleting the chat.
 - Read-only sessions run Claude in `plan` mode and deny every non-read tool. A
   switch to read-only during a turn applies to every later approval in it.
 - Paths outside the root are denied. Approvals are serialized; a second
@@ -366,7 +372,7 @@ prompt's own usage, not native-session totals.
 contacts Anthropic or reads credentials. Coverage includes stream normalization,
 policy mapping, environment curation, approval and denial, resume, stop and
 process-group cleanup, hard denials over the script exception, unapproved
-results, resume safety, transcript handoff, pasted text, missing sign-in and the
+results, allowed and denied sandbox network prompts followed by archive, resume safety, transcript handoff, pasted text, missing sign-in and the
 108 migration.
 
 `tests/codex-agent.test.ts` drives a generated `tests/fixtures/fake-codex.mjs`
