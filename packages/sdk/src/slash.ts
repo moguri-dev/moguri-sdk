@@ -6,7 +6,6 @@ import { resolveSessionReference } from "./session-ids.ts";
 import { integrationSlash } from "./integration-slash.ts";
 import { toolingSlash } from "./tooling-slash.ts";
 import { parseSlashApproval } from "../../protocol/src/permissions.ts";
-import { UPDATE_TOKEN_CREATION_URL, UPDATE_TOKEN_GUIDANCE } from "../../protocol/src/application-updates.ts";
 import { continueWorkInput, KanbanSourceSchema, kanbanPreferences } from "../../protocol/src/kanban.ts";
 import { PriceProviderSchema } from "../../protocol/src/pricing.ts";
 import { profileImportChoices } from "../../protocol/src/profiles.ts";
@@ -639,9 +638,8 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     }
     case "rewind": return checkpointSlash(sdk, session.id, command.argument);
     case "updates": {
-      if (command.argument === "token-help") return { kind: "text", text: JSON.stringify({ url: UPDATE_TOKEN_CREATION_URL, steps: UPDATE_TOKEN_GUIDANCE }, null, 2) };
       const [action = "status", id, ...extra] = command.argument.split(/\s+/).filter(Boolean);
-      if (extra.length) throw new ClientError("update_command", "Use /updates status/history/read ID/check/cancel ID. Credentials and installation never enter chat.");
+      if (extra.length) throw new ClientError("update_command", "Use /updates status/history/read ID/check/cancel ID. Installation never runs from chat.");
       const result = !id && action === "status" ? await sdk.application.updates.status() : !id && action === "history" ? await sdk.application.updates.history() :
         !id && action === "check" ? await sdk.application.updates.check() : id && action === "read" ? await sdk.application.updates.read(id) : id && action === "cancel" ? await sdk.application.updates.cancel(id) : null;
       if (!result) throw new ClientError("update_command", "Use /updates status/history/read ID/check/cancel ID. This never grants an installer or provider permission.");

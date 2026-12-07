@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import semver from "semver";
 import { Type } from "typebox";
 import {
-  GLOBAL_PROFILE_ID, HOMEBREW_UPGRADE_COMMAND, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, UpdateManifestSchema, type ApplicationUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
+  GLOBAL_PROFILE_ID, HOMEBREW_UPGRADE_COMMAND, LEGACY_UPDATE_TOKEN_SLOT, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, UpdateManifestSchema, type ApplicationUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
   type UpdateInstallRequest, type UpdateInstallReview, type UpdateInstallerIntent, type UpdateInstallJournal,
 } from "../../../packages/protocol/src/index.ts";
 import { McpKeychain, type SecretVault } from "./gateway.ts";
@@ -18,7 +18,6 @@ import { stageUpdateArchive } from "./update-archive.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { bundleTreeSha512, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
 import { readInstallJournal, writeInstallJournal } from "./update-installation.ts";
-import { redactSecrets } from "./secret-redactor.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
 
 declare const __MOGURI_BUILD_VERSION__: string | undefined;
@@ -28,25 +27,21 @@ const repository = `${api}/repos/${MOGURI_RELEASE_REPOSITORIES[0]}`;
 const integer = Type.Integer({ minimum: 1 }), text = Type.String({ minLength: 1, maxLength: 200 });
 const Asset = Type.Object({ id: integer, name: text, size: Type.Integer({ minimum: 1, maximum: 1024 * 1024 * 1024 }) });
 const Release = Type.Object({ id: integer, tag_name: text, draft: Type.Boolean(), prerelease: Type.Boolean(), published_at: Type.Union([Type.String(), Type.Null()]), assets: Type.Array(Asset, { maxItems: 1000 }) });
-const apiHeaders = (token: string | null, accept = "application/vnd.github+json") => ({
-  Accept: accept, "User-Agent": "Moguri-updater", "X-GitHub-Api-Version": "2022-11-28", ...(token ? { Authorization: `Bearer ${token}` } : {}),
-});
-// Without a saved token the updater reads the public upstream releases anonymously; a saved token is always used and never silently dropped.
-async function releaseFailure(response: Response, token: string | null): Promise<MoguriError> {
+// Releases are public and always read anonymously (protocol 130); no credential is ever sent to GitHub.
+const apiHeaders = (accept = "application/vnd.github+json") => ({ Accept: accept, "User-Agent": "Moguri-updater", "X-GitHub-Api-Version": "2022-11-28" });
+async function releaseFailure(response: Response): Promise<MoguriError> {
   const limited = [403, 429].includes(response.status) && response.headers.get("x-ratelimit-remaining") === "0";
   await response.body?.cancel();
-  if (limited) return new MoguriError("update_rate_limited", token
-    ? "GitHub's rate limit for the saved update token was reached. Try again later. Nothing was downloaded."
-    : "GitHub's anonymous rate limit was reached. Try again later, or save a read-only update token to raise the limit. Nothing was downloaded.", 429);
-  if (!token && [401, 403, 404].includes(response.status)) return new MoguriError("update_public_unavailable",
-    "Public Moguri releases aren't reachable without a token. While the Moguri release repository is private, save a read-only update token in General. Nothing was downloaded.", 404);
-  return new MoguriError("update_http", `GitHub returned HTTP ${response.status} for Moguri releases. ${token ? "Check the saved token's read-only Contents access to the Moguri release repository." : "Try again later."} No other account was used.`, 502);
+  if (limited) return new MoguriError("update_rate_limited", "GitHub's anonymous rate limit was reached. Try again later. Nothing was downloaded.", 429);
+  if ([401, 403, 404].includes(response.status)) return new MoguriError("update_public_unavailable",
+    "Public Moguri releases aren't reachable right now. Try again later. Nothing was downloaded.", 404);
+  return new MoguriError("update_http", `GitHub returned HTTP ${response.status} for Moguri releases. Try again later.`, 502);
 }
-async function releaseJson(fetcher: typeof fetch, url: string, token: string | null, signal: AbortSignal): Promise<unknown> {
-  return releaseBody(await fetcher(url, { headers: apiHeaders(token), signal, redirect: "error" }), token, signal);
+async function releaseJson(fetcher: typeof fetch, url: string, signal: AbortSignal): Promise<unknown> {
+  return releaseBody(await fetcher(url, { headers: apiHeaders(), signal, redirect: "error" }), signal);
 }
-async function releaseBody(response: Response, token: string | null, signal: AbortSignal): Promise<unknown> {
-  if (!response.ok) throw await releaseFailure(response, token);
+async function releaseBody(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (!response.ok) throw await releaseFailure(response);
   try { return JSON.parse((await boundedBody(response, 2 * 1024 * 1024, signal)).toString("utf8")); }
   catch (error) { if (error instanceof SyntaxError) throw new MoguriError("update_format", "GitHub returned invalid release JSON. Nothing was downloaded.", 502); throw error; }
 }
@@ -54,18 +49,18 @@ async function releaseBody(response: Response, token: string | null, signal: Abo
  * Resolves the release repository to its immutable `/repositories/<id>` API alias. After a transfer or rename GitHub answers the
  * original path with one 301 to that alias, so only a single same-origin hop to it is followed and only allowlisted names are accepted.
  */
-export async function resolveReleaseRepository(fetcher: typeof fetch, token: string | null, signal: AbortSignal): Promise<{ id: number; fullName: string; base: string }> {
-  let response = await fetcher(repository, { headers: apiHeaders(token), signal, redirect: "manual" }), url = repository;
+export async function resolveReleaseRepository(fetcher: typeof fetch, signal: AbortSignal): Promise<{ id: number; fullName: string; base: string }> {
+  let response = await fetcher(repository, { headers: apiHeaders(), signal, redirect: "manual" }), url = repository;
   if ([301, 302, 307, 308].includes(response.status)) {
     const location = response.headers.get("Location"); await response.body?.cancel();
     const next = location ? new URL(location, repository) : null;
     if (!next || next.origin !== api || next.username || next.password || next.search || next.hash || !/^\/repositories\/[1-9][0-9]{0,15}$/.test(next.pathname)) {
-      throw new MoguriError("update_repository", "GitHub redirected the Moguri release repository somewhere other than its own repository ID. No credential was forwarded and nothing was downloaded.");
+      throw new MoguriError("update_repository", "GitHub redirected the Moguri release repository somewhere other than its own repository ID. Nothing was downloaded.");
     }
     url = next.href;
-    response = await fetcher(url, { headers: apiHeaders(token), signal, redirect: "error" });
+    response = await fetcher(url, { headers: apiHeaders(), signal, redirect: "error" });
   }
-  const repo = parse(Type.Object({ id: integer, full_name: text, private: Type.Boolean() }), await releaseBody(response, token, signal));
+  const repo = parse(Type.Object({ id: integer, full_name: text, private: Type.Boolean() }), await releaseBody(response, signal));
   const base = `${api}/repositories/${repo.id}`;
   if (!MOGURI_RELEASE_REPOSITORIES.some((name) => name === repo.full_name.toLowerCase()) || url !== repository && url !== base) {
     throw new MoguriError("update_repository", `The response does not identify a known Moguri release repository (${MOGURI_RELEASE_REPOSITORIES.join(" or ")}). Nothing was downloaded.`);
@@ -125,7 +120,6 @@ export async function reconcileInstallation(value: ApplicationUpdate, running: {
 export class ApplicationUpdates {
   private readonly records = new Map<string, ApplicationUpdate>();
   private active?: { id: string; abort: AbortController; done: Promise<void> };
-  private credential: UpdateStatus["credential"] = "unobserved";
   private readonly vault: SecretVault;
   private readonly root: string;
   private closed = false;
@@ -145,7 +139,7 @@ export class ApplicationUpdates {
   }
   status(): UpdateStatus {
     const enabled = Boolean(this.options && semver.valid(this.options.version) && process.platform === "darwin");
-    return { enabled, currentVersion: this.options?.version ?? runtimeBuildVersion(), credential: this.credential,
+    return { enabled, currentVersion: this.options?.version ?? runtimeBuildVersion(),
       installable: Boolean(enabled && this.options?.installationRoot && !this.manager), manager: this.manager,
       operation: structuredClone([...this.records.values()].at(-1) ?? null),
       diagnostic: !enabled ? "Updates are available only in the packaged macOS app. This development build can't check for or install them." : this.manager ? homebrewDiagnostic : null };
@@ -164,6 +158,7 @@ export class ApplicationUpdates {
     return manager;
   }
   async initialize(): Promise<void> {
+    await this.removeLegacyToken();
     try { await this.detectManager(); }
     catch (error) { console.error("Moguri update: Homebrew ownership could not be checked; it will be rechecked before any install.", error instanceof Error ? error.message : error); }
     for (const value of this.records.values()) {
@@ -179,19 +174,16 @@ export class ApplicationUpdates {
     this.store.commit([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update } }]);
     this.records.set(update.id, update); this.changed();
   }
-  async credentialStatus(): Promise<UpdateStatus> {
-    try { this.credential = await this.vault.read("private-github-release", AbortSignal.timeout(15_000)) ? "configured" : "missing"; }
-    catch { this.credential = "failed"; throw new MoguriError("update_secret_backend", "The updater secure secret backend could not confirm its separate PAT. No Copilot or GitHub CLI credential was read.", 409); }
-    return this.status();
-  }
-  async setToken(token: string | null): Promise<{ configured: boolean }> {
-    if (this.closed || this.active || this.preparing || this.hasPendingInstallation()) throw new MoguriError("update_busy", "Finish or cancel the original update before changing its separate credential.", 409);
-    if (token !== null && !/^(?:github_pat_[A-Za-z0-9_]{20,250}|ghp_[A-Za-z0-9]{20,250})$/.test(token)) throw new MoguriError("update_pat", "Use a fine-grained (github_pat_) or classic (ghp_) GitHub token with read-only release access, without surrounding whitespace. OAuth/Copilot/CLI credentials are not substituted.");
+  /** Earlier versions could save a separate GitHub token for updates. It is no longer used, so any saved copy is deleted from the keychain. */
+  private async removeLegacyToken(): Promise<void> {
+    if (!this.status().enabled && !this.options?.vault) return;
     try {
-      if (token === null) await this.vault.remove("private-github-release", AbortSignal.timeout(15_000));
-      else await this.vault.write("private-github-release", token, AbortSignal.timeout(15_000));
-    } catch { this.credential = "failed"; throw new MoguriError("update_secret_backend", "The separate updater PAT was not confirmed by its secure secret backend. No token was retained in events or command receipts.", 409); }
-    this.credential = token === null ? "missing" : "configured"; return { configured: token !== null };
+      if (await this.vault.read(LEGACY_UPDATE_TOKEN_SLOT, AbortSignal.timeout(15_000)) === null) return;
+      await this.vault.remove(LEGACY_UPDATE_TOKEN_SLOT, AbortSignal.timeout(15_000));
+      console.error("Moguri update: deleted the update token saved by an earlier version. Updates read public releases without a token.");
+    } catch (error) {
+      console.error("Moguri update: the update token saved by an earlier version could not be deleted from the keychain; it is never used. Retrying on next start.", error instanceof Error ? error.message : error);
+    }
   }
   execute(command: UpdateCommand, finish: WorkspaceFinish): CommandResult {
     if (this.closed) throw new MoguriError("shutting_down", "Update ownership is closing. No new network or installation was started.", 503);
@@ -214,42 +206,37 @@ export class ApplicationUpdates {
       release: null, stagedBundle: null, installation: null, diagnostic: null };
     const result = finish([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update: value } }], { id: value.id });
     this.records.set(value.id, value);
-    const secrets: string[] = [], abort = new AbortController(), done = Promise.resolve().then(() => this.check(value, abort.signal, secrets)).catch((error: unknown) => {
+    const abort = new AbortController(), done = Promise.resolve().then(() => this.check(value, abort.signal)).catch((error: unknown) => {
       const current = this.read(value.id), cancelled = abort.signal.aborted;
-      const diagnostic = redactSecrets(error instanceof Error ? error.message : "Update verification failed. No executable was installed.", secrets);
+      const diagnostic = error instanceof Error ? error.message : "Update verification failed. No executable was installed.";
       console.error("Moguri update:", cancelled ? "cancelled; original partial bytes retained" : diagnostic);
       this.record({ ...current, status: cancelled ? "cancelled" : "failed", diagnostic: cancelled ? "The original update was cancelled. Partial files remain for inspection; no installation or retry occurred." : diagnostic });
-    }).finally(() => { secrets.length = 0; if (this.active?.id === value.id) this.active = undefined; });
+    }).finally(() => { if (this.active?.id === value.id) this.active = undefined; });
     this.active = { id: value.id, abort, done }; return result;
   }
-  private async asset(base: string, id: number, token: string | null, signal: AbortSignal): Promise<Response> {
+  private async asset(base: string, id: number, signal: AbortSignal): Promise<Response> {
     let url = `${base}/releases/assets/${id}`;
     for (let redirects = 0; redirects < 4; redirects++) {
       const onApi = new URL(url).origin === api;
       const response = await (this.options?.fetch ?? fetch)(url, { redirect: "manual", signal,
-        headers: onApi ? apiHeaders(token, "application/octet-stream") : { Accept: "application/octet-stream", "User-Agent": "Moguri-updater" } });
+        headers: onApi ? apiHeaders("application/octet-stream") : { Accept: "application/octet-stream", "User-Agent": "Moguri-updater" } });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get("Location"); await response.body?.cancel();
         if (!location) throw new MoguriError("update_redirect", "The release asset redirect is missing its bounded destination.");
         const next = new URL(location, url);
-        if (next.protocol !== "https:" || next.username || next.password || next.port || !["release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(next.hostname)) throw new MoguriError("update_redirect", "The asset redirect is not a qualified HTTPS GitHub release host. No credential was forwarded.");
+        if (next.protocol !== "https:" || next.username || next.password || next.port || !["release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(next.hostname)) throw new MoguriError("update_redirect", "The asset redirect is not a qualified HTTPS GitHub release host. Nothing was downloaded.");
         url = next.href; continue;
       }
-      if (!response.ok && onApi) throw await releaseFailure(response, token);
+      if (!response.ok && onApi) throw await releaseFailure(response);
       if (!response.ok) { await response.body?.cancel(); throw new MoguriError("update_http", `GitHub's release download host returned HTTP ${response.status}. Nothing was staged.`, 502); }
       return response;
     }
-    throw new MoguriError("update_redirect", "The release asset exceeded its redirect bound. No credential was forwarded outside the GitHub API.");
+    throw new MoguriError("update_redirect", "The release asset exceeded its redirect bound. Nothing was downloaded.");
   }
-  private async check(value: ApplicationUpdate, requested: AbortSignal, secrets: string[]): Promise<void> {
+  private async check(value: ApplicationUpdate, requested: AbortSignal): Promise<void> {
     const signal = AbortSignal.any([requested, AbortSignal.timeout(30 * 60_000)]), fetcher = this.options?.fetch ?? fetch;
-    let token: string | null;
-    try { token = await this.vault.read("private-github-release", AbortSignal.timeout(15_000)); }
-    catch { this.credential = "failed"; throw new MoguriError("update_secret_backend", "The separate updater secret backend failed. No credential or raw backend response was retained."); }
-    if (token) secrets.push(token);
-    this.credential = token ? "configured" : "missing"; signal.throwIfAborted();
-    const repo = await resolveReleaseRepository(fetcher, token, signal);
-    const releases = parse(Type.Array(Release, { maxItems: 10 }), await releaseJson(fetcher, `${repo.base}/releases?per_page=10`, token, signal));
+    const repo = await resolveReleaseRepository(fetcher, signal);
+    const releases = parse(Type.Array(Release, { maxItems: 10 }), await releaseJson(fetcher, `${repo.base}/releases?per_page=10`, signal));
     const eligible = releases.filter((release) => !release.draft && /^[v]?[0-9A-Za-z.+-]{1,100}$/.test(release.tag_name) && semver.valid(release.tag_name) &&
       semver.gt(release.tag_name, value.currentVersion) && (Boolean(semver.prerelease(value.currentVersion)) || !release.prerelease))
       .sort((a, b) => semver.rcompare(a.tag_name, b.tag_name));
@@ -257,15 +244,14 @@ export class ApplicationUpdates {
       .map((record) => record.release!.manifest.version).sort(semver.rcompare)[0];
     const release = eligible[0];
     if (highest && semver.gt(highest, value.currentVersion) && (!release || semver.lt(release.tag_name, highest))) throw new MoguriError("update_rollback", "The feed omitted a newer already observed release. No older bundle or account fallback was accepted.");
-    const access = token ? "Checked with the saved update token." : "Checked public releases without a token.";
-    if (release && await this.detectManager()) { this.record({ ...value, status: "completed", diagnostic: `Moguri ${semver.valid(release.tag_name)} is available. ${homebrewDiagnostic} Nothing was downloaded. ${access}` }); return; }
-    if (!release) { this.record({ ...value, status: "completed", diagnostic: `No newer eligible release was observed. No application was downloaded or replaced. ${access}` }); return; }
+    if (release && await this.detectManager()) { this.record({ ...value, status: "completed", diagnostic: `Moguri ${semver.valid(release.tag_name)} is available. ${homebrewDiagnostic} Nothing was downloaded.` }); return; }
+    if (!release) { this.record({ ...value, status: "completed", diagnostic: `No newer eligible release was observed. No application was downloaded or replaced.` }); return; }
     if (!release.published_at || !Number.isFinite(Date.parse(release.published_at)) || Date.parse(release.published_at) > Date.now() + 5 * 60_000) throw new MoguriError("update_release", "The actual release publication time is missing or invalid.");
     const version = semver.valid(release.tag_name)!, arch = this.options!.arch ?? process.arch;
     if (arch !== "arm64" && arch !== "x64") throw new MoguriError("update_architecture", "This actual process architecture has no qualified update.");
     const manifests = release.assets.filter((asset) => asset.name === `Moguri-${version}-macos-${arch}.manifest.json`);
     if (manifests.length !== 1 || manifests[0]!.size > 1024 * 1024) throw new MoguriError("update_manifest", "This release has no single bounded architecture-specific integrity manifest.");
-    const manifestAsset = manifests[0]!, manifestBytes = await boundedBody(await this.asset(repo.base, manifestAsset.id, token, signal), manifestAsset.size, signal);
+    const manifestAsset = manifests[0]!, manifestBytes = await boundedBody(await this.asset(repo.base, manifestAsset.id, signal), manifestAsset.size, signal);
     if (manifestBytes.length !== manifestAsset.size) throw new MoguriError("update_manifest", "Actual manifest bytes do not match their exact asset size.");
     const manifest = parse(UpdateManifestSchema, JSON.parse(manifestBytes.toString("utf8")));
     const archives = release.assets.filter((asset) => asset.name === manifest.archive.name);
@@ -276,7 +262,7 @@ export class ApplicationUpdates {
     const root = await lstat(this.root);
     if (!root.isDirectory() || root.isSymbolicLink() || root.uid !== process.getuid?.() || root.mode & 0o077) throw new MoguriError("update_directory", "The private update resource root changed. No downloaded code was written.");
     const directory = join(await realpath(this.root), value.id); await mkdir(directory, { mode: 0o700 });
-    const archive = join(directory, manifest.archive.name), response = await this.asset(repo.base, selected.archiveAssetId, token, signal);
+    const archive = join(directory, manifest.archive.name), response = await this.asset(repo.base, selected.archiveAssetId, signal);
     try {
       const file = await open(archive, "wx", 0o600);
       try {
@@ -293,7 +279,7 @@ export class ApplicationUpdates {
     } finally { await response.body?.cancel(); }
     const bundle = await stageUpdateArchive(archive, join(directory, "unpacked"), manifest, signal);
     await (this.options!.quarantine ?? quarantineUpdate)(bundle, value.id);
-    signal.throwIfAborted(); this.record({ ...value, status: "ready", release: selected, stagedBundle: bundle, diagnostic: `Exact release and bundle bytes verified. Unsigned/ad-hoc integrity is not Apple signing or notarization. Installation and restart require separate actual-user review. ${access}` });
+    signal.throwIfAborted(); this.record({ ...value, status: "ready", release: selected, stagedBundle: bundle, diagnostic: `Exact release and bundle bytes verified. Unsigned/ad-hoc integrity is not Apple signing or notarization. Installation and restart require separate actual-user review.` });
   }
   async installPreview(id: string): Promise<UpdateInstallReview> {
     const value = this.read(id), destination = this.options?.installationRoot;
@@ -313,9 +299,10 @@ export class ApplicationUpdates {
       candidateSibling: join(directory, "Moguri.app"), backup: join(directory, "previous.app"), oldBundleSha512: await bundleTreeSha512(destination), bundleSha512: actual };
     return { ...body, digest: createHash("sha256").update(JSON.stringify(body)).digest("hex") };
   }
-  prepareInstallation(request: UpdateInstallRequest, requestedProfileId: string): Promise<{ id: string; journal: string; intentDigest: string }> {
+  prepareInstallation(request: UpdateInstallRequest, requestedProfileId: string, requested?: AbortSignal): Promise<{ id: string; journal: string; intentDigest: string }> {
     if (this.preparing) return Promise.reject(new MoguriError("update_install_pending", "The original installer preparation is already owned. No duplicate was started.", 409));
-    const abort = new AbortController(), done = this.performPreparation(request, requestedProfileId, abort.signal).finally(() => { this.preparing = undefined; });
+    const abort = new AbortController(), signal = requested ? AbortSignal.any([abort.signal, requested]) : abort.signal;
+    const done = this.performPreparation(request, requestedProfileId, signal).finally(() => { this.preparing = undefined; });
     this.preparing = { abort, done }; return done;
   }
   private async performPreparation(request: UpdateInstallRequest, requestedProfileId: string, signal: AbortSignal): Promise<{ id: string; journal: string; intentDigest: string }> {
@@ -372,6 +359,25 @@ export class ApplicationUpdates {
       this.record({ ...this.read(value.id), status: "failed", diagnostic: `${diagnostic} The current app was not replaced; check for updates again.` });
       throw new MoguriError("update_install_partial", `Original installer preparation failed: ${diagnostic} The current app was not replaced and nothing was retried.`, 409);
     }
+  }
+  /**
+   * The install reply never reached the desktop, so nothing will confirm or arm this install. The unarmed helper is disconnected (it then
+   * records a partial journal and exits without touching the app) and the install is recorded as failed so later checks are not blocked.
+   */
+  async abandonInstallation(id: string): Promise<void> {
+    const owned = this.installer;
+    if (owned?.id === id && !owned.armed) {
+      this.installer = undefined;
+      if (owned.child.connected) owned.child.disconnect();
+      if (owned.child.exitCode === null && owned.child.signalCode === null) await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 10_000); owned.child.once("exit", () => { clearTimeout(timer); resolve(); });
+      });
+      owned.child.stderr?.destroy(); owned.child.unref();
+    } else if (owned?.id === id) return;
+    const current = this.records.get(id);
+    if (!current || !pendingInstallation(current)) return;
+    console.error("Moguri update: the install reply was lost before the app confirmed it; the unarmed installer was cancelled.");
+    this.record({ ...current, status: "failed", diagnostic: "The install reply was lost before Moguri confirmed it, so the installer was cancelled and the current app was not replaced. Check for updates again." });
   }
   async armInstallation(): Promise<void> {
     const owned = this.installer;

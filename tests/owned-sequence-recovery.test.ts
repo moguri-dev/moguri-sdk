@@ -10,7 +10,7 @@ import { startService } from "../apps/service/src/server.ts";
 import { GENERATED_RETENTION_KEY, fixtureProvider } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-test("actual owned-role controller SIGKILL before dispatch, in inference, after result retention and after completion never replays a role or probes source", { skip: process.platform !== "darwin", timeout: ciTime(90_000) }, async (t) => {
+test("actual owned-role controller SIGKILL before dispatch, in inference, after result retention and after completion never replays a role or probes source", { skip: process.platform !== "darwin", timeout: ciTime(180_000) }, async (t) => {
   for (const contracts of [false, true]) for (const phase of ["pending", "inflight", "recorded", "completed"] as const) {
     const started = performance.now(), child = fork(resolve("tests/fixtures/owned-sequence-child.ts"), [], { execPath: process.execPath, execArgv: ["--import", "tsx"], stdio: ["ignore", "ignore", "pipe", "ipc"] });
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -19,7 +19,7 @@ test("actual owned-role controller SIGKILL before dispatch, in inference, after 
     child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
     try {
       const ready = new Promise<{ directory: string; sequence: RoleSequenceRecord; requests: number }>((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`Actual role recovery child did not retain ${phase}: ${stderr}`)), 15_000);
+        timer = setTimeout(() => reject(new Error(`Actual role recovery child did not retain ${phase}: ${stderr}`)), ciTime(30_000));
         child.once("error", reject);
         child.once("message", (raw: unknown) => {
           clearTimeout(timer);

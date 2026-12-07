@@ -2870,3 +2870,29 @@ moguri#136, agento11y integration).
   without recording or approving anything. It is advice, not a grant.
 - **Migration.** Step 129 adds the `otlp_genai_schema` marker; disclosure-3
   export history cannot be relabelled as pre-129 lineage.
+
+## D89. Tokenless updates, bounded install request, branch-change reconcile
+
+**Decision, 2026-12-07.** Protocol 130 (moguri-sdk#50).
+
+- **No update token.** Moguri releases are public, so the updater always reads
+  them anonymously. The token APIs (`application.updates.setToken`,
+  `credential()`, the `update-token` request, `UpdateStatus.credential` and
+  `/updates token-help`) are removed. The service deletes a token saved by an
+  earlier version from the keychain at startup; a keychain failure is logged
+  and retried on the next start, never fatal.
+- **Install request.** The install request now waits up to 10 minutes instead
+  of the default 20 seconds, because the service copies and verifies the whole
+  bundle before replying. If the client disconnects before the reply is
+  written, the service disconnects the unarmed installer (which records a
+  partial journal and exits without touching the app) and records the install
+  as failed, so later update checks are not blocked by a pending install.
+- **Branch changes in managed worktrees.** A branch change made inside the
+  worktree (rename or switch) is adopted automatically while the recorded base
+  commit stays in the branch's history, so a session that moves to a new
+  branch keeps its PR attached. Reconcile is the manual path: it also works on
+  partial worktrees and adopts a branch that left the base, recording the merge
+  base. Detached HEAD, protected branches, another repository or a replaced
+  directory still block. The inspection diagnostic names what changed.
+- **Migration.** Step 130 adds the `tokenless_updates_schema` marker. No stored
+  row changes shape.

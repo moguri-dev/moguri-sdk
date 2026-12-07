@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ApplicationUpdate, UpdateInstallJournal } from "../packages/protocol/src/index.ts";
-import { reconcileInstallation } from "../apps/service/src/updates.ts";
+import { ApplicationUpdates, reconcileInstallation } from "../apps/service/src/updates.ts";
+import { GLOBAL_PROFILE_ID } from "../packages/protocol/src/index.ts";
+import { setupFixture } from "./fixture.ts";
 import { writeInstallJournal } from "../apps/service/src/update-installation.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
 
@@ -78,5 +80,22 @@ test("a live helper or an unverifiable running location keeps the installation u
     assert.equal((await reconcileInstallation(value(process.pid), { root: old.root, version: old.manifest.version })).status, "partial");
     assert.equal((await reconcileInstallation(value(), { root: undefined, version: old.manifest.version })).status, "partial");
     assert.equal((await reconcileInstallation(value(), { root: old.root, version: "development" })).status, "partial");
+  });
+});
+
+test("an install whose reply was lost is recorded as failed so later checks are not blocked", async () => {
+  await scenario(async ({ value }) => {
+    const fixture = await setupFixture(), global = fixture.service.store.view("_global");
+    try {
+      const installing: ApplicationUpdate = { ...value(), status: "installing" };
+      global.commit([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update: installing } }]);
+      const updates = new ApplicationUpdates(global, fixture.directory, undefined, () => false, () => {});
+      assert.equal(updates.hasPendingInstallation(), true);
+      await updates.abandonInstallation(installing.id);
+      const failed = updates.read(installing.id);
+      assert.equal(failed.status, "failed"); assert.match(failed.diagnostic!, /install reply was lost.*not replaced/);
+      assert.equal(updates.hasPendingInstallation(), false);
+      assert.equal(new ApplicationUpdates(global, fixture.directory, undefined, () => false, () => {}).hasPendingInstallation(), false);
+    } finally { global.close(); await fixture.close(); }
   });
 });

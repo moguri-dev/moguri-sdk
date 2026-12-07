@@ -136,23 +136,26 @@ test("managed dependency installation targets the selected checkout while sharin
     assert.ok(fixture.sdk.getState().snapshot!.dependencyCaches.some((receipt) => receipt.projectId === projectId && receipt.workspaceId === workspace.id));
   } finally { await fixture.close(); }
 });
-test("changed branches fail before inference and quarantine only their bound worktree", native, async () => {
+test("a detached HEAD fails before inference and quarantines only its bound worktree", native, async () => {
   const fixture = await gitFixture();
   try {
     const workspace = await fixture.create("moguri/generated-binding");
     const created = await fixture.sdk.sessions.create(fixture.session().projectId, "Generated changed branch", { modelId: fixture.modelId }, workspace.id);
-    fixture.git(["-C", workspace.path, "switch", "-c", "moguri/generated-external-change"]);
+    fixture.git(["-C", workspace.path, "switch", "--detach"]);
     await fixture.sdk.command({ type: "draft.save", sessionId: created.id!, expectedRevision: 0, text: "Generated branch must be checked first.", attachments: [] });
     await fixture.sdk.command({ type: "message.send", sessionId: created.id!, expectedRevision: 1, delivery: "queue" });
     await waitFor(() => fixture.sdk.getState().snapshot!.sessions.find((session) => session.id === created.id)?.status === "failed");
     assert.equal(fixture.requests.length, 0);
     assert.ok(fixture.sdk.getState().snapshot!.blockedWorkspaces.includes(workspace.id));
     assert.equal(fixture.sdk.getState().snapshot!.blockedProjects.includes(fixture.session().projectId), false);
+    const inspection = (await fixture.sdk.workspaces.inspect(workspace.id)).inspection;
+    assert.match(inspection.diagnostic!, /no longer on moguri\/generated-binding \(detached HEAD\)\. Inspect it before reconciling/);
+    await assert.rejects(() => fixture.sdk.workspaces.reconcile(workspace.id, workspace.revision), /detached HEAD/);
     await fixture.configure(); await fixture.send("Generated unaffected base-root answer.");
     assert.equal((await fixture.terminal()).status, "completed"); assert.equal(fixture.requests.length, 1);
   } finally { await fixture.close(); }
 });
-test("a rename made inside the worktree is adopted from Git's reflog before inference, keeping the change set", native, async () => {
+test("a rename or switch made inside the worktree is adopted before inference, keeping the change set", native, async () => {
   const fixture = await gitFixture();
   try {
     const workspace = await fixture.create("moguri/generated-placeholder-1234");
@@ -163,14 +166,39 @@ test("a rename made inside the worktree is adopted from Git's reflog before infe
     await fixture.sdk.command({ type: "draft.save", sessionId: created.id!, expectedRevision: 0, text: "Generated work after a branch rename.", attachments: [] });
     await fixture.sdk.command({ type: "message.send", sessionId: created.id!, expectedRevision: 1, delivery: "queue" });
     await waitFor(() => ["completed", "failed"].includes(fixture.sdk.getState().snapshot!.sessions.find((session) => session.id === created.id)?.status ?? ""));
-    const state = fixture.service.controller.snapshot(), adopted = state.managedWorkspaces.find((value) => value.id === workspace.id)!;
+    let state = fixture.service.controller.snapshot(), adopted = state.managedWorkspaces.find((value) => value.id === workspace.id)!;
     assert.equal(state.sessions.find((session) => session.id === created.id)!.status, "completed"); assert.equal(fixture.requests.length, 1);
     assert.equal(adopted.branch, "moguri/generated-topic-1234"); assert.equal(adopted.revision, workspace.revision + 1);
     assert.equal(adopted.baseCommit, workspace.baseCommit); assert.match(adopted.diagnostic!, /Adopted the Git rename of moguri\/generated-placeholder-1234/);
     assert.equal(state.changeSets.find((changeSet) => changeSet.id === workspace.changeSetId)!.branch, "moguri/generated-topic-1234");
     assert.equal(state.blockedWorkspaces.includes(workspace.id), false);
     fixture.git(["-C", workspace.path, "switch", "-c", "moguri/generated-switch"]);
-    await assert.rejects(() => fixture.sdk.workspaces.reconcile(workspace.id, adopted.revision), /branch or directory identity changed/);
+    await fixture.sdk.workspaces.reconcile(workspace.id, adopted.revision);
+    state = fixture.service.controller.snapshot(); adopted = state.managedWorkspaces.find((value) => value.id === workspace.id)!;
+    assert.equal(adopted.branch, "moguri/generated-switch"); assert.match(adopted.diagnostic!, /Reconciled the switch from moguri\/generated-topic-1234 to moguri\/generated-switch/);
+    assert.equal(state.changeSets.find((changeSet) => changeSet.id === workspace.changeSetId)!.branch, "moguri/generated-switch");
+    fixture.git(["-C", workspace.path, "checkout", "--ignore-other-worktrees", "main"]);
+    await assert.rejects(() => fixture.sdk.workspaces.reconcile(workspace.id, adopted.revision), /branch changed from moguri\/generated-switch to main/);
+  } finally { await fixture.close(); }
+});
+test("only an explicit reconcile adopts a branch that left the recorded base, recording the merge base", native, async () => {
+  const fixture = await gitFixture();
+  try {
+    const older = fixture.git(["rev-parse", "HEAD"]);
+    fixture.git(["-c", "user.name=Generated fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-m", "Generated newer base"]);
+    const workspace = await fixture.create("moguri/generated-rebased");
+    fixture.git(["-C", workspace.path, "switch", "-c", "moguri/generated-older", older]);
+    const inspection = (await fixture.sdk.workspaces.inspect(workspace.id)).inspection;
+    assert.match(inspection.diagnostic!, /branch changed from moguri\/generated-rebased to moguri\/generated-older\. Reconcile to adopt the new branch/);
+    const created = await fixture.sdk.sessions.create(fixture.session().projectId, "Generated off-base branch", { modelId: fixture.modelId }, workspace.id);
+    await fixture.sdk.command({ type: "draft.save", sessionId: created.id!, expectedRevision: 0, text: "Generated work off the base.", attachments: [] });
+    await fixture.sdk.command({ type: "message.send", sessionId: created.id!, expectedRevision: 1, delivery: "queue" });
+    await waitFor(() => fixture.sdk.getState().snapshot!.sessions.find((session) => session.id === created.id)?.status === "failed");
+    assert.equal(fixture.requests.length, 0);
+    await fixture.sdk.workspaces.reconcile(workspace.id, workspace.revision);
+    const state = fixture.service.controller.snapshot(), adopted = state.managedWorkspaces.find((value) => value.id === workspace.id)!;
+    assert.equal(adopted.branch, "moguri/generated-older"); assert.equal(adopted.baseCommit, older); assert.equal(adopted.status, "ready");
+    assert.deepEqual([state.changeSets.find((changeSet) => changeSet.id === workspace.changeSetId)!.branch, state.changeSets.find((changeSet) => changeSet.id === workspace.changeSetId)!.baseCommit], ["moguri/generated-older", older]);
   } finally { await fixture.close(); }
 });
 test("replaced owned directories never become symlink grants or silently fall back to the base project", async () => {

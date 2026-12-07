@@ -34,7 +34,7 @@ test("the actual pinned helper waits for shutdown, preserves the old bundle and 
         clearTimeout(timer); resolve({ protocolVersion: PROTOCOL_VERSION, baseUrl: value.baseUrl, wsUrl: value.wsUrl, token: value.token, pid: value.pid });
       });
     });
-    sdk = await new MoguriSdk(connection).ready(); await sdk.application.updates.setToken(`ghp_${"g".repeat(30)}`);
+    sdk = await new MoguriSdk(connection).ready();
     const started = await sdk.application.updates.check();
     let ready;
     for (let count = 0; count < 100; count++) {

@@ -373,7 +373,12 @@ export function removeOtlpGenAiFixtureMarker(db: DatabaseSync, events: readonly 
   if (events.some((event) => event.event_type === "telemetry.export_configured" && event.payload.configuration.disclosureVersion === 3)) {
     throw new Error("Generate genuine pre-129 history; actual disclosure-3 OTLP export configuration cannot be relabelled.");
   }
+  removeTokenlessUpdatesFixtureMarker(db);
   db.exec("DELETE FROM retention_metadata WHERE id='otlp_genai_schema'");
+}
+/** Protocol 130 only removed the update token and added optional reconcile behavior; no stored event shape distinguishes it. */
+export function removeTokenlessUpdatesFixtureMarker(db: DatabaseSync): void {
+  db.exec("DELETE FROM retention_metadata WHERE id='tokenless_updates_schema'");
 }
 export function removeExternalVoiceModelFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
   if (events.some((event) => event.event_type === "job.started" && event.payload.job.kind === "voice.inspect" ||

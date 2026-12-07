@@ -65,7 +65,6 @@ export class ApplicationRuntime {
   async updateQuery(query: UpdateQuery): Promise<UpdateResponse> {
     switch (query.type) {
       case "application.update.status": return { type: query.type, update: this.updates.status() };
-      case "application.update.credential": return { type: query.type, update: await this.updates.credentialStatus() };
       case "application.update.history": return { type: query.type, updates: this.updates.history() };
       case "application.update.read": return { type: query.type, update: this.updates.read(query.id) };
       case "application.update.install_preview": return { type: query.type, review: await this.updates.installPreview(query.id) };

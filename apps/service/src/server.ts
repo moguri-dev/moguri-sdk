@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { ControlPlane } from "./controller.ts";
 import { digest, EventStore } from "./store.ts";
 import type { ProviderAdapter } from "./provider.ts";
-import { CommandSchema, GLOBAL_PROFILE_ID, isApplicationCommand, isApplicationQuery, isUpdateQuery, isProfileCommand, isProfileQuery, MoguriError, parse, PROFILE_ID, PROTOCOL_VERSION, QUERY_TIMEOUT_MS, QUERY_ID_PATTERN, QueryCancellationSchema, QuerySchema, SpeechCaptureRequestSchema, StorageMoveRequestSchema, UpdateTokenRequestSchema, UpdateInstallRequestSchema, isRecord, TerminalInputSchema, type Connection, type StoredEvent, type RuntimeCloseOptions } from "../../../packages/protocol/src/index.ts";
+import { CommandSchema, GLOBAL_PROFILE_ID, isApplicationCommand, isApplicationQuery, isUpdateQuery, isProfileCommand, isProfileQuery, MoguriError, parse, PROFILE_ID, PROTOCOL_VERSION, QUERY_TIMEOUT_MS, QUERY_ID_PATTERN, QueryCancellationSchema, QuerySchema, SpeechCaptureRequestSchema, StorageMoveRequestSchema, UpdateInstallRequestSchema, isRecord, TerminalInputSchema, type Connection, type StoredEvent, type RuntimeCloseOptions } from "../../../packages/protocol/src/index.ts";
 import type { PlatformOptions } from "./platform.ts";
 import { retentionKey } from "./retention-key.ts";
 import { ProfileRuntime } from "./profiles.ts";
@@ -366,12 +366,14 @@ export async function startService(options: ServiceOptions) {
         }
         if (request.url === "/v1/application") {
           if (!rootProfiles.catalog().profiles.some((profile) => profile.id === profileId && profile.status === "ready")) throw new MoguriError("profile_missing", "Choose an actual ready profile before reviewing whole-store maintenance.", 404);
-          if (isRecord(body) && body.action === "update-token") {
-            const input = parse(UpdateTokenRequestSchema, body);
-            json(await rootApplication.updates.setToken(input.token)); return;
-          }
           if (isRecord(body) && body.action === "update-install") {
-            const accepted = await rootApplication.updates.prepareInstallation(parse(UpdateInstallRequestSchema, body), profileId);
+            // A client that disconnects before the reply is written will never confirm this install: its unarmed installer is cancelled and the install recorded as failed.
+            const lost = new AbortController(), replyLost = () => { if (!response.writableFinished) lost.abort(); };
+            response.once("close", replyLost);
+            const accepted = await rootApplication.updates.prepareInstallation(parse(UpdateInstallRequestSchema, body), profileId, lost.signal);
+            if (lost.signal.aborted) { await rootApplication.updates.abandonInstallation(accepted.id); return; }
+            response.off("close", replyLost);
+            response.once("close", () => { if (!response.writableFinished) void rootApplication.updates.abandonInstallation(accepted.id); });
             response.once("finish", () => {
               void (async () => {
                 try { await closeRuntime({ preserveTerminals: true }, true); await rootApplication.updates.armInstallation(); }

@@ -58,6 +58,18 @@ export function regenerable(path: string): boolean {
   const parts = path.replace(/\/$/, "").split("/");
   return parts.some((part) => REGENERABLE.has(part)) || /\.pyc$/.test(path);
 }
+/** Names what actually changed, so the user knows whether Reconcile can adopt it (a branch change) or it needs a look first. */
+export function workspaceDiagnostic(changes: { registered: boolean; repository: boolean; branch: { from: string; to: string | null } | null; directory: boolean }): string | null {
+  const reasons = [
+    ...(!changes.registered ? ["Git no longer registers this worktree"] : []),
+    ...(changes.repository ? ["it belongs to a different repository"] : []),
+    ...(changes.directory ? ["its directory was replaced"] : []),
+    ...(changes.branch ? [changes.branch.to ? `its branch changed from ${changes.branch.from} to ${changes.branch.to}` : `it is no longer on ${changes.branch.from} (detached HEAD)`] : []),
+  ];
+  if (!reasons.length) return null;
+  const branchOnly = reasons.length === 1 && changes.branch?.to;
+  return `Workspace registration or identity changed: ${reasons.join(", ")}. ${branchOnly ? "Reconcile to adopt the new branch." : "Inspect it before reconciling."}`;
+}
 export class ManagedWorkspaces {
   private readonly active = new Set<string>();
   private readonly parking = new Set<string>();
@@ -247,7 +259,7 @@ export class ManagedWorkspaces {
     const project = this.project(session);
     if (!session.workspaceId) { assertProjectFolder(project); return; }
     let inspection = await this.inspect(session.workspaceId, signal);
-    const adopted = await this.renameEvents(inspection, signal);
+    const adopted = await this.branchChangeEvents(inspection, signal);
     if (adopted) {
       const latest = this.workspace(session.workspaceId);
       if (latest.revision === inspection.workspace.revision && latest.branch === inspection.workspace.branch) this.host.commit(adopted);
@@ -256,14 +268,16 @@ export class ManagedWorkspaces {
     if (!inspection.registered || !inspection.canonical || inspection.diagnostic) throw new MoguriError("workspace_changed", inspection.diagnostic ?? "Managed Git/workspace binding changed. Inspect it before admitting another effect.", 409);
   }
   /**
-   * Events that adopt a branch rename run directly in this worktree (for example an agent's `git branch -m`), or null.
-   * Git's own reflog must chain the rename from the recorded branch to the current one, the recorded branch must be gone,
-   * and the root, repository, base lineage and ownership must be unchanged. A switch to another branch never qualifies.
+   * Events that adopt the branch the worktree is on now, when that is the only thing that changed (for example an agent's
+   * `git branch -m` or `git switch -c`), or null. The root, repository and ownership must be unchanged, the new branch must not be
+   * protected or used by another worktree, and no task or Git operation may be running there. Automatic recovery also needs the new
+   * branch to keep the recorded base commit in its history; `manual` is the user's explicit reconcile, which accepts any other base
+   * and records the merge base as the new one. Git's reflog only decides whether the diagnostic says rename or switch.
    */
-  private async renameEvents(inspection: WorkspaceInspection, requestedSignal?: AbortSignal): Promise<EventInput[] | null> {
+  private async branchChangeEvents(inspection: WorkspaceInspection, requestedSignal?: AbortSignal, manual = false): Promise<EventInput[] | null> {
     const workspace = inspection.workspace, branch = inspection.branch, snapshot = this.host.snapshot();
     if (!inspection.diagnostic || !inspection.exists || !inspection.canonical || !inspection.registered || !branch || branch === workspace.branch ||
-      workspace.status !== "ready" || !workspace.identity) return null;
+      !["ready", ...(manual ? ["partial"] : [])].includes(workspace.status)) return null;
     const project = this.host.project(workspace.projectId), current = { ...project, path: workspace.path };
     if ([this.settings().configuration(project.id).values.repo.mainBranch, "main", "master"].includes(branch)) return null;
     const changeSet = snapshot.changeSets.find((changeSet) => changeSet.id === workspace.changeSetId);
@@ -274,27 +288,36 @@ export class ManagedWorkspaces {
       snapshot.managedWorkspaces.some((other) => other.id !== workspace.id && other.projectId === workspace.projectId && other.status !== "removed" && other.branch === branch)) return null;
     const signal = requestedSignal ? AbortSignal.any([requestedSignal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
     const disabledFilters = await this.filters(project, signal);
+    let renamed = false, baseCommit = workspace.baseCommit, identity = workspace.identity;
     try {
       const metadata = await lstat(workspace.path, { bigint: true });
       const common = await realpath((await this.git(current, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal, disabledFilters)).trim());
-      if (String(metadata.ino) !== workspace.identity.inode || common !== workspace.gitCommonDir) return null;
+      if (identity ? String(metadata.ino) !== identity.inode : !manual) return null;
+      if (common !== workspace.gitCommonDir) return null;
+      identity ??= { device: String(metadata.dev), inode: String(metadata.ino) };
       const heads = (await this.git(current, ["for-each-ref", "--format=%(refname)", `refs/heads/${workspace.branch}`], signal, disabledFilters)).split("\n");
-      if (heads.includes(`refs/heads/${workspace.branch}`)) return null;
-      const log = await this.git(current, ["reflog", "show", "--format=%gs", `refs/heads/${branch}`, "--"], signal, disabledFilters);
-      let name = workspace.branch;
-      for (const subject of log.split("\n").reverse()) {
-        const rename = /^Branch: renamed refs\/heads\/(.+) to refs\/heads\/(.+)$/.exec(subject);
-        if (rename?.[1] === name) name = rename[2]!;
+      if (!heads.includes(`refs/heads/${workspace.branch}`)) {
+        const log = await this.git(current, ["reflog", "show", "--format=%gs", `refs/heads/${branch}`, "--"], signal, disabledFilters);
+        let name = workspace.branch;
+        for (const subject of log.split("\n").reverse()) {
+          const rename = /^Branch: renamed refs\/heads\/(.+) to refs\/heads\/(.+)$/.exec(subject);
+          if (rename?.[1] === name) name = rename[2]!;
+        }
+        renamed = name === branch;
       }
-      if (name !== branch) return null;
-      await this.git(current, ["merge-base", "--is-ancestor", workspace.baseCommit, "HEAD"], signal, disabledFilters);
+      try { await this.git(current, ["merge-base", "--is-ancestor", workspace.baseCommit, "HEAD"], signal, disabledFilters); }
+      catch (error) {
+        if (!manual || requestedSignal?.aborted) throw error;
+        baseCommit = (await this.git(current, ["merge-base", workspace.baseCommit, "HEAD"], signal, disabledFilters)).trim();
+      }
     } catch (error) {
       if (requestedSignal?.aborted) throw error;
       return null;
     }
-    const next = { ...workspace, branch, revision: workspace.revision + 1,
-      diagnostic: `Adopted the Git rename of ${workspace.branch} to ${branch} made in this worktree; Git's reflog proved it. Root, base and change set were preserved.` };
-    return [this.event(next), { event_type: "change_set.saved", profile_id: snapshot.profileId, project_id: workspace.projectId, payload: { changeSet: { ...changeSet, branch } } }];
+    const how = renamed ? `the Git rename of ${workspace.branch} to ${branch}` : `the switch from ${workspace.branch} to ${branch}`;
+    const next: ManagedWorkspace = { ...workspace, branch, baseCommit, identity, status: "ready", revision: workspace.revision + 1,
+      diagnostic: `${manual ? "Reconciled" : "Adopted"} ${how} made in this worktree. Root and change set were preserved${baseCommit === workspace.baseCommit ? "" : `; the base is now ${baseCommit.slice(0, 12)}`}.` };
+    return [this.event(next), { event_type: "change_set.saved", profile_id: snapshot.profileId, project_id: workspace.projectId, payload: { changeSet: { ...changeSet, branch, baseCommit } } }];
   }
   async inspect(id: string, requestedSignal?: AbortSignal): Promise<WorkspaceInspection> {
     const workspace = this.workspace(id), project = this.host.project(workspace.projectId), signal = requestedSignal ? AbortSignal.any([requestedSignal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
@@ -314,7 +337,7 @@ export class ManagedWorkspaces {
     const branch = (await this.git(current, ["branch", "--show-current"], signal, disabledFilters)).trim(), head = (await this.git(current, ["rev-parse", "--verify", "HEAD"], signal, disabledFilters)).trim();
     const status = (await this.git(current, ["status", "--porcelain=v1", "--untracked-files=normal"], signal, disabledFilters)).trim();
     const changed = workspace.identity && workspace.identity.inode !== String(metadata.ino);
-    return { workspace, registered, locked, exists: true, canonical, branch, head, status, diagnostic: !registered || common !== workspace.gitCommonDir || branch !== workspace.branch || changed ? "Workspace registration, repository, branch or directory identity changed. Reconcile only after actual inspection." : null };
+    return { workspace, registered, locked, exists: true, canonical, branch, head, status, diagnostic: workspaceDiagnostic({ registered, repository: common !== workspace.gitCommonDir, branch: branch !== workspace.branch ? { from: workspace.branch, to: branch || null } : null, directory: Boolean(changed) }) };
   }
   recover(): void {
     for (const workspace of this.host.snapshot().managedWorkspaces.filter((value) => value.status === "creating" || value.status === "removing")) this.saved(workspace.id, { status: "partial", diagnostic: "Service restarted during Git creation/removal. Existing state was not retried; inspect and reconcile the exact owned root." });
@@ -440,7 +463,7 @@ export class ManagedWorkspaces {
         }
       }
       if (!absent && inspection.diagnostic) {
-        const adopted = await this.renameEvents(inspection);
+        const adopted = await this.branchChangeEvents(inspection, undefined, true);
         if (adopted) {
           if (this.workspace(workspace.id).revision !== command.expectedRevision) throw new MoguriError("workspace_conflict", "Workspace changed during Git-rename inspection. Nothing was rebound.", 409);
           return finish(adopted, { revision: workspace.revision + 1 });

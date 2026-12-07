@@ -62,7 +62,7 @@ export class MoguriClient {
       (this.refreshError.status >= 500 || [408, 429].includes(this.refreshError.status)))) throw this.refreshError;
     this.openSocket();
   }
-  protected async request(path: string, body?: unknown, signal?: AbortSignal, connection = this.connection): Promise<unknown> {
+  protected async request(path: string, body?: unknown, signal?: AbortSignal, connection = this.connection, timeoutMs = 20_000): Promise<unknown> {
     signal?.throwIfAborted();
     const began = performance.now(), generation = this.generation;
     const command = isRecord(body) && isRecord(body.command) ? body.command.type : null;
@@ -70,7 +70,7 @@ export class MoguriClient {
       command === "session.create" || command === "draft.save" || command === "message.send" ? command : "other";
     let headersMs: number | null = null, bodyMs: number | null = null, status: number | null = null, completed = false, observed: ResponseTiming | undefined;
     const requestId = path === "/v1/query" ? crypto.randomUUID() : null;
-    const deadline = AbortSignal.timeout(requestId ? QUERY_TIMEOUT_MS + QUERY_REPLY_GRACE_MS : 20_000);
+    const deadline = AbortSignal.timeout(requestId ? QUERY_TIMEOUT_MS + QUERY_REPLY_GRACE_MS : timeoutMs);
     const requested = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const headers = { Authorization: `Bearer ${connection.token}`, "X-Moguri-Profile": this.profileId, ...(body ? { "Content-Type": "application/json" } : {}) };
     let cancellation: Promise<ClientError | null> | undefined;
