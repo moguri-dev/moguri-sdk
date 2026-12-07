@@ -1,0 +1,31 @@
+name: Auto release
+# Every merge to main ships a release. A merge that changed package.json's version (an explicit bump, or a
+# "release: X.Y.Z" PR from scripts/release.mjs) is tagged as it is; any other merge gets a patch bump PR that this
+# workflow merges and tags. The tag then dispatches release.yml. See docs/releasing.md.
+on:
+  push:
+    branches: [main]
+permissions: {}
+# Releases are serialized and never cancelled, so two quick merges ship two patch releases in order.
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+jobs:
+  release:
+    name: Tag or bump
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - run: node scripts/auto-release.mjs

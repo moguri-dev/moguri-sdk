@@ -33,8 +33,10 @@ approximated:
 - Finite token/USD budgets, including profile and global caps. Claude Code makes
   its own model calls, so Moguri cannot reserve before each dispatch (D25).
 - Sandbox and Remote envs, Autopilot, side, subagent, settings and
-  multi-repository chats, attachments other than pasted text, mid-turn steering
-  and Moguri model options.
+  multi-repository chats, and attachments other than pasted text and (Claude
+  Agent only) PNG images. Moguri model options never apply: selecting a harness
+  model clears them, and clients show thinking and context as provider defined.
+  A steer interrupts the turn (see Steering).
 - Remembered grants for Claude Code tools. Each prompt is approved once.
 
 ## Authentication and terms
@@ -100,6 +102,39 @@ long-lived streaming session:
    context.
 6. Claude Code's result becomes `agent.usage`, then the worker closes input,
    confirms the process exited and reports the terminal outcome.
+7. Claude Code repeats `system/init` for its own internal follow-up turns. A
+   repeated init for the bound native session is ignored; an init for a
+   different native session fails the turn.
+8. On a chat's first turn, while the title is still the factory title, the
+   worker first runs one separate tool-less `claude -p` call with the same model
+   (`--tools ""`, `--max-turns 1`, `--no-session-persistence`) and the chat-title
+   prompt, and waits up to 20 seconds for it before Claude Code starts on the
+   request. A valid title becomes `agent.title_reported` (protocol 128), which
+   may land before the native session is bound. It costs a few tokens, which
+   join the harness usage estimate. A slower naming call keeps running alongside
+   the turn; a failed one is logged with its stderr tail and never fails the
+   turn; a user rename always wins.
+9. Attached PNG images go to Claude Code as base64 image blocks ahead of the
+   prompt text in the same user message.
+10. Harness usage (`agent.usage`, `agent.title_reported`) never becomes a chat
+   notice. Retained telemetry folds it into the session and turn estimates:
+   tokens (cache read/write included), the harness's USD estimate and its model
+   calls (`harnessCalls`), which clients show in the pricing panel and turn
+   information.
+
+### Tool preference
+
+Every harness gets Moguri's work rules with its instructions
+(`MOGURI_HARNESS_WORK_RULES`): read, search and list files with the harness's
+native tools (Claude Code's Read, Grep and Glob) or tools Moguri exposes, not
+shell `cat`, `sed`, `awk`, `grep`, `find` or `ls`; create and change files with
+native file tools; keep the shell for builds, tests, git and programs.
+
+### Steering
+
+A steer on a running harness turn interrupts it and sends the steer as the next
+prompt with a note asking the agent to continue the interrupted work afterwards.
+The interrupted native session is resumed when the usual resume rules allow it.
 
 ### Approval policy
 
@@ -121,6 +156,12 @@ for that name or `*` and a default deny apply before autonomy.
   never over an explicit, exact-command or default deny.
 - A tool result for a call Moguri never approved is recorded as `unconfirmed` and
   settles the turn as partial.
+- Permission-only prompts such as `SandboxNetworkAccess` (Claude Code asking to
+  let a sandboxed command reach a host) get a fresh id and never a `tool_use` or
+  `tool_result`. They go through the same review, and the worker then records
+  Moguri's decision as their result: `completed` when allowed, `denied` when not.
+  Any effects belong to the command that asked, so an allowed prompt never
+  leaves the turn partial or blocks archiving and deleting the chat.
 - Read-only sessions run Claude in `plan` mode and deny every non-read tool. A
   switch to read-only during a turn applies to every later approval in it.
 - Paths outside the root are denied. Approvals are serialized; a second
@@ -333,7 +374,7 @@ prompt's own usage, not native-session totals.
 contacts Anthropic or reads credentials. Coverage includes stream normalization,
 policy mapping, environment curation, approval and denial, resume, stop and
 process-group cleanup, hard denials over the script exception, unapproved
-results, resume safety, transcript handoff, pasted text, missing sign-in and the
+results, allowed and denied sandbox network prompts followed by archive, resume safety, transcript handoff, pasted text, missing sign-in and the
 108 migration.
 
 `tests/codex-agent.test.ts` drives a generated `tests/fixtures/fake-codex.mjs`

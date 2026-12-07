@@ -2,10 +2,11 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { insideLocalRoot, projectIdentifier, SessionHomeRootSchema, type SessionHomeRoot, type SessionRepositoryProposal } from "../../../packages/protocol/src/sessions.ts";
 import { Value } from "typebox/value";
-import { chatTitlePrompt, type ChatTitleRecord } from "../../../packages/protocol/src/chat-titles.ts";
+import { CHAT_TITLE_PROMPT, chatTitlePrompt, type ChatTitleRecord } from "../../../packages/protocol/src/chat-titles.ts";
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
-import { followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
-import { ACP_AGENT_SPECS, ACP_HARNESSES, acpAgentModelName, agentHarnessName, agentHarnessOf, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { commandFollowUpFacts, followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
+import { existingProjectFor } from "./project-identity.ts";
+import { ACP_AGENT_SPECS, ACP_HARNESSES, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
@@ -37,8 +38,9 @@ import type { Message } from "@earendil-works/pi-ai";
 import {
   TaskProgressToolSchema, AgentTerminalReadSchema, defaultModelPreferences,
   attachmentBytes, attachmentDigests, documentDescriptor, isDocumentTool,
-  canonicalModelResponse, CommandSchema, isPlatformCommand, isQuestionCommand, isRecord, isPasteFilePath, MAX_TEXT, modelContextWindows, supportsModelContextWindow, modelSelection, MoguriError, parse, pasteLineCount, PROFILE_ID, projectEvents, PROTOCOL_VERSION, resolveControls, automaticApprovalsEnabled, selectAutonomyControls, SKIPPED_ANSWER, selectModelControls, AskUserCallSchema, askUserQuestions,
+  canonicalModelResponse, CommandSchema, isPlatformCommand, isQuestionCommand, isRecord, isPasteFilePath, MAX_TEXT, modelContextWindows, supportsModelContextWindow, modelSelection, MoguriError, parse, pasteLineCount, PROFILE_ID, projectEvents, PROTOCOL_VERSION, resolveControls, fallbackUnavailableDefaultModel, automaticApprovalsEnabled, selectAutonomyControls, SKIPPED_ANSWER, selectModelControls, AskUserCallSchema, askUserQuestions,
   type CommandEnvelope, type CommandResult, type Controls, type EventInput, type Project, type Session, type Snapshot, type StoredEvent, type ToolCall,
+  SESSION_GROUP_STOP_LIMIT, type GroupStopRecorded,
   type SessionMode, type ControlDefaults, type RememberApproval, type ChatWriter,
   type ExecutionCommand, type RemoteExecution, type Usage, type ProjectArtifactChoice, type QuestionCommand, type QuestionAnswer, type UserQuestion,
   type GlobalBudgetCapacity, type ModelAdviceSource, type RoutingTurn, KUPO_MODEL_ID,
@@ -77,7 +79,7 @@ import { validateTool, executeTool } from "./tools.ts";
 import { effectiveTools, repositoryTools } from "./tools.ts";
 import { sourceRoot } from "./repository-source.ts";
 import { recoverCachedUsage, RetainedTelemetry } from "./retained-telemetry.ts";
-import type { SideContext } from "../../../packages/protocol/src/index.ts";
+import type { PermissionCheck, SideContext } from "../../../packages/protocol/src/index.ts";
 import { catalogForModel, discoverTools, toolSchemaDigest } from "./tool-catalog.ts";
 import { directMcpTool, directMcpSchema, modelToolName, resolveDirectMcpCall, type DirectMcpTool } from "./direct-mcp-tools.ts";
 import { envLabel, McpToolInfoSchema, type QueueItem } from "../../../packages/protocol/src/index.ts";
@@ -85,6 +87,7 @@ import { CommandJobReadSchema, retainedToolText, type ToolingQuery, type Tooling
 import { publicToolResults } from "./retained-tool-results.ts";
 import { SessionCoordination, coordinatedMessageContext } from "./session-coordination.ts";
 import { previewSessionBulk } from "./session-bulk.ts";
+import { SESSION_GROUP_EVENT_TYPES, memberStatus, sessionGroupOverview } from "./session-groups.ts";
 import { sessionWaiting, type SessionControlsCommand } from "../../../packages/protocol/src/session-controls.ts";
 import { ToolDeliveriesSchema } from "../../../packages/protocol/src/chat-outputs.ts";
 import { SessionStateSql } from "./session-state-sql.ts";
@@ -291,6 +294,9 @@ function compactablePrefix(selection: ReturnType<typeof selectCompactionPrefix>,
  * True when the user held this queued item themselves (Cmd/Ctrl+Enter or a held send) and no later service hold, such as stop,
  * rewind, archive or recovery, covered it. The scan walks back from the newest event and ends at the item's enqueue.
  */
+/** Appended to a steer that interrupts an agent harness turn so the earlier request is not dropped. */
+export const HARNESS_STEER_NOTE = "After you finish this request, continue the earlier work I asked for in this session. Reread my previous prompt if you need to.";
+export function harnessSteerText(text: string): string { return `${text.trimEnd()}\n\n${HARNESS_STEER_NOTE}`; }
 function heldByUser(history: readonly StoredEvent[], sessionId: string, itemId: string): boolean {
   for (let index = history.length - 1; index >= 0; index--) {
     const event = history[index]!;
@@ -529,6 +535,9 @@ export class ControlPlane extends EventEmitter {
       sessionControlsQuery: (query) => query.type === "session.wait.preview" ?
         { type: query.type, preview: this.coordination.waitPreview(query.sessionId, query.targetSessionId) } :
         { type: query.type, preview: previewSessionBulk(this.snapshot(), query.input) },
+      sessionGroupQuery: (groupId) => ({ type: "session.group.overview", overview: this.groupOverview(groupId) }),
+      groupStopping: (groupId) => this.groupStopping(groupId),
+      permissionCheck: (query) => ({ type: query.type, check: this.permissionCheck(query.sessionId, query.tool, query.arguments) }),
       generationCommand: (command, finish) => this.generations.execute(command, finish),
       roleProposal: (id) => this.ownedRoles.proposal(id),
       compoundProposal: (id, stepId) => this.compound.proposal(id, stepId),
@@ -860,6 +869,8 @@ export class ControlPlane extends EventEmitter {
     const scriptNotifications = scriptReviewAttention({ profileId: this.profileId, scriptReviews: this.projection.scriptReviews,
       attention: this.projection.attention, sessions: this.projection.sessions });
     if (scriptNotifications.length) this.commit(scriptNotifications);
+    const interruptedGroupStops = this.recoverGroupStops();
+    if (interruptedGroupStops.length) this.commit(interruptedGroupStops);
     const interruptedCommands = this.queuedCommands.recover();
     if (interruptedCommands.length) this.commit(interruptedCommands);
     this.candidateCleanup.migrate();
@@ -2074,12 +2085,17 @@ export class ControlPlane extends EventEmitter {
   private startup(projectId: string | null, overrides: ControlDefaults = {}) {
     const configuration = projectId ? this.platform.sessions.projects.configuration(projectId) : null;
     const settings = this.projection.settings;
-    return resolveControls([
+    const resolved = resolveControls([
       { source: "global", values: settings.values.startup.global },
       { source: "profile", values: settings.values.startup.profile },
       { source: "project", values: configuration?.values.defaults ?? {} },
       { source: "session", values: overrides },
     ], { settingsRevision: settings.revision, projectRevision: configuration?.revision ?? null }, this.projection.lastModelSelection);
+    // Before discovery finishes, an absent model is unknown rather than retired, so the saved default is kept.
+    if (!this.provider.state.catalogue) return resolved;
+    const offered = new Set(this.snapshot().provider.models.map((model) => model.id));
+    return fallbackUnavailableDefaultModel(resolved, (modelId) => Boolean(agentHarnessOf(modelId)) || offered.has(modelId),
+      this.projection.sessions.filter((session) => session.kind === "agent"));
   }
   private session(id: string): Session {
     const session = this.projection.sessions.find((session) => session.id === id);
@@ -2097,7 +2113,7 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.jobs.some((job) => job.projectClone?.path === path && ["running", "waiting_input"].includes(job.status))) throw new MoguriError("clone_pending", "This destination still belongs to its original clone job. Finish or cancel it before explicitly importing its files.", 409);
     if (this.projection.repositoryImports.some((batch) => batch.status === "running" && batch.items.some((item) =>
       item.path === path && ["pending", "running"].includes(item.status)) || batch.items.some((item) => item.path === path && item.status === "partial" && !item.inspection))) throw new MoguriError("repository_import_pending", "This destination belongs to its original import batch or uninspected partial intent. Inspect that exact owner before explicitly importing its files.", 409);
-    const existing = this.projection.projects.find((project) => project.path === path);
+    const existing = existingProjectFor(this.projection.projects, path);
     if (existing) return { project: existing, added: false };
     if (name && this.projection.projects.some((project) => project.name.toLowerCase() === name.toLowerCase())) throw new MoguriError("project_name", "Choose a unique local project name containing only letters, numbers, hyphens or underscores.", 409);
     return { project: { id: randomUUID(), name: name ?? projectIdentifier(basename(path), this.projection.projects.map((project) => project.name)), path }, added: true };
@@ -2197,8 +2213,10 @@ export class ControlPlane extends EventEmitter {
       if (!existing && this.projection.settings.values.interactions.confirmRepositoryImport !== false) continue;
       try {
         if (sessionSubtree(this.projection.sessions, session.id).some((value) => this.repositoryBindBlocker(value))) continue;
-        const identity = this.observedRepositoryRoot(proposal);
+        let identity = this.observedRepositoryRoot(proposal);
         const { project, added } = existing ? { project: existing, added: false } : this.projectAddition(identity.root);
+        // Another checkout or worktree of an existing project binds to that project's own folder, never a numbered copy.
+        if (project.path !== identity.root) identity = sourceRootSync(project.path);
         this.commit([...(added ? [this.projectAddedEvent(project)] : []), ...this.repositoryBindEvents(session, project, identity, "service")]);
       } catch (error) {
         const key = `${session.id}:${proposal.observedAt}`;
@@ -2377,6 +2395,13 @@ export class ControlPlane extends EventEmitter {
     return { ...common, root: member ? join(workspace.stage.workspace, member.directory) : workspace.stage.workspace,
       native: { workspaceId: workspace.id, inputDigest: workspace.inputDigest, configurationDigest: workspace.configDigest,
         workerDigest: config.qualification.workerDigest, guestRoot: scope.root, ...(executionId ? { executionId } : {}) } };
+  }
+  /** Dry run only: evaluates the same authorization a real call gets, without recording, approving or running anything. */
+  private permissionCheck(sessionId: string, tool: string, args: Record<string, unknown>): PermissionCheck {
+    const session = this.session(sessionId), call: ToolCall = { id: `permission-check-${randomUUID()}`, name: tool, arguments: structuredClone(args) };
+    const root = this.toolScope(session, call).root, authorization = this.authorization(session, call, root);
+    const source = authorization.actor === "policy" ? "policy" : authorization.ruleId === `autonomy:${session.id}` ? "autonomy" : authorization.ruleId ? "rule" : "default";
+    return { decision: authorization.decision, reason: authorization.reason, ruleId: authorization.ruleId ?? null, source, root, env: session.controls.env };
   }
   private authorization(session: Session, call: ToolCall, root: string | null) {
     try { this.platform.skillAdmissions.assertTool(session, call, root); }
@@ -3002,6 +3027,56 @@ export class ControlPlane extends EventEmitter {
       if (cleanupFailure) throw cleanupFailure;
       throw error;
     } finally { for (const id of locked) this.deletingSessions.delete(id); }
+  }
+  private groupEvents(): StoredEvent[] {
+    const types = new Set<string>(SESSION_GROUP_EVENT_TYPES);
+    return this.history.filter((event) => event.profile_id === this.profileId && types.has(event.event_type));
+  }
+  private groupOverview(groupId: string) { return sessionGroupOverview(this.snapshot(), this.groupEvents(), groupId); }
+  private groupStopping(groupId: string): boolean {
+    if (!this.projection.sessionGroups.some((group) => group.id === groupId)) return false;
+    const stop = this.groupOverview(groupId).lastStop;
+    return Boolean(stop && !stop.settled);
+  }
+  /** Stop group (D84): one reviewed request, then each member through the ordinary session.stop path, each outcome recorded on its own. */
+  private stopGroup(groupId: string, expectedDigest: string, finish: WorkspaceFinish): CommandResult {
+    const overview = this.groupOverview(groupId);
+    if (overview.stop.digest !== expectedDigest) throw new MoguriError("session_group_stale", "The group's chats changed after review. Review the group again; nothing was stopped.", 409);
+    if (overview.lastStop && !overview.lastStop.settled) throw new MoguriError("session_group_stopping", "A Stop group request for this group is still settling. No second request was made.", 409);
+    if (!overview.stop.sessionIds.length) throw new MoguriError("session_group_empty", "This group has no chats to stop. Nothing was requested.", 409);
+    if (overview.stop.sessionIds.length > SESSION_GROUP_STOP_LIMIT) throw new MoguriError("session_group_limit", `Stop group handles at most ${SESSION_GROUP_STOP_LIMIT} chats. Nothing was stopped.`, 409);
+    const stopId = randomUUID(), base = { profile_id: this.profileId, project_id: overview.projectId };
+    finish([{ ...base, event_type: "session.group_stop_requested", payload: { stopId, groupId, membershipRevision: overview.membershipRevision, sessionIds: overview.stop.sessionIds } }], { id: stopId });
+    for (const sessionId of overview.stop.sessionIds) {
+      let outcome: GroupStopRecorded["outcome"], diagnostic: string | null = null;
+      try {
+        const session = this.session(sessionId), status = memberStatus(session), waiting = sessionWaiting(session);
+        if (status !== "running" && status !== "waiting_approval" && status !== "queued" && !waiting) outcome = "already_idle";
+        else {
+          if (waiting) this.coordination.waitCommand({ type: "session.wait.cancel", sessionId, waitId: session.wait!.id, expectedRevision: session.wait!.revision },
+            Object.assign((events: EventInput[], result: CommandResult = {}) => { this.commit(events); return result; }, {}));
+          this.stop(sessionId);
+          outcome = "stop_requested";
+        }
+      } catch (error) {
+        console.error("Stop group could not stop one member chat:", error instanceof MoguriError ? error.code : "group_member_stop");
+        outcome = "failed";
+        diagnostic = error instanceof MoguriError ? error.message : "Stopping this chat failed. Inspect it; nothing was reported as stopped.";
+      }
+      this.commit([{ ...base, event_type: "session.group_stop_recorded", payload: { stopId, groupId, sessionId, outcome, diagnostic } }]);
+    }
+    this.wake();
+    return { id: stopId };
+  }
+  /** A restart mid-stop never re-sends cancellation: members without an outcome are recorded as not stopped by this request. */
+  private recoverGroupStops(): EventInput[] {
+    const events = this.groupEvents(), requests = events.flatMap((event) => event.event_type === "session.group_stop_requested" ? [event] : []);
+    const recorded = new Set(events.flatMap((event) => event.event_type === "session.group_stop_recorded" ? [`${event.payload.stopId}:${event.payload.sessionId}`] : []));
+    return requests.flatMap((request) => request.payload.sessionIds.filter((sessionId) => !recorded.has(`${request.payload.stopId}:${sessionId}`)).map((sessionId): EventInput => ({
+      event_type: "session.group_stop_recorded", profile_id: this.profileId, project_id: request.project_id,
+      payload: { stopId: request.payload.stopId, groupId: request.payload.groupId, sessionId, outcome: "failed",
+        diagnostic: "Moguri restarted before this chat's stop was requested. Nothing was replayed; stop it again if it is still running." },
+    })));
   }
   private async bulkSessions(command: Extract<SessionControlsCommand, { type: "sessions.bulk" }>, finish: WorkspaceFinish): Promise<CommandResult> {
     const preview = previewSessionBulk(this.snapshot(), command.input);
@@ -4329,7 +4404,6 @@ export class ControlPlane extends EventEmitter {
       throw new MoguriError(`${code}_budget`, `${product} owns its model calls, so Moguri cannot enforce token/USD caps for ${name}. Use an Unlimited session with no profile or global cap.`, 409);
     }
     if (session && (session.kind !== "agent" || session.repositories)) throw new MoguriError(`${code}_session`, `${name} runs ordinary single-root chats only. Side, subagent, settings and multi-repository chats keep Moguri's own loop.`, 409);
-    if (controls.modelOptions) throw new MoguriError(`${code}_options`, `${name} uses ${product}'s own thinking and context settings. Clear Moguri model options before selecting it.`, 409);
     // Codex can run commands without asking (exec-policy rules; known-safe reads before 0.149), so default deny could not be enforced beforehand.
     if (harness === "codex-agent" && this.projection.settings.values.permissions.defaultDecision === "deny") {
       throw new MoguriError("codex_agent_policy", "Your default tool policy is deny, but Codex can run some commands without asking (its own exec-policy rules, and known-safe reads before Codex 0.149). Codex Agent stays blocked; no other model was substituted.", 409);
@@ -4528,6 +4602,7 @@ export class ControlPlane extends EventEmitter {
         if (proposal?.status !== "pending" || proposal.root.root !== command.path) throw new MoguriError("chat_repository_proposal", "Import only the exact repository this chat is currently proposing. No other directory was imported.", 409);
         identity = this.observedRepositoryRoot(proposal);
         ({ project, added } = this.projectAddition(identity.root));
+        if (project.path !== identity.root) identity = sourceRootSync(project.path);
       }
       const events = [...(added ? [this.projectAddedEvent(project)] : []), ...this.repositoryBindEvents(session, project, identity, "user")];
       const result = finish(events, { id: project.id, revision: session.revision + 1 });
@@ -4588,6 +4663,7 @@ export class ControlPlane extends EventEmitter {
     }
     if (command.type === "session.wait" || command.type === "session.wait.cancel") return this.coordination.waitCommand(command, finish);
     if (command.type === "sessions.bulk") return this.bulkSessions(command, finish);
+    if (command.type === "session.group.stop") return this.stopGroup(command.groupId, command.expectedDigest, finish);
     if (command.type === "coordination.grant" || command.type === "coordination.message" || command.type === "coordination.control") return this.coordination.execute(command, finish);
     if (command.type === "repository.trust.approve" || command.type === "repository.trust.revoke") {
       owner?.guard();
@@ -4770,6 +4846,10 @@ export class ControlPlane extends EventEmitter {
           controls.modelOptions?.thinkingEffort !== session.controls.modelOptions?.thinkingEffort) {
           const { preferredThinkingEffort: _, ...changed } = controls; controls = changed;
         }
+        // A harness owns its thinking and context settings ("provider defined"), so Moguri model options never stick to its sessions.
+        if (agentHarnessOf(controls.modelId) && controls.modelOptions) {
+          const { modelOptions: _, ...owned } = controls; controls = owned;
+        }
         this.available(controls, false, session, true);
         return finish([this.event(session, "session.configured", { controls, ...(selected || autonomyChanged ? { autonomySelection: {
           actor: "user" as const, commandId: envelope.id, commandDigest, autonomy: controls.autonomy,
@@ -4854,8 +4934,10 @@ export class ControlPlane extends EventEmitter {
         this.platform.inputs.assertDraftReady(session.id);
         const live = this.liveSolverTurn(session);
         const delivery = command.delivery === "auto" ? command.held || !live ? "queue" : "steer" : command.delivery;
-        const steerHarness = agentHarnessOf(session.controls.modelId);
-        if (delivery === "steer" && steerHarness) throw new MoguriError("agent_harness_steer", `${agentHarnessName(steerHarness)} supports Queue and Interrupt. Mid-turn steering into the harness is not qualified; your draft was preserved.`, 409);
+        // Harnesses cannot take input mid-turn, so a steer interrupts the native turn and runs next with a note to resume the earlier request.
+        if (delivery === "steer" && agentHarnessOf(session.controls.modelId) && !command.held && !parseSlashInput(session.draft.text)) {
+          return this.enqueuePrompt(session, { text: harnessSteerText(session.draft.text), attachments: session.draft.attachments }, "interrupt", false, true, finish);
+        }
         const slash = parseSlashInput(session.draft.text);
         if (slash?.name === "yolo" && !command.held) {
           if (slash.argument) throw new MoguriError("yolo_input", "Use /yolo without arguments. The actual draft and hard policy were preserved.");
@@ -5296,7 +5378,8 @@ export class ControlPlane extends EventEmitter {
       if (!session) continue;
       const records = next.chatTitles?.filter((record) => record.sessionId === session.id) ?? [];
       const record = records.find((record) => ["pending", "running"].includes(record.status));
-      if (event.event_type === "turn.started" && session.titleSource === "factory" && session.titleRevision === 0 && session.kind === "agent" &&
+      // Claude Agent chats are named by their own model inside the harness run (agent.title_reported), not by a separate naming model.
+      if (event.event_type === "turn.started" && session.titleSource === "factory" && session.titleRevision === 0 && session.kind === "agent" && agentHarnessOf(session.controls.modelId) !== "claude-agent" &&
         !records.length && !event.payload.item.command && event.payload.item.text.trim() && session.messages.filter((message) => message.role === "user").length === 1 &&
         next.settings.values.chatTitles?.enabled !== false) {
         events.push(this.titleEvent(newChatTitle(this.store, session, event)));
@@ -5367,6 +5450,16 @@ export class ControlPlane extends EventEmitter {
   private lifecycleDerived(next: Snapshot, primary: StoredEvent[], advancing: ReadonlySet<string | null | undefined> = new Set()): EventInput[] {
     const events: EventInput[] = [];
     for (const event of primary) {
+      if (event.event_type === "job.finished" && event.session_id && !this.shuttingDown) {
+        const session = next.sessions.find((value) => value.id === event.session_id);
+        if (!session || this.removingSession(session.id) || advancing.has(session.id) || events.some((queued) => queued.session_id === session.id)) continue;
+        const facts = commandFollowUpFacts(next, session, [...this.history, ...primary], event.payload.jobId);
+        if (!facts) continue;
+        try { this.assertLifecycleTurn(session); }
+        catch (error) { console.error("Command follow-up was not queued:", error instanceof MoguriError ? error.code : "lifecycle_admission"); continue; }
+        events.push(this.lifecycleEvent(session, facts));
+        continue;
+      }
       if (event.event_type !== "turn.finished" || event.payload.outcome !== "completed" || !event.session_id || this.shuttingDown) continue;
       const session = next.sessions.find((value) => value.id === event.session_id);
       // A released user prompt runs first; the wrap-up follows the last queued request, as it does for unheld queued work.
@@ -5552,8 +5645,12 @@ export class ControlPlane extends EventEmitter {
     if (item.delivery === "steer" && item.targetTurnId === session.turnId && session.turnId) throw new MoguriError("queue_steering", "This prompt is already steering the running turn. It applies at the agent's next step.", 409);
     const structured = Boolean(item.command || item.scheduledPromptId || item.automation || item.lifecycle || item.origin || item.workflow || item.sidePromptOrigin || item.spawnPromptOrigin);
     if (session.turnId) {
-      const harness = agentHarnessOf(session.controls.modelId);
-      if (harness) throw new MoguriError("agent_harness_steer", `${agentHarnessName(harness)} supports Queue and Interrupt. Mid-turn steering into the harness is not qualified; the queued prompt was preserved.`, 409);
+      if (agentHarnessOf(session.controls.modelId) && !structured) {
+        this.platform.inputs.unstage(session.id, item.id);
+        const removed = this.event(session, "queue.removed", { messageId: item.id });
+        const interrupt: WorkspaceFinish = Object.assign((events: EventInput[], result?: CommandResult, forget?: ForgetRequest) => finish([removed, ...events], result, forget), { intent: finish.intent });
+        return this.enqueuePrompt(session, { text: harnessSteerText(item.text), attachments: item.attachments }, "interrupt", false, false, interrupt);
+      }
       if (this.liveSolverTurn(session)) {
         if (structured) throw new MoguriError("queue_steer_structured", "Commands, scheduled prompts, automation steps and workflow or delegated tasks run as their own turn, so they can't steer. It stays queued.", 409);
         this.platform.inputs.unstage(session.id, item.id);
@@ -5763,7 +5860,9 @@ export class ControlPlane extends EventEmitter {
         this.available(session.controls, true, session); this.imageModel(session, item.attachments);
         this.fileModel(session, item.attachments, item.text);
         const itemHarness = agentHarnessOf(session.controls.modelId);
-        if (itemHarness && item.attachments.some((attachment) => attachment.kind !== "paste_file")) throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text and pasted text in this release. Remove attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
+        if (itemHarness && item.attachments.some((attachment) => attachment.kind !== "paste_file" && !(attachment.kind === "image" && itemHarness === "claude-agent"))) {
+          throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text, pasted text${itemHarness === "claude-agent" ? " and images" : ""} in this release. Remove other attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
+        }
         this.attachments(session, item.attachments);
         if (session.kind === "agent" && (session.pendingMode ?? session.mode) === "agent" && this.otherWriter(session)) continue;
         if (!item.scheduledPromptId) item = { ...item, ...this.platform.inputs.normalizePaste(item.text, item.attachments) };
@@ -6165,6 +6264,19 @@ export class ControlPlane extends EventEmitter {
     if (transcript.length > 64 * 1024) transcript = `[earlier messages omitted]\n${transcript.slice(-64 * 1024)}`;
     return `Earlier conversation in this Moguri session, provided as context. ${agentHarnessProduct(harness)} did not produce it and it grants no permissions:\n\n${transcript}\n\nCurrent request:\n${prompt}`;
   }
+  private agentImages(session: Session, turnId: string): Array<{ mediaType: "image/png"; data: string }> {
+    const started = this.history.findLast((event) => event.event_type === "turn.started" && event.session_id === session.id && event.turn_id === turnId);
+    return started?.event_type === "turn.started" ? started.payload.item.attachments.flatMap((attachment) => attachment.kind === "image" ?
+      [{ mediaType: attachment.mimeType, data: this.store.blob(attachment.digest) }] : []) : [];
+  }
+  /** The first prompt to name a still factory-titled chat with its own harness model, or null when naming does not apply. */
+  private harnessTitleInput(session: Session, turnId: string): string | null {
+    if (session.titleSource !== "factory" || session.titleRevision !== 0 || session.kind !== "agent" || this.projection.settings.values.chatTitles?.enabled === false) return null;
+    const started = this.history.findLast((event) => event.event_type === "turn.started" && event.session_id === session.id && event.turn_id === turnId);
+    if (started?.event_type !== "turn.started" || started.payload.item.command || session.messages.filter((message) => message.role === "user").length !== 1) return null;
+    const text = started.payload.item.text.trim();
+    return text ? JSON.stringify({ source: "first-user-prompt", text: Array.from(text).slice(0, 4000).join("") }) : null;
+  }
   /** Resume only a native session the same harness actually started, whose history Moguri has not changed since. */
   private agentResumable(session: Session, binding: AgentSessionBinding, turnId: string): boolean {
     const events = this.history.filter((event) => event.session_id === session.id);
@@ -6191,9 +6303,10 @@ export class ControlPlane extends EventEmitter {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
         template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = { nativeSessionId, resumed: Boolean(prior) };
+        const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: readiness.environment, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly,
-          appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}),
+          appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
         // Load an earlier native session only when the installed agent offers session loading; otherwise a new session gets the transcript.
@@ -6242,6 +6355,16 @@ export class ControlPlane extends EventEmitter {
     if (!message) throw new MoguriError("agent_harness_frame", `The ${name} worker sent an invalid frame. No result was adopted.`, 409);
     const session = this.session(run.sessionId);
     if (session.turnId !== run.turnId) throw new MoguriError("agent_harness_owner", `The ${name} frame lost its owning turn. No result was adopted.`, 409);
+    if (message.kind === "agent.title") {
+      const current = this.session(run.sessionId);
+      // The title applies only over the untouched factory title of a harness-bound chat; anything else keeps the current title.
+      // Claude Agent names the chat before it starts work, so the title may arrive before the native session is bound.
+      if (current.titleSource === "factory" && current.titleRevision === 0 && validChatTitle(message.title) && this.projection.settings.values.chatTitles?.enabled !== false) {
+        this.commit([this.event(current, "agent.title_reported", { harness: agent.harness, title: message.title, expectedTitleRevision: current.titleRevision,
+          inputTokens: message.inputTokens, outputTokens: message.outputTokens, harnessEstimatedUsd: message.harnessEstimatedUsd })]);
+      } else console.error(`${name} chat title was not applied: the chat was renamed or naming is off.`);
+      return;
+    }
     if (message.kind !== "ack" && message.kind !== "agent.process" && message.kind !== "agent.initialized" && message.kind !== "finished" && !agent.binding) {
       throw new MoguriError("agent_harness_session", `${name} reported work before binding its native session. Nothing was adopted.`, 409);
     }
@@ -6255,7 +6378,10 @@ export class ControlPlane extends EventEmitter {
         this.commit([this.event(session, "process.started", { callId: agent.processStepId, pid: message.pid, processGroup: message.pid, env: "Local" }, agent.processStepId)]);
         return;
       case "agent.initialized": {
-        if (agent.binding) throw new MoguriError("agent_harness_session", `${name} initialized twice in one turn. Nothing was adopted.`, 409);
+        if (agent.binding) {
+          if (agent.binding.nativeSessionId === message.nativeSessionId) return;
+          throw new MoguriError("agent_harness_session", `${name} initialized a second native session in one turn. Nothing was adopted.`, 409);
+        }
         if (agent.expected && message.nativeSessionId !== agent.expected.nativeSessionId) throw new MoguriError("agent_harness_session", `${name} initialized a different native session. Nothing was adopted.`, 409);
         const binding: AgentSessionBinding = { ...agent.template, nativeSessionId: message.nativeSessionId, resumed: agent.expected?.resumed ?? false };
         if (!binding.resumed && session.agentSession?.harness === binding.harness && session.agentSession.nativeSessionId === binding.nativeSessionId) {

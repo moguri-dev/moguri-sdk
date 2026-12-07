@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { SeverityNumber, SpanKind, SpanStatusCode, TraceFlags, ValueType, type HrTime } from "@opentelemetry/api";
-import { JsonLogsSerializer, JsonMetricsSerializer, JsonTraceSerializer } from "@opentelemetry/otlp-transformer";
+import { JsonLogsSerializer, JsonMetricsSerializer, JsonTraceSerializer, ProtobufLogsSerializer, ProtobufMetricsSerializer, ProtobufTraceSerializer } from "@opentelemetry/otlp-transformer";
 import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION, ATTR_SERVICE_INSTANCE_ID } from "@opentelemetry/semantic-conventions";
 import { AggregationTemporality, DataPointType, type GaugeMetricData, type ResourceMetrics } from "@opentelemetry/sdk-metrics";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
-import type { Snapshot } from "../../../packages/protocol/src/index.ts";
+import type { OtlpEncoding, Snapshot } from "../../../packages/protocol/src/index.ts";
 import { budgetTotals } from "./budgets.ts";
 import { operationTotals } from "./operation-telemetry.ts";
 
@@ -36,7 +36,7 @@ const resourceFor = (instance: string) => resourceFromAttributes({ [ATTR_SERVICE
   [ATTR_SERVICE_INSTANCE_ID]: instance, "moguri.observation.boundary": "control-plane-records" });
 const scope = { name: "moguri.records", version, schemaUrl: "https://opentelemetry.io/schemas/1.45.0" };
 
-export function tracePayload(observations: TraceObservation[], instance: string): Uint8Array {
+export function tracePayload(observations: TraceObservation[], instance: string, encoding: OtlpEncoding = "json"): Uint8Array {
   const resource = resourceFor(instance);
   const spans: ReadableSpan[] = observations.map((value) => {
     const context = { traceId: value.traceId, spanId: value.spanId, traceFlags: TraceFlags.SAMPLED };
@@ -50,13 +50,13 @@ export function tracePayload(observations: TraceObservation[], instance: string)
       droppedAttributesCount: 0, droppedEventsCount: 0, droppedLinksCount: 0,
     };
   });
-  const encoded = JsonTraceSerializer.serializeRequest(spans);
+  const encoded = (encoding === "protobuf" ? ProtobufTraceSerializer : JsonTraceSerializer).serializeRequest(spans);
   if (!encoded) throw new Error("The official OTLP trace serializer did not produce a request.");
   return encoded;
 }
 
 const severities = { INFO: SeverityNumber.INFO, WARN: SeverityNumber.WARN, ERROR: SeverityNumber.ERROR } as const;
-export function logPayload(observations: LogObservation[], instance: string): Uint8Array {
+export function logPayload(observations: LogObservation[], instance: string, encoding: OtlpEncoding = "json"): Uint8Array {
   const resource = resourceFor(instance);
   const records: ReadableLogRecord[] = observations.map((value) => ({
     hrTime: time(value.timeMs), hrTimeObserved: time(value.timeMs),
@@ -64,12 +64,12 @@ export function logPayload(observations: LogObservation[], instance: string): Ui
     severityText: value.severity, severityNumber: severities[value.severity], body: value.body, eventName: value.eventName,
     resource, instrumentationScope: scope, attributes: value.attributes, droppedAttributesCount: 0,
   }));
-  const encoded = JsonLogsSerializer.serializeRequest(records);
+  const encoded = (encoding === "protobuf" ? ProtobufLogsSerializer : JsonLogsSerializer).serializeRequest(records);
   if (!encoded) throw new Error("The official OTLP log serializer did not produce a request.");
   return encoded;
 }
 
-export function metricPayload(source: ExportRecords, instance: string): Uint8Array {
+export function metricPayload(source: ExportRecords, instance: string, encoding: OtlpEncoding = "json"): Uint8Array {
   const resource = resourceFor(instance);
   const budgets = budgetTotals(source.budgetEntries, source.budgetPlans.filter((plan) => plan.status === "held"));
   const metrics: GaugeMetricData[] = [], at = time(Date.now());
@@ -100,7 +100,19 @@ export function metricPayload(source: ExportRecords, instance: string): Uint8Arr
     gauge("moguri.operations.observed_wall_ms", totals.observedWallMs, "ms", { family });
   }
   const payload: ResourceMetrics = { resource, scopeMetrics: [{ scope, metrics }] };
-  const encoded = JsonMetricsSerializer.serializeRequest(payload);
+  const encoded = (encoding === "protobuf" ? ProtobufMetricsSerializer : JsonMetricsSerializer).serializeRequest(payload);
   if (!encoded) throw new Error("The official OTLP metric serializer did not produce a request.");
   return encoded;
+}
+
+/** Decodes a protobuf OTLP export response into the same shape the JSON path validates; empty partial-success defaults are dropped. */
+export function protobufResponse(signal: "traces" | "metrics" | "logs", bytes: Uint8Array): Record<string, unknown> {
+  const serializer = signal === "traces" ? ProtobufTraceSerializer : signal === "logs" ? ProtobufLogsSerializer : ProtobufMetricsSerializer;
+  const response = serializer.deserializeResponse(bytes) as { partialSuccess?: Record<string, unknown> | null };
+  const field = signal === "traces" ? "rejectedSpans" : signal === "logs" ? "rejectedLogRecords" : "rejectedDataPoints";
+  const partial = response.partialSuccess, rejected = partial?.[field], message = partial?.errorMessage;
+  const count = rejected === undefined || rejected === null ? 0 : Number(String(rejected));
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid OTLP partial-success count.");
+  if (!count && !message) return {};
+  return { partialSuccess: { ...(count ? { [field]: count } : {}), ...(typeof message === "string" && message ? { errorMessage: message } : {}) } };
 }

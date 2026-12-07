@@ -4,6 +4,7 @@ import { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 export { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 import { PlatformCommandSchema, TOOL_SCRIPT_NAME, defaultSettings, normalizeSettings, type ApplicationConfiguration, type ApplicationUpdate, type StorageMove, type NotificationSound, type UserSettings, type CapabilityEntry, type Proposal, type CapabilityJob, type PlatformSnapshot, type IssueBoard, type LocalIssue, type CacheReceipt, type SessionMode, type SessionKind, type SessionChanges, type ProjectConfiguration, type NavigationFolder, type RetainedArtifact, type TerminalState, type SessionGroup } from "./platform.ts";
 export * from "./platform.ts";
+export * from "./build-info.ts";
 export * from "./model.ts";
 export * from "./search.ts";
 export * from "./pr-actions.ts";
@@ -54,7 +55,7 @@ import type { ContextCompaction } from "./compaction.ts";
 import { AutomaticCompactionOriginSchema, automaticCompactionPolicy } from "./compaction.ts";
 import type { RemotePlanSave } from "./plan-saves.ts";
 import { OperationEntrySchema, type OperationEntry, type OperationCoverage } from "./telemetry.ts";
-import { canonicalOtlpHeaders, canonicalOtlpInput, defaultOtlpConfiguration, OtlpConfigurationSchema, type OtlpConfiguration } from "./telemetry-export.ts";
+import { canonicalOtlpHeaders, canonicalOtlpInput, defaultOtlpConfiguration, otlpPathPrefix, OtlpConfigurationSchema, validOtlpDisclosure3, type OtlpConfiguration } from "./telemetry-export.ts";
 import { RepositoryObservationSchema, type RepositoryObservation, type RepositoryCapture } from "./repositories.ts";
 import { TerminalOwnerSchema, TerminalStateSchema, type TerminalOwner } from "./terminals.ts";
 import { RemoteMcpCallSchema, type RemoteMcpCall } from "./mcp.ts";
@@ -79,7 +80,7 @@ import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLin
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
 import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type KanbanEventPayloads, type ProjectWorkRun } from "./kanban.ts";
-import { AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, agentUsageNotice, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
+import { AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -105,6 +106,7 @@ export * from "./interrupted-sessions.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
+import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads } from "./phone-gateway.ts";
 export * from "./personas.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
 export * from "./model-recovery.ts";
@@ -123,8 +125,8 @@ import { prAutomationEventTypes, projectPrAutomationRecord, type PrAutomationEve
 import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWorkspace, type CandidateTransportRecord } from "./candidate-workspaces.ts";
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
-/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). */
-export const PROTOCOL_VERSION = 125;
+/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). */
+export const PROTOCOL_VERSION = 129;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 export const PROFILE_ID = "default";
@@ -185,7 +187,9 @@ export type CommandEnvelope = Static<typeof CommandSchema>;
 export type Command = CommandEnvelope["command"];
 export type CommandResult = { id?: string; revision?: number; commandClaim?: import("./queued-commands.ts").CommandClaim;
   /** A non-blocking advisory for the actual user, for example a skill name that a built-in command shadows. */
-  notice?: string };
+  notice?: string;
+  /** Protocol 127 (D86): a one-time phone pairing code. The code is only in the live reply; a receipt replay carries null. */
+  phonePairing?: { code: string | null; expiresAt: string } };
 
 export interface Project {
   id: string; name: string; path: string;
@@ -406,7 +410,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads {
+export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -559,6 +563,9 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "project.folder_saved": { folder: NavigationFolder };
   "project.folder_removed": { folderId: string; expectedRevision: number };
   "session.group_saved": { group: SessionGroup };
+  /** Protocol 126 (D84): a reviewed Stop group request over an exact member set. */
+  "session.group_stop_requested": import("./session-group-overview.ts").GroupStopRequested;
+  "session.group_stop_recorded": import("./session-group-overview.ts").GroupStopRecorded;
   "artifact.saved": { artifact: LegacyRetainedArtifact };
   "artifact.revised": { artifact: LegacyVersionedArtifact };
   "artifact.deleted": { artifactId: string; candidateIntents?: { commandId: string; commandDigest: string }[]; generationIntent?: { commandId: string; commandDigest: string }; roleSequenceIntent?: { commandId: string; commandDigest: string }; compoundIntent?: { commandId: string; commandDigest: string }; decisionIntent?: { sessionId: string; turnId: string; sourceDigest: string } };
@@ -646,6 +653,8 @@ export const eventTypes: readonly EventType[] = [
   ...agentEventTypes,
   ...workspaceFolderEventTypes,
   ...prAutomationEventTypes,
+  "session.group_stop_requested", "session.group_stop_recorded",
+  ...phoneGatewayEventTypes,
 ];
 
 const issueLinkChecks = new WeakMap<GithubIssueLink, GithubIssueLink>();
@@ -1026,9 +1035,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         !/^[a-f0-9]{64}$/.test(reviewDigest) || !Value.Check(OtlpConfigurationSchema, configuration) ||
         configuration.revision !== telemetryExport.revision + 1 ||
         canonicalOtlpInput({ enabled: configuration.enabled, endpoint: configuration.endpoint, samplingRatio: configuration.samplingRatio }).endpoint !== configuration.endpoint ||
-        (configuration.disclosureVersion === 2 ? configuration.logs === undefined || configuration.headers === undefined ||
+        (configuration.disclosureVersion === 3 ? !validOtlpDisclosure3(configuration) :
+          configuration.genai !== undefined || configuration.encoding !== undefined || otlpPathPrefix(configuration.endpoint) !== "" ||
+          (configuration.disclosureVersion === 2 ? configuration.logs === undefined || configuration.headers === undefined ||
           (configuration.headers.length > 0 && configuration.endpoint === null) || JSON.stringify(canonicalOtlpHeaders(configuration.headers)) !== JSON.stringify(configuration.headers) :
-          configuration.logs !== undefined || configuration.headers !== undefined)) {
+          configuration.logs !== undefined || configuration.headers !== undefined))) {
         throw new MoguriError("otlp_corrupt", "Retained OTLP export configuration is invalid or outside its owning profile. State was preserved.", 409);
       }
       telemetryExport = structuredClone(configuration);
@@ -2392,13 +2403,22 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         session.messages[index] = structuredClone(message);
         break;
       }
+      case "agent.title_reported": {
+        const payload = event.payload;
+        if (!validChatTitle(payload.title) || session.titleSource !== "factory" || session.titleRevision !== payload.expectedTitleRevision ||
+          (session.agentSession?.harness ?? agentHarnessOf(session.controls.modelId)) !== payload.harness || !event.turn_id) {
+          throw new MoguriError("agent_title_corrupt", "A harness-written title lost its factory-title CAS or native session. No user title was overwritten.", 409);
+        }
+        session.title = payload.title; session.titleSource = "model"; session.titleRevision++; session.revision++;
+        break;
+      }
       case "agent.usage": {
         const usage = event.payload.usage;
         if (!Value.Check(AgentUsageSchema, usage) || !event.turn_id || session.turnId !== event.turn_id || session.agentSession?.nativeSessionId !== usage.nativeSessionId ||
           session.agentSession.harness !== usage.harness) {
           throw new MoguriError("agent_usage_corrupt", "Agent harness usage lost its exact native session or owning turn. No usage was inferred.", 409);
         }
-        session.messages.push({ id: event.id, turnId: event.turn_id, role: "notice", text: agentUsageNotice(usage), timestamp: event.timestamp });
+        // Harness usage feeds the session pricing and turn information views (retained telemetry), never a chat notice.
         break;
       }
       case "routing.response_selected": {

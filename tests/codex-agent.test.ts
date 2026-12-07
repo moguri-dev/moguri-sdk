@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { envelope } from "../apps/service/src/controller.ts";
+import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { CodexItemNormalizer, codexCall, codexTokenTotals } from "../apps/service/src/codex-agent-stream.ts";
 import { codexAgentEnvironment, codexAuthMethod, codexAutonomousReads, codexModels, codexPolicyCalls } from "../apps/service/src/codex-agent.ts";
 import { parseCodexVersion } from "../apps/service/src/codex-app-server.ts";
@@ -116,7 +116,9 @@ test("Codex Agent runs the installed app-server with Moguri approvals, resumes i
     assert.match(binding.nativeSessionId, /^thr_/); assert.equal(binding.root, await realpath(fixture.project));
     assert.ok(first.messages.some((message) => message.role === "assistant" && message.text === "Generated Codex write complete."));
     assert.equal(first.messages.find((message) => message.role === "tool" && message.toolCalls?.[0]?.name === "file_change")?.outcome, "completed");
-    assert.match(first.messages.findLast((message) => message.role === "notice")?.text ?? "", /Codex Agent session totals reported by Codex: 120 input, 30 output, 20 cache-read tokens; no cost estimate/);
+    assert.equal(first.messages.some((message) => message.role === "notice"), false, "harness usage never becomes a chat notice");
+    const estimate = fixture.service.controller.snapshot().sessionTelemetry[fixture.sessionId]!.estimate!;
+    assert.deepEqual([estimate.knownOutputTokens, estimate.cacheReadTokens, estimate.estimatedUsd], [30, 20, null]);
     assert.deepEqual(fixture.service.controller.snapshot().budgetEntries, []);
 
     await fixture.send("generated codex read");
@@ -171,7 +173,12 @@ test("Codex Agent declines, flags unapproved tools, stops with group cleanup and
 
     await fixture.send("generated codex hang");
     await waitFor(() => fixture.session().messages.some((message) => message.text === "Generated Codex is working."), 20_000);
-    await assert.rejects(fixture.send("generated steer", "steer"), /Queue and Interrupt/);
+    // A harness cannot take input mid-turn: a steer interrupts it and runs next, asking the agent to continue the earlier work.
+    await fixture.send("generated steer", "steer");
+    const steered = await waitFor(() => { const value = fixture.session(); return !value.turnId && value.messages.some((message) => message.role === "assistant" && message.text.startsWith("Generated Codex reply: generated steer")) ? value : false; }, 20_000);
+    assert.ok(steered.messages.some((message) => message.role === "user" && message.text.startsWith("generated steer") && message.text.includes(HARNESS_STEER_NOTE)));
+    await fixture.send("generated codex hang");
+    await waitFor(() => fixture.session().messages.filter((message) => message.text === "Generated Codex is working.").length === 2, 20_000);
     await fixture.service.controller.dispatch(envelope({ type: "session.stop", sessionId: fixture.sessionId }));
     const stopped = await fixture.terminal();
     assert.equal(stopped.status, "stopped", stopped.lastError ?? "");

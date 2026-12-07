@@ -6,9 +6,10 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { LocalDictation, NEMOTRON_MODEL } from "../apps/service/src/voice.ts";
 import { defaultSettings } from "../packages/sdk/src/index.ts";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { startSpeechServer, type SpeechServer } from "../apps/service/src/speech-stream.ts";
+import { awaitProcessCleanup, PROCESS_CLEANUP_DEADLINE_MS, PROCESS_KILL_ESCALATION_MS, startSpeechServer, type SpeechServer } from "../apps/service/src/speech-stream.ts";
+import { MoguriError } from "../packages/protocol/src/core.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 test("native buffered stdout cannot hide an already ready authenticated recognizer", { skip: process.platform === "win32", timeout: ciTime(10_000) }, async () => {
@@ -73,4 +74,22 @@ test("the owned native realtime adapter streams partial text and commits the exa
     await replacement.append(new Uint8Array(6400));
     assert.equal((await replacement.finish()).text, "Generated local dictation.");
   } finally { await dictation.close?.(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("recognizer cleanup limits tolerate a loaded runner instead of failing a slow but confirmed exit", () => {
+  assert.ok(PROCESS_KILL_ESCALATION_MS > 1500 * 2, "the host must have time to reap its own runtime before it is killed");
+  assert.ok(PROCESS_CLEANUP_DEADLINE_MS >= PROCESS_KILL_ESCALATION_MS * 3);
+});
+
+test("recognizer cleanup escalates to SIGKILL, waits for the confirmed exit and reports only an unconfirmed one", { skip: process.platform === "win32", timeout: ciTime(10_000) }, async () => {
+  const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);console.log('ready')"], { stdio: ["ignore", "pipe", "ignore"] });
+  const exited = new Promise<void>((done) => child.once("close", () => done()));
+  await new Promise((ready) => child.stdout.once("data", ready));
+  child.kill("SIGTERM");
+  await awaitProcessCleanup(child, exited, () => new MoguriError("speech_partial", "Generated unconfirmed cleanup.", 409), { escalationMs: 200, deadlineMs: ciTime(5000) });
+  assert.equal(child.signalCode, "SIGKILL");
+  const kills: string[] = [];
+  await assert.rejects(awaitProcessCleanup({ kill: (signal) => { kills.push(String(signal)); return true; } }, new Promise<void>(() => {}),
+    () => new MoguriError("speech_partial", "Generated unconfirmed cleanup.", 409), { escalationMs: 10, deadlineMs: 50 }), { code: "speech_partial" });
+  assert.deepEqual(kills, ["SIGKILL"]);
 });

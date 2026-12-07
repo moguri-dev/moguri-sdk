@@ -45,24 +45,25 @@ export interface AgentEventPayloads {
   "agent.step_started": { harness: AgentHarness; modelId: string };
   "agent.message": { harness: AgentHarness; message: PublicMessage; contextDigest: string };
   "agent.usage": { usage: AgentUsage };
+  /**
+   * Protocol 128: the chat title the session's own harness model wrote for the first prompt, in a separate tool-less call. Its usage is the
+   * harness's estimate, not a bill. It applies only over the untouched factory title.
+   */
+  "agent.title_reported": { harness: AgentHarness; title: string; expectedTitleRevision: number;
+    inputTokens: number | null; outputTokens: number | null; harnessEstimatedUsd: number | null };
 }
-export const agentEventTypes = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"] as const;
-const HARNESS_LABELS: Record<AgentHarness, { name: string; product: string; cumulativeUsage: boolean }> = {
-  "claude-agent": { name: "Claude Agent", product: "Claude Code", cumulativeUsage: true },
-  "codex-agent": { name: "Codex Agent", product: "Codex", cumulativeUsage: true },
-  "antigravity-agent": { name: "Antigravity Agent", product: "Antigravity CLI", cumulativeUsage: false },
-  "gemini-agent": { name: "Gemini CLI Agent", product: "Gemini CLI", cumulativeUsage: false },
+export const agentEventTypes = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage", "agent.title_reported"] as const;
+/** A bounded single-line chat title: the same shape the naming model must return. */
+export const validChatTitle = (title: string): boolean => title.length > 0 && title.length <= 80 && title === title.trim() && title.isWellFormed() && !/[\u0000-\u001f\u007f]/.test(title);
+const HARNESS_LABELS: Record<AgentHarness, { name: string; product: string }> = {
+  "claude-agent": { name: "Claude Agent", product: "Claude Code" },
+  "codex-agent": { name: "Codex Agent", product: "Codex" },
+  "antigravity-agent": { name: "Antigravity Agent", product: "Antigravity CLI" },
+  "gemini-agent": { name: "Gemini CLI Agent", product: "Gemini CLI" },
 };
 export const agentHarnessName = (harness: AgentHarness) => HARNESS_LABELS[harness].name;
 export const agentHarnessOf = (modelId: string | null | undefined): AgentHarness | null =>
   AGENT_HARNESSES.find((harness) => modelId?.startsWith(`${harness}.`)) ?? null;
-export function agentUsageNotice(usage: AgentUsage): string {
-  const count = (value: number | null) => value === null ? "unknown" : value.toLocaleString("en-US");
-  const product = agentHarnessProduct(usage.harness);
-  const cost = usage.harnessEstimatedUsd === null ? "no cost estimate" : `${product} estimate $${usage.harnessEstimatedUsd.toFixed(4)} (not a bill)`;
-  // ACP agents report usage per prompt; Claude Code and Codex report native-session totals.
-  return `${agentHarnessName(usage.harness)} ${HARNESS_LABELS[usage.harness].cumulativeUsage ? "session totals" : "usage for this prompt"} reported by ${product}: ${count(usage.inputTokens)} input, ${count(usage.outputTokens)} output, ${count(usage.cacheReadTokens)} cache-read tokens; ${cost}.`;
-}
 /** Harness models are selectable chat sessions only, never naming, compaction, routing or helper models. */
 export const isAgentHarnessModel = (model: { id: string; source?: string } | null | undefined): boolean =>
   Boolean(model && ((AGENT_HARNESSES as readonly string[]).includes(model.source ?? "") || agentHarnessOf(model.id)));

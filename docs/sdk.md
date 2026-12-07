@@ -21,6 +21,11 @@ and qualification verifies v0.2.7's provenance under its original owner
 worktrees adopt an agent's in-worktree branch rename, and chats are named before
 the first solver call
 ([D82](architecture/decisions.md#d82-agent-branch-renames-and-naming-before-work)). Protocol
+**128** adds `agent.title_reported` (Claude Agent chats are named on their first
+turn by the running model), `command` lifecycle follow-ups after background
+commands, harness steers as interrupt-and-continue, and falls back from a
+retired default model to the latest chat's model with source `last-used`
+([D87](architecture/decisions.md#d87-agent-harness-follow-through-and-first-turn-names)). Protocol
 **124** adds the Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI,
 Mistral, Groq and DeepSeek hosted providers with `settings.hostedProviderOptions`
 (Bedrock Region, Azure endpoint and deployments, passed as the fourth argument of
@@ -436,6 +441,49 @@ Tag an enabled persona with `@handle` in a message (`personaMentions` shows
 which tokens count). `personaTask`, `stricterBudget`, `personasSummary` and
 `personasSlash` are exported. See the [personas contract](architecture/personas.md)
 and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).
+
+### Phone gateway (protocol 127)
+
+`application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`
+and `revoke(deviceId)` manage the phone gateway, and `phoneSlash`/`/phone` wrap
+them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
+what a paired phone may send. Routes, events and threat model:
+[phone gateway](architecture/phone-gateway.md).
+
+### Session group overview and Stop group (protocol 126)
+
+| Surface | Contract |
+|---|---|
+| `sessionGroups.list(projectId?)` | Read `Snapshot.sessionGroups`. Groups never cross projects. |
+| `sessionGroups.overview(groupId)` | Query `session.group.overview`: the service-computed `SessionGroupOverview` every client shows. |
+| `sessionGroups.stop(overview, true)` | Command `session.group.stop` with the reviewed `overview.stop.digest`. Refused with `session_group_stale` when the member set changed, and with `session_group_stopping` while an earlier stop is still settling. |
+
+Each member has a status (`running`, `waiting_approval`, `queued`, `idle`,
+`failed`, `completed`), its elapsed running time, its held-or-unheld queue count
+and `BudgetTotals` from the budget ledger. A chat counts only while it is a
+member: a call counts for the group the chat was in when the call was admitted,
+and running time is clipped to membership. Chats that left (moved out or
+deleted) are listed under `former` with what they counted while members; their
+own history stays on the chat. `totals` equals the sum over `members` and
+`former`, and unknown or unpriced calls stay visible as counts, never zero.
+`wallMs` is the union of member running time; `elapsedMs` is the plain sum.
+`pendingApprovals` lists each open approval with its chat; approving still
+happens per request in that chat.
+
+Stop group records one `session.group_stop_requested` event, then sends each
+member through the ordinary `session.stop` path and records one
+`session.group_stop_recorded` event per chat (`stop_requested`, `already_idle`
+or `failed`). `lastStop.members[].outcome` reports `stopping`, `stopped`,
+`already_idle` or `failed`; a member is `stopped` only when its own turn ended
+`stopped`, and a partial or failed cancellation is `failed`. Queued prompts are
+held, not deleted. A restart before a member's outcome was recorded records it
+as `failed` and never re-sends cancellation. While a stop is settling, moving a
+chat into or out of that group is refused. `sessionGroupSummary`,
+`sessionGroupStopReview`, `groupStopToken`, `formatGroupTokens`,
+`formatGroupUsd`, `formatElapsed` and `groupSlash` (`/group [show [GROUP_ID]|stop|stop TOKEN]`)
+are exported for the TUI and CLI. See the
+[session group overview](architecture/session-group-overview.md) and
+[D84](architecture/decisions.md#d84-session-group-overview-and-stop-group).
 
 `ScheduledTiming` is `{kind:"delay",minutes,timeZone}` or
 `{kind:"at",at,timeZone,localTime,offsetMinutes}`. Use
@@ -1103,6 +1151,30 @@ Unknown dated reports and cost estimates preserve existing provenance.
 `velocity.productivityIncrease` remains null: only retained normal agent-turn
 outcomes, valid timing and actual user approval/answer events are measured.
 Control/role turns and stopped/partial work cannot become successful tasks.
+
+Protocol 129 (moguri-sdk#43) adds `dashboard.insights`, computed by the
+service from the same dated ledger entries and event stream:
+
+- `sessions`: up to 20 sessions ranked by known estimated cost, then known
+  tokens, with full `BudgetTotals`; deleted sessions keep their row.
+- `workspaces`: model calls by managed worktree (with branch), project
+  checkout, project-free chats, or `unattributed` (no or removed session).
+  Their call counts add up to `totals.calls`.
+- `languages`: file-writing tool calls (`write_file`, `edit_file`,
+  `write_document`, `edit_document`, harness edits) grouped by extension.
+  Only the extension leaves the service, never the path or content.
+- `skills`: `skill.loaded`/`skill.used` counts split by user and model loads,
+  with distinct sessions.
+- `outcomes`: linked PR states for sessions in range. Sessions without a
+  linked PR are `withoutPullRequest`, never unmerged. Commits pushed straight to
+  a default branch are not in retained events and are not inferred.
+
+`permissions.check(sessionId, tool, args)` (query `permissions.check`) is a
+read-only dry run of the service's actual tool authorization for that
+session: same root, Env, autonomy, remembered rules and hard policy. It
+returns `{ decision, reason, ruleId, source, root, env }` and records,
+approves and runs nothing; the real call is authorized again when it happens.
+CLI/TUI: `/dashboard policy TOOL [ARGUMENTS_JSON]`.
 
 `suggestions.preview(null, true)` is a global local-only preview, including
 deterministic `gaps` and the actual generation `modelId`, without session
@@ -2185,6 +2257,18 @@ Automatic and `/compact` entries carry their origin: `automatic.actor` is
 `default-policy` or `user-policy` (with `automatic.scope: "session-model"` for
 fixed-model chats), and `/compact` entries set `applyOnSuccess: true`.
 
+### Build identity and `/about`
+
+`SDK_BUILD` is `{ name: "@moguri-dev/sdk", version, commit }`: the exact
+SemVer version and the full 40-character Git commit the package was built
+from (`commit` is null when the build had no Git checkout; unbuilt sources
+report version `source`). `formatBuild(build)` gives `0.32.1 (0123456789ab)`
+and `aboutText(components, protocolVersion)` the block that `/about` and
+`moguri about` print. The shared `/about` slash command returns
+`{ kind: "client-view", name: "about", text }` with the SDK and protocol; the
+desktop opens **Settings > About**, and the TUI prints the text after its own
+build. See [D85](architecture/decisions.md#d85-every-merge-ships-a-stable-release).
+
 ### Built-in slash precedence
 
 `builtinSlashClash(name)` returns the built-in command (shared or TUI-local)
@@ -2691,6 +2775,13 @@ Credential values go only to the profile's secret backend, bound to that origin
 and header name; status reports `headers: [{ name, stored }]` and log counters,
 never values.
 
+Protocol 129 adds optional `genai` (OpenTelemetry GenAI attributes plus the
+agento11y generation marker on model spans of public catalogue models),
+`encoding: "json" | "protobuf"` and collector path prefixes such as
+`https://gateway.example.test/otlp`. Any of them needs disclosure 3; reviews
+report `genai`, `encoding` and `transport` (`otlp-http-json` or
+`otlp-http-protobuf`).
+
 The shared `executeOtlpCommand(sdk, argument)` parser implements CLI/TUI
 `status`, `review INPUT_JSON`, `apply REVIEW_JSON confirm-reviewed` and
 `credential remove ENDPOINT NAME`. It refuses `credential set`, because values
@@ -2791,6 +2882,13 @@ durable shutdown/arm acknowledgement before the native owner exits. It never
 replaces a missing helper or retries filesystem effects. Root configuration,
 update and store-relocation intents remain separate from per-profile settings
 and session retention; a pending installation blocks store relocation.
+On restart the service settles a retained installation from actual evidence
+instead of leaving it pending forever: the reviewed destination running the
+target (or a newer) version completes it, and an untouched running app with no
+previous-app backup marks it failed so a new check is admitted. Only a live
+helper, an unverifiable location or a replaced app with a retained backup stays
+unconfirmed. A failed preparation never armed its helper, so it is failed, not
+partial.
 Source/embedded runtimes need explicit `updates` authority to check releases;
 production derives the packaged installation root from the actual pinned Node
 runtime, never a user-selected arbitrary application path.

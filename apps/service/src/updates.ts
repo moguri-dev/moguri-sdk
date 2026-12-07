@@ -9,7 +9,7 @@ import semver from "semver";
 import { Type } from "typebox";
 import {
   GLOBAL_PROFILE_ID, HOMEBREW_UPGRADE_COMMAND, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, UpdateManifestSchema, type ApplicationUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
-  type UpdateInstallRequest, type UpdateInstallReview, type UpdateInstallerIntent,
+  type UpdateInstallRequest, type UpdateInstallReview, type UpdateInstallerIntent, type UpdateInstallJournal,
 } from "../../../packages/protocol/src/index.ts";
 import { McpKeychain, type SecretVault } from "./gateway.ts";
 import { boundedBody } from "./network.ts";
@@ -19,6 +19,7 @@ import type { WorkspaceFinish } from "./session-workspace.ts";
 import { bundleTreeSha512, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
 import { readInstallJournal, writeInstallJournal } from "./update-installation.ts";
 import { redactSecrets } from "./secret-redactor.ts";
+import { processMayExist } from "../../../packages/client/src/state-location.ts";
 
 declare const __MOGURI_BUILD_VERSION__: string | undefined;
 export const runtimeBuildVersion = () => typeof __MOGURI_BUILD_VERSION__ === "string" ? __MOGURI_BUILD_VERSION__ : "development";
@@ -89,6 +90,38 @@ export async function homebrewCaskroom(prefixes: readonly string[]): Promise<str
   return null;
 }
 const homebrewDiagnostic = `Homebrew manages this Moguri installation. Run \`${HOMEBREW_UPGRADE_COMMAND}\` to update; Moguri won't replace a Homebrew-managed app itself.`;
+const pendingInstallation = (record: ApplicationUpdate) => Boolean(record.installation) && !["completed", "failed", "cancelled"].includes(record.status);
+const absent = async (path: string) => {
+  try { await lstat(path); return false; }
+  catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return true; throw error; }
+};
+/**
+ * Decides a retained installation's outcome from actual evidence after a restart, so a settled install no longer blocks every later check.
+ * A live helper or an unverifiable destination stays unconfirmed; the running reviewed bundle proves completion or that nothing was replaced.
+ */
+export async function reconcileInstallation(value: ApplicationUpdate, running: { root?: string; version: string }): Promise<Pick<ApplicationUpdate, "status" | "diagnostic">> {
+  const installation = value.installation!, review = installation.review, target = value.release?.manifest.version;
+  let journal: UpdateInstallJournal | null = null;
+  try {
+    const read = await readInstallJournal(installation.journal);
+    if (read.id === value.id && installation.intentDigest && read.intentDigest === installation.intentDigest) journal = read;
+  } catch { journal = null; }
+  const unconfirmed = { status: journal?.state === "installed" ? "installed" as const : "partial" as const,
+    diagnostic: journal?.diagnostic ?? (journal ? "Original installation is unconfirmed. Inspect its exact private journal/backup; no action was replayed." :
+      "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry.") };
+  const settled = journal && ["installed", "partial", "cancelled"].includes(journal.state);
+  if (!settled && installation.helperPid && processMayExist(installation.helperPid)) return unconfirmed;
+  if (running.root !== review.destination || !target || !semver.valid(running.version) || !semver.valid(target)) return unconfirmed;
+  const hash = () => bundleTreeSha512(review.destination).catch(() => null);
+  if (semver.gte(running.version, target)) {
+    if (await hash() === value.release!.manifest.bundleSha512) return { status: "completed", diagnostic: "The new running bundle matches the exact retained installed bytes/version. No installer or model was replayed." };
+    return { status: "completed", diagnostic: `Moguri ${running.version} is running from the reviewed location, so this update to ${target} is settled. Its retained backup, if any, stays at ${review.backup}; nothing was replayed.` };
+  }
+  if (await absent(review.backup) || await hash() === review.oldBundleSha512) {
+    return { status: "failed", diagnostic: `The original installation never replaced the app: Moguri ${running.version} still runs from the reviewed location (installer journal: ${journal?.state ?? "missing"}). Nothing was replayed; check for updates again.` };
+  }
+  return unconfirmed;
+}
 export class ApplicationUpdates {
   private readonly records = new Map<string, ApplicationUpdate>();
   private active?: { id: string; abort: AbortController; done: Promise<void> };
@@ -122,7 +155,7 @@ export class ApplicationUpdates {
     return structuredClone(value);
   }
   history(): ApplicationUpdate[] { return structuredClone([...this.records.values()].slice(-100).reverse()); }
-  hasPendingInstallation(): boolean { return [...this.records.values()].some((record) => record.installation && !["completed", "failed", "cancelled"].includes(record.status)); }
+  hasPendingInstallation(): boolean { return [...this.records.values()].some(pendingInstallation); }
   /** Rechecks whether Homebrew owns the packaged app; a source runtime with no installation root is never package-managed. */
   private async detectManager(): Promise<UpdateStatus["manager"]> {
     const root = this.options?.installationRoot;
@@ -134,15 +167,10 @@ export class ApplicationUpdates {
     try { await this.detectManager(); }
     catch (error) { console.error("Moguri update: Homebrew ownership could not be checked; it will be rechecked before any install.", error instanceof Error ? error.message : error); }
     for (const value of this.records.values()) {
-      if (!value.installation || value.status === "completed") continue;
-      try {
-        const journal = await readInstallJournal(value.installation.journal);
-        if (journal.id !== value.id || !value.installation.intentDigest || journal.intentDigest !== value.installation.intentDigest) throw new Error("The retained installer journal belongs to different or unconfirmed original work.");
-        if (journal.state === "installed" && value.release && this.options?.installationRoot === value.installation.review.destination && this.options.version === value.release.manifest.version &&
-          await bundleTreeSha512(this.options.installationRoot) === value.release.manifest.bundleSha512) {
-          this.record({ ...value, status: "completed", diagnostic: "The new running bundle matches the exact retained installed bytes/version. No installer or model was replayed." });
-        } else this.record({ ...value, status: journal.state === "installed" ? "installed" : "partial", diagnostic: journal.diagnostic ?? "Original installation is unconfirmed. Inspect its exact private journal/backup; no action was replayed." });
-      } catch {
+      if (!value.installation || !pendingInstallation(value)) continue;
+      try { this.record({ ...value, ...await reconcileInstallation(value, { root: this.options?.installationRoot, version: this.options?.version ?? runtimeBuildVersion() }) }); }
+      catch (error) {
+        console.error("Moguri update: retained installation evidence could not be read:", error instanceof Error ? error.message : error);
         this.record({ ...value, status: "partial", diagnostic: "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry." });
       }
     }
@@ -340,8 +368,9 @@ export class ApplicationUpdates {
     } catch (error) {
       if (this.installer?.child.connected) this.installer.child.disconnect(); this.installer?.child.unref();
       const diagnostic = error instanceof Error ? error.message : "Original installer preparation is unconfirmed. Stage/sibling/backup intent was retained; no replay is permitted.";
-      this.record({ ...this.read(value.id), status: "partial", diagnostic });
-      throw new MoguriError("update_install_partial", `Original installer preparation is partial: ${diagnostic} No replacement or retry was recorded.`, 409);
+      // The helper replaces the app only after armInstallation, which never runs once preparation fails, so the current app is untouched.
+      this.record({ ...this.read(value.id), status: "failed", diagnostic: `${diagnostic} The current app was not replaced; check for updates again.` });
+      throw new MoguriError("update_install_partial", `Original installer preparation failed: ${diagnostic} The current app was not replaced and nothing was retried.`, 409);
     }
   }
   async armInstallation(): Promise<void> {

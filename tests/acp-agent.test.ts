@@ -10,7 +10,7 @@ import { AcpUpdateNormalizer, acpPromptUsage, acpUsdEstimate } from "../apps/ser
 import { acpAgentEnvironment, acpAutonomousReads, acpModels, acpPolicyCalls } from "../apps/service/src/acp-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
 import {
-  ACP_AGENT_SPECS, acpAgentModelId, acpAgentModelName, agentHarnessOf, agentUsageNotice, defaultAcpAgentSettings, modelLab, routingModelReady, type AcpHarness, type UserSettings,
+  ACP_AGENT_SPECS, acpAgentModelId, acpAgentModelName, agentHarnessOf, defaultAcpAgentSettings, modelLab, routingModelReady, type AcpHarness, type UserSettings,
 } from "../packages/protocol/src/index.ts";
 import { DatabaseSync } from "node:sqlite";
 import { EventStore, hostedCloudAcpSchemaMarker } from "../apps/service/src/store.ts";
@@ -82,8 +82,6 @@ test("ACP tools map onto Moguri policy, ambient Google credentials are dropped a
     kupoThinkingLevels: [], source: "gemini-agent" }, { allowHosted: true }, "Local"), false);
   assert.deepEqual([modelLab({ id: "antigravity-agent.claude", name: "Antigravity Agent / Claude Sonnet", source: "antigravity-agent" }).id,
     modelLab({ id: "antigravity-agent.x", name: "Antigravity Agent / Generated", source: "antigravity-agent" }).id], ["anthropic", "google"]);
-  assert.match(agentUsageNotice({ harness: "gemini-agent", nativeSessionId: "s", inputTokens: 1, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null, harnessEstimatedUsd: null,
-    numTurns: null, durationMs: null, outcome: "completed" }), /^Gemini CLI Agent usage for this prompt reported by Gemini CLI/);
 });
 
 test("Gemini CLI Agent runs approved ACP turns, loads its native session, selects models and records reads it ran without asking", { timeout: ciTime(90_000) }, async () => {
@@ -113,8 +111,9 @@ test("Gemini CLI Agent runs approved ACP turns, loads its native session, select
     assert.ok(first.messages.some((message) => message.role === "assistant" && message.text === "Generated ACP write complete."));
     assert.ok(first.messages.some((message) => message.reasoning === "Generated plan."));
     assert.equal(first.messages.find((message) => message.role === "tool" && message.toolCalls?.[0]?.name === "edit")?.outcome, "completed");
-    assert.match(first.messages.findLast((message) => message.role === "notice")?.text ?? "",
-      /Gemini CLI Agent usage for this prompt reported by Gemini CLI: 100 input, 40 output, 10 cache-read tokens; Gemini CLI estimate \$0\.0125 \(not a bill\)/);
+    assert.equal(first.messages.some((message) => message.role === "notice"), false, "harness usage never becomes a chat notice");
+    const estimate = fixture.service.controller.snapshot().sessionTelemetry[fixture.sessionId]!.estimate!;
+    assert.deepEqual([estimate.knownOutputTokens, estimate.cacheReadTokens, estimate.estimatedUsd], [40, 10, 0.0125]);
     assert.deepEqual(fixture.service.controller.snapshot().budgetEntries, []);
 
     await fixture.service.controller.dispatch(envelope({ type: "session.configure", sessionId: fixture.sessionId, expectedRevision: fixture.session().revision, controls: { ...fixture.session().controls, modelId: flash } }));

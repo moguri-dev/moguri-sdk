@@ -35,7 +35,7 @@ export const isClaudeAgentModel = (model: Pick<ModelInfo, "id" | "source"> | nul
   Boolean(model && (model.source === "claude-agent" || claudeAgentAlias(model.id)));
 export const claudeAgentModelInfo = (alias: ClaudeAgentModelAlias): ModelInfo => {
   const model = CLAUDE_AGENT_MODELS.find((entry) => entry.alias === alias)!;
-  return { id: claudeAgentModelId(alias), name: model.name, contextWindow: model.contextWindow, maxTokens: model.maxTokens, imageInput: false, toolInput: true,
+  return { id: claudeAgentModelId(alias), name: model.name, contextWindow: model.contextWindow, maxTokens: model.maxTokens, imageInput: true, toolInput: true,
     thinkingLevels: [], kupoThinkingLevels: [], providerId: CLAUDE_AGENT_PROVIDER_ID, source: "claude-agent", apiModelId: `${CLAUDE_AGENT_PROVIDER_ID}:${alias}`,
     endpointBoundary: "network", environments: ["Local"] };
 };

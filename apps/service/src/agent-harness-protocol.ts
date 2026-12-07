@@ -2,6 +2,13 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { ClaudeAgentTransportSchema } from "../../../packages/protocol/src/index.ts";
 
+/** Work rules every agent harness receives with Moguri's own instructions. */
+export const MOGURI_HARNESS_WORK_RULES = [
+  "Read, search and list files with your native tools (for example Read, Grep and Glob) or tools Moguri exposes to you, not shell commands such as cat, head, tail, sed, awk, grep, rg, find or ls; keep the shell for builds, tests, git and programs you need to run.",
+  "Create and change files with your native file tools (for example Write and Edit), never with shell redirection, heredocs or cat/echo/printf into files.",
+  "Stay inside this session's working directory. If the work belongs to a different repository or folder, stop and ask the user to import or create that project in Moguri (from its remote or a local folder) and move this session there; do not edit it from here.",
+  "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
+].join(" ");
 const id = Type.String({ minLength: 1, maxLength: 256 });
 const text = Type.String({ maxLength: 512 * 1024 });
 const call = Type.Object({ id, name: Type.String({ minLength: 1, maxLength: 256 }), arguments: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false });
@@ -19,6 +26,10 @@ export const ClaudeWorkerStartSchema = Type.Object({
   resume: Type.Boolean(),
   readOnly: Type.Boolean(),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
+  /** PNG images the user attached to this prompt, as base64, in attachment order. */
+  images: Type.Optional(Type.Array(Type.Object({ mediaType: Type.Literal("image/png"), data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }) }, { additionalProperties: false }), { maxItems: 16 })),
+  /** Protocol 128: name the chat from this first prompt with one separate tool-less call of the same model. */
+  title: Type.Optional(Type.Object({ prompt: Type.String({ minLength: 1, maxLength: 16 * 1024 }), systemPrompt: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type ClaudeWorkerStart = Static<typeof ClaudeWorkerStartSchema>;
 export const CodexWorkerStartSchema = Type.Object({
@@ -80,6 +91,8 @@ export const AgentWorkerMessageSchema = Type.Union([
   Type.Object({ kind: Type.Literal("agent.result"), nativeSessionId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]),
     inputTokens: tokens, outputTokens: tokens, cacheReadTokens: tokens, cacheWriteTokens: tokens,
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), numTurns: tokens, durationMs: tokens }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal("agent.title"), title: Type.String({ minLength: 1, maxLength: 80 }), inputTokens: tokens, outputTokens: tokens,
+    harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("ack") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("finished"), requestId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]) }, { additionalProperties: false }),
 ]);

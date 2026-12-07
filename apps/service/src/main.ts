@@ -14,7 +14,9 @@ if (import.meta.main) {
     const installed = await pinnedInstalledApplication();
     const service = await startService({ stateDir: stateDirectory(), launch, storage: { locatorDirectory: stateLocationDirectory(), explicitOverride: Boolean(process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0") },
       platform: { sandbox: { distribution: installed ? join(installed.root, "Contents", "Resources", "moguri-native") : undefined } },
-      updates: { version: installed?.version ?? runtimeBuildVersion(), installationRoot: installed?.root } });
+      updates: { version: installed?.version ?? runtimeBuildVersion(), installationRoot: installed?.root },
+      // D86: the built mobile client the phone gateway serves, bundled with the app or pointed to explicitly.
+      phone: { staticDir: process.env.MOGURI_PHONE_CLIENT_DIR || (installed ? join(installed.root, "Contents", "Resources", "moguri-phone") : undefined) } });
     console.error(`Moguri service ready on loopback (protocol ${service.connection.protocolVersion}).`);
     let closing = false;
     const close = () => {

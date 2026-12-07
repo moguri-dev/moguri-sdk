@@ -3,7 +3,8 @@ import { createInterface } from "node:readline";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { CLAUDE_HOOK_ID, ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { spawn, type ChildProcess } from "node:child_process";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -16,12 +17,16 @@ let approvals: Promise<unknown> = Promise.resolve();
 function approve(normalizer: ClaudeStreamNormalizer, name: string, input: Json, toolUseId: string): Promise<AgentApprovalReply> {
   const decide = async (): Promise<AgentApprovalReply> => {
     if (stopRequested) return { allow: false, message: "The Moguri turn is stopping. No tool was approved." };
-    const requestId = randomUUID();
+    const requestId = randomUUID(), callId = toolUseId.slice(0, 256) || randomUUID();
     approvalRequests.add(requestId);
     const reply = await request({ kind: "agent.approval", requestId, stepId: normalizer.stepFor(toolUseId),
-      call: { id: toolUseId.slice(0, 256) || randomUUID(), name: name.slice(0, 256), arguments: input } }).finally(() => approvalRequests.delete(requestId));
-    if (reply.error || !Value.Check(AgentApprovalReplySchema, reply.value)) return { allow: false, message: reply.error ?? "Moguri did not authorize this tool call." };
-    return reply.value;
+      call: { id: callId, name: name.slice(0, 256), arguments: input } }).finally(() => approvalRequests.delete(requestId));
+    const decision: AgentApprovalReply = reply.error || !Value.Check(AgentApprovalReplySchema, reply.value) ?
+      { allow: false, message: reply.error ?? "Moguri did not authorize this tool call." } : reply.value;
+    const prompt = CLAUDE_PERMISSION_PROMPTS.get(name);
+    if (prompt) send({ kind: "agent.tool_result", callId, isError: !decision.allow,
+      text: decision.allow ? `Moguri allowed ${prompt(input)}. Its effects belong to the command that asked for it.` : decision.message });
+    return decision;
   };
   const next = approvals.then(decide, decide);
   approvals = next.catch(() => {});
@@ -105,10 +110,41 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
   } finally { input.resolve(); }
 }
 
+let titleProcess: ChildProcess | undefined;
+/** How long the first turn waits for its chat title before starting work; a slower title still applies when it arrives. */
+const TITLE_FIRST_WAIT_MS = 20_000;
+/** The chat title from one separate tool-less call of the same model. Failures only log; the chat keeps its factory title. */
+function nameChat(start: ClaudeWorkerStart): Promise<void> {
+  if (!start.title) return Promise.resolve();
+  const title = start.title;
+  return new Promise<void>((resolve) => {
+    let output = "", stderr = "";
+    const child = spawn(start.executable, claudeTitleArgs({ ...start, title }), { cwd: start.root, env: start.environment, stdio: ["pipe", "pipe", "pipe"] });
+    titleProcess = child;
+    const timer = setTimeout(() => child.kill("SIGTERM"), 60_000);
+    child.stdout?.on("data", (chunk: Buffer) => { if (output.length < 256 * 1024) output += chunk.toString("utf8"); });
+    child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-1024); });
+    child.once("error", (error) => { clearTimeout(timer); console.error(`Claude Code chat naming could not start (${error.message}); the factory title was kept.`); resolve(); });
+    child.once("close", (code) => {
+      clearTimeout(timer); titleProcess = undefined;
+      const result = code === 0 && !stopRequested ? claudeTitleResult(output) : null;
+      if (result) send({ kind: "agent.title", ...result });
+      else if (!stopRequested) console.error(`Claude Code chat naming returned no valid title (exit ${code ?? "signal"}); the factory title was kept.${stderr.trim() ? ` stderr: ${stderr.trim()}` : ""}`);
+      resolve();
+    });
+    child.stdin?.end(title.prompt);
+  });
+}
 async function run(start: ClaudeWorkerStart): Promise<void> {
   const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null;
+  // The chat is renamed before Claude Code starts on the request; a slow naming call keeps running alongside the turn.
+  const naming = nameChat(start);
+  let waited: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([naming, new Promise((resolve) => { waited = setTimeout(resolve, TITLE_FIRST_WAIT_MS); })]);
+  clearTimeout(waited);
   try {
+    if (stopRequested) throw new Error("Stopped before Claude Code started.");
     if (start.transport === "sdk") await runSdk(start, normalizer);
     else await runStreamJson(start, normalizer);
     const result = normalizer.result;
@@ -124,11 +160,14 @@ async function run(start: ClaudeWorkerStart): Promise<void> {
     outcome = stopRequested ? "stopped" : normalizer.initialized ? "partial" : "failed";
     diagnostic = error instanceof Error ? error.message.slice(0, 2000) : "Claude Agent worker failed.";
   }
+  await Promise.race([naming, new Promise((resolve) => setTimeout(resolve, 15_000))]);
+  titleProcess?.kill("SIGTERM");
   await claude.finish(outcome, diagnostic, escalations);
 }
 function stop(): void {
   if (stopRequested) return;
   stopRequested = true; send({ kind: "ack" });
+  titleProcess?.kill("SIGTERM");
   failPending(approvalRequests, "The Moguri turn is stopping. No tool was approved.");
   void interrupt?.().catch(() => {});
   escalations.push(setTimeout(() => claude.signal("SIGTERM"), 2500), setTimeout(() => claude.signal("SIGKILL"), 3500));

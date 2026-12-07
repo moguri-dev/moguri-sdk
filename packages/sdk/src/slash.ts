@@ -1,6 +1,6 @@
 import { ClientError } from "../../client/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
-import { AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING } from "../../protocol/src/index.ts";
+import { AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
 import { workspaceFeatureSlash } from "./workspace-features.ts";
 import { resolveSessionReference } from "./session-ids.ts";
 import { integrationSlash } from "./integration-slash.ts";
@@ -21,6 +21,8 @@ import { autonomyLabel } from "../../protocol/src/controls.ts";
 import { myWorkSlash } from "./my-work-slash.ts";
 import { roundupsSlash } from "./roundups.ts";
 import { personasSlash } from "./personas.ts";
+import { groupSlash } from "./session-groups.ts";
+import { phoneSlash } from "./phone.ts";
 import { checkpointSlash } from "./checkpoint-slash.ts";
 import { SkillAdmissionCommandSchema } from "../../protocol/src/skill-admission.ts";
 
@@ -61,6 +63,10 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "stop":
       if (command.argument) throw new ClientError("stop_input", "Use /stop for this exact session.");
       await sdk.command({ type: "session.stop", sessionId }); return { kind: "ok", message: "Stop requested. Inspect actual owned cancellation and cleanup; no success or replay was inferred." };
+    case "about":
+      if (command.argument) throw new ClientError("about_input", "Use /about without arguments.");
+      // The client adds its own build (desktop or TUI) in front of this text; the SDK only knows itself and the protocol.
+      return { kind: "client-view", name: "about", argument: "", text: aboutText([SDK_BUILD], PROTOCOL_VERSION) };
     case "session": case "sessions": case "work-items": case "code-requests": case "sidebar": case "quit": {
       if (command.name === "sidebar" ? command.argument && !["open", "close"].includes(command.argument) : command.argument) throw new ClientError("navigation_input", "Navigation takes no arguments; use /sidebar [open|close].");
       if (command.name === "quit" && client !== "tui") throw new ClientError("command_client", "This quit action belongs to a compatible TUI; no desktop or service process was closed.");
@@ -271,6 +277,8 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "my-work": return myWorkSlash(sdk, session, command.argument, client);
     case "roundups": return roundupsSlash(sdk, command.argument, client);
     case "personas": return personasSlash(sdk, command.argument);
+    case "group": return groupSlash(sdk, session.groupId, command.argument);
+    case "phone": return phoneSlash(sdk, command.argument);
     case "knowledge":
     case "marketplace":
     case "hooks":
@@ -735,6 +743,12 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         return { kind: "text", text: JSON.stringify(sessionId ? await sdk.analytics.session(sessionId) : await sdk.analytics.overview(), null, 2) };
       }
       if (command.argument === "storage") return { kind: "text", text: JSON.stringify(await sdk.telemetry.storage(), null, 2) };
+      if (command.argument === "policy" || command.argument.startsWith("policy ")) {
+        const rest = command.argument.slice("policy".length).trim(), space = rest.indexOf(" ");
+        const tool = space < 0 ? rest : rest.slice(0, space), args: unknown = space < 0 ? {} : JSON.parse(rest.slice(space + 1));
+        if (!tool || !isRecord(args)) throw new ClientError("permission_check", "Use /dashboard policy TOOL [ARGUMENTS_JSON], for example /dashboard policy run_command {\"command\":\"npm test\"}.");
+        return { kind: "text", text: JSON.stringify(await sdk.permissions.check(session.id, tool, args), null, 2) };
+      }
       if (command.argument === "operations" || command.argument.startsWith("operations ")) {
         const argument = command.argument.slice("operations".length).trim(), filters: unknown = argument ? JSON.parse(argument) : {};
         if (!isRecord(filters) || Object.hasOwn(filters, "type")) throw new ClientError("telemetry_query", "Use an object of operation filters, without a query type.");

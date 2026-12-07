@@ -27,7 +27,7 @@ import type { ModelSelection } from "./model.ts";
 import { LocalEndpointSchema, ModelPreferencesSchema, ModelPreferenceCommandSchema } from "./providers.ts";
 import { InputCommandSchema, InputQuerySchema, type InputResponse } from "./inputs.ts";
 import { ProgressQuerySchema, type ProgressResponse } from "./progress.ts";
-import { RememberedApprovalSchema } from "./permissions.ts";
+import { PermissionCheckQuerySchema, RememberedApprovalSchema, type PermissionCheckResponse } from "./permissions.ts";
 import { WebAllowanceSchema } from "./web-policy.ts";
 export * from "./web-policy.ts";
 import { KanbanCommandSchema, KanbanQuerySchema, type KanbanResponse, type KanbanSnapshot } from "./kanban.ts";
@@ -57,6 +57,8 @@ import { CoordinationCommandSchema, CoordinationQuerySchema, type CoordinationRe
 export * from "./coordination.ts";
 import { SessionControlsCommandSchema, SessionControlsQuerySchema, type SessionControlsResponse } from "./session-controls.ts";
 export * from "./session-controls.ts";
+import { SessionGroupCommandSchema, SessionGroupQuerySchema, type SessionGroupResponse } from "./session-group-overview.ts";
+export * from "./session-group-overview.ts";
 import { WorkflowCommandSchema } from "./workflows.ts";
 export * from "./workflows.ts";
 import { ScriptReviewCommandSchema, ScriptReviewQuerySchema, type ScriptReviewResponse, type ScriptReviewsSnapshot } from "./script-reviews.ts";
@@ -82,6 +84,7 @@ export * from "./notification-sounds.ts";
 import { ApplicationCommandSchema, ApplicationQuerySchema, type ApplicationResponse } from "./application.ts";
 import { StorageQuerySchema, type StorageResponse } from "./storage-location.ts";
 import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk.ts";
+import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
 export * from "./application.ts";
 import { RemoteTargetSchema, ExecutionCommandSchema, ExecutionQuerySchema, type ExecutionResponse, type RemoteExecution } from "./execution.ts";
@@ -381,6 +384,7 @@ export const PlatformCommandSchema = Type.Union([
   WorkspaceFolderCommandSchema,
   PrAutomationCommandSchema,
   SessionControlsCommandSchema,
+  SessionGroupCommandSchema,
   ScriptReviewCommandSchema,
   RepositoryTrustCommandSchema,
   QueuedCommandCommandSchema,
@@ -470,6 +474,7 @@ export const QuerySchema = Type.Union([
   RepositoryImportQuerySchema,
   WorkspaceFolderQuerySchema,
   SessionControlsQuerySchema,
+  SessionGroupQuerySchema,
   object({ type: Type.Literal("routing.modes"), sessionId: id }),
   KupoOptionsQuerySchema,
   ModelRuntimePreviewQuerySchema,
@@ -484,6 +489,7 @@ export const QuerySchema = Type.Union([
   SkillAdmissionQuerySchema,
   CheckpointQuerySchema,
   DashboardQuerySchema,
+  PermissionCheckQuerySchema,
   AnalyticsQuerySchema,
   CoordinationQuerySchema,
   ToolingQuerySchema,
@@ -495,6 +501,7 @@ export const QuerySchema = Type.Union([
   UpdateQuerySchema,
   StorageQuerySchema,
   VirtualDiskQuerySchema,
+  PhoneGatewayQuerySchema,
   ApplicationQuerySchema,
   NotificationSoundQuerySchema,
   object({ type: Type.Literal("runtime.status") }),
@@ -692,9 +699,11 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | SkillAdmissionResponse
   | CheckpointResponse
   | DashboardResponse
+  | PermissionCheckResponse
   | AnalyticsResponse
   | CoordinationResponse
   | SessionControlsResponse
+  | SessionGroupResponse
   | ToolingResponse
   | BrowserResponse
   | StainlessResponse
@@ -703,6 +712,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | UpdateResponse
   | StorageResponse
   | VirtualDiskResponse
+  | PhoneGatewayResponse
   | ApplicationResponse
   | NotificationSoundResponse
   | { type: "runtime.status"; runtime: { directory: string; power: PowerStatus } }

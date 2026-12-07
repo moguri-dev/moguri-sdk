@@ -64,6 +64,39 @@ function usageEstimate(entries: BudgetEntry[], outputs: Map<string, number>): Us
     estimatedCalls: entries.filter((entry) => entry.inputTokens === null || entry.inputTokens === undefined || entry.outputTokens === null || entry.outputTokens === undefined).length };
 }
 
+/**
+ * Agent harnesses (Claude Code, Codex, ACP agents) report their own token totals and, for Claude Code, a USD estimate. They are not
+ * Moguri budget entries, so they join the estimate side of telemetry: labelled estimates, never provider bills.
+ */
+export function harnessUsageEstimate(events: readonly StoredEvent[]): UsageEstimate | null {
+  type Report = { inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; cacheWriteTokens: number | null; harnessEstimatedUsd: number | null; calls: number };
+  const reports = events.flatMap((event): Report[] => event.event_type === "agent.usage" ? [{ ...event.payload.usage, calls: event.payload.usage.numTurns ?? 1 }] :
+    event.event_type === "agent.title_reported" ?
+      [{ inputTokens: event.payload.inputTokens, outputTokens: event.payload.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, harnessEstimatedUsd: event.payload.harnessEstimatedUsd, calls: 1 }] : []);
+  if (!reports.length) return null;
+  const sum = (values: Array<number | null>) => ({ known: values.reduce<number>((total, value) => total + (value ?? 0), 0), complete: values.every((value) => value !== null) });
+  const total = (values: Array<number | null>) => { const result = sum(values); return result.complete ? result.known : null; };
+  const input = sum(reports.map((usage) => usage.inputTokens === null ? null : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)));
+  const output = sum(reports.map((usage) => usage.outputTokens)), usd = sum(reports.map((usage) => usage.harnessEstimatedUsd));
+  return { inputTokens: input.complete ? input.known : null, outputTokens: output.complete ? output.known : null, estimatedUsd: usd.complete ? usd.known : null,
+    knownInputTokens: input.known, knownOutputTokens: output.known, knownEstimatedUsd: usd.known, estimatedCalls: reports.length,
+    cacheReadTokens: total(reports.map((usage) => usage.cacheReadTokens)), cacheWriteTokens: total(reports.map((usage) => usage.cacheWriteTokens)),
+    harnessCalls: reports.reduce((count, usage) => count + usage.calls, 0) };
+}
+export function mergeUsageEstimates(...estimates: Array<UsageEstimate | null>): UsageEstimate | null {
+  const present = estimates.filter((estimate): estimate is UsageEstimate => estimate !== null);
+  if (!present.length) return null;
+  const add = (pick: (estimate: UsageEstimate) => number | null) => present.some((estimate) => pick(estimate) === null) ? null : present.reduce((total, estimate) => total + pick(estimate)!, 0);
+  const known = (pick: (estimate: UsageEstimate) => number) => present.reduce((total, estimate) => total + pick(estimate), 0);
+  const harness = present.filter((estimate) => estimate.harnessCalls !== undefined);
+  const harnessAdd = (pick: (estimate: UsageEstimate) => number | null | undefined) => harness.some((estimate) => pick(estimate) === null || pick(estimate) === undefined) ? null :
+    harness.reduce((total, estimate) => total + pick(estimate)!, 0);
+  return { inputTokens: add((estimate) => estimate.inputTokens), outputTokens: add((estimate) => estimate.outputTokens), estimatedUsd: add((estimate) => estimate.estimatedUsd),
+    knownInputTokens: known((estimate) => estimate.knownInputTokens), knownOutputTokens: known((estimate) => estimate.knownOutputTokens),
+    knownEstimatedUsd: known((estimate) => estimate.knownEstimatedUsd), estimatedCalls: known((estimate) => estimate.estimatedCalls),
+    ...(harness.length ? { cacheReadTokens: harnessAdd((estimate) => estimate.cacheReadTokens), cacheWriteTokens: harnessAdd((estimate) => estimate.cacheWriteTokens),
+      harnessCalls: harness.reduce((total, estimate) => total + estimate.harnessCalls!, 0) } : {}) };
+}
 export function retainedSessionTelemetry(snapshot: Snapshot, history: StoredEvent[], global?: () => GlobalBudgetCapacity): Record<string, SessionTelemetry> {
   const budgets = new BudgetRuntime({ snapshot: () => snapshot, events: () => history, global });
   const key = (sessionId: string, turnId: string) => JSON.stringify([sessionId, turnId]);
@@ -103,15 +136,19 @@ export function retainedSessionTelemetry(snapshot: Snapshot, history: StoredEven
       if (turnId) { const values = usageByTurn.get(turnId) ?? []; values.push(usage); usageByTurn.set(turnId, values); }
     }
     const turns = [...messagesByTurn].map(([turnId, messages]) => {
-      const id = key(session.id, turnId), calls = entries.get(id) ?? [], held = plans.get(id) ?? [];
-      return { ...retainedTurnInfo({ ...session, messages, usage: usageByTurn.get(turnId) ?? [] }, turnId, events.get(id) ?? [], snapshot.profileId, { totals: budgetTotals(calls, held), groups: budgetModelGroups(calls, held) }),
-        estimate: usageEstimate(calls, outputs) };
+      const id = key(session.id, turnId), calls = entries.get(id) ?? [], held = plans.get(id) ?? [], turnEvents = events.get(id) ?? [];
+      const harness = harnessUsageEstimate(turnEvents), info = retainedTurnInfo({ ...session, messages, usage: usageByTurn.get(turnId) ?? [] }, turnId, turnEvents, snapshot.profileId,
+        { totals: budgetTotals(calls, held), groups: budgetModelGroups(calls, held) });
+      const bound = harness && !info.models.length ? turnEvents.findLast((event) => event.event_type === "agent.session_bound") : undefined;
+      return { ...info, estimate: harness ? mergeUsageEstimates(usageEstimate(calls, outputs), harness)! : usageEstimate(calls, outputs),
+        ...(bound?.event_type === "agent.session_bound" ? { models: [{ modelId: bound.payload.binding.modelId, providerId: bound.payload.binding.harness, role: "solver" as const }] } : {}) };
     });
     const visible = new Set(session.messages.filter((message) => message.role === "assistant").map((message) => message.id));
     const last = session.usage.findLast((usage) => visible.has(usage.stepId) && usage.contextEstimate !== undefined);
     const event = last && steps.get(last.stepId);
-    const estimate = budget ? usageEstimate(snapshot.budgetEntries.filter((entry) => entry.ownerSessionId === budget.ownerSessionId ||
-      entry.ownerSessionId === null && ["subagent", "unknown"].includes(entry.role)), outputs) : null;
+    const sessionEvents = [...events].flatMap(([id, values]) => id.startsWith(JSON.stringify([session.id]).slice(0, -1) + ",") ? values : []);
+    const estimate = mergeUsageEstimates(budget ? usageEstimate(snapshot.budgetEntries.filter((entry) => entry.ownerSessionId === budget.ownerSessionId ||
+      entry.ownerSessionId === null && ["subagent", "unknown"].includes(entry.role)), outputs) : null, harnessUsageEstimate(sessionEvents));
     const outputEstimate = last ? outputs.get(last.stepId) ?? null : null;
     return [session.id, { sessionId: session.id, sequence: snapshot.seq, budget, budgetDiagnostic, estimate, turns,
       context: last?.contextEstimate === undefined ? null : { stepId: last.stepId, modelId: last.modelId, estimatedTokens: last.contextEstimate + (outputEstimate ?? 0),

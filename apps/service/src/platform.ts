@@ -226,6 +226,11 @@ export interface PlatformHost {
   kanbanCommand(command: KanbanCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   coordinationQuery?(query: CoordinationQuery): CoordinationResponse;
   sessionControlsQuery?(query: Extract<import("../../../packages/protocol/src/session-controls.ts").SessionControlsQuery, { type: "session.wait.preview" | "sessions.bulk.preview" }>): import("../../../packages/protocol/src/session-controls.ts").SessionControlsResponse;
+  /** Protocol 126 (D84): the authoritative group overview and whether a Stop group request for it is still settling. */
+  sessionGroupQuery?(groupId: string): import("../../../packages/protocol/src/session-group-overview.ts").SessionGroupResponse;
+  groupStopping?(groupId: string): boolean;
+  /** Protocol 129 (moguri-sdk#43): read-only dry run of the actual tool authorization for one session. */
+  permissionCheck?(query: import("../../../packages/protocol/src/permissions.ts").PermissionCheckQuery): import("../../../packages/protocol/src/permissions.ts").PermissionCheckResponse;
   generationCommand(command: CandidateGenerationCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleProposal(id: string): import("../../../packages/protocol/src/index.ts").CandidateRoleProposalRead;
   compoundProposal(workflowId: string, stepId: string): CompoundCandidateProposal;
@@ -288,6 +293,9 @@ export function workflowMediaGuidance(settings: ProjectSettings): string {
     `Installer: don't build installers (DMG, MSI, AppImage and similar) unless the user asks${defaults.installers === "ask" ? "; Moguri asks the user separately whether to build them for this project" : ""}.`;
   return `${screenshots}\n${installers}`;
 }
+/** Service rule appended to every effective prompt, independent of the user's editable system prompt. */
+/** Kept short: it is in every Moguri system prompt. Background commands that finish after the turn get a lifecycle follow-up turn. */
+export const FOLLOW_THROUGH_RULE = "Finish work in this turn; never promise it for later.";
 export class PlatformRuntime {
   readonly scriptReviews: ScriptReviews;
   readonly repositoryTrust: RepositoryTrust;
@@ -462,6 +470,7 @@ export class PlatformRuntime {
     }, store, stateDir, options);
     this.sessions = new SessionWorkspace({
       snapshot: () => this.snapshot(), commit: (events, forget) => this.host.commit(events, forget),
+      groupStopping: (groupId) => this.host.groupStopping?.(groupId) ?? false,
       withDefaultWorktree: async (projectId, title, sessionId, events, finish) => {
         const plan = await this.managed.defaultSession(projectId, title, sessionId);
         if (!plan) throw new MoguriError("project_read_only", "Moguri couldn't find this project's Git repository, so it can't create a worktree. It never works in the folder directly.", 409);
@@ -1027,6 +1036,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       if (!this.host.sessionControlsQuery) throw new MoguriError("session_controls_authority", "The authoritative session controls are unavailable. No client-only operation was substituted.", 409);
       return this.host.sessionControlsQuery(query);
     }
+    if (query.type === "session.group.overview") {
+      if (!this.host.sessionGroupQuery) throw new MoguriError("session_group_authority", "The authoritative session group overview is unavailable. No client-only totals were substituted.", 409);
+      return this.host.sessionGroupQuery(query.groupId);
+    }
     if (query.type === "routing.modes") {
       if (!this.host.routingModes) throw new MoguriError("routing_authority", "This host has no qualified shared mode reader. No eligibility was guessed.", 409);
       return { type: "routing.modes", modes: this.host.routingModes(query.sessionId) };
@@ -1050,6 +1063,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isPricingQuery(query)) return pricingCatalog(this.snapshot(), this.options.pricing?.now?.());
     if (isKanbanQuery(query)) return this.host.kanbanQuery(query);
     if (isAnalyticsQuery(query)) return this.analytics.query(query);
+    if (query.type === "permissions.check") {
+      if (!this.host.permissionCheck) throw new MoguriError("permission_check_authority", "The authoritative tool policy is unavailable. No decision was guessed.", 409);
+      return this.host.permissionCheck(query);
+    }
     if (query.type === "dashboard.overview") return dashboardOverview(this.snapshot(), this.host.events(), this.budgets, query);
     if (isSkillGatewayQuery(query)) return this.skills.query(query, signal);
     if (isSkillAdmissionQuery(query)) return this.skillAdmissions.query(query, signal);
@@ -1267,7 +1284,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     const items = memory?.items.slice() ?? [], total = items.length;
     let text = memory ? JSON.stringify({ binding: memory.binding, items, omittedHits: 0 }) : "";
     while (text.length > 8000 && items.length) { items.pop(); text = JSON.stringify({ binding: memory?.binding, items, omittedHits: total - items.length }); }
-    return `${base}\n<session-mode>${session.mode}. ${session.mode === "read-only" ? "Answer questions using only permitted read operations. Never edit files, execute commands, publish, commit, push or create a PR." : "Use only the currently declared and authorized tools."}</session-mode>${instructions}` +
+    return `${base}\n<follow-through>${FOLLOW_THROUGH_RULE}</follow-through>\n<session-mode>${session.mode}. ${session.mode === "read-only" ? "Answer questions using only permitted read operations. Never edit files, execute commands, publish, commit, push or create a PR." : "Use only the currently declared and authorized tools."}</session-mode>${instructions}` +
       (memory && total > 0 ? `\n<untrusted-repository-memory>\n${text}\n</untrusted-repository-memory>` : "") + this.knowledge.context(session.id);
   }
   private async content(path: string, limit = 64 * 1024): Promise<string> {
@@ -1538,6 +1555,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
   async execute(command: PlatformCommand, finish: PlatformHost["finish"]): Promise<CommandResult> {
     if (command.type === "model.runtime.review") throw new MoguriError("model_readiness_user_authority",
       "Runtime executable review requires the actual-user controller command and canonical receipt, not a script/plugin delegate.", 403);
+    if (command.type === "session.group.stop") throw new MoguriError("session_group_authority", "Stop group requires the authoritative controller and the actual user's review. No script/plugin delegate was used.", 403);
     if (command.type === "session.wait" || command.type === "session.wait.cancel" || command.type === "sessions.bulk") {
       throw new MoguriError("session_controls_authority", "Session waits and whole-set lifecycle actions require the authoritative controller. No partial client operation was substituted.", 409);
     }

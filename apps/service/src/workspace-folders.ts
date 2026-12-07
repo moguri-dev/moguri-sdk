@@ -1,3 +1,4 @@
+import { existingProjectFor } from "./project-identity.ts";
 import { randomUUID } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
@@ -130,7 +131,7 @@ export class WorkspaceFolders {
   private projects(snapshot: Snapshot, folder: WorkspaceFolder, entries: { path: string }[]): EventInput[] {
     const names = snapshot.projects.map((project) => project.name), events: EventInput[] = [];
     for (const entry of entries) {
-      if (snapshot.projects.some((project) => project.path === entry.path)) continue;
+      if (existingProjectFor(snapshot.projects, entry.path)) continue;
       if (projectPending(snapshot, entry.path)) throw new MoguriError("workspace_folder_busy", "A clone or URL import still owns one of these folders. Finish or inspect it first.", 409);
       const project: Project = { id: randomUUID(), name: projectIdentifier(basename(entry.path) || "project", names), path: entry.path, workspaceFolderId: folder.id };
       names.push(project.name);

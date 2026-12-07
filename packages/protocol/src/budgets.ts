@@ -72,6 +72,10 @@ export interface BudgetStatus {
 export interface UsageEstimate {
   inputTokens: number | null; outputTokens: number | null; estimatedUsd: number | null;
   knownInputTokens: number; knownOutputTokens: number; knownEstimatedUsd: number; estimatedCalls: number;
+  /** Agent-harness-reported cache categories (already part of inputTokens). Absent when no harness reported usage; null when one did not say. */
+  cacheReadTokens?: number | null; cacheWriteTokens?: number | null;
+  /** Model calls the agent harness made (its own turn counts plus naming calls); absent without harness usage. */
+  harnessCalls?: number;
 }
 export interface GlobalBudgetCapacity { limit: BudgetLimit | null; chargedTokens: number | null; chargedUsdMicros: number | null }
 export const BudgetCommandSchema = object({

@@ -2731,3 +2731,142 @@ entrypoints is not executable by a standalone Node process.
 - **Migration.** Step 125 adds the `question_batches_schema` marker; batched
   questions or saved drafts cannot be relabelled as pre-125 history.
 
+## D84. Session group overview and Stop group
+
+**Decision, 2026-12-01.** Protocol 126; `@moguri-dev/sdk` 0.32.0-alpha.13.
+
+- **One aggregate.** The service computes a group's overview from retained
+  `session.organized`, `session.deleted`, turn and `budget.recorded` events and
+  the canonical budget ledger, and exposes it through one query, so desktop,
+  TUI and CLI show the same numbers. No usage or membership state is
+  duplicated in new events.
+- **Membership windows.** A call counts for the group its chat was in when the
+  call was admitted, and running time is clipped to membership. A chat moved in
+  counts from that moment; a chat moved out or deleted stops counting when it
+  leaves and keeps its history on the chat. Group totals are the exact sum of
+  per-chat totals; unknown and unpriced calls are counted, never zeroed.
+- **Stop group.** One reviewed command binds the exact member set through a
+  digest of the membership revision and member IDs. The service records the
+  request, stops each member through the existing `session.stop` path and
+  records each member's outcome separately. Outcomes derive from the member's
+  own turn result, so partial cancellation is reported as failed, never as
+  success. A restart mid-stop records the missing members as not stopped and
+  replays nothing. Moving chats into or out of a group while its stop settles
+  is refused.
+- **Not included.** No orchestrator session, group budgets or caps,
+  group-level persona tagging, or groups across projects.
+- **Migration.** Step 126 adds the `session_group_stop_schema` marker; Stop
+  group events cannot be relabelled as pre-126 history.
+
+## D85. Every merge ships a stable release
+
+**Decision, 2026-12-02.** No protocol change.
+
+- **Stable from 0.32.0.** Moguri is usable software, so releases are no
+  longer previews. This change itself releases `0.32.0`, published as
+  `latest`; every later merge ships a patch.
+- **Patch per merge.** Each merge to `main` that does not change the version
+  gets a `release: X.Y.Z` patch bump PR that the Auto release workflow opens,
+  squash-merges and tags; a merge that changed the version is tagged as it is.
+  The workflow token cannot push to `main` (the ruleset requires a PR) and its
+  tags never trigger workflows, so the bump goes through a PR and the tag
+  dispatches `release.yml`.
+- **Other bumps.** Minor, major and exact versions are cut by hand with
+  `scripts/release.mjs`, which runs the full checks and merges the release PR.
+- **Build identity.** `SDK_BUILD` carries the exact version and full commit,
+  and `/about` shows it with the protocol version.
+
+
+## D86. Phone gateway over Tailscale Serve
+
+**Decision, 2026-12-03.** Protocol 127. Part of moguri-dev/moguri-mobile-client#3;
+design in moguri-dev/moguri-mobile-client#1.
+
+- **Separate listener.** The phone reaches a second HTTP/WebSocket listener on
+  `127.0.0.1` (default port 47821), never the main service port or its
+  full-authority token. It is off by default. Moguri never enables Tailscale
+  Funnel or changes Tailscale configuration; it only shows the
+  `tailscale serve` command for the user to run.
+- **Root-owned, profile-bound.** Settings (on/off, port, allowed Tailscale
+  logins) are root-owned like the virtual disk, because one machine has one
+  listener. Each pairing code and device is bound to the profile that issued
+  it, and a device only reads and acts in that profile.
+- **Three checks per request.** An allowed `Tailscale-User-Login`, a live
+  device token, and the same login and profile the device was paired with.
+  Identity headers alone are refused, because any local process can forge them
+  on loopback. Cross-site `Origin` headers are refused.
+- **Secrets.** Pairing codes are 8 characters, single use, valid for five
+  minutes and kept only in memory; ten wrong guesses burn every open code. The
+  command receipt for `application.phone.pair` stores the expiry with a null
+  code. The service keeps only the SHA-256 digest of each device token, so no
+  secret-backend entry is needed and a leaked store cannot recreate a token.
+- **Scope.** A phone may send `draft.save`, `message.send`, `queue.send-now`,
+  `session.stop`, `approval.respond` (never with `remember`),
+  `question.answer`, `question.answer_batch` and `attention.acknowledge`. The
+  list lives in the protocol (`PHONE_COMMAND_TYPES`) and is checked before
+  schema validation. Settings, permissions, policy, credentials, autonomy,
+  Envs and terminals stay out of reach.
+- **Provenance.** Before a phone command runs, the gateway records
+  `application.phone_command_admitted` with the device, profile, command ID,
+  type and digest. A resent command ID returns its receipt and is not admitted
+  or applied again.
+- **Revocation.** Revoking a device (from the computer or the phone itself),
+  removing its login from the allowlist or turning the gateway off closes its
+  event sockets with code 1008 at once. Reconnects replay events, never
+  commands.
+- **Not included.** The end-to-end relay for users without Tailscale, Web Push
+  and real-device Serve measurements; the desktop Settings page follows in the
+  desktop repository.
+- **Migration.** Step 127 adds the `phone_gateway_schema` marker; phone gateway
+  events cannot be relabelled as pre-127 history.
+
+## D87. Agent harness follow-through and first-turn names
+
+**Decision, 2026-12-03.** Protocol 128.
+
+- **Names from the running model.** Claude Agent chats are not named by
+  Moguri's title role. The harness worker runs one tool-less, unsaved
+  `claude -p` call with the session model on the first turn and reports
+  `agent.title_reported`. The projection applies it only at the expected title
+  revision, so a user rename always wins, and its usage joins the harness
+  estimate.
+- **Steer means interrupt.** Harness turns cannot take input mid-turn, so a
+  steer stops the turn and sends the steer with a note to continue the earlier
+  work. A repeated Claude Code init for the same native session is adopted once.
+- **Follow-through.** Every harness and Moguri prompt asks the agent to finish
+  what it starts, use native file tools instead of heredocs, and ask the user to
+  import or create a project before working outside its root. A background
+  command that finishes while the chat is idle starts a `command` lifecycle
+  follow-up (at most three per round, one per job), so "I'll continue when the
+  build finishes" is kept.
+- **Guard.** The script-command guard skips heredoc bodies and redirect
+  targets, so `mkdir -p x && cat > x/a.ts <<EOF` is not flagged as a script.
+- **Unavailable defaults.** A saved default model that discovery no longer
+  offers falls back to the most recent chat's offered model, effort and context
+  window, recorded with source `last-used` so clients can offer to save it.
+- **Projects.** Adding a path that is the same repository as an existing
+  project (same Git common dir or origin) reuses that project instead of making
+  a `-2` copy.
+- **Migration.** Step 128 adds the `harness_titles_schema` marker; title reports
+  and command follow-ups cannot be relabelled as pre-128 history.
+
+## D88. GenAI-aware OTLP export and dashboard insights
+
+**Decision, 2026-12-05.** Protocol 129 (moguri-sdk#42, moguri-sdk#43; from
+moguri#136, agento11y integration).
+
+- **No agento11y dependency.** Moguri stays a plain OTLP producer. Reviewed
+  disclosure 3 adds opt-in OpenTelemetry GenAI attributes plus agento11y's
+  `agento11y.record` marker on model spans, OTLP/HTTP protobuf, and collector
+  path prefixes (`/otlp`), so agento11y, Grafana Cloud or any GenAI-aware
+  backend ingests Moguri directly. GenAI attributes are added only for models
+  in a provider's public catalogue; prompts, outputs and paths never leave.
+- **Insights are service aggregates.** Per-session cost, workspace ranking,
+  languages (extension only), skills and linked-PR outcomes come from
+  `dashboard.overview` so desktop, TUI and CLI show the same numbers. Unknown
+  stays unknown: PR-less sessions are not "unmerged", and direct pushes are
+  not inferred.
+- **Policy dry run.** `permissions.check` evaluates the real authorization path
+  without recording or approving anything. It is advice, not a grant.
+- **Migration.** Step 129 adds the `otlp_genai_schema` marker; disclosure-3
+  export history cannot be relabelled as pre-129 lineage.

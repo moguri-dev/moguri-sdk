@@ -345,7 +345,35 @@ export function removeQuestionBatchesFixtureMarker(db: DatabaseSync, events: rea
   if (events.some((event) => event.event_type === "question.draft_saved" || event.event_type === "question.asked" && event.payload.question.batch !== undefined)) {
     throw new Error("Generate genuine pre-125 history; actual batched questions and saved answer drafts cannot be relabelled.");
   }
+  removeSessionGroupStopFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='question_batches_schema'");
+}
+export function removeSessionGroupStopFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type === "session.group_stop_requested" || event.event_type === "session.group_stop_recorded")) {
+    throw new Error("Generate genuine pre-126 history; actual Stop group requests and outcomes cannot be relabelled.");
+  }
+  removePhoneGatewayFixtureMarker(db, events);
+  db.exec("DELETE FROM retention_metadata WHERE id='session_group_stop_schema'");
+}
+export function removePhoneGatewayFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type.startsWith("application.phone_"))) {
+    throw new Error("Generate genuine pre-127 history; actual phone gateway settings, devices and commands cannot be relabelled.");
+  }
+  removeHarnessTitlesFixtureMarker(db, events);
+  db.exec("DELETE FROM retention_metadata WHERE id='phone_gateway_schema'");
+}
+export function removeHarnessTitlesFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type === "agent.title_reported" || event.event_type === "queue.enqueued" && event.payload.item.lifecycle?.trigger === "command")) {
+    throw new Error("Generate genuine pre-128 history; actual harness titles and command follow-ups cannot be relabelled.");
+  }
+  removeOtlpGenAiFixtureMarker(db, events);
+  db.exec("DELETE FROM retention_metadata WHERE id='harness_titles_schema'");
+}
+export function removeOtlpGenAiFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
+  if (events.some((event) => event.event_type === "telemetry.export_configured" && event.payload.configuration.disclosureVersion === 3)) {
+    throw new Error("Generate genuine pre-129 history; actual disclosure-3 OTLP export configuration cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='otlp_genai_schema'");
 }
 export function removeExternalVoiceModelFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
   if (events.some((event) => event.event_type === "job.started" && event.payload.job.kind === "voice.inspect" ||

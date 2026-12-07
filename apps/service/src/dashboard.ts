@@ -1,5 +1,6 @@
 import { MoguriError, type DashboardQuery, type DashboardResponse, type Snapshot, type StoredEvent, type WorkCounts, type WorkspaceDashboard } from "../../../packages/protocol/src/index.ts";
-import { BudgetRuntime, budgetTotals, budgetWindow } from "./budgets.ts";
+import { BudgetRuntime, budgetTotals, budgetWindow, datedBudgetEntries } from "./budgets.ts";
+import { dashboardInsights } from "./dashboard-insights.ts";
 import { externalOperationTurns } from "./operation-telemetry.ts";
 
 const DAY = 86_400_000;
@@ -78,7 +79,9 @@ export function dashboardOverview(snapshot: Snapshot, events: StoredEvent[], bud
     const status = session.status === "archived" ? "archived" : session.turnId ? "inProgress" : session.status === "completed" ? "completed" : "open";
     value.sessionIds.push(session.id); value.work.total++; value.work[status]++; work.total++; work[status]++;
   }
-  return { type: query.type, dashboard: { window: budget.window, work, totals: budget.totals, days,
+  const insights = dashboardInsights(snapshot, scoped, datedBudgetEntries(snapshot.budgetEntries, { from: bounds.from, to: bounds.to }, query.projectId),
+    [...projects.values()].flatMap((value) => value.sessionIds), inRange);
+  return { type: query.type, dashboard: { window: budget.window, work, totals: budget.totals, days, insights,
     projects: [...projects.values()].sort((a, b) => b.work.inProgress - a.work.inProgress || b.totals.knownReportedTokens - a.totals.knownReportedTokens || a.name.localeCompare(b.name)),
     models: budget.models.map((value) => ({ ...value, name: snapshot.provider.models.find((model) => model.id === value.modelId)?.name ?? value.modelId }))
       .sort((a, b) => b.totals.knownReportedTokens - a.totals.knownReportedTokens || a.name.localeCompare(b.name)), velocity } };
