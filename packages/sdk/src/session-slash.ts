@@ -35,6 +35,16 @@ export async function sessionSlash(sdk: MoguriSdk, session: Session, command: { 
       if (separator < 1) throw new ClientError("session_message_input", "Use /message-session EXACT_ID TEXT. An ID alone never grants coordination.");
       return json(await sdk.coordination.message(session.id, argument.slice(0, separator), argument.slice(separator + 1)));
     }
+    case "project-session": {
+      // The longest project name (or exact ID) that prefixes the argument wins, so names with spaces work.
+      const lower = argument.toLowerCase(), target = snapshot.projects.filter((value) => value.id !== session.projectId)
+        .map((value) => [value, [value.id, value.name].find((key) => lower.startsWith(`${key.toLowerCase()} `))] as const)
+        .filter((entry): entry is readonly [typeof entry[0], string] => entry[1] !== undefined).sort((left, right) => right[1].length - left[1].length)[0];
+      const prompt = target ? argument.slice(target[1].length + 1).trim() : "";
+      if (!target || !prompt) throw new ClientError("project_session_input", "Use /project-session PROJECT TASK with another project's name or ID. The new session is linked to this one, which can message it and wait for it.");
+      const started = await sdk.sessions.startInProject(session.id, target[0].id, prompt);
+      return ok(`Started a linked session in ${target[0].name} (${started.id}). This session can message it and wait for its result.`);
+    }
     case "sessions-bulk": {
       if (argument.startsWith("review ")) return json(await sdk.sessions.bulkPreview(parse(BulkSessionInputSchema, JSON.parse(argument.slice(7)))));
       const applied = argument.match(/^apply (confirm-running )?([a-f0-9]{64}) ([\s\S]+)$/);

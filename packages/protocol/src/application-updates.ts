@@ -3,15 +3,10 @@ import { Type, type Static } from "typebox";
 /** The release repository (D75) first, then its name before the transfer to the moguri-dev organization, still accepted for releases that name it. */
 export const MOGURI_RELEASE_REPOSITORIES = ["moguri-dev/moguri", "mbianchidev/moguri"] as const;
 export type MoguriReleaseRepository = typeof MOGURI_RELEASE_REPOSITORIES[number];
-export const UPDATE_TOKEN_CREATION_URL = "https://github.com/settings/personal-access-tokens/new?name=Moguri+updates&description=Read+Moguri+release+assets&expires_in=30&contents=read";
-export const UPDATE_TOKEN_GUIDANCE = [
-  "You only need a token while the Moguri release repository is private, or to raise GitHub's anonymous rate limit. Public releases update without one.",
-  "Resource owner: the owner of the Moguri release repository, moguri-dev for moguri-dev/moguri. Your account must already have access to it.",
-  "Repository access: Only select repositories, then select that repository. The link cannot preselect the owner or repository for you.",
-  "Repository permissions: Contents, Read-only. Metadata read access is included by GitHub. No write, Actions, Workflows or administration permissions are needed.",
-  "Keep a short expiration, such as 30 days. If an organization requires approval or SSO, finish that requirement on GitHub before checking updates.",
-  "Generate the token yourself and paste it only into Release access token. Moguri stores it in the secure updater credential backend, never chat or project settings.",
-] as const;
+/** Updates read public releases anonymously. Protocol 130 removed the separate update token; the service deletes any token an earlier version saved. */
+export const LEGACY_UPDATE_TOKEN_SLOT = "private-github-release";
+/** The install request copies and verifies a full app bundle before it replies, so it gets minutes, not the default request deadline. */
+export const UPDATE_INSTALL_REQUEST_TIMEOUT_MS = 10 * 60_000;
 export const HOMEBREW_UPGRADE_COMMAND = "brew upgrade --cask moguri";
 
 const hash = Type.String({ pattern: "^[a-f0-9]{128}$" });
@@ -31,7 +26,7 @@ export interface ApplicationUpdate {
   currentVersion: string; release: UpdateRelease | null; stagedBundle: string | null; installation: UpdateInstallation | null; diagnostic: string | null;
 }
 export interface UpdateStatus {
-  enabled: boolean; currentVersion: string; credential: "unobserved" | "configured" | "missing" | "failed"; installable: boolean;
+  enabled: boolean; currentVersion: string; installable: boolean;
   /** A package manager that owns this installation; the app then never replaces itself and points to that manager instead. */
   manager: "homebrew" | null;
   operation: ApplicationUpdate | null; diagnostic: string | null;
@@ -43,17 +38,15 @@ export const UpdateCommandSchema = Type.Union([
 export type UpdateCommand = Static<typeof UpdateCommandSchema>;
 export const UpdateQuerySchema = Type.Union([
   Type.Object({ type: Type.Literal("application.update.status") }, { additionalProperties: false }),
-  Type.Object({ type: Type.Literal("application.update.credential") }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("application.update.history") }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("application.update.read"), id: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("application.update.install_preview"), id: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }, { additionalProperties: false }),
 ]);
 export type UpdateQuery = Static<typeof UpdateQuerySchema>;
 export const isUpdateQuery = (value: { type: string }): value is UpdateQuery => value.type.startsWith("application.update.");
-export type UpdateResponse = { type: "application.update.status"; update: UpdateStatus } | { type: "application.update.credential"; update: UpdateStatus } |
+export type UpdateResponse = { type: "application.update.status"; update: UpdateStatus } |
   { type: "application.update.history"; updates: ApplicationUpdate[] } | { type: "application.update.read"; update: ApplicationUpdate } |
   { type: "application.update.install_preview"; review: UpdateInstallReview };
-export const UpdateTokenRequestSchema = Type.Object({ action: Type.Literal("update-token"), token: Type.Union([Type.String({ minLength: 20, maxLength: 512 }), Type.Null()]) }, { additionalProperties: false });
 export const UpdateInstallRequestSchema = Type.Object({
   action: Type.Literal("update-install"), id: Type.String({ pattern: "^[a-f0-9-]{36}$" }), expectedDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
   desktopPid: Type.Integer({ minimum: 2 }), confirm: Type.Literal(true),

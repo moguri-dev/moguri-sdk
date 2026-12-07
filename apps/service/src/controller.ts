@@ -99,7 +99,7 @@ import { COMPLETE_SOURCE_ENVELOPE_BYTES } from "../../../packages/protocol/src/s
 import { ProjectWorkRuntime } from "./project-work.ts";
 import { continueWorkInput, isKanbanCommand } from "../../../packages/protocol/src/kanban.ts";
 import { workflowGuidance, readOnlyWorkflow, type WorkflowKind } from "../../../packages/protocol/src/workflows.ts";
-import { SessionContextSchema, SessionControlSchema, SessionMessageSchema, WaitSessionSchema, type CoordinationOrigin } from "../../../packages/protocol/src/coordination.ts";
+import { SessionContextSchema, SessionControlSchema, SessionMessageSchema, StartProjectSessionSchema, WaitSessionSchema, type CoordinationOrigin } from "../../../packages/protocol/src/coordination.ts";
 import { PlatformRuntime, type PlatformOptions } from "./platform.ts";
 import { approvedWebAccess, authorizeTool, rememberToolApproval, toolWebTarget, validateSettings, type Authorization } from "./permissions.ts";
 import type { WebAccess } from "../../../packages/protocol/src/web-policy.ts";
@@ -1945,11 +1945,47 @@ export class ControlPlane extends EventEmitter {
         diagnostic: `${inspection.status.diagnostic ?? "Owned remote status inspected."} Late receipts do not replay tools or rewrite the original partial turn as successful.`, ...(inspection.status.workerPid ? { workerPid: inspection.status.workerPid } : {}) } });
     return finish(events);
   }
-  private async createSession(command: Extract<Command, { type: "session.create" }>, finish: WorkspaceFinish): Promise<CommandResult> {
+  /**
+   * D90. Starts a linked session in another project that `source` orchestrates, after the user approved it (their command or the
+   * always-ask start_project_session tool). When both projects are in the same group the child works at group level. The child keeps its
+   * own project defaults; its first task goes through the normal coordination dispatch, so results flow back as for any owned child.
+   */
+  private async spawnInProject(source: Session, targetProjectId: string, prompt: string, title: string | undefined, origin: CoordinationOrigin, intentId: string, signal?: AbortSignal):
+    Promise<{ sessionId: string; scope: "project" | "group"; projectFolderId: string | null }> {
+    if (source.status === "archived") throw new MoguriError("archived", "Restore this session before starting linked work from it.");
+    if (source.kind !== "agent" || source.mode !== "agent" || source.pendingMode === "read-only") throw new MoguriError("project_spawn_authority", "Only a writable agent session can start and orchestrate work in another project.", 403);
+    if (source.controls.env !== "Local") throw new MoguriError("project_spawn_env", "Linked sessions in other projects run Local only for now. No other environment was used.", 409);
+    const target = this.projectRequired(targetProjectId);
+    if (source.projectId === target.id || source.repositories?.some((repository) => repository.projectId === target.id)) {
+      throw new MoguriError("project_spawn_same", `This session already works in ${target.name}. Use session_control spawn for a child in the same project.`, 409);
+    }
+    const folderOf = (projectId: string | null) => projectId ? this.platform.sessions.projects.configuration(projectId).folderId ?? null : null;
+    const sourceFolder = source.projectFolderId ?? folderOf(source.projectId), folder = sourceFolder && folderOf(target.id) === sourceFolder ? sourceFolder : null;
+    const command: Extract<Command, { type: "session.create" }> = folder ? { type: "session.create", projectFolderId: folder, title: title ?? `${source.title} (group)`,
+      folderProjects: this.projection.projectConfigurations.filter((configuration) => configuration.folderId === folder).map((configuration) => ({ projectId: configuration.projectId, revision: configuration.revision })) } :
+      { type: "session.create", projectId: target.id, title: title ?? `${source.title} (${target.name})` };
+    const internal = (key: string): WorkspaceFinish => Object.assign((events: EventInput[], result: CommandResult = {}) => { this.commit(events); return result; },
+      { intent: { id: frameDigest(["project-spawn", intentId, key]), digest: frameDigest([command, prompt, key]) } });
+    const created = await this.createSession(command, internal("create"), source);
+    const childId = created.id!;
+    for (const deadline = Date.now() + 5 * 60_000; ;) {
+      const child = this.session(childId), workspace = child.workspaceId ? this.projection.managedWorkspaces.find((value) => value.id === child.workspaceId) : undefined;
+      if (!workspace || workspace.status === "ready") break;
+      if (workspace.status !== "creating") throw new MoguriError("project_spawn_workspace", `The new session in ${target.name} was created, but its worktree is ${workspace.status}: ${workspace.diagnostic ?? "inspect it in the project"}. No task was sent.`, 409);
+      if (Date.now() >= deadline) throw new MoguriError("project_spawn_workspace", `The new session in ${target.name} is still preparing its worktree. Send it the task once it is ready.`, 409);
+      signal?.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    this.commit(this.coordination.projectLink(source, this.session(childId)));
+    this.coordination.control(source.id, { action: "dispatch", targetSessionId: childId, text: prompt }, origin, frameDigest(["project-spawn-task", intentId]), internal("task"));
+    return { sessionId: childId, scope: folder ? "group" : "project", projectFolderId: folder };
+  }
+  private async createSession(command: Extract<Command, { type: "session.create" }>, finish: WorkspaceFinish, parent?: Session): Promise<CommandResult> {
     const projectId = command.projectId ?? null;
     if (command.workspaceMode && !projectId) throw new MoguriError("workspace_project", "A workspace choice needs one explicit project. Project-free chats do not acquire a repository.");
     if (command.workspaceId && command.workspaceMode === "checkout") throw new MoguriError("workspace_choice", "Choose either the exact managed workspace or the original checkout, not both.");
     if (command.folderProjects && !command.projectFolderId) throw new MoguriError("repository_scope", "Captured folder members require their exact owning folder.");
+    if (command.reference && (projectId || command.projectFolderId || command.workspaceId || command.workspaceMode)) throw new MoguriError("moguri_reference_scope", "Ask Moguri is a project-free chat in the bundled Moguri docs and code. It can't also use a project, folder or worktree.");
     const readOnly = projectId !== null && readOnlySource(this.projectRequired(projectId));
     if (readOnly && command.workspaceMode === "checkout") throw new MoguriError("project_read_only", "Projects from a workspace folder always use a new worktree. Moguri never works in the folder directly.", 409);
     const overrides = command.overrides?.modelId === KUPO_MODEL_ID && command.overrides.kupoMode === undefined &&
@@ -1992,12 +2028,15 @@ export class ControlPlane extends EventEmitter {
       this.platform.managed.project({ projectId, workspaceId: command.workspaceId });
       if (startup.controls.env !== "Local") throw new MoguriError("workspace_env", "Managed worktree sessions need compatible Local controls. No other location was inferred.", 409);
     }
+    if (command.reference && startup.controls.env !== "Local") throw new MoguriError("moguri_reference_env", "Ask Moguri reads the Moguri docs and code on this machine, so it needs the Local environment. Choose Local in the chat defaults.", 409);
+    const reference = command.reference ? await this.platform.sessions.referenceRoot() : undefined;
     const id = randomUUID();
     const changeSet = command.workspaceId ? this.projection.changeSets.find((value) => value.workspaceId === command.workspaceId) : undefined;
-    const create = (workspaceId: string | null, workspaceOrigin?: SessionWorkspaceOrigin): EventInput => ({ event_type: "session.created", profile_id: this.profileId, project_id: projectId, session_id: id, payload: { title: command.title ?? "New session", ...(command.title === undefined ? { titleSource: "factory" as const } : {}), ...startup,
+    const create = (workspaceId: string | null, workspaceOrigin?: SessionWorkspaceOrigin): EventInput => ({ event_type: "session.created", profile_id: this.profileId, project_id: projectId, session_id: id, payload: { title: command.title ?? (command.reference ? "ask Moguri" : "New session"), ...(command.title === undefined && !command.reference ? { titleSource: "factory" as const } : {}), ...startup,
       ...(repositories ? { repositories, projectFolderId: command.projectFolderId } : {}), workspaceId,
       ...(workspaceOrigin ? { workspaceOrigin } : {}),
-      ...(!projectId && !repositories && startup.controls.env === "Local" ? { homeRoot: this.platform.sessions.homeRoot() } : {}),
+      ...(!projectId && !repositories && startup.controls.env === "Local" ? { homeRoot: reference ?? this.platform.sessions.homeRoot() } : {}),
+      ...(parent ? { parentSessionId: parent.id, coordinationParentId: parent.id } : {}),
       workItemId: changeSet?.issueId ?? null, prUrl: changeSet?.prUrl ?? null } });
     let origin: SessionWorkspaceOrigin | undefined = command.workspaceId ? "explicit-worktree" : undefined;
     if (projectId && !command.workspaceId && startup.controls.env === "Local") {
@@ -4712,7 +4751,7 @@ export class ControlPlane extends EventEmitter {
     if (command.type === "tooling.execute") {
       const session = this.session(command.sessionId);
       if (session.controls.env !== "Local") throw new MoguriError("tool_env", "Standalone tool jobs are qualified only for Local. Remote/Sandbox use their owned model worker; no controller fallback was used.", 409);
-      if (["review_script", "run_script", "git_write", "github_write", "ask_user", "task_progress", "run_subagent", "debug", "discover_tools", "query_state", "mutate_state", "create_issue", "project_work", "session_context", "session_message", "session_control", "wait_session"].includes(command.name) || command.name.startsWith("propose_")) {
+      if (["review_script", "run_script", "git_write", "github_write", "ask_user", "task_progress", "run_subagent", "debug", "discover_tools", "query_state", "mutate_state", "create_issue", "project_work", "session_context", "session_message", "session_control", "wait_session", "start_project_session"].includes(command.name) || command.name.startsWith("propose_")) {
         throw new MoguriError("tool_owner", "This tool needs its owning model turn, not a standalone user job.", 403);
       }
       const declared = this.nativeCatalog(session).find((tool) => tool.name === command.name);
@@ -4778,6 +4817,10 @@ export class ControlPlane extends EventEmitter {
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);
     if (command.type === "session.side.prompt") return this.askSide(command, finish, owner);
     if (command.type === "session.spawn.prompt") return this.spawnPrompt(command, finish, owner);
+    if (command.type === "session.project.spawn") {
+      const started = await this.spawnInProject(this.session(command.sessionId), command.projectId, command.prompt, command.title, { actor: "user" }, envelope.id);
+      return finish([], { id: started.sessionId });
+    }
     if (isKanbanCommand(command)) return this.projectWork.execute(command, finish);
     if (command.type === "plan.save" && this.session(command.sessionId).controls.env === "Remote") return this.saveRemotePlan(command, envelope.id, commandDigest, finish);
     if (command.type === "job.cancel") {
@@ -8192,6 +8235,23 @@ export class ControlPlane extends EventEmitter {
           const result = this.platform.commandJobRead(target, input.jobId, input.offset);
           this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: JSON.stringify(result), isError: false, outcome: "completed" } });
         } catch (error) { this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "Original command logs are unavailable.", isError: true, outcome: "failed" } }); }
+        return;
+      }
+      if (request.call.name === "start_project_session") {
+        try {
+          await this.assertCurrentTool(session, request.call);
+          if (this.authorization(session, request.call, null).decision === "deny") throw new MoguriError("tool_denied", "Current policy denies starting sessions in other projects.", 403);
+          const input = parse(StartProjectSessionSchema, request.call.arguments), wanted = input.project.trim().toLowerCase();
+          const matches = this.projection.projects.filter((project) => project.id === input.project || project.name.toLowerCase() === wanted);
+          if (matches.length !== 1) throw new MoguriError("project_spawn_target", matches.length ? `More than one project is named ${input.project}. Use its project ID.` :
+            `No project is named ${input.project}. Known projects: ${this.projection.projects.map((project) => project.name).slice(0, 50).join(", ") || "none"}.`, 404);
+          const started = await this.spawnInProject(session, matches[0]!.id, input.prompt, input.title, this.modelAdviceSource(session, request),
+            frameDigest([run.turnId, request.stepId, request.call.id]), run.abort.signal);
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: JSON.stringify({ ...started, project: matches[0]!.name,
+            next: "The task was dispatched. Use wait_session to wait for its result, session_context to read it and session_control dispatch for follow-up tasks." }), isError: false, outcome: "completed" } });
+        } catch (error) {
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The linked session could not be started.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
+        }
         return;
       }
       if (["session_context", "session_message", "session_control", "wait_session"].includes(request.call.name)) {

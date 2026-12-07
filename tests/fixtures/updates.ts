@@ -34,7 +34,7 @@ export async function generatedApplication(directory: string, version = "0.31.0-
 }
 // A private generated repository answers anonymous API requests with 404, as GitHub does. A moved repository (any other
 // full name) answers its original path with GitHub's 301 to the immutable /repositories/<id> alias.
-export function generatedUpdateFeed(generated: Awaited<ReturnType<typeof generatedApplication>>, visibility: "private" | "public" = "private", fullName = "moguri-dev/moguri") {
+export function generatedUpdateFeed(generated: Awaited<ReturnType<typeof generatedApplication>>, visibility: "private" | "public" = "public", fullName = "moguri-dev/moguri") {
   const original = "https://api.github.com/repos/moguri-dev/moguri", base = "https://api.github.com/repositories/42", requests: { url: string; authorization: string | null }[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input), authorization = new Headers(init?.headers).get("Authorization"); requests.push({ url, authorization });

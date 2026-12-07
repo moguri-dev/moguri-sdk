@@ -277,7 +277,7 @@ test("concurrent stale-lock startup clients publish only one recovered writer", 
       if (!failed) throw cleanup;
       console.error("Generated stale-lock cleanup also failed:", cleanup);
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }
 });

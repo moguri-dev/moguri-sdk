@@ -3,6 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { assertRunningConfirmed } from "./running-sessions.ts";
+import { runProjectCleanup } from "./project-cleanup.ts";
 import {
   MAX_TEXT, currentProjectSettings, githubItemIdentity, MoguriError, readOnlySource, sessionOrderScope, sessionPrScope, sameSessionPrScope, type SessionPrAssociation, type GithubResponse, type GithubWorkSource, type PullRequestLink, type SessionPrScope, type CommandResult, type EventInput, type Session, type SessionMode, type SessionWorkspaceCommand,
   type SessionWorkspaceQuery, type SessionWorkspaceResponse, type Snapshot, type TerminalInput, type RetainedArtifact, type SessionChildrenReview,
@@ -20,12 +21,15 @@ import { remoteTerminalPeer, terminalBinding } from "./terminal-identity.ts";
 import { frameDigest } from "./worker-wire.ts";
 import type { RemoteConsoles } from "./remote-terminals.ts";
 import { canAutoArchive } from "./session-lifecycle.ts";
-import { detectInstallers } from "./installer-detection.ts";
+import { detectInstallers, detectRunners } from "./installer-detection.ts";
 import { KeepAwake, type PowerDriver } from "./keep-awake.ts";
 import { assertChatHome, captureChatHome } from "./chat-workspace.ts";
+import { moguriReferenceRoot } from "./moguri-reference.ts";
 
 export type WorkspaceFinish = ((events: EventInput[], result?: CommandResult, forget?: ForgetRequest) => CommandResult) & { intent?: { id: string; digest: string }; ownerId?: string };
-export interface SessionWorkspaceOptions { terminal?: TerminalOptions; now?: () => number; power?: PowerDriver }
+export interface SessionWorkspaceOptions { terminal?: TerminalOptions; now?: () => number; power?: PowerDriver;
+  /** The Moguri docs and code the app bundles; an "ask Moguri" chat works in a private copy of them (D89). */
+  reference?: string }
 export interface SessionWorkspaceHost {
   snapshot(): Snapshot;
   /** True while a Stop group request for this group has members that have not settled (D84). */
@@ -62,7 +66,7 @@ export class SessionWorkspace {
   private powerTimer?: ReturnType<typeof setInterval>;
   private cleaning = false;
   private globalOpening?: Promise<TerminalState>;
-  constructor(private readonly host: SessionWorkspaceHost, stateDir: string, private readonly options: SessionWorkspaceOptions = {}) {
+  constructor(private readonly host: SessionWorkspaceHost, private readonly stateDir: string, private readonly options: SessionWorkspaceOptions = {}) {
     this.projects = new ProjectService(() => host.snapshot(), stateDir);
     this.power = new KeepAwake(() => this.snapshot(), options.power, options.now);
     this.terminals = new TerminalManager({
@@ -163,6 +167,7 @@ export class SessionWorkspace {
     return root;
   }
   homeRoot() { return captureChatHome(this.defaultTerminalRoot()); }
+  referenceRoot() { return moguriReferenceRoot(this.options.reference, this.stateDir); }
   private async globalTerminal(root: string, cols: number, rows: number, intent: NonNullable<WorkspaceFinish["intent"]>): Promise<TerminalState> {
     if (!isAbsolute(root)) throw new MoguriError("terminal_root", "Choose an explicit absolute directory for the global Local console.");
     const canonical = await realpath(root);
@@ -207,6 +212,20 @@ export class SessionWorkspace {
     if (!root || !root.startsWith("/") || /[\0\r\n]/.test(root)) throw new MoguriError("terminal_root", "Configure this exact execution environment's absolute project root. No previous or Local root was substituted.", 409);
     const scope = { profileId: this.snapshot().profileId, sessionId: session.id, projectId: session.repositories ? null : project?.id ?? null, workspaceId: session.workspaceId, root };
     return { session, project, script, scope, remote, signature: frameDigest([scope, env, configuration?.revision ?? null, this.snapshot().policy.revision, script ?? null, remote ?? null]) };
+  }
+  /** Runs the project's cleanup script in this session's Local root, once, before removal. Sessions without a live Local root skip it. */
+  private async cleanup(session: Session): Promise<void> {
+    if (session.projectId === null || session.repositories || session.controls.env !== "Local" || session.status === "archived") return;
+    const configuration = this.projects.configuration(session.projectId), scriptId = configuration.values.repo.cleanupScript;
+    const script = scriptId ? configuration.values.scripts.find((entry) => entry.id === scriptId) : undefined;
+    if (!script) return;
+    let root: string;
+    try { root = this.host.project(session).path; await stat(root); }
+    catch (error) {
+      console.warn(`Skipped cleanup script "${script.name}" for session ${session.id}: its workspace is not available (${error instanceof Error ? error.message : "unknown error"}).`);
+      return;
+    }
+    await runProjectCleanup(script, root);
   }
   private async terminalAdmission(sessionId: string, scriptId?: string, explicitRoot?: string) {
     const session = this.session(sessionId);
@@ -258,6 +277,7 @@ export class SessionWorkspace {
       case "project.git": { const project = this.project(query.projectId); assertProjectFolder(project); return this.projects.gitView(project, query.diff, AbortSignal.timeout(30_000)); }
       case "project.porto": return { type: query.type, output: await this.projects.porto(this.project(query.projectId), AbortSignal.timeout(15_000)) };
       case "project.installers": return { type: query.type, candidates: await detectInstallers(this.project(query.projectId).path) };
+      case "project.runners": return { type: query.type, candidates: await detectRunners(this.project(query.projectId).path) };
       case "plan.read": {
         const session = this.session(query.sessionId);
         if (session.controls.env === "Sandbox") {
@@ -384,6 +404,7 @@ export class SessionWorkspace {
       }
       case "session.spawn": return this.host.spawn(this.session(command.sessionId), command.kind, command.title, finish);
       case "session.side.prompt": throw new MoguriError("side_prompt_authority", "Side prompt admission needs the owning control plane's atomic source/draft transaction. No client-only send was substituted.", 409);
+      case "session.project.spawn": throw new MoguriError("project_spawn_authority", "Linked sessions in another project need the owning control plane. No session was created.", 409);
       case "session.spawn.prompt": throw new MoguriError("spawn_prompt_authority", "Assigned child admission needs the owning control plane's atomic source/child transaction. No replacement child was created.", 409);
       case "session.side": {
         const parent = this.session(command.sessionId);
@@ -394,6 +415,7 @@ export class SessionWorkspace {
       case "session.delete": {
         const session = this.session(command.sessionId); this.revision(session.revision, command.expectedRevision);
         assertRunningConfirmed(this.snapshot(), [session.id], command.confirmRunning, "delete");
+        if (!command.skipCleanup) await this.cleanup(session);
         return this.host.deleteSession(session, finish, command.children, true);
       }
       case "session.from-work": {

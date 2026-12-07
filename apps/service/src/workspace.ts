@@ -166,7 +166,7 @@ export class WorkspaceRuntime {
         for (const item of result.items) {
           if (seen.has(item.nodeId)) throw new MoguriError("github_sync_paging", "The issue collection changed while paging. Original cards were preserved; no incomplete import was reported.", 409);
           seen.add(item.nodeId); items.set(item.number, item);
-          if (seen.size > 500) throw new MoguriError("issue_limit", "This alpha board retains at most 500 cards. The repository import exceeded that bound; no page was silently dropped.", 409);
+          if (seen.size > 500) throw new MoguriError("issue_limit", "This beta board retains at most 500 cards. The repository import exceeded that bound; no page was silently dropped.", 409);
         }
         progress(`Read ${seen.size} open GitHub issues; source pages remain staged until complete validation.`);
         if (!result.nextCursor) break;
@@ -363,7 +363,7 @@ export class WorkspaceRuntime {
       case "issue.create": {
         const board = this.board(command.projectId); this.phase(board, command.phaseId);
         const current = this.host.snapshot().issues.filter((issue) => issue.projectId === board.projectId);
-        if (current.length >= 500) throw new MoguriError("issue_limit", "This alpha board is bounded to 500 retained tickets per project.");
+        if (current.length >= 500) throw new MoguriError("issue_limit", "This beta board is bounded to 500 retained tickets per project.");
         if (!command.title.trim()) throw new MoguriError("issue_title", "Give this ticket a non-empty title.");
         const now = new Date().toISOString();
         const issue: LocalIssue = { id: randomUUID(), projectId: board.projectId, number: Math.max(0, ...current.map((issue) => issue.number)) + 1,

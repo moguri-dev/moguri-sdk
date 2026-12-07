@@ -1,6 +1,6 @@
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { InstallerCandidate } from "../../../packages/protocol/src/index.ts";
+import type { InstallerCandidate, RunnerCandidate } from "../../../packages/protocol/src/index.ts";
 
 const MAX_BYTES = 512 * 1024;
 /** Tools whose use in a script means it produces an installer or distributable app bundle. */
@@ -53,4 +53,38 @@ export async function detectInstallers(root: string): Promise<InstallerCandidate
   }
   const order = (candidate: InstallerCandidate) => /mac|darwin|osx|dmg/i.test(candidate.name) ? 0 : INSTALLER_NAME.test(candidate.name) ? 1 : 2;
   return candidates.sort((left, right) => order(left) - order(right) || left.name.localeCompare(right.name)).slice(0, 10);
+}
+
+const RUN_NAMES = ["dev", "start", "serve", "run", "preview", "watch"];
+async function exists(path: string): Promise<boolean> {
+  return lstat(path).then((value) => value.isFile(), () => false);
+}
+/** Like detectInstallers: reads only root manifests and runs nothing. Ordered by how likely each command starts the app. */
+export async function detectRunners(root: string): Promise<RunnerCandidate[]> {
+  const candidates: RunnerCandidate[] = [];
+  const manifest = await regularFile(join(root, "package.json"));
+  if (manifest) {
+    let scripts: unknown;
+    try { scripts = (JSON.parse(manifest) as { scripts?: unknown }).scripts; } catch { scripts = undefined; }
+    if (scripts && typeof scripts === "object" && !Array.isArray(scripts)) {
+      const runner = await packageRunner(root);
+      for (const name of RUN_NAMES) {
+        const script = (scripts as Record<string, unknown>)[name];
+        if (typeof script === "string") candidates.push({ source: "package.json", name, run: `${runner} ${name}` });
+      }
+    }
+  }
+  const makefile = await regularFile(join(root, "Makefile"));
+  if (makefile) {
+    const targets = new Set(makefile.split("\n").slice(0, 5000).map((line) => /^([A-Za-z0-9_.-]{1,60})\s*:(?!=)/.exec(line)?.[1]).filter((name): name is string => !!name));
+    for (const name of RUN_NAMES) if (targets.has(name)) candidates.push({ source: "Makefile", name, run: `make ${name}` });
+  }
+  if (await exists(join(root, "manage.py"))) candidates.push({ source: "python", name: "manage.py runserver", run: "python3 manage.py runserver" });
+  for (const file of ["main.py", "app.py"]) if (await exists(join(root, file))) candidates.push({ source: "python", name: file, run: `python3 ${file}` });
+  if (await exists(join(root, "Cargo.toml"))) candidates.push({ source: "cargo", name: "cargo run", run: "cargo run" });
+  if (await exists(join(root, "go.mod"))) candidates.push({ source: "go", name: "go run", run: "go run ." });
+  for (const file of ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"]) {
+    if (await exists(join(root, file))) { candidates.push({ source: "compose", name: "docker compose up", run: "docker compose up" }); break; }
+  }
+  return candidates.slice(0, 10);
 }

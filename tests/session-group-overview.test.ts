@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
-import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, phoneGatewaySchemaMarker, sessionGroupStopSchemaMarker } from "../apps/service/src/store.ts";
+import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, tokenlessUpdatesSchemaMarker, phoneGatewaySchemaMarker, sessionGroupStopSchemaMarker } from "../apps/service/src/store.ts";
 import type { BudgetEntry, EventInput, Session, Snapshot, StoredEvent } from "../packages/protocol/src/index.ts";
 import { MoguriSdk, groupSlash, sessionGroupSummary } from "../packages/sdk/src/index.ts";
 import { budgetTotals } from "../apps/service/src/budgets.ts";
@@ -152,7 +152,7 @@ test("protocol 126 adds the session group stop marker and refuses Stop group his
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}'); PRAGMA user_version=125;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}'); PRAGMA user_version=125;`); raw.close();
     const store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(sessionGroupStopSchemaMarker)?.value, "1");

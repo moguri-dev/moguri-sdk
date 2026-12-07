@@ -77,6 +77,8 @@ export const phoneGatewaySchemaMarker = "phone_gateway_schema";
 export const harnessTitlesSchemaMarker = "harness_titles_schema";
 /** Protocol 129 marker: disclosure-3 OTLP export (GenAI semantic conventions, protobuf encoding, collector path prefix; moguri-sdk#42). */
 export const otlpGenAiSchemaMarker = "otlp_genai_schema";
+/** Protocol 130 marker: tokenless public updates, the bounded install request and branch-change reconcile for managed worktrees. */
+export const tokenlessUpdatesSchemaMarker = "tokenless_updates_schema";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -880,6 +882,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=129; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 130 removes the update token; no stored row ever held it, so only the marker changes. The keychain copy is deleted by the updater at startup.
+      if (version < 130) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(tokenlessUpdatesSchemaMarker);
+          this.db.exec("PRAGMA user_version=130; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1236,6 +1246,13 @@ export class EventStore {
       }
       if (version < 129 && marker(otlpGenAiSchemaMarker) !== undefined) throw new Error("Premature OTLP GenAI schema marker. Original state was preserved.");
       if (version >= 129) require(otlpGenAiSchemaMarker, "OTLP GenAI export");
+      if (version < 130 && marker(tokenlessUpdatesSchemaMarker) !== undefined) throw new Error("Premature tokenless updates schema marker. Original state was preserved.");
+      if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
+      if (version >= 4 && version < 130 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('project.configured','coordination.linked') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "project.configured" && (event.payload.configuration.values.repo.runScript !== undefined || event.payload.configuration.values.repo.cleanupScript !== undefined) ||
+          event.event_type === "coordination.linked" && event.payload.link.kind === undefined && event.payload.link.parentScope !== event.payload.link.childScope)) {
+        throw new Error("Actual project run/cleanup commands or cross-project sessions cannot become a pre-130 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 129 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='telemetry.export_configured' AND json_extract(data,'$.payload.configuration.disclosureVersion')=3 LIMIT 1").get()) {
         throw new Error("Actual disclosure-3 OTLP export configuration cannot become a pre-129 lineage. Original state was preserved.");
       }

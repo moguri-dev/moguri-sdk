@@ -36,6 +36,11 @@ export const SessionContextSchema = object({
   expectedDigest: Type.Optional(hash),
 });
 export const SessionMessageSchema = object({ targetSessionId: id, text: Type.String({ minLength: 1, maxLength: 8000 }) });
+/** Protocol 130 (D90): the model asks to start a linked session in another project, by ID or name. Every call needs the user's approval. */
+export const StartProjectSessionSchema = object({
+  project: Type.String({ minLength: 1, maxLength: 128 }), prompt: Type.String({ minLength: 1, maxLength: 8000 }),
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+});
 export const SessionControlSchema = object({
   action: Type.Union([Type.Literal("dispatch"), Type.Literal("stop"), Type.Literal("hold"), Type.Literal("resume"), Type.Literal("spawn")]),
   targetSessionId: Type.Optional(id), text: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),

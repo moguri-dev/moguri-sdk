@@ -28,6 +28,8 @@ export const ProjectScreenshotModeSchema = Type.Union([Type.Literal("ui-changes"
 export const ProjectInstallerModeSchema = Type.Union([Type.Literal("build"), Type.Literal("skip")]);
 /** One command that looks like it builds an installer (DMG, MSI, AppImage and similar), found in the project's own files. */
 export interface InstallerCandidate { source: "package.json" | "Makefile"; name: string; script: string; run: string }
+/** A detected command that starts the project's software (protocol 130 play button). */
+export interface RunnerCandidate { source: "package.json" | "Makefile" | "python" | "cargo" | "go" | "compose"; name: string; run: string }
 export const SessionWorkspaceOriginSchema = Type.Union([
   Type.Literal("default-worktree"), Type.Literal("explicit-worktree"), Type.Literal("explicit-checkout"),
 ]);
@@ -93,6 +95,8 @@ export const ProjectSettingsSchema = object({
     ciRetry: Type.Optional(PrAutomationOverrideSchema), conflictResolution: Type.Optional(PrAutomationOverrideSchema),
     /** Protocol 118 (D64) guided PR tour prompt for this repository. Absent or blank inherits the global prompt. */
     tourPrompt: Type.Optional(Type.String({ maxLength: 8000 })),
+    /** Protocol 130: project script ID the play button runs, and the one run before a session is removed. */
+    runScript: Type.Optional(id), cleanupScript: Type.Optional(id),
   }),
   sandbox: Type.Union([SandboxSchema, Type.Null()]),
   scripts: Type.Array(object({ id, name: Type.String({ minLength: 1, maxLength: 80 }), command: Type.String({ minLength: 1, maxLength: 16384 }) }), { maxItems: 30 }),
@@ -195,13 +199,18 @@ export const SessionWorkspaceCommandSchema = Type.Union([
   object({ type: Type.Literal("session.spawn"), sessionId: id, kind: Type.Union([Type.Literal("agent"), Type.Literal("side")]), title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })) }),
   object({ type: Type.Literal("session.spawn.prompt"), sessionId: id, prompt: Type.String({ minLength: 1, maxLength: 8000 }),
     expectedDraftRevision: Type.Optional(revision) }),
+  /** Protocol 130 (D90): the user starts a linked session in another project, or at group level in a group, that this session orchestrates. */
+  object({ type: Type.Literal("session.project.spawn"), sessionId: id, projectId: id, prompt: Type.String({ minLength: 1, maxLength: 8000 }),
+    title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })) }),
   object({ type: Type.Literal("session.side"), sessionId: id }),
   object({ type: Type.Literal("session.side.prompt"), sessionId: id, prompt: Type.String({ minLength: 1, maxLength: 128 * 1024 }),
     expectedDraftRevision: Type.Optional(revision) }),
   object({ type: Type.Literal("session.from-work"), projectId: id, workspaceId: Type.Optional(id), issueId: Type.Optional(id),
     prUrl: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })), github: Type.Optional(GithubSessionSourceSchema) }),
   object({ type: Type.Literal("session.delete"), sessionId: id, expectedRevision: revision, confirm: Type.Literal(true), children: Type.Optional(SessionChildrenReviewSchema),
-    confirmRunning: Type.Optional(Type.Literal(true)) }),
+    confirmRunning: Type.Optional(Type.Literal(true)),
+    /** Protocol 130: skip the project's cleanup script. Absent runs it first and keeps the session if it fails. */
+    skipCleanup: Type.Optional(Type.Literal(true)) }),
   object({ type: Type.Literal("queue.release"), sessionId: id, messageId: id, expectedRevision: revision }),
   object({ type: Type.Literal("project.organize"), projectId: id, expectedRevision: revision, folderId: nullableId, color: Type.String({ pattern: "^#[a-fA-F0-9]{6}$" }), order: Type.Integer({ minimum: 0 }) }),
   object({ type: Type.Literal("project.reorder"), folderId: nullableId, projects: Type.Array(object({ projectId: id, revision }), { minItems: 1, maxItems: 1000 }) }),
@@ -262,6 +271,7 @@ export const SessionWorkspaceQuerySchema = Type.Union([
   object({ type: Type.Literal("project.sources"), projectId: id }),
   object({ type: Type.Literal("project.porto"), projectId: id }),
   object({ type: Type.Literal("project.installers"), projectId: id }),
+  object({ type: Type.Literal("project.runners"), projectId: id }),
   object({ type: Type.Literal("plan.read"), sessionId: id }),
   object({ type: Type.Literal("terminal.read"), terminalId: id, offset: Type.Integer({ minimum: 0 }), limit: Type.Integer({ minimum: 1, maximum: 65536 }) }),
   object({ type: Type.Literal("terminal.default-root") }),
@@ -277,6 +287,7 @@ export type SessionWorkspaceResponse =
   | { type: "project.sources"; instructions: string | null; mcp: string | null; instructionsPath: string; mcpPath: string; mcpDigest: string | null }
   | { type: "project.porto"; output: string }
   | { type: "project.installers"; candidates: InstallerCandidate[] }
+  | { type: "project.runners"; candidates: RunnerCandidate[] }
   | { type: "terminal.default-root"; root: string }
   | ({ type: "plan.read"; path: string; text: string; digest: string; exists: boolean } & Partial<PlanBinding>)
   | { type: "terminal.read"; terminal: TerminalState; data: string; baseOffset: number; nextOffset: number };

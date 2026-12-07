@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import {
   CLAUDE_AGENT_MODELS, CLAUDE_AGENT_PROVIDER_ID, claudeAgentModelInfo, defaultClaudeAgentSettings, isRecord, MoguriError,
   type AgentAuthMethod, type ClaudeAgentSettings, type ModelOffering, type ModelProvider, type ToolCall,
@@ -33,8 +33,15 @@ export function harnessEnvironment(base: NodeJS.ProcessEnv, executable: string, 
   const directories = [resolve(executable, ".."), "/opt/homebrew/bin", "/usr/local/bin", join(base.HOME ?? homedir(), ".local", "bin"), ...(base.PATH ?? "/usr/bin:/bin").split(delimiter)];
   environment.PATH = [...new Set(directories.filter(Boolean))].join(delimiter);
   environment.HOME ??= homedir();
+  // The desktop starts the service with only PATH and HOME. Harnesses that keep sign-in in the macOS
+  // login keychain (Claude Code) look it up by account name, so a missing USER reads as signed out.
+  const account = environment.USER ?? environment.LOGNAME ?? currentAccount();
+  if (account) { environment.USER ??= account; environment.LOGNAME ??= account; }
   delete environment.MOGURI_TOKEN;
   return environment;
+}
+function currentAccount(): string | undefined {
+  try { return userInfo().username || undefined; } catch { return undefined; }
 }
 export const claudeAgentEnvironment = (base: NodeJS.ProcessEnv, executable: string) => harnessEnvironment(base, executable, passthrough);
 export async function executableFile(path: string): Promise<string | null> {

@@ -69,7 +69,7 @@ test("ACP tools map onto Moguri policy, ambient Google credentials are dropped a
   assert.equal(acpAutonomousReads(call("execute", { rawInput: { command: "ls" } }), root), null);
   assert.deepEqual(acpAutonomousReads(call("think", {}), root), []);
   const environment = acpAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", GEMINI_API_KEY: "x", GOOGLE_API_KEY: "y", GOOGLE_CLOUD_PROJECT: "z", HTTPS_PROXY: "http://proxy.invalid", MOGURI_TOKEN: "t" }, "/opt/agy/bin/agy");
-  assert.deepEqual(Object.keys(environment).sort(), ["HOME", "HTTPS_PROXY", "NO_BROWSER", "PATH"]);
+  assert.deepEqual(Object.keys(environment).sort(), ["HOME", "HTTPS_PROXY", "LOGNAME", "NO_BROWSER", "PATH", "USER"]);
   assert.deepEqual(acpModels({ configOptions: [{ id: "model", category: "model", currentValue: "b", options: [{ value: "a", name: "A" }, { group: "g", options: [{ value: "b", name: "B" }] }] }] }),
     { models: [{ model: "a", displayName: "A" }, { model: "b", displayName: "B" }], current: "b" });
   assert.deepEqual(acpModels({ models: { currentModelId: "m", availableModels: [{ modelId: "m", name: "M" }] } }), { models: [{ model: "m", displayName: "M" }], current: "m" });

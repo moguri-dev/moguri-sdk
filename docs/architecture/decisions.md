@@ -2870,3 +2870,50 @@ moguri#136, agento11y integration).
   without recording or approving anything. It is advice, not a grant.
 - **Migration.** Step 129 adds the `otlp_genai_schema` marker; disclosure-3
   export history cannot be relabelled as pre-129 lineage.
+
+## D89. Tokenless updates, bounded install request, branch-change reconcile
+
+**Decision, 2026-12-07.** Protocol 130 (moguri-sdk#50).
+
+- **No update token.** Moguri releases are public, so the updater always reads
+  them anonymously. The token APIs (`application.updates.setToken`,
+  `credential()`, the `update-token` request, `UpdateStatus.credential` and
+  `/updates token-help`) are removed. The service deletes a token saved by an
+  earlier version from the keychain at startup; a keychain failure is logged
+  and retried on the next start, never fatal.
+- **Install request.** The install request now waits up to 10 minutes instead
+  of the default 20 seconds, because the service copies and verifies the whole
+  bundle before replying. If the client disconnects before the reply is
+  written, the service disconnects the unarmed installer (which records a
+  partial journal and exits without touching the app) and records the install
+  as failed, so later update checks are not blocked by a pending install.
+- **Branch changes in managed worktrees.** A branch change made inside the
+  worktree (rename or switch) is adopted automatically while the recorded base
+  commit stays in the branch's history, so a session that moves to a new
+  branch keeps its PR attached. Reconcile is the manual path: it also works on
+  partial worktrees and adopts a branch that left the base, recording the merge
+  base. Detached HEAD, protected branches, another repository or a replaced
+  directory still block. The inspection diagnostic names what changed.
+- **Ask Moguri.** `session.create` with `reference: "moguri"` starts a
+  project-free Local chat homed in a private copy of the docs and code the app
+  bundles (`Contents/Resources/moguri-reference`, or `MOGURI_REFERENCE_DIR`
+  in development), copied once per version under the state directory. It is
+  an ordinary single-root chat, so every harness, Claude Agent included, can
+  run it, and it never sees a project folder.
+- **Sessions in other projects.** A Local session can start a linked session
+  in another project (`session.project.spawn`, or the `start_project_session`
+  tool). The tool always asks the user, even under automatic approvals or an
+  allow rule. The link is a user-origin parent/child coordination link, so
+  the parent can message and wait for the child like any other child. When
+  both projects share a group, the child is a group-level session over the
+  group's folders. Only Moguri's own agent loop gets the tool; other harnesses
+  use the user command.
+- **Run and cleanup scripts.** `repo.runScript` and `repo.cleanupScript` name
+  existing project scripts. `project.runners` suggests start commands from
+  root manifests (package.json dev/start/serve, Makefile targets, Python,
+  Cargo, Go, Docker Compose) without running anything. Removing a Local
+  session runs the cleanup script in its root first (5 minute limit) and keeps
+  the session if it fails, unless the caller passes `skipCleanup`.
+- **Migration.** Step 130 adds the `tokenless_updates_schema` marker. No stored
+  row changes shape. Run/cleanup settings and cross-project links refuse a
+  pre-130 lineage.

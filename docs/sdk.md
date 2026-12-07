@@ -1044,7 +1044,7 @@ const created = await sdk.github.startSession(scope, source, reviewed.digest);
 `github.repositories({ source: "public", query })` explicitly searches public
 repositories. Public visibility is not an open-source license claim.
 Discovery uses only the current controller GitHub CLI account. No Copilot login,
-secret-backend updater token, rootless filesystem access or SSH fallback is
+rootless filesystem access or SSH fallback is
 introduced. `github.project` derives the remote the folder's Git configuration selects, actual
 default branch, local branch and account; clients do not guess `main` or an
 account name.
@@ -1250,6 +1250,9 @@ workspace/change-set name without changing root/base identity. Existing managed
 roots cannot be switched to another change set. A partial metadata
 acknowledgement requires separate exact user inspection and metadata-only
 `workspaces.reconcile`; it never reruns Git or relabels the operation successful.
+A branch change made directly in the worktree is adopted automatically while
+the base commit stays in its history; `workspaces.reconcile` also adopts it
+otherwise (see [managed workspaces](architecture/managed-workspaces.md)).
 `git_read` and `git_write` expose the same capabilities to the actual model
 catalogue; ordinary `/git` commands execute through the original service queue.
 Unsupported Remote/Sandbox/group/Home execution never borrows a Local checkout.
@@ -1557,6 +1560,24 @@ running owned job), the service refuses without it with `session_running` (409)
 and changes nothing, whatever confirmation preferences are saved. Clients send
 it only after showing the user the browser-safe `runningSessions(sessions, jobs,
 rootIds)` warning; `runningSessionNames` formats it.
+
+Protocol 130 adds run and cleanup scripts. `repo.runScript` and
+`repo.cleanupScript` in project settings name scripts from the project's
+`scripts` list (anything else fails with `project_settings`).
+`projects.runners(projectId)` returns suggested start commands detected from the
+project's root manifests, read-only. `sessions.delete` runs the cleanup script
+in the session's Local root first and keeps the session with `cleanup_failed`
+(409, output tail in the message) if it fails; pass `{ skipCleanup: true }` in
+the options to remove it without cleanup.
+
+Protocol 130 also adds `sessions.askMoguri(title?)`, a project-free chat over
+the bundled Moguri docs and code (any harness), and
+`sessions.startInProject(sessionId, projectId, prompt, title?)`, which starts a
+linked child session in another project that the source session orchestrates
+(group-level when both projects share a group). Agents in Moguri's own loop
+reach the same through the `start_project_session` tool, which always asks
+the user. Every client gets `/project-session PROJECT TASK` (project name or
+ID).
 
 `questions.skip(questionId, revision)` records the actual user's explicit skip
 (`answer.skipped: true`, text `Skipped`, schema 107). The model receives
@@ -2865,17 +2886,21 @@ read `status()` until `disk.status` is `ready` or `off`. Resizing refuses
 running work on the disk and turning off refuses worktrees still on it. See
 [virtual disk](architecture/virtual-disk.md).
 
-`application.updates.status()`, `history()`, `read(id)`, `credential()`,
-`setToken(tokenOrNull)`, `check(automatic?, optionalOriginalCommandId)` and
-`cancel(id)` use root-owned update state and a purpose-specific secure PAT.
-Credential intake is transient; normal provider/CLI credentials are not read.
-No raw token enters durable commands, receipts, event diagnostics or model
-history. Inspection and staging do not execute downloaded code.
+`application.updates.status()`, `history()`, `read(id)`,
+`check(automatic?, optionalOriginalCommandId)` and `cancel(id)` use root-owned
+update state. Releases are public and always read anonymously; no credential is
+sent. Protocol 130 removed the update token: a token saved by an earlier
+version is deleted from the keychain when the service starts. Inspection and
+staging do not execute downloaded code.
 
 After actual human review, `application.updates.installPreview(id)` binds fresh
 old/new tree digests and the canonical owned packaged destination/backup.
 `install(id, review.digest, actualDesktopPid, true)` is a transient shutdown
-request, not a normal command followed by automatic reconnect. Its acknowledgement
+request, not a normal command followed by automatic reconnect. It waits up to
+`UPDATE_INSTALL_REQUEST_TIMEOUT_MS` (10 minutes) because the service copies and
+verifies the whole bundle first. If its reply never reaches the client, the
+service cancels the unarmed installer and records the install as failed, so
+later checks are not blocked. Its acknowledgement
 identifies one private journal and immutable intent digest. Node
 `waitForUpdateInstallArm(journal, id, intentDigest)` waits for the original
 durable shutdown/arm acknowledgement before the native owner exits. It never
