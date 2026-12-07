@@ -277,7 +277,7 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     const prompt = (await log()).findLast((entry) => entry.prompt)!.prompt!;
     assert.match(prompt, /Earlier conversation in this Moguri session/);
     assert.match(prompt, /Generated Copilot response/);
-    assert.equal(prompt.split("Using Bash.").length - 1, 2);
+    assert.equal(prompt.split("Using Bash.").length - 1, 3);
     assert.match(prompt, /<pasted-text lines="60"[^>]*>\ngenerated pasted line 0\n[\s\S]*generated pasted line 59\n<\/pasted-text>/);
   } finally { await fixture.close(); }
 });
