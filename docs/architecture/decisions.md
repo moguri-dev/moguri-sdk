@@ -2917,3 +2917,19 @@ moguri#136, agento11y integration).
 - **Migration.** Step 130 adds the `tokenless_updates_schema` marker. No stored
   row changes shape. Run/cleanup settings and cross-project links refuse a
   pre-130 lineage.
+
+## D90. Autopilot runs commands without asking
+
+**Decision, 2026-12-07.** Owner request. No protocol change.
+
+- With automatic approvals (Autopilot and Autopilot Max), commands run without
+  a prompt, including scripts, interpreters and shell expressions that the
+  script-review guard sends to review in other modes. This applies to
+  Moguri's own loop and to harness Bash calls (Claude Agent, Codex).
+- A command still asks when it changes things beyond the project:
+  administrator commands (`sudo`), Homebrew/MacPorts/App Store or system
+  installs, global package and tool installs (`npm -g`, `cargo install`,
+  `pipx`, `pip --user`, `go install`), creating or changing a GitHub
+  repository, piping a download into a shell, and installing background jobs
+  (`launchctl`, `crontab`). An exact allow rule for the command skips the
+  prompt; deny rules, read-only mode and the default deny policy still win.

@@ -247,10 +247,13 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     assert.ok(denied.messages.some((message) => message.text === "Generated script denied."));
     await settings((values) => ({ ...values, permissions: { ...values.permissions, tools: values.permissions.tools.filter((rule) => rule.id !== "generated-deny-commands") } }));
     await fixture.service.controller.dispatch(envelope({ type: "session.autonomy", sessionId: fixture.sessionId, expectedRevision: fixture.session().revision, autonomy: "Autopilot" }));
-    await fixture.send("generated claude script");
-    const scripted = await waitFor(() => fixture.session().pendingApproval, 20_000);
-    assert.equal(scripted.call.name, "Bash");
-    await fixture.service.controller.dispatch(envelope({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: scripted.id, allow: false }));
+    // D90: Autopilot runs scripts without asking; installing software on the computer still asks.
+    const scripted = await turn("generated claude script");
+    assert.ok(scripted.messages.some((message) => message.text === "Generated script approved."));
+    await fixture.send("generated claude install");
+    const install = await waitFor(() => fixture.session().pendingApproval, 20_000);
+    assert.deepEqual([install.call.name, install.call.arguments.command], ["Bash", "brew install generated-tool"]);
+    await fixture.service.controller.dispatch(envelope({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: install.id, allow: false }));
     await fixture.terminal();
 
     const rogue = await turn("generated claude rogue");

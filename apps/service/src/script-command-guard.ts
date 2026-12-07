@@ -86,3 +86,22 @@ export function unreviewedScriptCommand(command: string, depth = 0, trusted: Rea
     !["curl", "wget"].includes(basename(words[0])) && !dataPipes.has(basename(words[0])))) return reason;
   return null;
 }
+
+const PERMANENT_CHANGES: [RegExp, string][] = [
+  [/(?:^|[\s;&|(`])(?:sudo|doas)\s/, "runs a command as an administrator"],
+  [/(?:^|[\s;&|(`])brew\s+(?:install|reinstall|upgrade|tap|link|services\s+start)\b/, "installs software with Homebrew"],
+  [/(?:^|[\s;&|(`])(?:port|mas)\s+install\b|(?:^|[\s;&|(`])(?:softwareupdate|installer)\s|(?:^|[\s;&|(`])xcode-select\s+--install\b/, "installs software on this Mac"],
+  [/(?:^|[\s;&|(`])(?:npm|pnpm|bun)\s+(?:i|install|add)\b[^;&|]*(?:\s-g\b|\s--global\b|\s--location[= ]global\b)|(?:^|[\s;&|(`])yarn\s+global\s+add\b/, "installs a global package"],
+  [/(?:^|[\s;&|(`])(?:pipx|uv\s+tool|cargo|go|gem)\s+install\b|(?:^|[\s;&|(`])pip3?\s+install\b[^;&|]*\s--user\b/, "installs a tool for the whole user account"],
+  [/(?:^|[\s;&|(`])gh\s+repo\s+(?:create|fork|delete|archive|rename)\b|(?:^|[\s;&|(`])gh\s+api\b[^;&|]*\b(?:user|orgs\/[^\s/]+)\/repos\b/, "creates or changes a GitHub repository"],
+  [/(?:^|[\s;&|(`])(?:curl|wget)\b[^;&]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/, "pipes a downloaded script into a shell"],
+  [/(?:^|[\s;&|(`])launchctl\s+(?:load|bootstrap|enable)\b|(?:^|[\s;&|(`])crontab\s/, "installs a background job"],
+];
+/**
+ * Autopilot runs ordinary commands without asking (D90). It still asks for the few that change the computer or the user's
+ * accounts beyond the project: administrator commands, permanent software installs, background jobs and repository creation.
+ */
+export function permanentChange(command: string): string | null {
+  const match = PERMANENT_CHANGES.find(([pattern]) => pattern.test(command));
+  return match ? `This command ${match[1]}, so it needs your approval even on Autopilot.` : null;
+}

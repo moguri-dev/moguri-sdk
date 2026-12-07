@@ -1017,6 +1017,10 @@ explicitly `false` (the bounded opt-out). Unmarked legacy sessions and saved
 global/profile/project Autonomous defaults count as automatic; new sessions
 resolve the marker to `true`. Original events are not rewritten.
 Manual/Guided never gain automatic approval through an inherited marker.
+With automatic approvals, commands (scripts and shell expressions included) run
+without a prompt. Only commands that change things beyond the project ask:
+`sudo`, system or Homebrew installs, global package/tool installs, GitHub
+repository creation or changes, `curl | sh` and background jobs (D90).
 
 ```ts
 await sdk.approvals.respond(session.id, approval.id, true, {

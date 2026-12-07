@@ -71,6 +71,10 @@ async function turn(full) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");
     result();
+  } else if (prompt.includes("generated claude install")) {
+    const allowed = await tool("Bash", { command: "brew install generated-tool" }, `toolu_${Date.now()}`);
+    text(`msg_done_${Date.now()}`, allowed ? "Generated install approved." : "Generated install denied.");
+    result();
   } else if (prompt.includes("generated claude rogue")) {
     const id = `toolu_${Date.now()}`;
     write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { id: `msg_rogue_${id}`, model, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "true" } }] } });
