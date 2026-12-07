@@ -177,6 +177,8 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   });
   const denial = matched.find((rule) => rule.decision === "deny");
   if (denial) return { decision: "deny", ruleId: denial.id, reason: "Denied by user tool policy." };
+  // D90: starting work in another project always asks, whatever the autonomy level, remembered approvals or allow rules.
+  if (call.name === "start_project_session") return { decision: "ask", reason: "Starting a session in another project always needs your approval." };
   if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {
     const blocked = typeof call.arguments.command === "string" ? unreviewedScriptCommand(call.arguments.command, 0, new Set(context?.trustedScripts ?? [])) : "Provide one exact literal command.";
     if (blocked) return { decision: "deny", reason: blocked };

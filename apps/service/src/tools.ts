@@ -97,6 +97,7 @@ export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: 
     .filter((tool) => !scope.restrictedRepositories || !["run_command", "run_script"].includes(tool.name))
     .filter((tool) => !["review_script", "run_script"].includes(tool.name) || scope.env === "Local" || scope.env === "Sandbox")
     .filter((tool) => tool.name !== "fetch_page" || scope.env === "Sandbox")
+    .filter((tool) => tool.name !== "start_project_session" || scope.env === "Local")
     .filter((tool) => !["github_read", "git_read", "git_write", "github_write", "command_job", "create_issue", "project_work"].includes(tool.name) || scope.env === "Local")
     .filter((tool) => !["goto_definition", "find_references"].includes(tool.name) || scope.env === "Local")
     .filter((tool) => !["click", "type", "wait", "take_screenshot", "playwright", "render_html"].includes(tool.name) || scope.env === "Local")

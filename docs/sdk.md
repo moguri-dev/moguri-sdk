@@ -1561,6 +1561,23 @@ and changes nothing, whatever confirmation preferences are saved. Clients send
 it only after showing the user the browser-safe `runningSessions(sessions, jobs,
 rootIds)` warning; `runningSessionNames` formats it.
 
+Protocol 130 adds run and cleanup scripts. `repo.runScript` and
+`repo.cleanupScript` in project settings name scripts from the project's
+`scripts` list (anything else fails with `project_settings`).
+`projects.runners(projectId)` returns suggested start commands detected from the
+project's root manifests, read-only. `sessions.delete` runs the cleanup script
+in the session's Local root first and keeps the session with `cleanup_failed`
+(409, output tail in the message) if it fails; pass `{ skipCleanup: true }` in
+the options to remove it without cleanup.
+
+Protocol 130 also adds `sessions.askMoguri(title?)`, a project-free chat over
+the bundled Moguri docs and code (any harness), and
+`sessions.startInProject(sessionId, projectId, prompt, title?)`, which starts a
+linked child session in another project that the source session orchestrates
+(group-level when both projects share a group). Agents in Moguri's own loop
+reach the same through the `start_project_session` tool, which always asks
+the user.
+
 `questions.skip(questionId, revision)` records the actual user's explicit skip
 (`answer.skipped: true`, text `Skipped`, schema 107). The model receives
 `{ answer: null, skipped: true }` with guidance that a skip is not consent, and

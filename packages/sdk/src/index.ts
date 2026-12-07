@@ -399,6 +399,9 @@ export class MoguriSdk extends TransportClient {
     progress: (sessionId: string) => this.query({ type: "session.progress", sessionId }),
     create: (projectId: string | null = null, title?: string, overrides?: ControlDefaults, workspaceId?: string, workspaceMode?: ProjectSettings["repo"]["workspaceMode"]) =>
       this.command({ type: "session.create", projectId, ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}), ...(workspaceId ? { workspaceId } : {}), ...(workspaceMode ? { workspaceMode } : {}) }),
+    /** D89. A project-free chat that works in the Moguri docs and code the app bundles, for questions about Moguri itself. */
+    askMoguri: (title?: string, overrides?: ControlDefaults) =>
+      this.command({ type: "session.create", projectId: null, reference: "moguri", ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}) }),
     titles: (sessionId: string) => { this.sessionRevision(sessionId); return (this.getState().snapshot?.chatTitles ?? []).filter((title) => title.sessionId === sessionId); },
     home: (sessionId: string, expectedRevision = this.sessionRevision(sessionId)) => this.command({ type: "session.home", sessionId, expectedRevision }),
     bindProject: (sessionId: string, projectId: string, expectedRevision = this.sessionRevision(sessionId)) =>
@@ -407,6 +410,9 @@ export class MoguriSdk extends TransportClient {
       this.command({ type: "session.repository.import", sessionId, expectedRevision, path, confirm }),
     dismissRepository: (sessionId: string, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.repository.dismiss", sessionId, expectedRevision }),
+    /** D90. Starts a linked session in another project (at group level when both are in one group) that this session orchestrates. */
+    startInProject: (sessionId: string, projectId: string, prompt: string, title?: string) =>
+      this.command({ type: "session.project.spawn", sessionId, projectId, prompt, ...(title !== undefined ? { title } : {}) }),
     side: (sessionId: string) => this.command({ type: "session.side", sessionId }),
     askSide: (sessionId: string, prompt: string, expectedDraftRevision?: number) => this.command({ type: "session.side.prompt", sessionId, prompt,
       ...(expectedDraftRevision === undefined ? {} : { expectedDraftRevision }) }),
@@ -466,12 +472,12 @@ export class MoguriSdk extends TransportClient {
     spawnPrompt: (sessionId: string, prompt: string, expectedDraftRevision?: number) => this.command({ type: "session.spawn.prompt", sessionId, prompt,
       ...(expectedDraftRevision === undefined ? {} : { expectedDraftRevision }) }),
     /** `confirmRunning` records that the user saw a warning that this stops running work; without it the service refuses a running tree. */
-    delete: (sessionId: string, confirm: true, expectedRevision?: number, children?: import("../../protocol/src/index.ts").SessionChildrenReview, options: { confirmRunning?: true } = {}) => {
+    delete: (sessionId: string, confirm: true, expectedRevision?: number, children?: import("../../protocol/src/index.ts").SessionChildrenReview, options: { confirmRunning?: true; skipCleanup?: true } = {}) => {
       const snapshot = this.getState().snapshot, session = snapshot?.sessions.find((session) => session.id === sessionId);
       const deleted = snapshot?.candidateCleanups.some((cleanup) => cleanup.status === "completed" && cleanup.reason.kind === "session-delete" && cleanup.reason.sessionId === sessionId);
       if (!session && !deleted && expectedRevision === undefined) throw new ClientError("session_missing", "Choose an existing session or its exact retained deletion.");
       return this.command({ type: "session.delete", sessionId, expectedRevision: expectedRevision ?? session?.revision ?? 0, confirm, ...(children ? { children } : {}),
-        ...(options.confirmRunning ? { confirmRunning: true as const } : {}) });
+        ...(options.confirmRunning ? { confirmRunning: true as const } : {}), ...(options.skipCleanup ? { skipCleanup: true as const } : {}) });
     },
     fromWork: (projectId: string, source: { issueId: string } | { prUrl: string }, workspaceId?: string) => this.command({ type: "session.from-work", projectId, ...source, ...(workspaceId ? { workspaceId } : {}) }),
     group: (projectId: string, name: string, order = 0, id?: string, expectedRevision = 0) => this.command({ type: "session.group", projectId, name, order, expectedRevision, ...(id ? { id } : {}) }),
@@ -1015,6 +1021,12 @@ export class MoguriSdk extends TransportClient {
     installers: async (projectId: string) => {
       const result = await this.query({ type: "project.installers", projectId });
       if (result.type !== "project.installers") throw new ClientError("project_installers", "The installer lookup returned another response.");
+      return result.candidates;
+    },
+    /** Commands in the project's own files that look like they start the software, for the play button. Read-only; nothing runs. */
+    runners: async (projectId: string) => {
+      const result = await this.query({ type: "project.runners", projectId });
+      if (result.type !== "project.runners") throw new ClientError("project_runners", "The run command lookup returned another response.");
       return result.candidates;
     },
     group: (name: string, projects: { projectId: string; revision: number }[]) => this.command({ type: "project.group", name, projects }),

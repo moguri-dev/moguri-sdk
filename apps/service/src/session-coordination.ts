@@ -44,6 +44,12 @@ export class SessionCoordination {
     const scope = this.host.scope(parent), link: CoordinationLink = { parentId: parent.id, childId, parentScope: scope, childScope: scope, enabled: true, revision: 0, origin };
     return [{ event_type: "coordination.linked", profile_id: this.host.profileId, project_id: parent.projectId, session_id: childId, payload: { link } }];
   }
+  /** D90. The user-approved link from a session to the child it started in another project or at group level, bound to both actual roots. */
+  projectLink(parent: Session, child: Session): EventInput[] {
+    if (child.createdParentSessionId !== parent.id || child.coordinationParentId !== parent.id) throw new MoguriError("coordination_birth", "Only the session that started this child can orchestrate it.", 409);
+    const link: CoordinationLink = { parentId: parent.id, childId: child.id, parentScope: this.host.scope(parent), childScope: this.host.scope(child), enabled: true, revision: 0, origin: { actor: "user" } };
+    return [{ event_type: "coordination.linked", profile_id: this.host.profileId, project_id: child.projectId, session_id: child.id, payload: { link } }];
+  }
   creationTask(parent: Session, childId: string, link: CoordinationLink, item: QueueItem, intentId: string): EventInput[] {
     const scope = this.host.scope(parent);
     if (link.parentId !== parent.id || link.childId !== childId || !link.enabled || link.origin.actor !== "user" ||
@@ -61,7 +67,8 @@ export class SessionCoordination {
   }
   private check(link: CoordinationLink) {
     const parent = this.session(link.parentId), child = this.session(link.childId);
-    if (!link.enabled || (link.kind === "peer" ? link.origin.actor !== "user" : child.createdParentSessionId !== parent.id || parent.projectId !== child.projectId) ||
+    // A child in another project exists only through the user's own approval (D90), so only a user-origin link may cross projects.
+    if (!link.enabled || (link.kind === "peer" ? link.origin.actor !== "user" : child.createdParentSessionId !== parent.id || parent.projectId !== child.projectId && link.origin.actor !== "user") ||
       !this.scopeMatches(parent, link.parentScope) || !this.scopeMatches(child, link.childScope)) {
       throw new MoguriError("coordination_changed", "Coordination ownership, execution root or grant changed. Review the actual roots again; navigation nesting cannot grant access.", 403);
     }

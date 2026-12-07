@@ -146,7 +146,9 @@ export const CommandSchema = object({
     object({ type: Type.Literal("session.create"), projectId: Type.Optional(Type.Union([id, Type.Null()])), projectFolderId: Type.Optional(id),
       folderProjects: Type.Optional(Type.Array(object({ projectId: id, revision: Type.Integer({ minimum: 0 }) }), { minItems: 1, maxItems: 1000 })),
       title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })), overrides: Type.Optional(ControlDefaultsSchema), workspaceId: Type.Optional(id),
-      workspaceMode: Type.Optional(ProjectWorkspaceModeSchema) }),
+      workspaceMode: Type.Optional(ProjectWorkspaceModeSchema),
+      /** Protocol 130 (D89): an "ask Moguri" chat, a project-free chat that works in the bundled Moguri docs and code. */
+      reference: Type.Optional(Type.Literal("moguri")) }),
     object({ type: Type.Literal("session.configure"), ...sessionId, expectedRevision: revision, controls: ControlsSchema, rememberModelSelection: Type.Optional(Type.Literal(true)) }),
     object({ type: Type.Literal("session.autonomy"), ...sessionId, expectedRevision: revision, autonomy: ControlsSchema.properties.autonomy }),
     object({ type: Type.Literal("session.yolo"), ...sessionId, expectedRevision: revision }),

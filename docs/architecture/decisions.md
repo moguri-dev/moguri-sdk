@@ -2894,5 +2894,26 @@ moguri#136, agento11y integration).
   partial worktrees and adopts a branch that left the base, recording the merge
   base. Detached HEAD, protected branches, another repository or a replaced
   directory still block. The inspection diagnostic names what changed.
+- **Ask Moguri.** `session.create` with `reference: "moguri"` starts a
+  project-free Local chat homed in a private copy of the docs and code the app
+  bundles (`Contents/Resources/moguri-reference`, or `MOGURI_REFERENCE_DIR`
+  in development), copied once per version under the state directory. It is
+  an ordinary single-root chat, so every harness, Claude Agent included, can
+  run it, and it never sees a project folder.
+- **Sessions in other projects.** A Local session can start a linked session
+  in another project (`session.project.spawn`, or the `start_project_session`
+  tool). The tool always asks the user, even under automatic approvals or an
+  allow rule. The link is a user-origin parent/child coordination link, so
+  the parent can message and wait for the child like any other child. When
+  both projects share a group, the child is a group-level session over the
+  group's folders. Only Moguri's own agent loop gets the tool; other harnesses
+  use the user command.
+- **Run and cleanup scripts.** `repo.runScript` and `repo.cleanupScript` name
+  existing project scripts. `project.runners` suggests start commands from
+  root manifests (package.json dev/start/serve, Makefile targets, Python,
+  Cargo, Go, Docker Compose) without running anything. Removing a Local
+  session runs the cleanup script in its root first (5 minute limit) and keeps
+  the session if it fails, unless the caller passes `skipCleanup`.
 - **Migration.** Step 130 adds the `tokenless_updates_schema` marker. No stored
-  row changes shape.
+  row changes shape. Run/cleanup settings and cross-project links refuse a
+  pre-130 lineage.

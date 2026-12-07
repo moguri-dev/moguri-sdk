@@ -36,6 +36,9 @@ export class ProjectService {
     if ([values.instructionsPath, values.mcpPath, values.planPath].some(isProtectedProjectPath)) throw new MoguriError("project_path", "Instruction, MCP and plan paths cannot enter protected directories.");
     if (values.repo.mainBranch.startsWith("-") ||
       !/^[A-Za-z0-9._/{\}-]+$/.test(values.repo.branchPattern) || new Set(values.scripts.map((entry) => entry.id)).size !== values.scripts.length) throw new MoguriError("project_settings", "Use a safe main branch, branch pattern and unique script IDs.");
+    for (const scriptId of [values.repo.runScript, values.repo.cleanupScript]) {
+      if (scriptId !== undefined && !values.scripts.some((entry) => entry.id === scriptId)) throw new MoguriError("project_settings", "The run and cleanup commands must name one of this project's scripts.");
+    }
     validateSettings({ ...defaultSettings(), guidance: values.guidance, mcpServers: values.mcpServers, ...(values.sandbox ? { sandbox: values.sandbox } : {}) });
     if (projectId && values.mcpServers.some((server) => !server.id.startsWith(`p-${projectId.slice(0, 8)}-`) || this.snapshot().settings.values.mcpServers.some((global) => global.id === server.id))) throw new MoguriError("mcp_namespace", `Project MCP IDs must use the p-${projectId.slice(0, 8)}- prefix and cannot shadow global servers.`);
     if (projectId && values.mcpServers.some((server) => this.snapshot().projectConfigurations.some((other) => other.projectId !== projectId && other.values.mcpServers.some((entry) => entry.id === server.id)))) throw new MoguriError("mcp_namespace", "Project MCP IDs must also be unique across projects; choose a distinct server name before storing credentials.");

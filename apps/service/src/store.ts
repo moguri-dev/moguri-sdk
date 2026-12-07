@@ -1248,6 +1248,11 @@ export class EventStore {
       if (version >= 129) require(otlpGenAiSchemaMarker, "OTLP GenAI export");
       if (version < 130 && marker(tokenlessUpdatesSchemaMarker) !== undefined) throw new Error("Premature tokenless updates schema marker. Original state was preserved.");
       if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
+      if (version >= 4 && version < 130 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('project.configured','coordination.linked') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "project.configured" && (event.payload.configuration.values.repo.runScript !== undefined || event.payload.configuration.values.repo.cleanupScript !== undefined) ||
+          event.event_type === "coordination.linked" && event.payload.link.kind === undefined && event.payload.link.parentScope !== event.payload.link.childScope)) {
+        throw new Error("Actual project run/cleanup commands or cross-project sessions cannot become a pre-130 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 129 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='telemetry.export_configured' AND json_extract(data,'$.payload.configuration.disclosureVersion')=3 LIMIT 1").get()) {
         throw new Error("Actual disclosure-3 OTLP export configuration cannot become a pre-129 lineage. Original state was preserved.");
       }
