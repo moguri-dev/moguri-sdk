@@ -87,7 +87,9 @@ long-lived streaming session:
    grants no permissions. Pasted text attachments are inlined into the prompt.
 3. The worker spawns Claude Code in its own process group with a curated
    environment: shell basics plus `ANTHROPIC_*`, `CLAUDE_*`, cloud-provider and
-   proxy variables. Moguri tokens never reach it.
+   proxy variables. Moguri tokens never reach it. `USER` and `LOGNAME` fall back to
+   the service's OS account when the service itself was started without them, because
+   Claude Code finds its keychain sign-in by account name.
 4. A `PreToolUse` hook answers `ask` for every tool, so the user's Claude allow
    rules cannot bypass Moguri. Each `can_use_tool` request becomes a Moguri
    approval. `AskUserQuestion` is disallowed, so Claude asks in text instead.

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope } from "../apps/service/src/controller.ts";
@@ -70,6 +70,9 @@ test("Claude Agent maps tools onto Moguri policy subjects, curates its environme
   assert.equal(environment.ANTHROPIC_API_KEY, "generated"); assert.equal(environment.AWS_PROFILE, "generated");
   assert.equal(environment.MOGURI_TOKEN, undefined); assert.equal(environment.GITHUB_TOKEN, undefined);
   assert.ok(environment.PATH!.split(":").includes("/generated/bin"));
+  assert.equal(environment.USER, userInfo().username); assert.equal(environment.LOGNAME, userInfo().username);
+  const named = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", USER: "generated-user" }, "/generated/bin/claude");
+  assert.equal(named.USER, "generated-user"); assert.equal(named.LOGNAME, "generated-user");
   assert.equal(parseAuthStatus(1, JSON.stringify({ authMethod: "claude.ai" })), "none");
   assert.equal(parseAuthStatus(0, JSON.stringify({ authMethod: "claude.ai", email: "generated@example.invalid" })), "claude.ai");
   assert.equal(parseAuthStatus(0, "not json"), "unknown");
