@@ -3,6 +3,7 @@ export const sessionSlashCommands = [
   { name: "session-id", description: "Read this actual stable session ID and context mention syntax" },
   { name: "wait-session", description: "Review a success-only dependency; unheld /stop cancels a live wait and holds its prompts", argument: "review ID|set ID SHA256|cancel WAIT_ID REVISION" },
   { name: "message-session", description: "Send an advisory to an exact session with an actual reviewed coordination grant", argument: "ID TEXT" },
+  { name: "project-session", description: "Start a linked session in another project that this session orchestrates", argument: "PROJECT TASK" },
   { name: "sessions-bulk", description: "Review and apply one homogeneous same-project selected set", argument: "review JSON|apply SHA256 JSON" },
   { name: "commands", description: "Read original queued-command outcomes without replay", argument: "[read EXECUTION_ID]" },
   { name: "config", description: "Review exact pending configuration proposals", argument: "[list|review ID|apply ID SHA acknowledge-risk|reject ID SHA]" },

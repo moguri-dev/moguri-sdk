@@ -288,7 +288,8 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
           MOGURI_STATE_DIR_EXPLICIT: (options.explicitStateDir ?? Boolean(options.stateDir || process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0")) ? "1" : "0",
           [SERVICE_LAUNCH_GENERATION_ENV]: launchGeneration ?? "none",
           ...(process.env.MOGURI_LOCATION_DIR ? { MOGURI_LOCATION_DIR: process.env.MOGURI_LOCATION_DIR } : {}),
-          ...(process.env.MOGURI_PHONE_CLIENT_DIR ? { MOGURI_PHONE_CLIENT_DIR: process.env.MOGURI_PHONE_CLIENT_DIR } : {}) },
+          ...(process.env.MOGURI_PHONE_CLIENT_DIR ? { MOGURI_PHONE_CLIENT_DIR: process.env.MOGURI_PHONE_CLIENT_DIR } : {}),
+          ...(process.env.MOGURI_REFERENCE_DIR ? { MOGURI_REFERENCE_DIR: process.env.MOGURI_REFERENCE_DIR } : {}) },
       });
       launchedPid = child.pid;
       child.on("error", (error) => { launchError = error; });

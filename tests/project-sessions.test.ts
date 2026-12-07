@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MoguriSdk } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, executeSlash } from "../packages/sdk/src/index.ts";
 import { authorizeTool } from "../apps/service/src/permissions.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
@@ -29,6 +29,9 @@ test("a session starts a linked session in another project that it orchestrates,
     assert.ok(state().coordinationMessages.some((message) => message.toSessionId === started.id && message.kind === "task" && message.text === "Generated task for the other project."));
     await waitFor(() => child().messages.some((message) => message.role === "assistant") ? true : null);
     await assert.rejects(() => sdk.sessions.startInProject(source, fixture.session().projectId, "Generated same project."), /already works in/);
+    const slash = await executeSlash(sdk, source, "/project-session GENERATED-OTHER Generated slash task.", "desktop");
+    assert.equal(slash.kind, "ok"); assert.match(slash.kind === "ok" ? slash.message : "", /linked session in generated-other/);
+    await assert.rejects(() => executeSlash(sdk, source, "/project-session generated-missing Generated task.", "desktop"), /Use \/project-session PROJECT TASK/);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 

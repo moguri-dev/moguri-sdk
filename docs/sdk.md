@@ -1576,7 +1576,8 @@ the bundled Moguri docs and code (any harness), and
 linked child session in another project that the source session orchestrates
 (group-level when both projects share a group). Agents in Moguri's own loop
 reach the same through the `start_project_session` tool, which always asks
-the user.
+the user. Every client gets `/project-session PROJECT TASK` (project name or
+ID).
 
 `questions.skip(questionId, revision)` records the actual user's explicit skip
 (`answer.skipped: true`, text `Skipped`, schema 107). The model receives
