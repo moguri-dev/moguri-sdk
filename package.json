@@ -168,6 +168,8 @@
     "scripts/build-cache.mjs",
     "scripts/prepare-sandbox-distribution.mjs",
     "scripts/prepare-worker-image.mjs",
+    "scripts/oci-archive.mjs",
+    "scripts/worker-image-payload.mjs",
     "scripts/prepare-apple-init.mjs",
     "scripts/prepare-apple-init.d.mts",
     "scripts/worker-image",

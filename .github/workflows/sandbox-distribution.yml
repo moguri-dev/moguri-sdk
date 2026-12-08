@@ -1,0 +1,112 @@
+name: Sandbox distribution
+# Proves the worker image and the bundled Sandbox distribution build on GitHub-hosted runners, without Apple container or a VM.
+# It publishes nothing and is not a runtime VM qualification.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths:
+      - .github/workflows/sandbox-distribution.yml
+      - scripts/build-cache.mjs
+      - scripts/oci-archive.mjs
+      - scripts/prepare-apple-init.mjs
+      - scripts/prepare-sandbox-distribution.mjs
+      - scripts/prepare-worker-image.mjs
+      - scripts/worker-image-payload.mjs
+      - scripts/worker-image/**
+permissions:
+  contents: read
+concurrency:
+  group: sandbox-distribution-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  image:
+    name: Worker image (linux/arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - run: npm ci --no-fund --no-progress
+      - run: npm run build
+      # The default docker driver cannot export OCI archives, so BuildKit runs in its own digest-pinned container.
+      - run: docker buildx create --name worker-image --driver docker-container --driver-opt image=docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --use
+      - name: Build the worker image
+        id: image
+        run: |
+          mkdir worker-image
+          node scripts/prepare-worker-image.mjs --build --builder docker --archive worker-image/worker.oci.tar --receipt worker-image/image.json
+          echo "digest=$(node -p 'JSON.parse(require("fs").readFileSync("worker-image/image.json")).digest')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: worker-image
+          path: worker-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  distribution:
+    name: Distribution (macOS arm64)
+    needs: image
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - run: npm ci --no-fund --no-progress
+      - run: npm run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker-image
+          path: worker-image
+      - name: Assemble without Apple container
+        run: |
+          if command -v container; then echo "::error::Apple container is installed, so this run would not prove the CLI-free path."; exit 1; fi
+          node scripts/prepare-sandbox-distribution.mjs --worker-archive worker-image/worker.oci.tar --worker-receipt worker-image/image.json --worker-digest "$DIGEST"
+      # The second run re-verifies the written distribution from disk.
+      - name: Verify the finished distribution
+        run: node scripts/prepare-sandbox-distribution.mjs --worker-archive worker-image/worker.oci.tar --worker-receipt worker-image/image.json --worker-digest "$DIGEST"
+  # Temporary probe: which Apple container image commands work on a hosted runner without virtualization.
+  probe:
+    name: Apple container probe (${{ matrix.os }})
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker-image
+          path: worker-image
+      - name: Probe
+        run: |
+          set -x
+          sw_vers; sysctl kern.hv_support || true
+          curl -fsSLo container.pkg https://github.com/apple/container/releases/download/1.7.1/container-1.7.1-installer-signed.pkg
+          echo "b6739caf3d47ca53a78f1a7edf32521420a75c7941838c3cefa75f30b80f5a97  container.pkg" | shasum -a 256 -c
+          sudo installer -pkg container.pkg -target /
+          set +e
+          container system start --disable-kernel-install; echo "start=$?"
+          container system status; echo "status=$?"
+          container image load --input worker-image/worker.oci.tar; echo "load=$?"
+          container image list; echo "list=$?"
+          ref="$(node -p 'JSON.parse(require("fs").readFileSync("worker-image/image.json")).image')"
+          container image inspect "$ref" | head -c 600; echo "inspect=${PIPESTATUS[0]}"
+          container image save --output saved.tar "$ref"; echo "save=$?"
+          container image pull ghcr.io/apple/containerization/vminit:0.26.3; echo "init-pull=$?"
+          container image save --output init.tar ghcr.io/apple/containerization/vminit:0.26.3; echo "init-save=$?"
+          exit 0
