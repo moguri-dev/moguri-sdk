@@ -1,12 +1,13 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { ClaudeAgentTransportSchema } from "../../../packages/protocol/src/index.ts";
+import { HarnessSessionToolSchema } from "./harness-session-tools.ts";
 
 /** Work rules every agent harness receives with Moguri's own instructions. */
 export const MOGURI_HARNESS_WORK_RULES = [
   "Read, search and list files with your native tools (for example Read, Grep and Glob) or tools Moguri exposes to you, not shell commands such as cat, head, tail, sed, awk, grep, rg, find or ls; keep the shell for builds, tests, git and programs you need to run.",
   "Create and change files with your native file tools (for example Write and Edit), never with shell redirection, heredocs or cat/echo/printf into files.",
-  "Stay inside this session's working directory. If the work belongs to a different repository or folder, stop and ask the user to import or create that project in Moguri (from its remote or a local folder) and move this session there; do not edit it from here.",
+  "Stay inside this session's working directory and never edit another repository or folder from here. If work belongs to another repository, do not hand it to the user: start a linked session there yourself with the start_project_session tool of the moguri_session MCP server, follow it with wait_session and use its result. Ask the user to import or create the project in Moguri only when that tool says the project is not in Moguri, or when you do not have the tool.",
   "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
 ].join(" ");
 const id = Type.String({ minLength: 1, maxLength: 256 });
@@ -69,6 +70,8 @@ export const AgentApprovalReplySchema = Type.Union([
   Type.Object({ allow: Type.Literal(false), message: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false }),
 ]);
 export type AgentApprovalReply = Static<typeof AgentApprovalReplySchema>;
+export const AgentHostToolReplySchema = Type.Object({ text: Type.String({ maxLength: 256 * 1024 }), isError: Type.Boolean() }, { additionalProperties: false });
+export type AgentHostToolReply = Static<typeof AgentHostToolReplySchema>;
 export const AgentParentMessageSchema = Type.Union([
   ClaudeWorkerStartSchema,
   CodexWorkerStartSchema,
@@ -86,13 +89,20 @@ export const AgentWorkerMessageSchema = Type.Union([
   Type.Object({ kind: Type.Literal("agent.delta"), stepId: id, text: Type.String({ minLength: 1, maxLength: 64 * 1024 }) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("agent.response"), stepId: id, text, reasoning: text, toolCalls: Type.Array(call, { maxItems: 128 }), model: Type.Union([Type.String({ maxLength: 256 }), Type.Null()]) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("agent.approval"), requestId: id, stepId: Type.Union([id, Type.Null()]), call }, { additionalProperties: false }),
+  /** D91: run one granted Moguri session tool. `callId` is null when the harness asked for approval itself (Claude Code). */
+  Type.Object({ kind: Type.Literal("agent.host_tool"), requestId: id, tool: HarnessSessionToolSchema,
+    callId: Type.Union([id, Type.Null()]), arguments: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false }),
   /** `autonomous` marks a tool the harness ran under its own policy without asking Moguri (for example, Codex commands its own policy allowed). */
-  Type.Object({ kind: Type.Literal("agent.tool_result"), callId: id, text, isError: Type.Boolean(), autonomous: Type.Optional(Type.Literal(true)) }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal("agent.tool_result"), callId: id, text, isError: Type.Boolean(), autonomous: Type.Optional(Type.Literal(true)),
+    /** The harness's own record of a session tool Moguri already reviewed and ran for it. */
+    hosted: Type.Optional(Type.Literal(true)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("agent.result"), nativeSessionId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]),
     inputTokens: tokens, outputTokens: tokens, cacheReadTokens: tokens, cacheWriteTokens: tokens,
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), numTurns: tokens, durationMs: tokens }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("agent.title"), title: Type.String({ minLength: 1, maxLength: 80 }), inputTokens: tokens, outputTokens: tokens,
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]) }, { additionalProperties: false }),
+  /** D92: the harness ended this turn at its usage limit. `resetsAt` is epoch milliseconds. */
+  Type.Object({ kind: Type.Literal("agent.limit"), resetsAt: tokens, resumable: Type.Boolean() }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("ack") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("finished"), requestId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]) }, { additionalProperties: false }),
 ]);

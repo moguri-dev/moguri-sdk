@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
+import { MOGURI_HARNESS_WORK_RULES, type AgentHostToolReply, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
 import { isJson } from "./codex-app-server.ts";
+import { harnessSessionCallName, type HarnessSessionTool } from "./harness-session-tools.ts";
 
 type Json = Record<string, unknown>;
 type Call = { id: string; name: string; arguments: Json };
@@ -41,6 +42,7 @@ function resultOf(update: Json): { text: string; isError: boolean } {
 export class AcpUpdateNormalizer {
   private step: { stepId: string; text: string; reasoning: string; calls: Call[] } | null = null;
   private readonly calls = new Map<string, { call: Call; reviewed: boolean; done: boolean }>();
+  private readonly hostResults: string[] = [];
   toolsRan = false;
   constructor(private readonly model: string | null, private readonly emit: (message: AgentWorkerMessage) => void) {}
   private open() {
@@ -68,6 +70,23 @@ export class AcpUpdateNormalizer {
     owned.reviewed = true;
     return owned.call;
   }
+  /** Records a Moguri session tool as one reviewed call. The agent's own announcement of the same call stays separate. */
+  hostCall(tool: HarnessSessionTool, input: Json): Call {
+    const call = { id: `moguri:${randomUUID()}`, name: harnessSessionCallName(tool), arguments: input };
+    this.register(call);
+    this.calls.get(call.id)!.reviewed = true;
+    return call;
+  }
+  hostResult(call: Call, result: AgentHostToolReply): void {
+    this.calls.get(call.id)!.done = true; this.toolsRan = true; this.hostResults.push(result.text);
+    this.emit({ kind: "agent.tool_result", callId: call.id, ...result });
+  }
+  /** The agent's own record of a session tool it did not ask about: an unspecific tool whose output is exactly one host result, used once. */
+  private echoesHost(call: Call, result: string): boolean {
+    const index = call.name === "other" ? this.hostResults.findIndex((host) => host.trim() && result.includes(host.trim())) : -1;
+    if (index >= 0) this.hostResults.splice(index, 1);
+    return index >= 0;
+  }
   handle(update: Json): void {
     switch (update.sessionUpdate) {
       case "agent_message_chunk": case "agent_thought_chunk": {
@@ -92,7 +111,8 @@ export class AcpUpdateNormalizer {
         owned.done = true;
         const result = resultOf(update);
         if (!result.isError || owned.reviewed) this.toolsRan = true;
-        this.emit({ kind: "agent.tool_result", callId: id, text: result.text, isError: result.isError, ...(owned.reviewed ? {} : { autonomous: true as const }) });
+        this.emit({ kind: "agent.tool_result", callId: id, text: result.text, isError: result.isError, ...(owned.reviewed ? {} : { autonomous: true as const }),
+          ...(!owned.reviewed && this.echoesHost(owned.call, result.text) ? { hosted: true as const } : {}) });
         return;
       }
       default: return;

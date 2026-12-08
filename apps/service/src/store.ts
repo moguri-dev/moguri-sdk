@@ -12,7 +12,7 @@ import { hasBackgroundServiceHistory } from "../../../packages/protocol/src/appl
 import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } from "../../../packages/protocol/src/script-reviews.ts";
 import { hasRepositoryWorkflowHistory } from "../../../packages/protocol/src/repository-trust.ts";
 import { AUTOMATIONS_SCHEMA } from "../../../packages/protocol/src/automations.ts";
-import { INTERRUPTED_SESSIONS_SCHEMA } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { HARNESS_LIMITS_SCHEMA, INTERRUPTED_SESSIONS_SCHEMA } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { DEPENDENCY_ROUNDUPS_SCHEMA } from "../../../packages/protocol/src/dependency-roundups.ts";
 import { PERSONAS_SCHEMA } from "../../../packages/protocol/src/personas.ts";
 import { issueContent } from "./observation-content.ts";
@@ -79,6 +79,8 @@ export const harnessTitlesSchemaMarker = "harness_titles_schema";
 export const otlpGenAiSchemaMarker = "otlp_genai_schema";
 /** Protocol 130 marker: tokenless public updates, the bounded install request and branch-change reconcile for managed worktrees. */
 export const tokenlessUpdatesSchemaMarker = "tokenless_updates_schema";
+/** Protocol 131 marker: chats a harness usage limit stopped, and the setting that continues them after the reset (D92). */
+export const harnessLimitsSchemaMarker = HARNESS_LIMITS_SCHEMA;
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -890,6 +892,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=130; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 131 only adds an interruption cause and an optional setting (D92); no stored row changes.
+      if (version < 131) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(harnessLimitsSchemaMarker);
+          this.db.exec("PRAGMA user_version=131; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1248,6 +1258,13 @@ export class EventStore {
       if (version >= 129) require(otlpGenAiSchemaMarker, "OTLP GenAI export");
       if (version < 130 && marker(tokenlessUpdatesSchemaMarker) !== undefined) throw new Error("Premature tokenless updates schema marker. Original state was preserved.");
       if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
+      if (version < 131 && marker(harnessLimitsSchemaMarker) !== undefined) throw new Error("Premature harness limits schema marker. Original state was preserved.");
+      if (version >= 131) require(harnessLimitsSchemaMarker, "harness limits");
+      if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
+          event.event_type === "settings.updated" && event.payload.settings.interactions?.continueAfterLimit !== undefined)) {
+        throw new Error("Actual usage-limit interruptions or the continue-after-limit setting cannot become a pre-131 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 130 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('project.configured','coordination.linked') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "project.configured" && (event.payload.configuration.values.repo.runScript !== undefined || event.payload.configuration.values.repo.cleanupScript !== undefined) ||
           event.event_type === "coordination.linked" && event.payload.link.kind === undefined && event.payload.link.parentScope !== event.payload.link.childScope)) {

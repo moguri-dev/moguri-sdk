@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
+import { claudeLimit, type HarnessLimitReport } from "./harness-limits.ts";
+import type { SessionToolCommand } from "./harness-session-server.ts";
+import { HARNESS_SESSION_SERVER, HARNESS_TOOL_TIMEOUT_MS } from "./harness-session-tools.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -17,11 +20,13 @@ export const CLAUDE_PERMISSION_PROMPTS: ReadonlyMap<string, (input: Record<strin
 ]);
 export const MOGURI_CLAUDE_INSTRUCTIONS = `You are running inside Moguri, which records this session and authorizes every tool call. If Moguri denies a tool, do not retry it through another tool or a workaround; explain what you need instead. ${MOGURI_HARNESS_WORK_RULES}`;
 
-export function claudeStreamArgs(start: ClaudeWorkerStart): string[] {
+/** The per-turn session tools as Claude Code MCP configuration: always listed, and never timed out while Moguri is still working on a call. */
+export const claudeMcpServers = (tools: SessionToolCommand) => ({ [HARNESS_SESSION_SERVER]: { type: "stdio" as const, ...tools, timeout: HARNESS_TOOL_TIMEOUT_MS, alwaysLoad: true } });
+export function claudeStreamArgs(start: ClaudeWorkerStart, tools: SessionToolCommand | null = null): string[] {
   return ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--include-partial-messages",
     "--model", start.model, "--permission-prompt-tool", "stdio", "--permission-mode", start.readOnly ? "plan" : "default",
     "--setting-sources", "user,project,local", "--disallowedTools", "AskUserQuestion",
-    "--append-system-prompt", start.appendSystemPrompt,
+    "--append-system-prompt", start.appendSystemPrompt, ...(tools ? ["--mcp-config", JSON.stringify({ mcpServers: claudeMcpServers(tools) })] : []),
     ...(start.resume ? ["--resume", start.nativeSessionId] : ["--session-id", start.nativeSessionId])];
 }
 /** The prompt as Claude Code's user message; attached images go first as base64 image blocks, then the text. */
@@ -73,6 +78,8 @@ export class ClaudeStreamNormalizer {
   private readonly toolSteps = new Map<string, string>();
   private current?: string;
   private lastStep: string | null = null;
+  private rateLimit: unknown = null;
+  private limitReply = false;
   constructor(private readonly nativeSessionId: string, private readonly emit: (message: AgentWorkerMessage) => void) {}
   stepFor(toolUseId: string): string | null { return this.toolSteps.get(toolUseId) ?? this.lastStep; }
   private begin(messageId: string, model: string | null) {
@@ -117,6 +124,7 @@ export class ClaudeStreamNormalizer {
     if (raw.type === "assistant" && !subagent && isObject(raw.message) && Array.isArray(raw.message.content)) {
       const message = raw.message, id = typeof message.id === "string" ? message.id : randomUUID();
       const step = this.begin(id, typeof message.model === "string" ? message.model : null);
+      this.limitReply = raw.error === "rate_limit";
       const incoming = (message.content as unknown[]).filter(isObject);
       const cumulative = step.blocks.length > 0 && incoming.length >= step.blocks.length && JSON.stringify(incoming[0]) === JSON.stringify(step.blocks[0]);
       step.blocks = cumulative ? incoming : [...step.blocks, ...incoming];
@@ -130,8 +138,15 @@ export class ClaudeStreamNormalizer {
       }
       return;
     }
-    if (raw.type === "result") this.result = summarizeResult(raw, this.nativeSessionId);
+    if (raw.type === "rate_limit_event") { this.rateLimit = raw.rate_limit_info; return; }
+    if (raw.type === "result") {
+      this.result = summarizeResult(raw, this.nativeSessionId);
+      // A turn whose last reply is Claude Code's own limit notice did not finish its work, whatever the result says.
+      if (this.limitReply && this.result.outcome === "completed") this.result = { ...this.result, outcome: "partial", diagnostic: "Claude Code stopped at its usage limit." };
+    }
   }
+  /** The usage limit that ended this turn, or null when it finished or failed for another reason. */
+  get limit(): HarnessLimitReport | null { return this.result && this.result.outcome !== "completed" ? claudeLimit(this.rateLimit) : null; }
 }
 
 /** Arguments for the separate naming call: print mode, the same model, no tools, no saved Claude Code session. */

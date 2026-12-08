@@ -386,10 +386,11 @@ export class MoguriSdk extends TransportClient {
     interrupted: () => interruptedSessions(this.getState().snapshot?.sessions ?? []),
     /** Release the chat's waiting prompts and, when a turn was running, queue the continue workflow ahead of them. */
     continueInterrupted: (sessionId: string) => this.command({ type: "session.continue", sessionId }),
-    /** Continue every interrupted chat; one chat's failure doesn't stop the others. */
+    /** Continue every interrupted chat; one chat's failure doesn't stop the others. Chats waiting for a usage limit to reset keep waiting. */
     continueAllInterrupted: async () => {
       const results: { sessionId: string; error: string | null }[] = [];
       for (const session of interruptedSessions(this.getState().snapshot?.sessions ?? [])) {
+        if (Date.parse(session.interruption!.limit?.resetsAt ?? "") > Date.now()) continue;
         try { await this.command({ type: "session.continue", sessionId: session.id }); results.push({ sessionId: session.id, error: null }); }
         catch (error) { results.push({ sessionId: session.id, error: error instanceof Error ? error.message : "The chat could not be continued." }); }
       }

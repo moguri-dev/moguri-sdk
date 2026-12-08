@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
+import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
@@ -44,8 +45,9 @@ async function tool(name, input, id, during) {
   const decision = await control({ subtype: "can_use_tool", tool_name: name, input, tool_use_id: id, permission_suggestions: [] });
   if (decision?.behavior === "allow") {
     if (name === "Write") writeFileSync(join(process.cwd(), String(input.file_path).split("/").at(-1)), String(input.content));
-    await during?.();
-    write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: name === "Write" ? "File written." : "Generated read result." }] } });
+    const output = await during?.();
+    write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: output?.isError === true,
+      content: output?.text ?? (name === "Write" ? "File written." : "Generated read result.") }] } });
     return true;
   }
   write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: decision?.message ?? "denied" }] } });
@@ -67,7 +69,30 @@ async function turn(full) {
   const marker = "Current request:\n", prompt = full.includes(marker) ? full.slice(full.lastIndexOf(marker) + marker.length) : full;
   if (prompt.includes("generated claude crash")) process.exit(5);
   write({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Read", "Write", "Bash"], permissionMode: option("--permission-mode") ?? "default" });
-  if (prompt.includes("generated claude script")) {
+  if (prompt.includes("generated claude project-session ")) {
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session);
+    const run = async (name, input) => {
+      let output;
+      const allowed = await tool(`mcp__moguri_session__${name}`, input, `toolu_${randomUUID()}`, async () => { output = await tools.call(name, input); return output; });
+      return allowed ? output : { text: "denied", isError: true };
+    };
+    const unapproved = await tools.call("start_project_session", { project: "generated", prompt: "Never reviewed." });
+    if (log) appendFileSync(log, `${JSON.stringify({ tools: await tools.names(), unapproved })}\n`);
+    const started = await run("start_project_session", projectSessionInput(prompt));
+    if (started.isError) text(`msg_done_${Date.now()}`, `Generated linked session refused: ${started.text}`);
+    else {
+      const waited = await run("wait_session", { targetSessionId: JSON.parse(started.text).sessionId, timeoutMs: 60_000 });
+      text(`msg_done_${Date.now()}`, `Generated linked result: ${JSON.parse(waited.text).latestReply}`);
+    }
+    await tools.close();
+    result();
+  } else if (prompt.includes("generated claude limit")) {
+    // "generated claude limit SECONDS [TYPE]": the subscription limit notice arrives as a synthetic reply and an error result.
+    const [seconds, type = "five_hour"] = prompt.slice(prompt.indexOf("claude limit ") + 13).split("\n")[0].split(" ");
+    write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "rejected", resetsAt: Number(seconds), rateLimitType: type } });
+    write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, error: "rate_limit", message: { id: `msg_limit_${Date.now()}`, model, role: "assistant", content: [{ type: "text", text: "Generated limit reached." }] } });
+    write({ type: "result", subtype: "success", is_error: true, result: "Generated limit reached.", session_id: sessionId, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: {} });
+  } else if (prompt.includes("generated claude script")) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");
     result();

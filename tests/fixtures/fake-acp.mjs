@@ -4,6 +4,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
+import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const log = process.env.FAKE_ACP_LOG;
 const record = (entry) => { if (log) appendFileSync(log, `${JSON.stringify(entry)}\n`); };
@@ -11,7 +12,7 @@ record({ started: true, args: process.argv.slice(2), ambient: ["GEMINI_API_KEY",
   noBrowser: process.env.NO_BROWSER ?? null });
 const write = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const waiters = new Map();
-let counter = 0, session = null, cwd = null, cancel = null;
+let counter = 0, session = null, cwd = null, cancel = null, servers = [];
 const ask = (method, params) => new Promise((resolve) => { const id = `agent-${++counter}`; waiters.set(id, resolve); write({ id, method, params }); });
 const update = (value) => write({ method: "session/update", params: { sessionId: session, update: value } });
 const say = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -33,6 +34,21 @@ async function prompt(text) {
     say("Generated ACP write complete.");
     update({ sessionUpdate: "usage_update", used: 150, size: 1000000, cost: { amount: 0.0125, currency: "USD" } });
     return { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 40, cachedReadTokens: 10, totalTokens: 150 } };
+  }
+  if (text.includes("generated acp project-session ")) {
+    // This agent trusts its configured MCP servers and only reports the finished call.
+    const tools = await sessionTools(servers.find((server) => server.name === "moguri_session"));
+    const run = async (name, input) => {
+      const toolCallId = `mcp-${++counter}`, output = await tools.call(name, input);
+      update({ sessionUpdate: "tool_call", toolCallId, title: `${name} (moguri_session MCP Server)`, kind: "other", status: output.isError ? "failed" : "completed", rawInput: input,
+        content: [{ type: "content", content: { type: "text", text: output.text } }] });
+      return output;
+    };
+    const started = await run("start_project_session", projectSessionInput(text));
+    say(started.isError ? `Generated linked session refused: ${started.text}` :
+      `Generated linked result: ${JSON.parse((await run("wait_session", { targetSessionId: JSON.parse(started.text).sessionId, timeoutMs: 60_000 })).text).latestReply}`);
+    await tools.close();
+    return { stopReason: "end_turn" };
   }
   if (text.includes("generated acp read")) {
     update({ sessionUpdate: "tool_call", toolCallId: "r1", title: "Read fixture.txt", kind: "read", status: "completed", locations: [{ path: join(cwd, "fixture.txt") }],
@@ -75,6 +91,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         authMethods: [{ id: "oauth-personal", name: "Generated Google sign-in" }] });
     case "session/new":
       if (process.env.FAKE_ACP_AUTH === "none") return fail(-32000, "Authentication required");
+      servers = message.params.mcpServers ?? [];
       cwd = message.params.cwd; session = `generated-acp-${Date.now().toString(36)}`;
       return reply({ sessionId: session, ...models });
     case "session/load":
