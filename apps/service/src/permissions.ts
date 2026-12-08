@@ -7,7 +7,7 @@ import { validateLocalEndpoints } from "./model-registry.ts";
 import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
 import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
-import { unreviewedScriptCommand } from "./script-command-guard.ts";
+import { permanentChange, unreviewedScriptCommand } from "./script-command-guard.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
@@ -179,12 +179,14 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   if (denial) return { decision: "deny", ruleId: denial.id, reason: "Denied by user tool policy." };
   // D90: starting work in another project always asks, whatever the autonomy level, remembered approvals or allow rules.
   if (call.name === "start_project_session") return { decision: "ask", reason: "Starting a session in another project always needs your approval." };
-  if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {
-    const blocked = typeof call.arguments.command === "string" ? unreviewedScriptCommand(call.arguments.command, 0, new Set(context?.trustedScripts ?? [])) : "Provide one exact literal command.";
-    if (blocked) return { decision: "deny", reason: blocked };
-  }
   const automatic: Authorization | undefined = context?.automaticApprovals === true && ["Autopilot", "Autopilot Max"].includes(context.autonomy) && defaultDecision !== "deny" ?
     { decision: "allow", ruleId: `autonomy:${context.sessionId}`, reason: "Automatic approvals explicitly enabled by the user for this session." } : undefined;
+  if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {
+    if (typeof call.arguments.command !== "string") return { decision: "deny", reason: "Provide one exact literal command." };
+    // D90: Autopilot trusts ordinary scripts and shell expressions; only changes beyond the project still ask.
+    const blocked = automatic ? null : unreviewedScriptCommand(call.arguments.command, 0, new Set(context?.trustedScripts ?? []));
+    if (blocked) return { decision: "deny", reason: blocked };
+  }
   const remembered = () => rememberedAuthorization(settings, call, context);
   const nativeGateway = call.name === "mcp_gateway" && (call.arguments.action === "read_result" || call.arguments.action === "discover" ||
     call.arguments.serverId === "builtin" && (call.arguments.action === "tools" ||
@@ -194,6 +196,8 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     const commands = settings.permissions.commands.filter((rule) => rule.command === exact);
     const rule = commands.find((rule) => rule.decision === "deny") ?? commands.find((rule) => rule.decision === "allow") ?? commands.find((rule) => rule.decision === "ask");
     if (rule?.decision === "deny") return { decision: "deny", ruleId: rule.id, reason: "Denied by exact command policy." };
+    const permanent = automatic && exact && rule?.decision !== "allow" ? permanentChange(exact) : null;
+    if (permanent) return { decision: "ask", reason: permanent };
     return automatic ?? remembered() ?? (rule ? { decision: rule.decision, ruleId: rule.id, reason: `Exact command ${rule.decision} rule.` } : unspecified);
   }
   const webTarget = toolWebTarget(call);
