@@ -2805,7 +2805,8 @@ design in moguri-dev/moguri-mobile-client#1.
   `question.answer`, `question.answer_batch` and `attention.acknowledge`. The
   list lives in the protocol (`PHONE_COMMAND_TYPES`) and is checked before
   schema validation. Settings, permissions, policy, credentials, autonomy,
-  Envs and terminals stay out of reach.
+  Envs and terminals stay out of reach. Since D92 a phone may also start a
+  chat (`session.create` with only a project, title and workspace mode).
 - **Provenance.** Before a phone command runs, the gateway records
   `application.phone_command_admitted` with the device, profile, command ID,
   type and digest. A resent command ID returns its receipt and is not admitted
@@ -2906,8 +2907,7 @@ moguri#136, agento11y integration).
   allow rule. The link is a user-origin parent/child coordination link, so
   the parent can message and wait for the child like any other child. When
   both projects share a group, the child is a group-level session over the
-  group's folders. Only Moguri's own agent loop gets the tool; other harnesses
-  use the user command.
+  group's folders. Since D91 agent harnesses get the same tool.
 - **Run and cleanup scripts.** `repo.runScript` and `repo.cleanupScript` name
   existing project scripts. `project.runners` suggests start commands from
   root manifests (package.json dev/start/serve, Makefile targets, Python,
@@ -2933,3 +2933,61 @@ moguri#136, agento11y integration).
   repository, piping a download into a shell, and installing background jobs
   (`launchctl`, `crontab`). An exact allow rule for the command skips the
   prompt; deny rules, read-only mode and the default deny policy still win.
+
+## D91. Agent harnesses start sessions in other projects
+
+**Decision, 2026-12-08.** Owner request. Protocol 131.
+
+- **Tool.** Claude Agent, Codex Agent and ACP agents get a per-turn MCP server,
+  `moguri_session`, with `start_project_session`, `wait_session`,
+  `session_context` and `session_control`. The harness worker serves it on a
+  unix socket in a private (0700) temporary folder, reached through a
+  dependency-free stdio bridge (`dist/harness-mcp.mjs`). The control plane
+  runs each call; the harness never gets a service token.
+- **Rule.** The shared harness work rule tells the agent to start a linked
+  session in the other project and follow its result, never to edit another
+  repository from the current one, and to ask the user to import a project
+  only when the tool says it is not in Moguri.
+- **Policy.** Each call goes through the harness's normal approval path with
+  the same Moguri subject as Moguri's own loop. `start_project_session` always
+  asks (D89), deny rules win, and a call Moguri did not approve with exactly
+  those arguments runs nothing. Codex asks through an MCP elicitation; Moguri
+  answers only its own server's questions. An ACP agent may ask twice in
+  Manual: once through its own permission request and once through Moguri.
+- **Running turns and drafts.** The tool works while the calling turn runs and
+  never reads or changes the composer draft.
+- **Group fallback.** When a group-level session cannot start
+  (`workspace_group_unqualified`, `project_read_only`, or a harness model that
+  cannot run groups), `session.project.spawn` starts a single-project session
+  in the target project and reports `scope: "project"` with `groupFallback`
+  naming the reason.
+- **Workflows.** A harness turn started by a workflow (for example the
+  continue workflow) now gets the same workflow guidance as Moguri's own loop,
+  instead of bare text such as `/continue` that the harness would read as one
+  of its own commands.
+
+## D92. Continue after a harness usage limit, and phone chats
+
+**Decision, 2026-12-08.** Owner request. Protocol 131.
+
+- **Limit as an interruption.** When Claude Agent (`rate_limit_event` with
+  status `rejected`) or Codex Agent (`usageLimitExceeded`, then
+  `account/rateLimits/read`) ends a turn at its usage limit, the service
+  records `session.interruption_recorded` with cause `limit` and a
+  `limit: { harness, resetsAt, resumeAt }` record. Clients show it with the
+  existing interrupted-chat Continue and Dismiss (D51), so no draft is touched.
+- **Automatic continuation.** `resumeAt` is one minute after the reported
+  reset. At that time the service runs Continue once per service run. It is on
+  by default; `settings.interactions.continueAfterLimit: false` (`/interrupted
+  limits ask`) turns it off. Dismiss, Stop or a new prompt cancel a pending
+  continuation.
+- **No loop.** There is no `resumeAt` when the harness gave no reset time, the
+  time is already past or more than 32 days away, the limit needs money
+  (Claude `overage` or `credits_required`, Codex spend controls or depleted
+  credits) or a tool call in that turn has unconfirmed effects. The user then
+  continues by hand. ACP agents report no structured limit.
+- **Phone chats.** A paired phone may send `session.create` with only
+  `projectId`, `title` and `workspaceMode`. The new chat uses the saved
+  defaults; overrides, groups, folders and `reference` stay on the computer.
+- **Migration.** Step 131 adds the `harness_limits_schema` marker. Limit
+  interruptions and the setting refuse a pre-131 lineage.

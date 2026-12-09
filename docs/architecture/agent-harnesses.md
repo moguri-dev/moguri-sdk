@@ -130,6 +130,40 @@ native tools (Claude Code's Read, Grep and Glob) or tools Moguri exposes, not
 shell `cat`, `sed`, `awk`, `grep`, `find` or `ls`; create and change files with
 native file tools; keep the shell for builds, tests, git and programs.
 
+### Sessions in other projects (protocol 131, D91)
+
+The rules also say: when work belongs to another repository, start a linked
+session there with `start_project_session` and follow its result with
+`wait_session`; never edit another repository from this session; ask the user
+to import a project only when the tool reports it is not in Moguri.
+
+Each turn the worker serves an MCP server named `moguri_session` on a unix
+socket in a private temporary folder and hands the harness a stdio bridge
+(`dist/harness-mcp.mjs`, or `harness-mcp.ts` from source): Claude through
+`--mcp-config` or the SDK `mcpServers` option (a 60 minute tool timeout), Codex
+through the single config key `mcp_servers.moguri_session`, ACP agents through
+`mcpServers` in `session/new`. Its tools are `start_project_session`,
+`wait_session` (up to 5 minutes per call), `session_context` and
+`session_control` (`dispatch` or `stop`).
+
+A call runs only after Moguri approved that exact call through the harness's
+normal permission request. The policy subject is the same as for Moguri's own
+loop, so `start_project_session` always asks and deny rules win. Codex asks
+through an MCP elicitation, which Moguri accepts only for its own server and
+only after its own review; other servers' elicitations are declined. An ACP
+agent may ask twice in Manual. The calling turn keeps running, and the draft
+is never read or changed. If the group session cannot start, the child is a
+single-project session and the tool result says so.
+
+### Usage limits (protocol 131, D92)
+
+Claude Agent reports `rate_limit_event`; Codex Agent ends the turn with
+`usageLimitExceeded` and the worker then reads `account/rateLimits/read` (10
+second bound). The worker sends `agent.limit` before the result, and the
+service records a `limit` interruption that continues the chat after the reset
+([interrupted chats](interrupted-sessions.md#usage-limits-protocol-131-d92)).
+ACP agents report no structured limit, so their chats wait for the user.
+
 ### Steering
 
 A steer on a running harness turn interrupts it and sends the steer as the next

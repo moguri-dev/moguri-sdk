@@ -100,13 +100,33 @@ provider discovery settles, so a model is available. A chat that can't continue
 keeps its record and gets a `session.blocked` notice with the reason. Nothing
 is retried in a loop: a record is consumed by the continuation that clears it.
 
+### Usage limits (protocol 131, D92)
+
+When Claude Agent or Codex Agent ends a turn at its usage limit, the service
+records cause `limit` with `limit: { harness, resetsAt, resumeAt }` before the
+turn settles. Claude reports `rate_limit_event`; Codex reports
+`usageLimitExceeded` and the service reads `account/rateLimits/read` for the
+exhausted windows (the latest reset wins). `resumeAt` is one minute after the
+reset, or null when continuing needs the user: no reset time, a past or
+implausible one (over 32 days), a spend or credit limit, or a tool call with
+unconfirmed effects.
+
+The intake timer runs Continue at `resumeAt`, once per limit per service run,
+unless `settings.interactions.continueAfterLimit` is `false` (on when absent).
+While the harness is still being probed after startup it looks again five
+seconds later. `continueInterrupted: "always"` does not apply to limits, and
+`continueAllInterrupted` skips limits that have not reset yet. Dismiss, Stop
+and a new turn clear the record, which cancels the continuation; a failed
+continuation keeps the record and adds a `session.blocked` notice. The draft is
+never read or changed.
+
 ## Clients
 
 | Client | Surface |
 | --- | --- |
 | Desktop | After connecting, **Continue interrupted work?** lists each chat with **Open**, **Dismiss** and **Continue**, a **Don't ask again: continue all automatically after a restart** checkbox, **Not now** and **Continue all**. It appears once per interruption per app launch and never with `always`. A chat with a record shows **Interrupted when Moguri stopped** with **Continue** and **Dismiss**. **Settings / Confirmations / Interrupted chats after a restart** saves immediately. |
-| TUI | A notice names interrupted chats once per interruption. `/interrupted [list|continue ID|continue all|dismiss ID|always|ask]`. |
-| CLI | `moguri interrupted [list|continue ID|continue all|dismiss ID|always|ask]`. |
+| TUI | A notice names interrupted chats once per interruption. `/interrupted [list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask]`. |
+| CLI | `moguri interrupted [list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask]`. |
 | SDK | `sessions.interrupted()`, `continueInterrupted(id)`, `continueAllInterrupted()` (per-chat results), `dismissInterruption(id)`; `executeInterruptedCommand` is the shared helper. |
 
 ## Schema and migration
@@ -117,6 +137,12 @@ Protocol and store schema 115 add the `interrupted_sessions_schema` marker
 `settings.interactions.continueInterrupted`. The migration only inserts the
 marker; a pre-115 store containing the event or setting is refused without
 deleting state. No new dependency.
+
+Protocol 131 adds the `harness_limits_schema` marker, cause `limit`, the
+`limit` record and `settings.interactions.continueAfterLimit`; a pre-131 store
+containing them is refused. Tests: `tests/harness-limits.test.ts` (parsing,
+Claude stream-json, Claude SDK and Codex continuation with a generated clock,
+dismiss, Stop, the setting, no usable reset time and restart recovery).
 
 ## Evidence
 

@@ -244,8 +244,8 @@ export class PhoneGateway {
       if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
       const body = await this.body(request);
       // Scope comes before schema validation, so an out-of-scope command never gets shape feedback.
-      const requested = typeof body === "object" && body !== null && "command" in body && typeof body.command === "object" && body.command !== null ? body.command as { type?: unknown; remember?: unknown } : null;
-      const violation = typeof requested?.type === "string" ? phoneScopeViolation({ type: requested.type, remember: requested.remember }) : null;
+      const requested = typeof body === "object" && body !== null && "command" in body && typeof body.command === "object" && body.command !== null ? body.command as Record<string, unknown> : null;
+      const violation = typeof requested?.type === "string" ? phoneScopeViolation({ ...requested, type: requested.type }) : null;
       if (violation) throw new MoguriError("phone_scope", violation, 403);
       const envelope = parse(CommandSchema, body);
       if (envelope.profileId !== device.profileId) throw new MoguriError("device_profile", "This phone is paired with a different Moguri profile.", 403);

@@ -38,7 +38,7 @@ they also need `Authorization: Bearer <device token>` and
 |---|---|
 | `POST /phone/v1/pair` | `{ code, deviceName, protocolVersion }` → `{ deviceId, token, profileId, protocolVersion }` |
 | `GET /phone/v1/snapshot` | The paired profile's snapshot |
-| `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope |
+| `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope (`PHONE_COMMAND_TYPES`). Since protocol 131 that includes `session.create` with only `projectId`, `title` and `workspaceMode`; the chat gets the saved defaults, and overrides, groups, folders and `reference` are refused with `phone_scope` |
 | `POST /phone/v1/command-receipt` | The exact receipt of a phone-scope command |
 | `POST /phone/v1/device/revoke` | The phone unpairs itself |
 | `WS /phone/v1/events` | `authenticate` frame, then replayed events, `ready`, `event` and `invalidate` frames |

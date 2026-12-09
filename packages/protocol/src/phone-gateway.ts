@@ -11,19 +11,28 @@ export const PHONE_MAX_LOGINS = 20;
 /** Unambiguous upper-case characters for typed pairing codes (no 0/O, 1/I/L). */
 export const PHONE_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-/** Commands a paired phone may send. The gateway refuses every other command, and `approval.respond` with `remember`. */
+/**
+ * Commands a paired phone may send. The gateway refuses every other command, `approval.respond` with `remember`, and
+ * `session.create` (protocol 131) with anything beyond a project, title and workspace mode.
+ */
 export const PHONE_COMMAND_TYPES = [
   "draft.save", "message.send", "queue.send-now", "session.stop", "approval.respond",
-  "question.answer", "question.answer_batch", "attention.acknowledge",
+  "question.answer", "question.answer_batch", "attention.acknowledge", "session.create",
 ] as const;
 export type PhoneCommandType = (typeof PHONE_COMMAND_TYPES)[number];
 const phoneCommands = new Set<string>(PHONE_COMMAND_TYPES);
+/** What a phone may set on a new chat. Its controls come from the computer's saved defaults. */
+const phoneSessionFields = new Set(["type", "projectId", "title", "workspaceMode"]);
 
 /** Why a phone may not send this command, or null when it is in scope. */
-export function phoneScopeViolation(command: { type: string; remember?: unknown }): string | null {
+export function phoneScopeViolation(command: { type: string; remember?: unknown } & Record<string, unknown>): string | null {
   if (!phoneCommands.has(command.type)) return `A paired phone cannot send "${command.type}". Use Moguri on your computer for that.`;
   // Remembering an approval writes a lasting permission rule, which a phone may never change.
   if (command.type === "approval.respond" && command.remember !== undefined) return "A paired phone can allow or deny one tool call, but cannot save a permission rule.";
+  // Overrides would let a phone pick the Env, autonomy, model or budget; groups and folders need review on the computer.
+  if (command.type === "session.create" && Object.keys(command).some((key) => !phoneSessionFields.has(key))) {
+    return "A paired phone can start a chat in a project with your saved defaults. Choose its Env, autonomy, model, budget or group on your computer.";
+  }
   return null;
 }
 

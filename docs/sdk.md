@@ -393,6 +393,15 @@ every chat's system prompt as an escaped `<user-name>` block, and
 `executeInterruptedCommand` is the shared `/interrupted` helper. See the
 [contract](architecture/interrupted-sessions.md).
 
+Protocol 131 adds cause `limit` with `interruption.limit` (`harness`,
+`resetsAt`, `resumeAt`) when Claude Agent or Codex Agent stops at its usage
+limit. The service continues the chat at `resumeAt` unless
+`settings.interactions.continueAfterLimit` is `false` (`/interrupted limits
+ask`); `continueAllInterrupted` skips chats whose limit has not reset yet.
+`describeInterruption(interruption, automatic)` and `describeHarnessLimit`
+give the shared wording
+([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
+
 ### Automations (protocol 115)
 
 | Surface | Contract |
@@ -447,7 +456,8 @@ and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orch
 `application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`
 and `revoke(deviceId)` manage the phone gateway, and `phoneSlash`/`/phone` wrap
 them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
-what a paired phone may send. Routes, events and threat model:
+what a paired phone may send; since protocol 131 that includes `session.create`
+with only `projectId`, `title` and `workspaceMode`. Routes, events and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)
@@ -1579,9 +1589,12 @@ the bundled Moguri docs and code (any harness), and
 `sessions.startInProject(sessionId, projectId, prompt, title?)`, which starts a
 linked child session in another project that the source session orchestrates
 (group-level when both projects share a group). Agents in Moguri's own loop
-reach the same through the `start_project_session` tool, which always asks
-the user. Every client gets `/project-session PROJECT TASK` (project name or
-ID).
+and, since protocol 131, agent harnesses reach the same through the
+`start_project_session` tool, which always asks the user. Every client gets
+`/project-session PROJECT TASK` (project name or ID). When a group session
+cannot start, the result has `scope: "project"` and `groupFallback` with the
+reason, and the child is a single-project session in the target project
+([D91](architecture/decisions.md#d91-agent-harnesses-start-sessions-in-other-projects)).
 
 `questions.skip(questionId, revision)` records the actual user's explicit skip
 (`answer.skipped: true`, text `Skipped`, schema 107). The model receives

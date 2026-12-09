@@ -111,10 +111,19 @@ test("a paired phone reads and steers within its scope only, with device provena
     assert.equal(snapshot.protocolVersion, PROTOCOL_VERSION);
     assert.ok(snapshot.sessions.some((session) => session.id === fixture.sessionId));
     for (const refused of [{ type: "policy.set", allowedEnvs: ["Sandbox"] }, { type: "application.phone.configure", expectedRevision: 0, changes: { enabled: false } },
-      { type: "approval.respond", sessionId: fixture.sessionId, approvalId: "generated", allow: true, remember: { scope: "session" } }]) {
+      { type: "approval.respond", sessionId: fixture.sessionId, approvalId: "generated", allow: true, remember: { scope: "session" } },
+      { type: "session.create", projectId: fixture.session().projectId, overrides: { autonomy: "Autopilot" } },
+      { type: "session.create", projectId: fixture.session().projectId, reference: "moguri" }]) {
       const response = await command(origin, device.token, refused);
       assert.equal(response.status, 403); assert.equal(await errorCode(response), "phone_scope");
     }
+    const sessions = fixture.service.controller.snapshot().sessions.length;
+    const created = await command(origin, device.token, { type: "session.create", projectId: fixture.session().projectId, title: "Generated phone chat" });
+    assert.equal(created.status, 200);
+    const { id: phoneChatId } = await created.json() as { id: string };
+    const phoneChat = fixture.service.controller.snapshot().sessions.find((value) => value.id === phoneChatId)!;
+    assert.deepEqual([fixture.service.controller.snapshot().sessions.length, phoneChat.title, phoneChat.projectId], [sessions + 1, "Generated phone chat", fixture.session().projectId]);
+    assert.deepEqual(phoneChat.controls, { env: "Local", modelId: null, autonomy: "Manual", budget: { kind: "unlimited" } }, "a phone chat uses the saved defaults");
     const session = fixture.session();
     assert.equal((await command(origin, device.token, { type: "draft.save", sessionId: fixture.sessionId, expectedRevision: session.draft.revision,
       text: "Please answer generated slow phone task.", attachments: [] })).status, 200);
@@ -130,7 +139,7 @@ test("a paired phone reads and steers within its scope only, with device provena
     await waitFor(() => fixture.session().turnId === null);
     const admitted = fixture.service.store.view(GLOBAL_PROFILE_ID).events().filter((event) => event.event_type === "application.phone_command_admitted");
     assert.deepEqual(admitted.map((event) => event.event_type === "application.phone_command_admitted" && [event.payload.deviceId, event.payload.commandType]),
-      [[device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"]]);
+      [[device.deviceId, "session.create"], [device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"]]);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
