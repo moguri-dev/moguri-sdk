@@ -6364,7 +6364,9 @@ export class ControlPlane extends EventEmitter {
     const pasted = started?.event_type === "turn.started" ? started.payload.item.attachments.flatMap((attachment) => attachment.kind === "paste_file" ?
       [`<pasted-text lines="${attachment.lines}" sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</pasted-text>`] : []) : [];
     if (started?.event_type !== "turn.started" || !started.payload.item.text.trim() && !pasted.length) throw new MoguriError("agent_harness_prompt", `The admitted turn has no text prompt for ${agentHarnessName(harness)}. Nothing was sent.`, 409);
-    const prompt = [started.payload.item.text, ...pasted].filter((part) => part.trim()).join("\n\n");
+    const { workflow } = started.payload.item;
+    // Without its guidance a workflow is only text such as "/continue", which a harness reads as one of its own commands.
+    const prompt = [...workflow ? [workflowGuidance(workflow.kind)] : [], started.payload.item.text, ...pasted].filter((part) => part.trim()).join("\n\n");
     if (resumed) return prompt;
     const text = (message: Message) => message.role === "toolResult" ? "" : typeof message.content === "string" ? message.content :
       message.content.map((block) => block.type === "text" ? block.text : "").join("");
