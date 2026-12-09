@@ -3032,7 +3032,12 @@ text, attachments?)` saves a queued prompt; pass the complete attachment list,
 using kept entries plus captures from `attachments.queued.file|document|image|
 folder|github|session(sessionId, messageId, ...)`, which return `{ id,
 attachment }` for the staged capture without touching the draft;
-`attachments.queued.list(sessionId, messageId)` lists what's staged. See
+`attachments.queued.list(sessionId, messageId)` lists what's staged. Since
+protocol 131 `queue.edit` and `queue.remove` conflict only when that prompt
+changed after the client's `expectedRevision` (`Session.queueItemRevisions`,
+`queueItemConflict`), so another prompt starting or being steered in while
+the editor is open no longer fails the save; `queue.reorder` still needs the
+exact `queueRevision`. See
 [queued prompt editing](architecture/session-workspace.md#queued-prompt-editing-and-send-now).
 
 Release a held prompt with `prompts.release(sessionId, messageId,

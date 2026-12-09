@@ -320,6 +320,11 @@ export interface Session {
   draft: { revision: number; text: string; attachments: Attachment[]; source?: CommandDraftSource };
   queue: QueueItem[];
   queueRevision: number;
+  /**
+   * Protocol 131: the `queueRevision` at which each queued item last changed. An edit or removal of one prompt conflicts only when that
+   * prompt changed after the client's revision, not when another prompt was claimed or applied meanwhile. Derived; never stored.
+   */
+  queueItemRevisions?: Record<string, number>;
   messages: PublicMessage[];
   usage: Usage[];
   processes: OwnedProcess[];
@@ -698,6 +703,16 @@ function assertToolCleanupSource(session: Session, event: Extract<StoredEvent, {
     !session.processes.some((process) => process.callId === event.payload.call.id && process.turnId === event.turn_id && process.stepId === event.step_id))) {
     throw new MoguriError("tool_cleanup_source", "Confirmed cleanup has no actual started Local process owner. Opaque tool output cannot attest native cleanup.", 409);
   }
+}
+/** Records the current queue revision for the changed items and forgets items that left the queue. */
+function queueItemsChanged(session: Session, ids: readonly string[]): void {
+  const previous = session.queueItemRevisions ?? {};
+  session.queueItemRevisions = Object.fromEntries(session.queue.map((item) => [item.id, ids.includes(item.id) ? session.queueRevision : previous[item.id] ?? session.queueRevision]));
+}
+/** True when a command about one queued item, made at `expectedRevision`, would act on a version the client never saw. */
+export function queueItemConflict(session: Pick<Session, "queueRevision" | "queueItemRevisions">, itemId: string, expectedRevision: number): boolean {
+  const changed = session.queueItemRevisions?.[itemId];
+  return expectedRevision > session.queueRevision || changed === undefined ? expectedRevision !== session.queueRevision : changed > expectedRevision;
 }
 export function projectEvents(events: StoredEvent[], profileId: string = PROFILE_ID): { projects: Project[]; sessions: Session[]; policy: Policy; blockedProjects: string[]; blockedSessions: string[]; blockedWorkspaces: string[]; chatTitles: ChatTitleRecord[] } & PlatformSnapshot {
   const projects = new Map<string, Project>();
@@ -2275,7 +2290,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             throw new MoguriError("automation_corrupt", "A queued automation step lost its exact original run, chat or prompt. No step was replayed.", 409);
           }
         }
-        session.queue.push(structuredClone(event.payload.item)); session.queueRevision++;
+        session.queue.push(structuredClone(event.payload.item)); session.queueRevision++; queueItemsChanged(session, [event.payload.item.id]);
         if (!session.turnId && !event.payload.item.command && ![...modelFailures.values()].some((failure) =>
           failure.sessionId === session.id && ["pending", "blocked", "exhausted"].includes(failure.status))) session.status = "queued";
         break;
@@ -2287,24 +2302,24 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           if (event.payload.command === null) delete item.command;
           else if (event.payload.command !== undefined) item.command = structuredClone(event.payload.command);
         }
-        session.queueRevision++;
+        session.queueRevision++; queueItemsChanged(session, [event.payload.messageId]);
         break;
       }
       case "queue.removed": session.queue = session.queue.filter((item) => item.id !== event.payload.messageId); session.queueRevision++; break;
       case "queue.delivery_changed": {
         const item = session.queue.find((item) => item.id === event.payload.messageId);
         if (item) { item.delivery = event.payload.delivery; delete item.targetTurnId; delete item.liveDelivery; }
-        session.queueRevision++;
+        session.queueRevision++; queueItemsChanged(session, [event.payload.messageId]);
         break;
       }
       case "queue.released": {
         const item = session.queue.find((item) => item.id === event.payload.messageId);
         if (item) item.held = false;
-        session.queueRevision++; break;
+        session.queueRevision++; queueItemsChanged(session, [event.payload.messageId]); break;
       }
       case "queue.held":
         for (const item of session.queue) if (event.payload.messageIds.includes(item.id)) item.held = true;
-        session.queueRevision++; break;
+        session.queueRevision++; queueItemsChanged(session, event.payload.messageIds); break;
       case "queue.reordered": {
         const items = new Map(session.queue.map((item) => [item.id, item]));
         session.queue = event.payload.messageIds.map((id) => items.get(id)).filter((item): item is QueueItem => item !== undefined);

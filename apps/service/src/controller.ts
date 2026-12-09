@@ -86,7 +86,7 @@ import { recoverCachedUsage, RetainedTelemetry } from "./retained-telemetry.ts";
 import type { PermissionCheck, SideContext } from "../../../packages/protocol/src/index.ts";
 import { catalogForModel, discoverTools, toolSchemaDigest } from "./tool-catalog.ts";
 import { directMcpTool, directMcpSchema, modelToolName, resolveDirectMcpCall, type DirectMcpTool } from "./direct-mcp-tools.ts";
-import { envLabel, McpToolInfoSchema, type QueueItem } from "../../../packages/protocol/src/index.ts";
+import { envLabel, McpToolInfoSchema, queueItemConflict, type QueueItem } from "../../../packages/protocol/src/index.ts";
 import { CommandJobReadSchema, retainedToolText, type ToolingQuery, type ToolingResponse } from "../../../packages/protocol/src/tooling.ts";
 import { publicToolResults } from "./retained-tool-results.ts";
 import { SessionCoordination, coordinatedMessageContext } from "./session-coordination.ts";
@@ -5081,7 +5081,9 @@ export class ControlPlane extends EventEmitter {
       case "queue.remove":
       case "queue.make-turn":
       case "queue.reorder":
-        this.revision(session.queueRevision, command.expectedRevision);
+        // Another prompt being claimed or applied doesn't make an edit or removal of this one stale (D92).
+        if (command.type === "queue.reorder" || !session.queue.some((item) => item.id === command.messageId)) this.revision(session.queueRevision, command.expectedRevision);
+        else if (queueItemConflict(session, command.messageId, command.expectedRevision)) throw new MoguriError("revision_conflict", "This queued prompt changed in another client. Reload it before editing.", 409);
         if (command.type === "queue.reorder") {
           if (new Set(command.messageIds).size !== session.queue.length || command.messageIds.length !== session.queue.length ||
             command.messageIds.some((id) => !session.queue.some((item) => item.id === id))) throw new MoguriError("queue_conflict", "Reorder must contain every unclaimed message exactly once.", 409);

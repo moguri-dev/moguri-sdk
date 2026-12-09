@@ -2992,6 +2992,12 @@ moguri#136, agento11y integration).
   unlimited Budget (`sessionPlanLimits`). They are the harness's own report,
   not Moguri accounting, and never change a budget. The experimental
   `get_usage` control is not used.
+- **Queued prompt edits.** Editing or removing a queued prompt failed with
+  `revision_conflict` whenever another prompt left the queue while the editor
+  was open, because clients send the whole-queue revision they opened with.
+  The projection now keeps the revision at which each item last changed
+  (`Session.queueItemRevisions`, derived, never stored), and those commands
+  conflict only when that item changed. Reorder keeps the strict check.
 - **New chat filter.** `sessionNavigationStatus` returns `new` for an
   unarchived chat with no messages, nothing queued or running and an empty
   draft.
