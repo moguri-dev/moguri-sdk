@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
-import { claudeLimit, type HarnessLimitReport } from "./harness-limits.ts";
+import { claudeLimit, claudePlanWindow, type HarnessLimitReport } from "./harness-limits.ts";
 import type { SessionToolCommand } from "./harness-session-server.ts";
 import { HARNESS_SESSION_SERVER, HARNESS_TOOL_TIMEOUT_MS } from "./harness-session-tools.ts";
 
@@ -138,7 +138,13 @@ export class ClaudeStreamNormalizer {
       }
       return;
     }
-    if (raw.type === "rate_limit_event") { this.rateLimit = raw.rate_limit_info; return; }
+    if (raw.type === "rate_limit_event") {
+      // A later window that is still allowed must not hide the one that stopped the turn.
+      if (claudeLimit(raw.rate_limit_info) || !claudeLimit(this.rateLimit)) this.rateLimit = raw.rate_limit_info;
+      const window = claudePlanWindow(raw.rate_limit_info);
+      if (window) this.emit({ kind: "agent.plan_window", ...window });
+      return;
+    }
     if (raw.type === "result") {
       this.result = summarizeResult(raw, this.nativeSessionId);
       // A turn whose last reply is Claude Code's own limit notice did not finish its work, whatever the result says.

@@ -1,9 +1,18 @@
 import { envLabel, MoguriError, type CapabilityJob, type Session, type SessionActivity, type Snapshot } from "../../protocol/src/index.ts";
 import { sessionIndicator } from "../../protocol/src/session-status.ts";
 
-export type SessionNavigationStatus = "finished" | "error" | "attention" | "progress";
+export type SessionNavigationStatus = "finished" | "error" | "attention" | "progress" | "new";
+/** The session list's status filters in display order. `new` finds chats nobody used yet, to clean them up. */
+export const SESSION_NAVIGATION_STATUSES: ReadonlyArray<{ value: SessionNavigationStatus; label: string }> = [
+  { value: "finished", label: "Finished" }, { value: "error", label: "Error" }, { value: "attention", label: "Needs attention" },
+  { value: "progress", label: "In progress" }, { value: "new", label: "New chat" },
+];
 export type SessionPromptOrder = "default" | "newest" | "oldest";
+/** A chat with no messages, nothing queued or running and an empty draft. */
+export const emptySession = (session: Session): boolean => !session.messages.length && !session.queue.length && !session.turnId &&
+  !session.draft.text.trim() && !session.draft.attachments.length;
 export function sessionNavigationStatus(session: Session, snapshot: Snapshot): SessionNavigationStatus | null {
+  if (session.status !== "archived" && emptySession(session)) return "new";
   const { kind } = sessionIndicator(session, snapshot);
   if (kind === "completed" || kind === "merged") return "finished";
   if (kind === "failed" || kind === "partial") return "error";

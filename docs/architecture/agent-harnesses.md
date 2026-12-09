@@ -164,6 +164,12 @@ service records a `limit` interruption that continues the chat after the reset
 ([interrupted chats](interrupted-sessions.md#usage-limits-protocol-131-d92)).
 ACP agents report no structured limit, so their chats wait for the user.
 
+Claude Code also reports its 5-hour and weekly windows while still allowed.
+The worker forwards each as `agent.plan_window` (utilization as a percent; a
+0 to 1 fraction is scaled) and the service keeps the latest of each in
+`Snapshot.harnessPlanLimits` for the Budget label. Model-specific weekly
+windows and overage are not shown.
+
 ### Steering
 
 A steer on a running harness turn interrupts it and sends the steer as the next

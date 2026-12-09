@@ -103,6 +103,10 @@ export const AgentWorkerMessageSchema = Type.Union([
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]) }, { additionalProperties: false }),
   /** D92: the harness ended this turn at its usage limit. `resetsAt` is epoch milliseconds. */
   Type.Object({ kind: Type.Literal("agent.limit"), resetsAt: tokens, resumable: Type.Boolean() }, { additionalProperties: false }),
+  /** D92: one subscription window the harness reported (Claude's 5-hour or weekly limit). `utilization` is a percentage. */
+  Type.Object({ kind: Type.Literal("agent.plan_window"), window: Type.Union([Type.Literal("five_hour"), Type.Literal("weekly")]),
+    status: Type.Union([Type.Literal("allowed"), Type.Literal("warning"), Type.Literal("rejected")]),
+    utilization: Type.Union([Type.Number({ minimum: 0, maximum: 100 }), Type.Null()]), resetsAt: tokens }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("ack") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("finished"), requestId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]) }, { additionalProperties: false }),
 ]);

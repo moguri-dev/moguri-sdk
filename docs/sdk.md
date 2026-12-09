@@ -399,7 +399,13 @@ limit. The service continues the chat at `resumeAt` unless
 `settings.interactions.continueAfterLimit` is `false` (`/interrupted limits
 ask`); `continueAllInterrupted` skips chats whose limit has not reset yet.
 `describeInterruption(interruption, automatic)` and `describeHarnessLimit`
-give the shared wording
+give the shared wording. `Snapshot.harnessPlanLimits` holds the subscription
+windows a harness last reported (Claude Agent's 5-hour and weekly limits:
+`window`, `status`, `utilization` percent, `resetsAt`, `observedAt`). It lives
+in the service's memory and refreshes on each Claude Agent turn.
+`sessionPlanLimits(session, snapshot.harnessPlanLimits)` returns a Budget label
+such as `5h 42% · week 18%` for a harness chat with an unlimited budget, or null
+to show the budget as before; `describePlanLimits` formats one harness
 ([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
 
 ### Automations (protocol 115)
@@ -657,7 +663,11 @@ It reads only supplied observations and grants no child control or PID authority
 
 `sessionNavigationStatus(session, snapshot)` uses the same canonical indicators
 for Finished/Error/Needs attention/In progress filtering. Idle, held and stopped
-states are not relabeled successful or active. `compareSessionPrompts(a, b,
+states are not relabeled successful or active. `new` (New chat) marks an
+unarchived chat nobody used yet: no messages, nothing queued or running and an
+empty draft (`emptySession`), so stray empty chats are easy to find and remove.
+`SESSION_NAVIGATION_STATUSES` lists the filters with their labels in display
+order. `compareSessionPrompts(a, b,
 "newest" | "oldest")` compares each session's latest acknowledged user message,
 falling back to its real creation time only when unsent. These are pure view
 selectors: they do not rewrite stored order, group/pin ownership or lifecycle.

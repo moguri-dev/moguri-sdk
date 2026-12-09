@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { AgentHarnessSchema, agentHarnessProduct } from "./agent-harness.ts";
+import { AgentHarnessSchema, agentHarnessOf, agentHarnessProduct, type AgentHarness } from "./agent-harness.ts";
 import { MoguriError } from "./core.ts";
 import type { Session } from "./index.ts";
 
@@ -19,6 +19,37 @@ export const HarnessLimitSchema = Type.Object({
   resumeAt: Type.Union([instant, Type.Null()]),
 }, { additionalProperties: false });
 export type HarnessLimit = Static<typeof HarnessLimitSchema>;
+/**
+ * Protocol 131: one subscription usage window a harness last reported (Claude Agent's 5-hour and weekly limits). It lives in the
+ * service's memory, not the event stream, and refreshes on each harness turn. `utilization` is a percentage (0-100).
+ */
+export interface HarnessPlanWindow {
+  window: "five_hour" | "weekly";
+  status: "allowed" | "warning" | "rejected";
+  utilization: number | null;
+  resetsAt: string | null;
+  observedAt: string;
+}
+export interface HarnessPlanLimits { harness: AgentHarness; windows: HarnessPlanWindow[] }
+const percent = (value: number) => `${Math.round(value)}%`;
+/** A short Budget label for a harness chat, for example "5h 42% · week 18%", or null when nothing was reported yet. */
+export function describePlanLimits(limits: HarnessPlanLimits | undefined): string | null {
+  if (!limits?.windows.length) return null;
+  return (["five_hour", "weekly"] as const).flatMap((name) => {
+    const window = limits.windows.find((value) => value.window === name);
+    if (!window) return [];
+    const label = name === "five_hour" ? "5h" : "week";
+    return [window.status === "rejected" ? `${label} limit reached` : window.utilization === null ? `${label} ${window.status === "warning" ? "nearly used" : "ok"}` : `${label} ${percent(window.utilization)}`];
+  }).join(" · ") || null;
+}
+/**
+ * The Budget label for a chat: its harness's plan windows when the session budget is unlimited and the harness reported any, else null
+ * (show the session budget as before). Plan usage is the harness's own report, not Moguri accounting.
+ */
+export function sessionPlanLimits(session: Pick<Session, "controls">, limits: readonly HarnessPlanLimits[] | undefined): string | null {
+  const harness = agentHarnessOf(session.controls.modelId);
+  return harness && session.controls.budget.kind === "unlimited" ? describePlanLimits(limits?.find((value) => value.harness === harness)) : null;
+}
 export const SessionInterruptionSchema = Type.Object({
   /** `shutdown`: an explicit quit or service restart stopped the work; `restart`: the service found it still running after an unclean stop;
    * `limit` (protocol 131): the harness stopped the turn at its usage limit. */

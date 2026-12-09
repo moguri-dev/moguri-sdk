@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { envelope } from "../apps/service/src/controller.ts";
 import { claudeLimit, codexLimit, harnessLimit, LIMIT_RESUME_MARGIN_MS } from "../apps/service/src/harness-limits.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { MoguriSdk, executeInterruptedCommand } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, describePlanLimits, executeInterruptedCommand, sessionPlanLimits } from "../packages/sdk/src/index.ts";
 import { waitFor } from "./fixture.ts";
 import { harnessFixture, type Harness } from "./fixtures/harness.ts";
 import { GeneratedIntakeClock } from "./fixtures/intake-clock.ts";
@@ -112,6 +112,22 @@ test("a limit without a usable reset time waits for the user", { timeout: ciTime
     await controller.dispatch(envelope({ type: "session.resume", sessionId: fixture.sessionId }));
     assert.equal((await fixture.limited(clock.now() - HOUR)).limit!.resumeAt, null, "a reset already in the past never loops");
     clock.advanceBy(3 * HOUR); await fixture.quiet(2);
+  } finally { await fixture.close(); }
+});
+
+test("Claude Agent's 5-hour and weekly windows replace the unlimited Budget label", { timeout: ciTime(60_000) }, async () => {
+  const fixture = await limitFixture("claude stream-json"), { controller } = fixture.service;
+  try {
+    assert.equal(sessionPlanLimits(fixture.session(), controller.snapshot().harnessPlanLimits), null, "nothing is shown before the harness reports");
+    await fixture.send("generated claude plan");
+    await waitFor(() => fixture.session().status === "completed", 20_000);
+    const limits = controller.snapshot().harnessPlanLimits!;
+    assert.deepEqual(limits.map((value) => [value.harness, value.windows.map((window) => [window.window, window.status, window.utilization, window.resetsAt])]),
+      [["claude-agent", [["five_hour", "allowed", 42, "2030-03-17T17:46:40.000Z"], ["weekly", "allowed", 18, "2030-03-17T17:46:40.000Z"]]]]);
+    assert.equal(sessionPlanLimits(fixture.session(), limits), "5h 42% · week 18%");
+    assert.equal(sessionPlanLimits({ controls: { ...fixture.session().controls, budget: { kind: "tokens", maxTokens: 1000 } } as never }, limits), null, "a set budget still shows");
+    assert.equal(sessionPlanLimits({ controls: { ...fixture.session().controls, modelId: "generated-model" } }, limits), null);
+    assert.equal(describePlanLimits({ harness: "claude-agent", windows: [{ window: "five_hour", status: "rejected", utilization: 100, resetsAt: null, observedAt: "2030-01-01T10:00:00.000Z" }] }), "5h limit reached");
   } finally { await fixture.close(); }
 });
 

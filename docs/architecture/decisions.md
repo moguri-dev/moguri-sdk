@@ -2986,6 +2986,15 @@ moguri#136, agento11y integration).
   (Claude `overage` or `credits_required`, Codex spend controls or depleted
   credits) or a tool call in that turn has unconfirmed effects. The user then
   continues by hand. ACP agents report no structured limit.
+- **Plan windows.** Claude Code's `rate_limit_event` also reports the 5-hour
+  and weekly windows while allowed. The service keeps the latest of each in
+  memory (`Snapshot.harnessPlanLimits`), and clients show them in place of an
+  unlimited Budget (`sessionPlanLimits`). They are the harness's own report,
+  not Moguri accounting, and never change a budget. The experimental
+  `get_usage` control is not used.
+- **New chat filter.** `sessionNavigationStatus` returns `new` for an
+  unarchived chat with no messages, nothing queued or running and an empty
+  draft.
 - **Phone chats.** A paired phone may send `session.create` with only
   `projectId`, `title` and `workspaceMode`. The new chat uses the saved
   defaults; overrides, groups, folders and `reference` stay on the computer.

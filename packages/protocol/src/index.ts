@@ -101,7 +101,7 @@ import { ScheduledPromptCommandSchema, projectScheduledPrompt, type ScheduledPro
 export * from "./scheduled-prompts.ts";
 import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
-import { InterruptedSessionCommandSchema, projectInterruption, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
+import { InterruptedSessionCommandSchema, projectInterruption, type HarnessPlanLimits, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
 export * from "./interrupted-sessions.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
@@ -402,6 +402,8 @@ export interface Snapshot extends PlatformSnapshot {
   blockedSessions: string[];
   blockedWorkspaces: string[];
   capabilities: { env: Controls["env"]; ready: boolean; reason: string }[];
+  /** Protocol 131: subscription usage windows harnesses reported since the service started (D92). Show them instead of an unlimited Budget. */
+  harnessPlanLimits?: HarnessPlanLimits[];
 }
 export interface Connection {
   protocolVersion: number;

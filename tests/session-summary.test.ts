@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareSessionPrompts, sessionLocalFolder, sessionNavigationStatus, sessionBackgroundWork, workspaceDiffSummary, type ActivityEntry, type CapabilityJob, type ManagedWorkspace, type Session, type SessionActivity } from "../packages/sdk/src/index.ts";
+import { SESSION_NAVIGATION_STATUSES, compareSessionPrompts, sessionLocalFolder, sessionNavigationStatus, sessionBackgroundWork, workspaceDiffSummary, type ActivityEntry, type CapabilityJob, type ManagedWorkspace, type Session, type SessionActivity } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 
 test("a session's local folder is its actual bound root and never falls back to the base checkout", async () => {
@@ -31,6 +31,11 @@ test("navigation filters distinguish actual completion, failures, attention and 
   const f = await setupFixture();
   try {
     const snapshot = structuredClone(f.service.controller.snapshot()), session = snapshot.sessions[0]!;
+    assert.equal(sessionNavigationStatus(session, snapshot), "new", "a chat nobody used is new");
+    assert.equal(sessionNavigationStatus({ ...session, draft: { ...session.draft, text: "Generated unsent draft." } }, snapshot), null, "a typed draft is not empty");
+    assert.equal(sessionNavigationStatus({ ...session, status: "archived" }, snapshot), null);
+    assert.deepEqual(SESSION_NAVIGATION_STATUSES.map((status) => status.value), ["finished", "error", "attention", "progress", "new"]);
+    session.messages = [{ id: "generated-message", role: "user", text: "Generated prompt.", timestamp: session.createdAt } as Session["messages"][number]];
     for (const status of ["idle", "queued", "stopped"] as const) {
       session.status = status; assert.equal(sessionNavigationStatus(session, snapshot), null);
     }

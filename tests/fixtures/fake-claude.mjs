@@ -69,6 +69,10 @@ async function turn(full) {
   const marker = "Current request:\n", prompt = full.includes(marker) ? full.slice(full.lastIndexOf(marker) + marker.length) : full;
   if (prompt.includes("generated claude crash")) process.exit(5);
   write({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Read", "Write", "Bash"], permissionMode: option("--permission-mode") ?? "default" });
+  // "generated claude plan": generated subscription windows, as Claude Code reports them during a turn.
+  if (prompt.includes("generated claude plan")) for (const [type, utilization] of [["five_hour", 0.42], ["seven_day", 18], ["seven_day_opus", 0.9]]) {
+    write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "allowed", rateLimitType: type, utilization, resetsAt: 1_900_000_000 } });
+  }
   if (prompt.includes("generated claude project-session ")) {
     const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session);
     const run = async (name, input) => {

@@ -16,7 +16,7 @@ import { agentWorkerMessage, type AgentParentMessage, type AgentWorkerMessage } 
 import { MOGURI_CLAUDE_INSTRUCTIONS } from "./claude-agent-stream.ts";
 import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harnessSessionCallName, harnessSessionTool } from "./harness-session-tools.ts";
 import { harnessLimit, type HarnessLimitReport } from "./harness-limits.ts";
-import { describeHarnessLimit } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { describeHarnessLimit, type HarnessPlanWindow } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
@@ -360,6 +360,8 @@ export class ControlPlane extends EventEmitter {
   private readonly pendingHostedOptions: HostedProviderOptions = {};
   private readonly agentWorkerPaths: Record<AgentHarness, string>;
   private limitsReady = false;
+  /** D92: the latest subscription windows each harness reported, kept in memory only. */
+  private readonly planLimits = new Map<AgentHarness, Map<HarnessPlanWindow["window"], HarnessPlanWindow>>();
   private readonly limitAttempts = new Set<string>();
   readonly remote: RemoteRuntime;
   readonly sandbox: SandboxRuntime;
@@ -997,6 +999,7 @@ export class ControlPlane extends EventEmitter {
         { env: "Sandbox", ready: this.sandbox.readiness.ready, reason: this.sandbox.readiness.diagnostic },
         { env: "Remote", ready: this.remote.readiness.ready && this.remote.readiness.configDigest === frameDigest(this.projection.settings.values.remote), reason: this.remote.readiness.diagnostic },
       ],
+      ...this.planLimits.size ? { harnessPlanLimits: [...this.planLimits].map(([harness, windows]) => ({ harness, windows: [...windows.values()] })) } : {},
     };
     return { ...snapshot, sessionTelemetry: this.retainedTelemetry.snapshot(snapshot, this.history, this.profileHooks?.globalBudget()) };
   }
@@ -6549,6 +6552,14 @@ export class ControlPlane extends EventEmitter {
         return;
       }
       case "agent.limit": agent.limit = { resetsAt: message.resetsAt, resumable: message.resumable }; return;
+      case "agent.plan_window": {
+        const windows = this.planLimits.get(agent.harness) ?? new Map<HarnessPlanWindow["window"], HarnessPlanWindow>();
+        windows.set(message.window, { window: message.window, status: message.status, utilization: message.utilization,
+          resetsAt: message.resetsAt === null ? null : new Date(message.resetsAt).toISOString(), observedAt: new Date(this.intake.clock.now()).toISOString() });
+        this.planLimits.set(agent.harness, windows);
+        this.emit("change", []);
+        return;
+      }
       case "finished":
         if (agent.pid) this.commit([this.event(session, "process.ended", { callId: agent.processStepId, pid: agent.pid, outcome: message.outcome === "partial" ? "partial" : "completed" }, agent.processStepId)]);
         this.finishRun(run, agent.unapproved ? "partial" : message.outcome, agent.unapproved ?
