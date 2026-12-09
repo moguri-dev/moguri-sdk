@@ -2991,3 +2991,36 @@ moguri#136, agento11y integration).
   defaults; overrides, groups, folders and `reference` stay on the computer.
 - **Migration.** Step 131 adds the `harness_limits_schema` marker. Limit
   interruptions and the setting refuse a pre-131 lineage.
+
+## D93. Worker image on GitHub-hosted runners
+
+**Decision, 2026-12-08.** Owner request. No protocol change.
+
+- **Build.** `prepare-worker-image.mjs --build --builder docker --archive
+  PATH --receipt PATH` builds the same Containerfile from the same
+  digest-pinned Node base on a linux/arm64 runner with docker buildx
+  (`--no-cache`, BuildKit in a digest-pinned container, no provenance or SBOM
+  attestations) and exports an OCI archive. It rewrites the archive with the
+  one-entry image index Apple Containerization identifies images by, then
+  verifies it like a consumer would before writing the receipt.
+- **Consume.** `prepareSandboxDistribution({ prebuiltImage: { archive,
+  receipt, digest } })` (CLI: `--worker-archive --worker-receipt
+  --worker-digest`) verifies the caller's expected digest, the receipt's
+  status, protocol and exact SDK payload, the archive size and SHA-512, every
+  OCI blob, linux/arm64, the launch configuration and each payload file inside
+  the layers (links, whiteouts and replaced folders are refused). It then
+  writes the combined worker plus pinned Apple init archive itself, so no
+  Apple `container` CLI, service or VM is needed. Without `prebuiltImage` the
+  local Apple container path is unchanged.
+- **Hosted macOS.** A probe on GitHub-hosted `macos-15` and `macos-26`
+  (`kern.hv_support: 0`) showed Apple `container` 1.7.1 does start with
+  `--disable-kernel-install`, and `image load`, `list`, `inspect`, `save` and
+  the init image pull and save all succeed without virtualization. Moguri
+  still uses the CLI-free assembly there, which needs no install or
+  administrator rights.
+- **Proof.** `.github/workflows/sandbox-distribution.yml` builds on
+  `ubuntu-24.04-arm`, then assembles and re-verifies on `macos-15` with Apple
+  `container` absent. It has `contents: read` only, SHA-pinned actions, and
+  publishes no image or package; the image passes between jobs as a one-day
+  workflow artifact. Runtime VM qualification stays separate; no runner proves
+  it. No SendBox change was needed.

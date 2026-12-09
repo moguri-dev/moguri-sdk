@@ -40,7 +40,10 @@
       "types": "./dist/types/apps/service/src/remote-bridge.d.ts",
       "import": "./dist/remote-bridge.mjs"
     },
-    "./sandbox-distribution": "./scripts/prepare-sandbox-distribution.mjs",
+    "./sandbox-distribution": {
+      "types": "./scripts/prepare-sandbox-distribution.d.mts",
+      "import": "./scripts/prepare-sandbox-distribution.mjs"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
@@ -167,9 +170,12 @@
     "scripts/prepare-native.mjs",
     "scripts/build-cache.mjs",
     "scripts/prepare-sandbox-distribution.mjs",
+    "scripts/prepare-sandbox-distribution.d.mts",
     "scripts/prepare-worker-image.mjs",
     "scripts/oci-archive.mjs",
+    "scripts/oci-archive.d.mts",
     "scripts/worker-image-payload.mjs",
+    "scripts/worker-image-payload.d.mts",
     "scripts/prepare-apple-init.mjs",
     "scripts/prepare-apple-init.d.mts",
     "scripts/worker-image",
