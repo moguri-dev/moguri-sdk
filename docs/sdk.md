@@ -2141,6 +2141,14 @@ debounced refreshes, so it can trail a change another client just committed.
 call, even while an older refresh is still in flight, so the state then reflects
 every change committed before it.
 
+A failed snapshot refresh while the authenticated event connection is open is
+transient: `status` stays `connected`, `error` says the refresh is retrying,
+and the next refresh clears it. Only a closed or unauthenticated event
+connection, or an incompatible protocol, sets `disconnected`. `command()` waits
+up to `commandReconnectWaitMs` (5000 by default; 0 refuses at once) for a
+reconnect before refusing with `disconnected`; nothing is sent while it waits,
+and a disposed client refuses at once.
+
 Embedding is explicit:
 
 ```ts
