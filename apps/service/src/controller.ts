@@ -858,7 +858,7 @@ export class ControlPlane extends EventEmitter {
       if (signature !== this.providerMetadata) {
         this.providerMetadata = signature;
         this.commit([{ event_type: "provider.changed", profile_id: this.profileId, payload: metadata }]);
-      } else this.emit("change", []);
+      } else { this.emit("change", []); this.intake?.changed(); }
       this.wake();
     };
     this.intake = new SessionIntake({
@@ -2167,13 +2167,16 @@ export class ControlPlane extends EventEmitter {
   /** D92. Chats waiting for a harness usage limit to reset, with the instant each may continue. Each limit is attempted once per service run. */
   private limitResumes(): { id: string; turnId: string; at: number }[] {
     if (!this.limitsReady || this.shuttingDown || this.projection.settings.values.interactions.continueAfterLimit === false) return [];
-    return interruptedSessions(this.projection.sessions).flatMap(({ id, turnId: active, interruption }) => {
+    const now = this.intake.clock.now();
+    return interruptedSessions(this.projection.sessions).flatMap(({ id, turnId: active, interruption, controls }) => {
       const limit = interruption!.limit, turnId = interruption!.turnId;
       if (!limit?.resumeAt || !turnId || active || this.limitAttempts.has(turnId)) return [];
       const provider = limit.harness === "claude-agent" ? this.claudeAgent : limit.harness === "codex-agent" ? this.codexAgent : this.acpAgents[limit.harness];
       const at = Date.parse(limit.resumeAt);
-      // A readiness probe in progress would make the harness look unavailable, so look again shortly.
-      return [{ id, turnId, at: provider.discovering ? Math.max(at, this.intake.clock.now() + 5000) : at }];
+      // After a restart the harness may still be probing or not list the chat's model yet; look again shortly rather than spend the
+      // one attempt on an unavailable model. After ten minutes the attempt runs and reports why it couldn't continue.
+      const waiting = (provider.discovering || !this.provider.state.models.some((model) => model.id === controls.modelId)) && now < at + 10 * 60_000;
+      return [{ id, turnId, at: waiting ? Math.max(at, now + 5000) : at }];
     });
   }
   private resumeAfterLimits(): void {
