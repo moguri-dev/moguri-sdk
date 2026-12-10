@@ -3002,8 +3002,11 @@ moguri#136, agento11y integration).
   unarchived chat with no messages, nothing queued or running and an empty
   draft.
 - **Phone chats.** A paired phone may send `session.create` with only
-  `projectId`, `title` and `workspaceMode`. The new chat uses the saved
-  defaults; overrides, groups, folders and `reference` stay on the computer.
+  `projectId` (a project ID or null for a free chat), matching the mobile
+  client's scope. The new chat uses the saved defaults; title, workspace mode,
+  overrides, groups, folders and `reference` stay on the computer. The phone
+  scope also gains `queue.add` (without `client`), `queue.edit` (text only),
+  `queue.reorder` and `queue.remove`; see `phone-gateway.md`.
 - **Migration.** Step 131 adds the `harness_limits_schema` marker. Limit
   interruptions and the setting refuse a pre-131 lineage.
 

@@ -38,11 +38,30 @@ they also need `Authorization: Bearer <device token>` and
 |---|---|
 | `POST /phone/v1/pair` | `{ code, deviceName, protocolVersion }` → `{ deviceId, token, profileId, protocolVersion }` |
 | `GET /phone/v1/snapshot` | The paired profile's snapshot |
-| `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope (`PHONE_COMMAND_TYPES`). Since protocol 131 that includes `session.create` with only `projectId`, `title` and `workspaceMode`; the chat gets the saved defaults, and overrides, groups, folders and `reference` are refused with `phone_scope` |
+| `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope (`PHONE_COMMAND_TYPES`, below); anything else is refused with `phone_scope` before schema validation |
 | `POST /phone/v1/command-receipt` | The exact receipt of a phone-scope command |
 | `POST /phone/v1/device/revoke` | The phone unpairs itself |
 | `WS /phone/v1/events` | `authenticate` frame, then replayed events, `ready`, `event` and `invalidate` frames |
 | `GET /*` | The built mobile client from `ServiceOptions.phone.staticDir` (`MOGURI_PHONE_CLIENT_DIR`, which the client launcher passes to a service it starts, or `Contents/Resources/moguri-phone` in the app); unknown paths fall back to `index.html`, and nothing outside that folder is served |
+
+### Phone command scope
+
+The list matches the mobile client's `src/gateway/scope.ts` and is enforced on
+both sides with the same per-field refusals (`phone_scope`, 403):
+
+| Command | Allowed fields and refusals |
+|---|---|
+| `session.create` | Only `projectId`: an existing project ID or `null` for a free chat. Any other field (title, workspace mode, overrides, groups, folders, `reference`) is refused, so the session gets the defaults set on the computer. |
+| `draft.save`, `message.send` | As on the computer. |
+| `queue.add` | Queue a prompt or slash command without the shared draft. `client` is refused; the gateway records the device as provenance. |
+| `queue.send-now`, `queue.reorder`, `queue.remove` | As on the computer, at the exact queue revision. |
+| `queue.edit` | Text only; `attachments` is refused. |
+| `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
+| `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. |
+
+Everything else is refused, including settings, permissions, policy,
+credentials, provider login, autonomy or Env changes, session deletion and
+terminal input.
 
 Error codes: `identity_not_allowed`, `origin_denied`, `device_unknown`,
 `device_revoked`, `device_identity`, `device_profile`, `pairing_code`,

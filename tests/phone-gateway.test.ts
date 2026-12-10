@@ -113,16 +113,19 @@ test("a paired phone reads and steers within its scope only, with device provena
     for (const refused of [{ type: "policy.set", allowedEnvs: ["Sandbox"] }, { type: "application.phone.configure", expectedRevision: 0, changes: { enabled: false } },
       { type: "approval.respond", sessionId: fixture.sessionId, approvalId: "generated", allow: true, remember: { scope: "session" } },
       { type: "session.create", projectId: fixture.session().projectId, overrides: { autonomy: "Autopilot" } },
-      { type: "session.create", projectId: fixture.session().projectId, reference: "moguri" }]) {
+      { type: "session.create", projectId: fixture.session().projectId, reference: "moguri" },
+      { type: "session.create", projectId: fixture.session().projectId, title: "Generated phone chat" }, { type: "session.create" },
+      { type: "queue.edit", sessionId: fixture.sessionId, messageId: "generated", expectedRevision: 0, text: "x", attachments: [] },
+      { type: "queue.add", sessionId: fixture.sessionId, expectedRevision: 0, text: "x", client: "desktop" }]) {
       const response = await command(origin, device.token, refused);
       assert.equal(response.status, 403); assert.equal(await errorCode(response), "phone_scope");
     }
     const sessions = fixture.service.controller.snapshot().sessions.length;
-    const created = await command(origin, device.token, { type: "session.create", projectId: fixture.session().projectId, title: "Generated phone chat" });
+    const created = await command(origin, device.token, { type: "session.create", projectId: fixture.session().projectId });
     assert.equal(created.status, 200);
     const { id: phoneChatId } = await created.json() as { id: string };
     const phoneChat = fixture.service.controller.snapshot().sessions.find((value) => value.id === phoneChatId)!;
-    assert.deepEqual([fixture.service.controller.snapshot().sessions.length, phoneChat.title, phoneChat.projectId], [sessions + 1, "Generated phone chat", fixture.session().projectId]);
+    assert.deepEqual([fixture.service.controller.snapshot().sessions.length, phoneChat.projectId], [sessions + 1, fixture.session().projectId]);
     assert.deepEqual(phoneChat.controls, { env: "Local", modelId: null, autonomy: "Manual", budget: { kind: "unlimited" } }, "a phone chat uses the saved defaults");
     const session = fixture.session();
     assert.equal((await command(origin, device.token, { type: "draft.save", sessionId: fixture.sessionId, expectedRevision: session.draft.revision,
@@ -137,9 +140,18 @@ test("a paired phone reads and steers within its scope only, with device provena
     assert.equal(((await receipt.json()) as { status: string }).status, "committed");
     assert.equal((await command(origin, device.token, { type: "session.stop", sessionId: fixture.sessionId })).status, 200);
     await waitFor(() => fixture.session().turnId === null);
+    const draft = fixture.session().draft.text;
+    assert.equal((await command(origin, device.token, { type: "queue.add", sessionId: fixture.sessionId, expectedRevision: fixture.session().queueRevision,
+      text: "Generated phone queued prompt.", held: true })).status, 200);
+    const queued = fixture.session().queue.find((item) => item.text === "Generated phone queued prompt.");
+    assert.ok(queued); assert.equal(fixture.session().draft.text, draft, "queueing from a phone never touches the shared draft");
+    assert.equal((await command(origin, device.token, { type: "queue.remove", sessionId: fixture.sessionId, messageId: queued.id,
+      expectedRevision: fixture.session().queueRevision })).status, 200);
+    assert.equal(fixture.session().queue.some((item) => item.id === queued.id), false);
     const admitted = fixture.service.store.view(GLOBAL_PROFILE_ID).events().filter((event) => event.event_type === "application.phone_command_admitted");
     assert.deepEqual(admitted.map((event) => event.event_type === "application.phone_command_admitted" && [event.payload.deviceId, event.payload.commandType]),
-      [[device.deviceId, "session.create"], [device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"]]);
+      [[device.deviceId, "session.create"], [device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"],
+        [device.deviceId, "queue.add"], [device.deviceId, "queue.remove"]]);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 

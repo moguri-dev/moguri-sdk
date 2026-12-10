@@ -462,8 +462,10 @@ and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orch
 `application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`
 and `revoke(deviceId)` manage the phone gateway, and `phoneSlash`/`/phone` wrap
 them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
-what a paired phone may send; since protocol 131 that includes `session.create`
-with only `projectId`, `title` and `workspaceMode`. Routes, events and threat model:
+what a paired phone may send, matching the mobile client's `scope.ts`. Since
+protocol 131 that adds `session.create` (only `projectId`, a project ID or null
+for a free chat), `queue.add` (without `client`), `queue.edit` (without
+`attachments`), `queue.reorder` and `queue.remove`. Routes, events and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)
