@@ -3099,3 +3099,23 @@ are unchanged, and the compaction watermark lives in `retention_metadata`.
   evidence) and `draft.saved` (draft revisions and their checks) stay complete.
 - **service.log** lines are prefixed with an ISO-8601 UTC timestamp, including
   continuation lines. Embedded runtimes keep the host's console untouched.
+
+## D96. Claude Agent context filling and compaction
+
+**Decision, 2026-12-10.** Owner request. Protocol 131 (unreleased): optional
+`agent.usage.usage.contextTokens`/`contextWindow`, the `agent.compacted` event
+and `Session.agentContext`; the 131 lineage check refuses them in older state.
+
+- **Filling** is the usage of the turn's last main-agent API call (input, cache
+  reads, cache writes and output), which is what the next call starts from.
+  Subagent calls run in their own context and never count. The window is the
+  `contextWindow` Claude Code reports for that model in the result's
+  `modelUsage`; when it is missing the projection keeps the last known window.
+- **Recorded once per turn.** Filling is not committed per API call so a long
+  turn adds one value, not one event per call (see D95).
+- **Compaction** (`system/compact_boundary`, automatic or `/compact`) is
+  committed at once as `agent.compacted { trigger, preTokens }` so clients can
+  show it during the turn. It clears the known filling until the next report.
+- **Costs stay distinct.** Per-turn and per-session token totals and the
+  harness's USD estimate remain on the estimate side of retained telemetry;
+  nothing here is provider-reported or billed cost or a budget entry.

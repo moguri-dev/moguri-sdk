@@ -98,7 +98,10 @@ export const AgentWorkerMessageSchema = Type.Union([
     hosted: Type.Optional(Type.Literal(true)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("agent.result"), nativeSessionId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]),
     inputTokens: tokens, outputTokens: tokens, cacheReadTokens: tokens, cacheWriteTokens: tokens,
-    harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), numTurns: tokens, durationMs: tokens }, { additionalProperties: false }),
+    harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), numTurns: tokens, durationMs: tokens,
+    contextTokens: Type.Optional(tokens), contextWindow: Type.Optional(tokens) }, { additionalProperties: false }),
+  /** D96: the harness compacted its context (Claude Code `compact_boundary`). */
+  Type.Object({ kind: Type.Literal("agent.compacted"), trigger: Type.Union([Type.Literal("auto"), Type.Literal("manual")]), preTokens: tokens }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("agent.title"), title: Type.String({ minLength: 1, maxLength: 80 }), inputTokens: tokens, outputTokens: tokens,
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]) }, { additionalProperties: false }),
   /** D92: the harness ended this turn at its usage limit. `resetsAt` is epoch milliseconds. */

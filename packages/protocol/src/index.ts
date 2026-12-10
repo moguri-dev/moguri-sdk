@@ -80,7 +80,7 @@ import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLin
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
 import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type KanbanEventPayloads, type ProjectWorkRun } from "./kanban.ts";
-import { AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
+import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, type AgentContext, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -125,7 +125,7 @@ import { prAutomationEventTypes, projectPrAutomationRecord, type PrAutomationEve
 import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWorkspace, type CandidateTransportRecord } from "./candidate-workspaces.ts";
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
-/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92). */
+/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96). */
 export const PROTOCOL_VERSION = 131;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
@@ -384,6 +384,8 @@ export interface Session {
   activeCompactionId?: string | null;
   activeRewindId?: string | null;
   agentSession?: AgentSessionBinding;
+  /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
+  agentContext?: AgentContext;
 }
 export interface ModelInfo { id: string; name: string; contextWindow: number; supportedContextWindows?: number[]; imageInput: boolean; toolInput?: boolean; thinkingLevels?: ThinkingEffort[]; kupoThinkingLevels?: ThinkingEffort[]; kupoThinkingMinimumOutput?: Partial<Record<ThinkingEffort, number>>; providerId?: string; source?: "copilot" | "local" | "hosted" | "claude-agent" | "codex-agent" | "antigravity-agent" | "gemini-agent"; apiModelId?: string; maxTokens?: number; environments?: Controls["env"][]; synthetic?: boolean; endpointBoundary?: "loopback" | "network" }
 export interface ProviderState {
@@ -2455,6 +2457,24 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           throw new MoguriError("agent_usage_corrupt", "Agent harness usage lost its exact native session or owning turn. No usage was inferred.", 409);
         }
         // Harness usage feeds the session pricing and turn information views (retained telemetry), never a chat notice.
+        if (usage.contextTokens !== undefined || usage.contextWindow !== undefined) {
+          const prior = session.agentContext?.nativeSessionId === usage.nativeSessionId && session.agentContext.harness === usage.harness ? session.agentContext : undefined;
+          session.agentContext = { harness: usage.harness, nativeSessionId: usage.nativeSessionId, usedTokens: usage.contextTokens ?? null,
+            contextWindow: usage.contextWindow ?? prior?.contextWindow ?? null, observedAt: event.timestamp,
+            compactions: prior?.compactions ?? 0, lastCompaction: prior?.lastCompaction ?? null };
+        }
+        break;
+      }
+      case "agent.compacted": {
+        const payload = event.payload;
+        if (!event.turn_id || session.turnId !== event.turn_id || session.agentSession?.harness !== payload.harness ||
+          session.agentSession.nativeSessionId !== payload.nativeSessionId || !Value.Check(AgentCompactionTriggerSchema, payload.trigger) ||
+          payload.preTokens !== null && (!Number.isSafeInteger(payload.preTokens) || payload.preTokens < 0)) {
+          throw new MoguriError("agent_usage_corrupt", "An agent harness compaction lost its exact native session or owning turn. No context state was inferred.", 409);
+        }
+        const prior = session.agentContext?.nativeSessionId === payload.nativeSessionId && session.agentContext.harness === payload.harness ? session.agentContext : undefined;
+        session.agentContext = { harness: payload.harness, nativeSessionId: payload.nativeSessionId, usedTokens: null, contextWindow: prior?.contextWindow ?? null,
+          observedAt: event.timestamp, compactions: (prior?.compactions ?? 0) + 1, lastCompaction: { trigger: payload.trigger, preTokens: payload.preTokens, at: event.timestamp } };
         break;
       }
       case "routing.response_selected": {

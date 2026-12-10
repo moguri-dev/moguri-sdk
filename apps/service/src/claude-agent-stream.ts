@@ -46,6 +46,20 @@ export interface ClaudeResultSummary {
   outcome: "completed" | "failed" | "partial"; diagnostic: string | null; nativeSessionId: string;
   inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; cacheWriteTokens: number | null;
   harnessEstimatedUsd: number | null; numTurns: number | null; durationMs: number | null;
+  contextTokens?: number | null; contextWindow?: number | null;
+}
+/** Tokens a main-agent API call held in context: its input, cache reads and writes, and its output. Null when any part is missing. */
+export function claudeContextTokens(usage: unknown): number | null {
+  if (!isObject(usage)) return null;
+  const input = integer(usage.input_tokens), output = integer(usage.output_tokens);
+  if (input === null || output === null) return null;
+  return input + (integer(usage.cache_read_input_tokens) ?? 0) + (integer(usage.cache_creation_input_tokens) ?? 0) + output;
+}
+/** The context window Claude Code reported for `model` in a result's `modelUsage`. */
+export function claudeContextWindow(modelUsage: unknown, model: string | null): number | null {
+  if (!isObject(modelUsage) || !model) return null;
+  const entry = modelUsage[model];
+  return isObject(entry) ? integer(entry.contextWindow) : null;
 }
 export function summarizeResult(message: Json, nativeSessionId: string): ClaudeResultSummary {
   const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -80,6 +94,8 @@ export class ClaudeStreamNormalizer {
   private lastStep: string | null = null;
   private rateLimit: unknown = null;
   private limitReply = false;
+  private context: number | null = null;
+  private mainModel: string | null = null;
   constructor(private readonly nativeSessionId: string, private readonly emit: (message: AgentWorkerMessage) => void) {}
   stepFor(toolUseId: string): string | null { return this.toolSteps.get(toolUseId) ?? this.lastStep; }
   private begin(messageId: string, model: string | null) {
@@ -110,6 +126,12 @@ export class ClaudeStreamNormalizer {
       this.emit({ kind: "agent.initialized", nativeSessionId: this.nativeSessionId, model: typeof raw.model === "string" ? raw.model.slice(0, 256) : null });
       return;
     }
+    if (raw.type === "system" && raw.subtype === "compact_boundary" && !subagent) {
+      const metadata = isObject(raw.compact_metadata) ? raw.compact_metadata : {};
+      this.context = null;
+      this.emit({ kind: "agent.compacted", trigger: metadata.trigger === "manual" ? "manual" : "auto", preTokens: integer(metadata.pre_tokens) });
+      return;
+    }
     if (raw.type === "stream_event" && !subagent && isObject(raw.event)) {
       const event = raw.event;
       if (event.type === "message_start" && isObject(event.message) && typeof event.message.id === "string") {
@@ -125,6 +147,9 @@ export class ClaudeStreamNormalizer {
       const message = raw.message, id = typeof message.id === "string" ? message.id : randomUUID();
       const step = this.begin(id, typeof message.model === "string" ? message.model : null);
       this.limitReply = raw.error === "rate_limit";
+      if (typeof message.model === "string") this.mainModel = message.model;
+      const used = claudeContextTokens(message.usage);
+      if (used !== null) this.context = used;
       const incoming = (message.content as unknown[]).filter(isObject);
       const cumulative = step.blocks.length > 0 && incoming.length >= step.blocks.length && JSON.stringify(incoming[0]) === JSON.stringify(step.blocks[0]);
       step.blocks = cumulative ? incoming : [...step.blocks, ...incoming];
@@ -146,7 +171,7 @@ export class ClaudeStreamNormalizer {
       return;
     }
     if (raw.type === "result") {
-      this.result = summarizeResult(raw, this.nativeSessionId);
+      this.result = { ...summarizeResult(raw, this.nativeSessionId), contextTokens: this.context, contextWindow: claudeContextWindow(raw.modelUsage, this.mainModel) };
       // A turn whose last reply is Claude Code's own limit notice did not finish its work, whatever the result says.
       if (this.limitReply && this.result.outcome === "completed") this.result = { ...this.result, outcome: "partial", diagnostic: "Claude Code stopped at its usage limit." };
     }

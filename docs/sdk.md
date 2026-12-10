@@ -714,6 +714,22 @@ whose branch has exactly one open same-repository PR. It sets `prUrl`,
 `prUrl` clears it. Shared project checkouts and ambiguous branches are never
 linked. A finished turn triggers a check at once, otherwise every 2 minutes.
 
+## Harness context filling and compaction
+
+`Session.agentContext` (protocol 131, D96) is the latest context filling the
+session's harness reported for its bound native session:
+`{ harness, nativeSessionId, usedTokens, contextWindow, observedAt, compactions,
+lastCompaction: { trigger: "auto" | "manual", preTokens, at } | null }`. Claude
+Agent reports `usedTokens` (input, cache reads, cache writes and output of the
+turn's last main-agent call) and `contextWindow` at the end of each turn via
+optional `agent.usage.usage.contextTokens`/`contextWindow`; show the ratio as
+the harness's report, not a Moguri estimate. `agent.compacted { harness,
+nativeSessionId, trigger, preTokens }` arrives as soon as Claude Code compacts
+(automatically or on `/compact`) and sets `usedTokens` to null until the next
+turn reports. Per-turn and per-session token totals stay in retained telemetry
+(`agent.usage` per turn, summed per session); its USD figure is the harness's
+own estimate, separate from provider-reported and billed cost.
+
 ## Execution-machine model readiness
 
 `models.readinessTarget(sessionId, modelId, signal?)` resolves an exact configured

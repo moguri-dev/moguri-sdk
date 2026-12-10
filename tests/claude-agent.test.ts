@@ -60,6 +60,23 @@ test("Claude stream normalization keeps per-block and cumulative assistant messa
   assert.equal(summarizeResult({ subtype: "success" }, "s").inputTokens, null);
 });
 
+test("Claude context filling comes from the last main-agent call, a compact_boundary resets it, and the window from the main model's modelUsage", () => {
+  const frames: AgentWorkerMessage[] = [];
+  const normalizer = new ClaudeStreamNormalizer("11111111-1111-4111-8111-111111111111", (frame) => frames.push(frame));
+  normalizer.handle({ type: "system", subtype: "init", session_id: "11111111-1111-4111-8111-111111111111", model: "generated-main" });
+  normalizer.handle({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", model: "generated-main", content: [{ type: "text", text: "A" }],
+    usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 30 } } });
+  normalizer.handle({ type: "assistant", parent_tool_use_id: "toolu_parent", message: { id: "m2", model: "generated-small", content: [{ type: "text", text: "sub" }],
+    usage: { input_tokens: 99_999, output_tokens: 1 } } });
+  normalizer.handle({ type: "result", subtype: "success", modelUsage: { "generated-main": { inputTokens: 1, outputTokens: 1, contextWindow: 200_000 }, "generated-small": { inputTokens: 1, outputTokens: 1, contextWindow: 1 } } });
+  assert.deepEqual([normalizer.result?.contextTokens, normalizer.result?.contextWindow], [1240, 200_000]);
+  normalizer.handle({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 180_000 } });
+  normalizer.handle({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual" } });
+  assert.deepEqual(frames.filter((frame) => frame.kind === "agent.compacted"), [{ kind: "agent.compacted", trigger: "auto", preTokens: 180_000 }, { kind: "agent.compacted", trigger: "manual", preTokens: null }]);
+  normalizer.handle({ type: "result", subtype: "success", modelUsage: {} });
+  assert.deepEqual([normalizer.result?.contextTokens, normalizer.result?.contextWindow], [null, null]);
+});
+
 test("Claude Agent's own output folders are exact to the native session and survive no symlink or pattern escape", async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-claude-home-")));
   try {
@@ -267,6 +284,12 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     // Claude may read its own task output and tool results outside the root, but not another session's or an escape from them.
     const own = await turn("generated claude own output");
     assert.ok(own.messages.some((message) => message.text === "Generated own output reads: true,true,false,false"), own.lastError ?? "");
+    // D96: context filling from the last main-agent call, the reported window, and Claude Code's own compaction.
+    assert.deepEqual([own.agentContext?.usedTokens, own.agentContext?.contextWindow, own.agentContext?.compactions], [1240, 200_000, 0]);
+    const compacted = await turn("generated claude compact");
+    assert.deepEqual([compacted.agentContext?.compactions, compacted.agentContext?.lastCompaction?.trigger, compacted.agentContext?.lastCompaction?.preTokens, compacted.agentContext?.usedTokens],
+      [1, "auto", 150_000, 1240]);
+    assert.ok(fixture.service.controller.events(0).some((event) => event.event_type === "agent.compacted" && event.session_id === fixture.sessionId));
 
     await settings((values) => ({ ...values, permissions: { ...values.permissions, tools: [...values.permissions.tools, { id: "generated-deny-commands", tool: "run_command", decision: "deny", pathPrefix: "" }] } }));
     const denied = await turn("generated claude script");

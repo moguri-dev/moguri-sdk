@@ -121,6 +121,14 @@ long-lived streaming session:
    tokens (cache read/write included), the harness's USD estimate and its model
    calls (`harnessCalls`), which clients show in the pricing panel and turn
    information.
+11. Context filling (D96). Each main-agent assistant message carries the API
+   call's usage; the last one (input, cache reads, cache writes and output)
+   becomes `agent.usage.contextTokens`, and the result's
+   `modelUsage[<main model>].contextWindow` becomes `contextWindow`. Subagent
+   calls never count. A `system/compact_boundary` message (automatic or
+   `/compact`) becomes `agent.compacted { trigger, preTokens }` at once and
+   clears the known filling until the next call. Both fold into
+   `Session.agentContext`.
 
 ### Tool preference
 

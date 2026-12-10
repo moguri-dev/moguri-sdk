@@ -6590,11 +6590,15 @@ export class ControlPlane extends EventEmitter {
         return;
       }
       case "agent.result": {
-        const { kind: _, diagnostic: __, ...usage } = message;
+        const { kind: _, diagnostic: __, contextTokens, contextWindow, ...usage } = message;
         if (usage.nativeSessionId !== agent.binding!.nativeSessionId) throw new MoguriError("agent_harness_session", `${name} reported usage for a different native session. No usage was inferred.`, 409);
-        this.commit([this.event(session, "agent.usage", { usage: { harness: agent.harness, ...usage } })]);
+        this.commit([this.event(session, "agent.usage", { usage: { harness: agent.harness, ...usage,
+          ...(contextTokens === undefined ? {} : { contextTokens }), ...(contextWindow === undefined ? {} : { contextWindow }) } })]);
         return;
       }
+      case "agent.compacted":
+        this.commit([this.event(session, "agent.compacted", { harness: agent.harness, nativeSessionId: agent.binding!.nativeSessionId, trigger: message.trigger, preTokens: message.preTokens })]);
+        return;
       case "agent.limit": agent.limit = { resetsAt: message.resetsAt, resumable: message.resumable }; return;
       case "agent.plan_window": {
         const windows = this.planLimits.get(agent.harness) ?? new Map<HarnessPlanWindow["window"], HarnessPlanWindow>();

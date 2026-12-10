@@ -56,12 +56,13 @@ async function tool(name, input, id, during) {
 function text(id, value) {
   write({ type: "stream_event", parent_tool_use_id: null, session_id: sessionId, event: { type: "message_start", message: { id, model } } });
   for (const part of value.match(/.{1,12}/g) ?? []) write({ type: "stream_event", parent_tool_use_id: null, session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } } });
-  write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { id, model, role: "assistant", content: [{ type: "text", text: value }] } });
+  write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { id, model, role: "assistant", content: [{ type: "text", text: value }],
+    usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 30 } } });
 }
 function result(subtype = "success") {
   cost += 0.0125;
   write({ type: "result", subtype, is_error: subtype !== "success", session_id: sessionId, duration_ms: 42, duration_api_ms: 40, num_turns: 1, total_cost_usd: cost,
-    usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { [model]: { inputTokens: 120, outputTokens: 30, cacheReadInputTokens: 7, cacheCreationInputTokens: 3, costUSD: cost } },
+    usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { [model]: { inputTokens: 120, outputTokens: 30, cacheReadInputTokens: 7, cacheCreationInputTokens: 3, costUSD: cost, contextWindow: 200000 } },
     errors: subtype === "success" ? [] : ["Generated turn interrupted."], permission_denials: [] });
 }
 async function turn(full) {
@@ -96,6 +97,10 @@ async function turn(full) {
     write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "rejected", resetsAt: Number(seconds), rateLimitType: type } });
     write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, error: "rate_limit", message: { id: `msg_limit_${Date.now()}`, model, role: "assistant", content: [{ type: "text", text: "Generated limit reached." }] } });
     write({ type: "result", subtype: "success", is_error: true, result: "Generated limit reached.", session_id: sessionId, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: {} });
+  } else if (prompt.includes("generated claude compact")) {
+    write({ type: "system", subtype: "compact_boundary", session_id: sessionId, compact_metadata: { trigger: "auto", pre_tokens: 150000 } });
+    text(`msg_done_${Date.now()}`, "Generated reply after compaction.");
+    result();
   } else if (prompt.includes("generated claude own output")) {
     // Claude Code's own background-task and spilled tool-result folders for this native session, then another session's.
     const slug = process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), other = "00000000-0000-4000-8000-0000000000ff";
