@@ -70,12 +70,12 @@ import { CompoundWorkflowSchema, projectCompoundWorkflow, validateCompoundLedger
 import { WinddownRecordSchema, projectWinddown, validateWinddownLedger, type WinddownRecord } from "./winddown.ts";
 import { DecisionRecordSchema, DecisionEvidenceSchema, projectDecision, validateDecisionLedger, type DecisionRecord, type DecisionEvidence } from "./decisions.ts";
 import { projectKnowledge, type KnowledgeEventPayloads, type KnowledgeRecord } from "./knowledge.ts";
-import { GithubSessionOriginSchema, projectGithubOperation, type GithubEventPayloads, type GithubOperation, type GithubSessionOrigin } from "./github-workflows.ts";
+import { githubOriginMatchesSession, projectGithubOperation, type GithubEventPayloads, type GithubOperation, type GithubSessionOrigin } from "./github-workflows.ts";
 import { projectMyWorkSource, projectMyWorkRefresh, type MyWorkSource, type MyWorkRefresh, type MyWorkEventPayloads } from "./my-work.ts";
 import { projectLinearOperation, type LinearEventPayloads, type LinearOperation } from "./linear-workflows.ts";
 import type { DependencyRegistry, WorkspaceEventPayloads } from "./workspace.ts";
 import type { TaskPlan, TaskProgressReport } from "./progress.ts";
-import { SessionPrObservationSchema, SessionPrAssociationSchema, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrAssociation } from "./session-status.ts";
+import { SessionPrObservationSchema, SessionPrAssociationSchema, SessionPrDetectionSchema, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrAssociation, type SessionPrDetection } from "./session-status.ts";
 import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLink, type CoordinationMessage, type CoordinationTaskOrigin } from "./coordination.ts";
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
@@ -361,6 +361,8 @@ export interface Session {
   prUrl: string | null;
   prObservation?: SessionPrObservation | null;
   prAssociations?: SessionPrAssociation[];
+  /** Protocol 131: the branch and head from which the service linked prUrl automatically; cleared when prUrl changes. */
+  prDetected?: { branch: string; headSha: string; at: string };
   workItemId: string | null;
   workItemUrl?: string | null;
   githubSource?: GithubSessionOrigin;
@@ -441,6 +443,7 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "process.ended": { callId: string; pid: number; outcome: "completed" | "stopped" | "failed" | "partial" };
   "session.workspace_bound": { workspaceId: string | null; workspaceOrigin?: Exclude<SessionWorkspaceOrigin, "default-worktree"> };
   "session.pr_observed": { observation: SessionPrObservation };
+  "session.pr_detected": { detection: SessionPrDetection; actor: "service" };
   "session.pr_associated": { association: SessionPrAssociation; actor: "user" };
   "session.sandbox_bound": { workspaceId: string };
   "sandbox.workspace_recorded": { workspace: SandboxWorkspace };
@@ -633,7 +636,7 @@ export const eventTypes: readonly EventType[] = [
   "prompt.schedule_recorded",
   "model.request_bound", "model.authorization_changed", "model.failure_recorded", "recovery.cycle_recorded", "turn.retry_started",
   "coordination.linked", "coordination.message", "coordination.delivered", "session.wait_recorded", "command.inspected", "process.ended",
-  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
+  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
   "draft.saved", "skill.used", "skill.loaded", "skill.admission_recorded", "skill.publisher_saved", "skill.trust_blocked", "skill.consumed", "checkpoint.recorded", "checkpoint.capture_recorded", "checkpoint.capture_forgotten", "checkpoint.forgotten", "rewind.recorded", "session.rewound", "queue.enqueued", "queue.edited", "queue.removed", "queue.reordered", "queue.delivery_changed", "turn.started",
   "steer.applied", "steering.applied", "model.started", "assistant.delta", "model.completed", "tool.requested", "tool.decided",
   "tool.started", "tool.output", "process.started", "tool.completed", "tool.background_completed", "turn.recovery_entered", "turn.stop_requested", "turn.stop_acknowledged",
@@ -1915,15 +1918,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         throw new MoguriError("kanban_chat_corrupt", "A project Kanban chat must have one exact project owner, not a different workspace or duplicate chat.", 409);
       }
       const origin = event.payload.githubSource;
-      if (origin) {
-        if (!Value.Check(GithubSessionOriginSchema, origin) || !event.project_id ||
-          origin.binding.profileId !== (event.profile_id ?? PROFILE_ID) || origin.binding.projectId !== event.project_id ||
-          origin.binding.workspaceId !== (event.payload.workspaceId ?? null) ||
-          !origin.accountId.startsWith(`${origin.source.account.toLowerCase()}:`) || origin.source.accountId !== undefined && origin.source.accountId !== origin.accountId ||
-          (origin.source.kind === "pull" ? event.payload.prUrl : event.payload.workItemUrl) !==
-          `https://github.com/${origin.source.repository}/${origin.source.kind === "pull" ? "pull" : "issues"}/${origin.source.number}`) {
-          throw new MoguriError("github_source_corrupt", "The session's reviewed GitHub source lost its original account, repository or item binding.", 409);
-        }
+      if (origin && !githubOriginMatchesSession(origin, { ...event.payload, profileId: event.profile_id ?? PROFILE_ID, projectId: event.project_id ?? null })) {
+        throw new MoguriError("github_source_corrupt", "The session's reviewed GitHub source lost its original account, repository or item binding.", 409);
       }
       sessions.set(event.session_id, {
         id: event.session_id, projectId: event.project_id ?? null, workspaceId: event.payload.workspaceId ?? null, sandboxWorkspaceId: null, title: event.payload.title,
@@ -2031,6 +2027,22 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       if (primary) session.prObservation = structuredClone(observation);
       if (association && associated) session.prAssociations = session.prAssociations!.map((value) => value !== association ? value :
         { ...structuredClone(value), scope: structuredClone(observation.scope), pullRequest: structuredClone(observation.pullRequest) });
+      continue;
+    }
+    if (event.event_type === "session.pr_detected") {
+      const detection = event.payload.detection;
+      const scope = sessionPrScope({ ...session, prUrl: detection.scope.url }, { issues: [...issues.values()], managedWorkspaces: [...managedWorkspaces.values()],
+        changeSets: [...changeSets.values()], projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] });
+      if (!Value.Check(SessionPrDetectionSchema, detection) || event.payload.actor !== "service" || detection.profileId !== profileId || detection.sessionId !== session.id ||
+        event.project_id !== session.projectId || session.workspaceId === null || session.prUrl !== null || !scope || !sameSessionPrScope(scope, detection.scope) ||
+        detection.pullRequest.url !== scope.url) {
+        throw new MoguriError("session_pr_scope", "An automatic PR link lost its exact session, worktree or root binding, or the session already had a PR. State was preserved.", 409);
+      }
+      session.prUrl = detection.scope.url;
+      const { branch, headSha, ...observation } = structuredClone(detection);
+      session.prObservation = observation;
+      session.prDetected = { branch, headSha, at: event.timestamp };
+      session.revision++;
       continue;
     }
     if (event.event_type === "session.pr_associated") {
@@ -2170,7 +2182,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         if (changes.groupId !== undefined) session.groupId = changes.groupId;
         if (changes.parentSessionId !== undefined) session.parentSessionId = changes.parentSessionId ?? undefined;
         if (changes.prUrl !== undefined) {
-          if (changes.prUrl !== session.prUrl) { session.prObservation = null; if (session.githubSource?.source.kind === "pull") delete session.githubSource; }
+          if (changes.prUrl !== session.prUrl) { session.prObservation = null; delete session.prDetected; if (session.githubSource?.source.kind === "pull") delete session.githubSource; }
           session.prUrl = changes.prUrl;
         }
         if (changes.workItemUrl !== undefined) {

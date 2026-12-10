@@ -358,6 +358,17 @@ export const GithubSessionOriginSchema = object({
   accountId: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}:[1-9][0-9]*$" }), binding: GithubSourceBindingSchema, digest: hash,
 });
 export type GithubSessionOrigin = Static<typeof GithubSessionOriginSchema>;
+/** Whether a reviewed source still names exactly the created session's profile, project, account and item. */
+export function githubOriginMatchesSession(origin: unknown, session: { profileId: string; projectId: string | null; workspaceId?: string | null;
+  workspaceOrigin?: string; prUrl?: string | null; workItemUrl?: string | null }): boolean {
+  if (!Value.Check(GithubSessionOriginSchema, origin) || !session.projectId) return false;
+  const url = `https://github.com/${origin.source.repository}/${origin.source.kind === "pull" ? "pull" : "issues"}/${origin.source.number}`;
+  return origin.binding.profileId === session.profileId && origin.binding.projectId === session.projectId &&
+    // A read-only folder project reviews the source on its base checkout, then starts the chat in a new default worktree.
+    (origin.binding.workspaceId === (session.workspaceId ?? null) || origin.binding.workspaceId === null && session.workspaceOrigin === "default-worktree") &&
+    origin.accountId.startsWith(`${origin.source.account.toLowerCase()}:`) && (origin.source.accountId === undefined || origin.source.accountId === origin.accountId) &&
+    (origin.source.kind === "pull" ? session.prUrl : session.workItemUrl) === url;
+}
 export function githubItemIdentity(input: string): { url: string; kind: "issue" | "pull"; repository: string; number: number } {
   let url: URL;
   try { url = new URL(input); } catch { throw new MoguriError("github_source", "Use a canonical GitHub issue or pull request URL."); }

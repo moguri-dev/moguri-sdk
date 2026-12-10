@@ -9,8 +9,12 @@ interface Host {
   snapshot(): Snapshot;
   commit(events: EventInput[]): void;
   assertRoot(session: Session, signal: AbortSignal): Promise<void>;
+  /** The GitHub read access for this scope: the PR view's CLI account unless hard policy excludes it, else the project's own setting. */
+  access?(scope: SessionPrScope): SessionPrScope["access"];
+  /** The session's own managed-worktree checkout: GitHub repository (owner/name), current branch and head, or null when detached or unreadable. */
+  branch?(session: Session, signal: AbortSignal): Promise<{ repository: string; branch: string; head: string } | null>;
 }
-const relevant = new Set(["session.created", "session.organized", "session.pr_associated", "session.workspace_bound", "session.deleted", "session.archived",
+const relevant = new Set(["session.created", "session.organized", "session.pr_associated", "session.pr_detected", "turn.finished", "session.workspace_bound", "session.deleted", "session.archived",
   "session.restored", "workspace.saved", "change_set.saved", "project.configured", "project.relocated", "project.removed", "board.saved", "issue.saved"]);
 interface Target { scope: SessionPrScope; primary: boolean; previous?: { scope: SessionPrScope; pullRequest: PullRequestLink } }
 /** The primary PR and, since protocol 118 (D65), every associated PR, each bound to its own current scope. */
@@ -27,7 +31,12 @@ function targets(session: Session, snapshot: Snapshot): Target[] {
 const key = (sessionId: string, url: string) => `${sessionId}\n${url}`;
 export class SessionPrObserver {
   private readonly active = new Map<string, { sessionId: string; scope: SessionPrScope; abort: AbortController }>();
-  private readonly attempted = new Map<string, { sessionId: string; scope: SessionPrScope; at: number }>();
+  private readonly detecting = new Map<string, AbortController>();
+  /** PRs whose project-setting read failed and whose PR-view account read worked. */
+  private readonly authenticated = new Set<string>();
+  /** Session id to the last detection attempt; a finished turn clears it so a PR the agent just opened links at once. */
+  private readonly detected = new Map<string, number>();
+  private readonly attempted = new Map<string, { sessionId: string; scope: SessionPrScope; at: number; failures: number }>();
   private timer?: ReturnType<typeof setInterval>;
   private queued = false;
   private closed = false;
@@ -42,10 +51,12 @@ export class SessionPrObserver {
   close(): void {
     this.closed = true; clearInterval(this.timer);
     for (const value of this.active.values()) value.abort.abort();
-    this.active.clear();
+    for (const value of this.detecting.values()) value.abort();
+    this.active.clear(); this.detecting.clear();
   }
   changed(events?: StoredEvent[]): void {
     if (this.closed || !this.started || events && !events.some((event) => relevant.has(event.event_type))) return;
+    for (const event of events ?? []) if (event.event_type === "turn.finished" && event.session_id) this.detected.delete(event.session_id);
     const snapshot = this.host.snapshot();
     for (const [id, attempt] of this.attempted) {
       if (!this.target(snapshot, attempt.sessionId, attempt.scope)) this.attempted.delete(id);
@@ -60,6 +71,7 @@ export class SessionPrObserver {
   }
   private scan(): void {
     const snapshot = this.host.snapshot();
+    this.detect(snapshot);
     for (const session of snapshot.sessions) {
       if (session.status === "archived") continue;
       for (const { scope, primary, previous } of targets(session, snapshot)) {
@@ -67,15 +79,20 @@ export class SessionPrObserver {
         const id = key(session.id, scope.url);
         if (this.active.has(id)) continue;
         const attempted = this.attempted.get(id);
-        if (attempted && sameSessionPrScope(attempted.scope, scope) && Date.now() - attempted.at < 120_000) continue;
+        // Failed reads back off (2, 4, 8 ... up to 30 minutes) so an unreadable PR never floods GitHub or the CLI.
+        if (attempted && sameSessionPrScope(attempted.scope, scope) && Date.now() - attempted.at < Math.min(120_000 * 2 ** attempted.failures, 1_800_000)) continue;
         if (!this.enabled(scope, snapshot)) continue;
         if (primary && snapshot.issues.some((issue) => issue.id === session.workItemId && issue.projectId === session.projectId && issue.pullRequest?.url === scope.url)) continue;
         if (previous && sameSessionPrScope(previous.scope, scope) && (previous.pullRequest.state === "merged" && !previous.pullRequest.diagnostic ||
           previous.pullRequest.checkedAt && Date.now() - Date.parse(previous.pullRequest.checkedAt) < 120_000)) continue;
         const abort = new AbortController(), owned = { sessionId: session.id, scope, abort };
         this.active.set(id, owned);
-        this.attempted.set(id, { sessionId: session.id, scope, at: Date.now() });
-        void this.read(session, scope, abort.signal).catch((error: unknown) => {
+        const failures = attempted && sameSessionPrScope(attempted.scope, scope) ? attempted.failures : 0;
+        this.attempted.set(id, { sessionId: session.id, scope, at: Date.now(), failures });
+        void this.read(session, scope, abort.signal).then((ok) => {
+          const entry = this.attempted.get(id);
+          if (entry && sameSessionPrScope(entry.scope, scope)) entry.failures = ok ? 0 : Math.min(failures + 1, 4);
+        }, (error: unknown) => {
           if (!abort.signal.aborted && !this.closed) console.error("Session PR observation failed:", error instanceof MoguriError ? error.code : "session_pr_observation");
         }).finally(() => {
           if (this.active.get(id) === owned) this.active.delete(id);
@@ -83,6 +100,58 @@ export class SessionPrObserver {
         });
       }
     }
+  }
+  /**
+   * Links the one open PR whose head is a recently active session's own managed-worktree branch. Shared project checkouts are never
+   * matched (several chats share their branch), and a session that already has a PR keeps it.
+   */
+  private detect(snapshot: Snapshot): void {
+    if (!this.host.branch) return;
+    const now = Date.now();
+    for (const session of snapshot.sessions) {
+      if (this.detecting.size >= 2) return;
+      if (!this.detectable(session, snapshot, now) || this.detecting.has(session.id) || now - (this.detected.get(session.id) ?? 0) < 120_000) continue;
+      const abort = new AbortController();
+      this.detecting.set(session.id, abort); this.detected.set(session.id, now);
+      void this.detectOne(session, snapshot, abort.signal).catch((error: unknown) => {
+        if (!abort.signal.aborted && !this.closed) console.error(`Session PR detection failed for ${session.id}:`, error instanceof MoguriError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : "session_pr_detect");
+      }).finally(() => {
+        if (this.detecting.get(session.id) === abort) this.detecting.delete(session.id);
+        if (!this.closed) this.changed();
+      });
+    }
+  }
+  private detectable(session: Session, snapshot: Snapshot, now: number): boolean {
+    return session.status !== "archived" && session.controls.env === "Local" && session.projectId !== null && session.workspaceId !== null && !session.repositories &&
+      session.prUrl === null && sessionPrScope(session, snapshot) === null && now - Date.parse(session.updatedAt) < 6 * 3_600_000 &&
+      snapshot.managedWorkspaces.some((workspace) => workspace.id === session.workspaceId && workspace.status === "ready");
+  }
+  private async detectOne(session: Session, snapshot: Snapshot, cancelled: AbortSignal): Promise<void> {
+    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(30_000)]);
+    const checkout = await this.host.branch!(session, signal);
+    if (!checkout) return;
+    const probe = sessionPrScope({ ...session, prUrl: `https://github.com/${checkout.repository}/pull/1` }, snapshot);
+    if (!probe?.root) return;
+    const fallback = this.host.access?.(probe);
+    let pulls: PullRequestLink[];
+    try { pulls = await this.integrations.branchPullRequests(checkout.repository, checkout.branch, probe.access, probe.root, signal); }
+    catch (error) {
+      if (signal.aborted || !fallback || fallback === probe.access) throw error;
+      pulls = await this.integrations.branchPullRequests(checkout.repository, checkout.branch, fallback, probe.root, signal);
+    }
+    if (pulls.length !== 1) return;
+    const [pull] = pulls;
+    const current = this.host.snapshot(), latest = current.sessions.find((value) => value.id === session.id);
+    if (cancelled.aborted || this.closed || !latest || !this.detectable(latest, current, Date.now()) || latest.workspaceId !== session.workspaceId) return;
+    const after = await this.host.branch!(latest, signal);
+    if (!after || after.branch !== checkout.branch || after.repository !== checkout.repository) return;
+    const scope = sessionPrScope({ ...latest, prUrl: pull!.url }, this.host.snapshot());
+    if (!scope || cancelled.aborted || this.closed) return;
+    const fresh = this.host.snapshot(), owner = fresh.sessions.find((value) => value.id === session.id);
+    if (!owner || !this.detectable(owner, fresh, Date.now())) return;
+    this.host.commit([{ event_type: "session.pr_detected", profile_id: fresh.profileId, project_id: scope.projectId, session_id: session.id,
+      payload: { actor: "service", detection: { version: 1, profileId: fresh.profileId, sessionId: session.id, scope, pullRequest: { ...pull!, url: scope.url },
+        branch: checkout.branch, headSha: pull!.headSha ?? checkout.head } } }]);
   }
   /** The session and its PR target, only while that target still has exactly this scope. */
   private target(snapshot: Snapshot, sessionId: string, scope: SessionPrScope): { session: Session; target: Target } | null {
@@ -97,28 +166,44 @@ export class SessionPrObserver {
   private enabled(scope: SessionPrScope, snapshot: Snapshot): boolean {
     return scope.projectId === null || (snapshot.boards.find((board) => board.projectId === scope.projectId) ?? defaultBoard(scope.projectId)).autoRefreshPrs;
   }
-  private async read(session: Session, scope: SessionPrScope, cancelled: AbortSignal): Promise<void> {
-    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(20_000)]);
-    let link = pullRequestLink(scope.url);
+  /** Whether the read succeeded; a failure is still retained as a diagnostic when it changed. */
+  private async read(session: Session, scope: SessionPrScope, cancelled: AbortSignal): Promise<boolean> {
+    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(30_000)]);
+    // The project's own setting first. When that read fails (a private repository read without credentials answers 404, or 403 once the
+    // anonymous rate limit runs out), the PR view's account rule applies, and this PR keeps using it while it works.
+    const fallback = scope.root === null ? undefined : this.host.access?.(scope), id = key(session.id, scope.url);
+    const order = [...new Set(fallback && this.authenticated.has(id) ? [fallback, scope.access] : [scope.access, ...(fallback ? [fallback] : [])])];
+    let link = pullRequestLink(scope.url), ok = true, access = order[0]!;
     try {
-      if (scope.access === "gh-cli") await this.host.assertRoot(session, signal);
-      signal.throwIfAborted();
-      if (!this.current(session.id, scope)) return;
-      link = await this.integrations.pullRequest(link, { githubAccess: scope.access }, scope.root, signal);
-      if (scope.access === "gh-cli") await this.host.assertRoot(session, signal);
+      for (const [index, candidate] of order.entries()) {
+        access = candidate;
+        try {
+          if (access === "gh-cli") await this.host.assertRoot(session, signal);
+          signal.throwIfAborted();
+          if (!this.current(session.id, scope)) return true;
+          link = await this.integrations.pullRequest(link, { githubAccess: access }, scope.root, signal, { checks: true });
+          if (access === "gh-cli") await this.host.assertRoot(session, signal);
+          if (access !== scope.access) this.authenticated.add(id); else this.authenticated.delete(id);
+          break;
+        } catch (error) {
+          if (signal.aborted || index === order.length - 1) throw error;
+        }
+      }
     } catch (error) {
-      if (cancelled.aborted || !this.current(session.id, scope)) return;
+      if (cancelled.aborted || !this.current(session.id, scope)) return true;
+      ok = false;
       const diagnostic = error instanceof MoguriError ? error.message : "The exact linked PR could not be verified. No alternate root or GitHub account was used.";
-      console.error("Session PR observation unavailable:", error instanceof MoguriError ? error.code : "session_pr_read");
+      console.error(`Session PR observation unavailable for ${scope.url} (${access}):`, error instanceof MoguriError ? `${error.code}: ${error.message}` : "session_pr_read");
       link = { ...link, checkedAt: new Date().toISOString(), diagnostic };
     }
     const target = cancelled.aborted ? null : this.current(session.id, scope);
-    if (!target) return;
+    if (!target) return ok;
     const previous = target.previous;
     // Polling cadence lives in `attempted`; only changed or ready-to-merge evidence becomes durable history.
-    if (previous && sameSessionPrScope(previous.scope, scope) && link.readyToMerge !== true && samePullRequestContent(previous.pullRequest, link)) return;
+    if (previous && sameSessionPrScope(previous.scope, scope) && link.readyToMerge !== true && samePullRequestContent(previous.pullRequest, link)) return ok;
     const observation: SessionPrObservation = { version: 1, profileId: this.host.snapshot().profileId, sessionId: session.id, scope, pullRequest: link };
     this.host.commit([{ event_type: "session.pr_observed", profile_id: observation.profileId, project_id: scope.projectId,
       session_id: session.id, payload: { observation } }]);
+    return ok;
   }
 }

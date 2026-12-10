@@ -892,7 +892,7 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=130; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
-      // Protocol 131 only adds an interruption cause and an optional setting (D92); no stored row changes.
+      // Protocol 131 only adds an interruption cause, an optional setting (D92), PR CI summaries and automatic PR links (D94); no stored row changes.
       if (version < 131) {
         this.db.exec("BEGIN IMMEDIATE");
         try {
@@ -1260,10 +1260,10 @@ export class EventStore {
       if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
       if (version < 131 && marker(harnessLimitsSchemaMarker) !== undefined) throw new Error("Premature harness limits schema marker. Original state was preserved.");
       if (version >= 131) require(harnessLimitsSchemaMarker, "harness limits");
-      if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated') ORDER BY seq").iterate(), true, version < 10)
-        .some((event) => event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
+      if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated','session.pr_detected') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "session.pr_detected" || event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
           event.event_type === "settings.updated" && event.payload.settings.interactions?.continueAfterLimit !== undefined)) {
-        throw new Error("Actual usage-limit interruptions or the continue-after-limit setting cannot become a pre-131 lineage. Original state was preserved.");
+        throw new Error("Actual usage-limit interruptions, automatic PR links or the continue-after-limit setting cannot become a pre-131 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 130 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('project.configured','coordination.linked') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "project.configured" && (event.payload.configuration.values.repo.runScript !== undefined || event.payload.configuration.values.repo.cleanupScript !== undefined) ||

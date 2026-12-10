@@ -696,6 +696,24 @@ or evidence that the session's work succeeded. Legacy missing draft remains
 unknown; project-free scope cannot inherit a root or authenticated account.
 The schema-54 marker upgrades transactionally without rewriting ciphertext.
 
+Since protocol 131 (D94) the observer first reads a Local project session's PR
+with the project's own setting. If that read fails (a private repository read
+without credentials answers 404, or 403 once the anonymous rate limit runs
+out), it uses the account rule of `session.pr_status`: the controller's GitHub
+CLI account unless a hard policy excludes it, and keeps doing so for that PR
+while it works. `scope.access` still records the project setting. `PullRequestLink` gains
+optional `checks: { total, failed, running, truncated }` (latest check runs plus
+commit statuses on the open head) and `movedTo` (GitHub's current URL after a
+repository rename or transfer; the recorded `url` keeps its identity). Failed
+reads back off from 2 up to 30 minutes per scope.
+
+`session.pr_detected { detection, actor: "service" }` (D94) links a session that
+has no PR: a recent (6 hours) Local session in its own ready managed worktree
+whose branch has exactly one open same-repository PR. It sets `prUrl`,
+`prObservation` and `Session.prDetected { branch, headSha, at }`; changing
+`prUrl` clears it. Shared project checkouts and ambiguous branches are never
+linked. A finished turn triggers a check at once, otherwise every 2 minutes.
+
 ## Execution-machine model readiness
 
 `models.readinessTarget(sessionId, modelId, signal?)` resolves an exact configured

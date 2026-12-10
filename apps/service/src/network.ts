@@ -17,11 +17,23 @@ export async function boundedBody(response: Response, maxBytes: number, signal: 
     return Buffer.concat(chunks);
   } finally { await reader.cancel(); reader.releaseLock(); }
 }
-export async function fetchJson(fetcher: typeof fetch, url: string, init: RequestInit, signal: AbortSignal): Promise<unknown> {
-  const response = await fetcher(url, { ...init, signal, redirect: "error" });
+/**
+ * Redirects are refused unless `followSameOrigin` is set; then at most one redirect within the same origin is followed (GitHub answers 301
+ * for a renamed or transferred repository).
+ */
+export async function fetchJson(fetcher: typeof fetch, url: string, init: RequestInit, signal: AbortSignal, options: { followSameOrigin?: boolean } = {}): Promise<unknown> {
+  let response = await fetcher(url, { ...init, signal, redirect: options.followSameOrigin ? "manual" : "error" });
+  const location = options.followSameOrigin && [301, 302, 307, 308].includes(response.status) ? response.headers.get("location") : null;
+  if (location) {
+    await response.body?.cancel();
+    const next = new URL(location, url);
+    if (next.origin !== new URL(url).origin) throw new MoguriError("remote_redirect", "The configured service redirected to another origin. Nothing was followed or applied.", 502);
+    response = await fetcher(next.href, { ...init, signal, redirect: "error" });
+  }
   if (!response.ok) {
     await response.body?.cancel();
-    throw new MoguriError("remote_failed", `The configured service returned HTTP ${response.status}. Check access and rate limits; no result was applied.`, 502);
+    const limited = response.status === 429 || response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0";
+    throw new MoguriError("remote_failed", `The configured service returned HTTP ${response.status}${limited ? " (rate limited)" : ""}. Check access and rate limits; no result was applied.`, 502);
   }
   try { return JSON.parse((await boundedBody(response, 2 * 1024 * 1024, signal)).toString("utf8")); }
   catch (error) { if (error instanceof SyntaxError) throw new MoguriError("remote_format", "The configured service returned invalid JSON; no result was applied.", 502); throw error; }

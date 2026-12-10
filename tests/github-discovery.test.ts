@@ -3,6 +3,7 @@ import test from "node:test";
 import { githubApplicationFixture, githubServiceFixture } from "./github-workflows-fixture.ts";
 import { runProgram } from "../apps/service/src/program.ts";
 import { cp, rename } from "node:fs/promises";
+import { githubOriginMatchesSession } from "../packages/protocol/src/github-workflows.ts";
 
 const repository = (id: number, owner: string, type = "User", visibility = "private") => ({
   id, name: "fixture", full_name: `${owner}/fixture`, owner: { login: owner, type },
@@ -61,6 +62,30 @@ test("a merged pull request reads as merged in lists and exact source reviews in
     const started = await fixture.sdk.github.startSession(fixture.scope, source, reviewed.digest);
     await fixture.sdk.refresh();
     assert.equal(fixture.sdk.getState().snapshot!.sessions.find((session) => session.id === started.id)?.prUrl, reviewed.item.url);
+  } finally { await fixture.close(); }
+});
+
+test("GitHub recomputing a PR's merge state, CI or head never stales the reviewed source, but its text still does", async () => {
+  const fixture = await githubApplicationFixture();
+  try {
+    const project = await fixture.sdk.github.project(fixture.scope);
+    const source = { kind: "pull" as const, repository: project.repository, account: project.account, number: 11 };
+    const reviewed = await fixture.sdk.github.source(fixture.scope, source);
+    fixture.updatePull(11, { mergeable: true, mergeable_state: "unstable", updated_at: "2026-01-05T00:00:00Z" }); fixture.changeHead("b".repeat(40));
+    const live = await fixture.sdk.github.source(fixture.scope, source);
+    assert.equal(live.digest, reviewed.digest);
+    const started = await fixture.sdk.github.startSession(fixture.scope, source, reviewed.digest);
+    await fixture.sdk.refresh();
+    const session = fixture.sdk.getState().snapshot!.sessions.find((value) => value.id === started.id)!;
+    assert.equal(session.prUrl, reviewed.item.url);
+    // A read-only folder project reviews on its base checkout and starts the chat in a new default worktree; any other workspace drift stays corrupt.
+    const created = { profileId: fixture.sdk.getState().snapshot!.profileId, projectId: session.projectId, prUrl: session.prUrl, workspaceId: "generated-default-worktree" };
+    assert.equal(session.githubSource?.binding.workspaceId, null);
+    assert.equal(githubOriginMatchesSession(session.githubSource, { ...created, workspaceOrigin: "default-worktree" }), true);
+    assert.equal(githubOriginMatchesSession(session.githubSource, created), false);
+    assert.equal(githubOriginMatchesSession(session.githubSource, { ...created, workspaceOrigin: "default-worktree", prUrl: "https://github.com/generated-other/fixture/pull/11" }), false);
+    fixture.updatePull(11, { title: "Generated retitled PR" });
+    await assert.rejects(() => fixture.sdk.github.startSession(fixture.scope, source, reviewed.digest), { code: "github_source_stale" });
   } finally { await fixture.close(); }
 });
 

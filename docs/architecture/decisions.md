@@ -3039,3 +3039,39 @@ moguri#136, agento11y integration).
   publishes no image or package; the image passes between jobs as a one-day
   workflow artifact. Runtime VM qualification stays separate; no runner proves
   it. No SendBox change was needed.
+
+## D94. PR observation that works for private and renamed repositories
+
+**Decision, 2026-12-10.** Owner request. Protocol 131 (unreleased, so no new
+version): additive `PullRequestLink.checks`/`movedTo`, `Session.prDetected` and
+the `session.pr_detected` event; the 131 lineage check refuses those events in
+older state.
+
+- **Why it failed.** The background observer read with the project setting,
+  whose factory default is `public`. Private repositories then answered 404,
+  or 403 once the unauthenticated rate limit ran out (`remote_failed`). The PR
+  view (`session.pr_status`) already used the controller's GitHub CLI account,
+  so the two disagreed. The observer keeps the project setting first and uses
+  the PR view's account only after that read fails; see `docs/sdk.md`. Candidate
+  cleanup's own fresh merge reads are unchanged.
+- **Renamed repositories.** GitHub answers 301 for a moved repository and the
+  CLI follows it, so the returned `html_url` named the new owner and failed the
+  exact-URL check. A response for the same PR number at GitHub's own new URL is
+  accepted and recorded as `movedTo`; owner/name compare case-insensitively.
+  Credential-free reads follow one same-origin redirect.
+- **CI without a watch.** Each open-PR observation also reads the head's check
+  runs and commit statuses and records counts.
+- **Reviewed-source digests** cover the source, account, durable root binding
+  (no boot-scoped device) and the item's identity, text, state, draft and
+  branches. Live fields GitHub recomputes (merge state, readiness, CI
+  conclusion, head SHA, counts, labels, update time) are excluded. Including
+  them made "The reviewed PR or exact account changed" appear while CI ran.
+- **Folder projects.** A PR or issue session in a read-only folder project is
+  reviewed on the base checkout and then starts in a new default worktree. The
+  projection now accepts that origin (`workspaceId` null with
+  `workspaceOrigin: "default-worktree"`) instead of reporting a corrupt binding.
+- **Automatic links.** See `session.pr_detected` in `docs/sdk.md`. Detection is
+  read-only evidence and never authorizes a push, merge or review.
+- **Process cleanup.** macOS answers EPERM when signalling a process group whose
+  leader already exited; that is no longer logged as unconfirmed cleanup.
+

@@ -125,6 +125,7 @@ import { isSkillGatewayQuery, isSkillSwitchCommand, skillRepositoryName, skillSo
 import { dashboardOverview } from "./dashboard.ts";
 import { LiveAnalytics } from "./live-analytics.ts";
 import { currentBranch, LifecycleFollowUps } from "./session-wrap-up.ts";
+import { readBranchHead } from "./project-git.ts";
 import { githubCiTransport, PrAutomationRuntime, type CiRetryTransport } from "./pr-automation.ts";
 import { isPrAutomationCommand } from "../../../packages/protocol/src/pr-automation.ts";
 import { prStatus } from "../../../packages/protocol/src/pr-actions.ts";
@@ -514,6 +515,13 @@ export class PlatformRuntime {
         signal.throwIfAborted();
         if (session.projectId) await this.managed.assert({ projectId: session.projectId, workspaceId: session.workspaceId });
         signal.throwIfAborted();
+      },
+      // The same account rule as the Code Change PR view (session.pr_status), so a private repository's CI is readable without a manual watch.
+      access: (scope) => this.github.controllerAccountAllowed() ? "gh-cli" : scope.access,
+      branch: async (session, signal) => {
+        if (!session.projectId || !session.workspaceId) return null;
+        await this.managed.assert({ projectId: session.projectId, workspaceId: session.workspaceId });
+        return readBranchHead(this.managed.filesystem(session).root, signal);
       },
     }, this.workspace.integrations, options.integrations?.prRefreshMs);
     this.prAutomation = new PrAutomationRuntime({

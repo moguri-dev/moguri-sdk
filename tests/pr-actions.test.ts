@@ -62,7 +62,8 @@ test("the service reads a linked PR's status without retaining it and a PR actio
     const { status } = await sdk.sessions.prStatus(f.sessionId, GENERATED_PR_URL);
     assert.equal(status.branch, GENERATED_PR_BRANCH);
     assert.ok(reads.some((url) => url.includes("/reviews")) && reads.some((url) => url.includes("/check-runs")));
-    assert.deepEqual(publicReads.filter((url) => /\/(reviews|check-runs|status)\b/.test(url)), [], "follow-ups never read GitHub without the PR view's account");
+    // The background observer reads CI with the project's own (public) setting since D94; review reads belong only to follow-ups.
+    assert.deepEqual(publicReads.filter((url) => /\/reviews\b/.test(url)), [], "follow-ups never read GitHub without the PR view's account");
     assert.deepEqual(available(status), { "address-review": false, "fix-conflicts": true, "fix-ci": true });
     assert.equal(f.service.controller.events(0).length, before, "status reads are not retained");
     assert.equal(f.requests.length, 0, "reading status never calls a model");

@@ -72,6 +72,20 @@ export async function gitUpstreamRemote(root: string, signal: AbortSignal, check
   return selectUpstream((args) => git(root, args, signal, filters));
 }
 
+async function githubRepository(read: (args: string[]) => Promise<string>): Promise<string | null> {
+  const upstream = await selectUpstream(read);
+  const origin = upstream ? (await read(["remote", "-v"])).split("\n").find((line) => line.startsWith(`${upstream}\t`))?.split(/\s+/)[1] : undefined;
+  const match = origin?.match(/^(?:git@github\.com:|https:\/\/github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/);
+  return match ? `https://github.com/${match[1]}` : null;
+}
+/** The checkout's GitHub repository (owner/name), current branch and HEAD, without status or diff; null when detached or not on GitHub. */
+export async function readBranchHead(root: string, signal: AbortSignal): Promise<{ repository: string; branch: string; head: string } | null> {
+  const filters = await gitReadFilters(root, signal), read = (args: string[]) => git(root, args, signal, filters);
+  const top = (await read(["rev-parse", "--path-format=absolute", "--show-toplevel"])).replace(/\n$/, "");
+  if (await realpath(top) !== await realpath(root)) throw new MoguriError("workspace_git_root", "Git's working tree does not match the approved workspace. No branch was read from another root.", 409);
+  const branch = (await read(["branch", "--show-current"])).trim(), head = (await read(["rev-parse", "HEAD"])).trim(), repository = await githubRepository(read);
+  return branch && /^[a-f0-9]{40}$/.test(head) && repository ? { repository: repository.slice("https://github.com/".length), branch, head } : null;
+}
 export async function readWorkspaceGit(root: string, policy: { deniedFolders: string[] }, includeDiff: boolean, signal: AbortSignal, checkoutFilters?: string[]): Promise<Extract<SessionWorkspaceResponse, { type: "project.git" }>> {
   const filters = checkoutFilters ?? await gitReadFilters(root, signal), read = (args: string[]) => git(root, args, signal, filters);
   const top = (await read(["rev-parse", "--path-format=absolute", "--show-toplevel"])).replace(/\n$/, "");
@@ -91,13 +105,7 @@ export async function readWorkspaceGit(root: string, policy: { deniedFolders: st
       if (!(error instanceof MoguriError && ["path_denied", "folder_denied"].includes(error.code))) throw error;
     }
   }
-  let repository: string | null = null;
-  const upstream = await selectUpstream(read);
-  const origin = upstream ? (await read(["remote", "-v"])).split("\n").find((line) => line.startsWith(`${upstream}\t`))?.split(/\s+/)[1] : undefined;
-  if (origin) {
-    const match = origin.match(/^(?:git@github\.com:|https:\/\/github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/);
-    if (match) repository = `https://github.com/${match[1]}`;
-  }
+  const repository = await githubRepository(read);
   const tracked = allowed.filter((entry) => entry.code !== "??").map((entry) => entry.name);
   const diff = includeDiff && tracked.length ? await read(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", ...tracked]) : "";
   return { type: "project.git", branch, repository, status: allowed.map((entry) => `${entry.code} ${entry.name}`).join("\n"), diff };

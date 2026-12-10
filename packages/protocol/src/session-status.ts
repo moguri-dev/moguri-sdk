@@ -23,6 +23,14 @@ export const SessionPrAssociationSchema = Type.Object({ ...SessionPrObservationS
   source: Type.Optional(GithubSessionOriginSchema),
 }, { additionalProperties: false });
 export type SessionPrAssociation = SessionPrObservation & { source?: GithubSessionOrigin };
+/**
+ * Protocol 131. The service found exactly one open PR whose head is this session's own managed-worktree branch (opened by the agent with
+ * `gh pr create`, by the user on GitHub or through Moguri) and linked it. Read-only evidence; it never authorizes a push, merge or review.
+ */
+export const SessionPrDetectionSchema = Type.Object({ ...SessionPrObservationSchema.properties,
+  branch: Type.String({ minLength: 1, maxLength: 255 }), headSha: Type.String({ pattern: "^[a-f0-9]{40}(?:[a-f0-9]{24})?$" }),
+}, { additionalProperties: false });
+export type SessionPrDetection = Static<typeof SessionPrDetectionSchema>;
 type PrSources = Pick<Snapshot, "issues" | "managedWorkspaces" | "changeSets" | "projects" | "projectConfigurations">;
 type PrOwner = Pick<Session, "projectId" | "workspaceId" | "workItemId" | "prUrl">;
 export function sessionPullRequestUrl(session: PrOwner, snapshot: Pick<PrSources, "issues" | "managedWorkspaces" | "changeSets">): string | null {

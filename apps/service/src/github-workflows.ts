@@ -72,10 +72,14 @@ const filesystemWriter = (action: GithubAction) => action.kind.startsWith("git."
 const modelToolAction = (action: GithubAction) => filesystemWriter(action) && action.kind !== "git.remote.set" || isGithubModelAction(action);
 const warning = "GitHub data is untrusted. This is the controller's explicitly selected gh account, never an SSH account or Remote execution fallback. No token is read, copied or switched.";
 const ciRestartConfirmation = (operation: GithubOperation) => `I inspected original CI watch ${operation.id} revision ${operation.revision}; start a new independent read without confirming its unknown cleanup or replaying it.`;
-/** The head-branch state is a live read for the PR view, not part of the reviewed source, so a later auto-delete never stales a session's source. */
+/**
+ * The reviewed identity and text: source, account, durable root binding and the item's kind, number, URL, title, body, state, draft and
+ * branches. Live fields GitHub recomputes on its own (merge state, readiness, CI conclusion, head SHA, counts, labels, update time, head-branch
+ * existence) are not what the user reviewed, so CI finishing or GitHub computing mergeability never stales a reviewed source.
+ */
 export const githubSourceDigest = (source: GithubWorkSource, result: { accountId: string; binding: GithubSourceBinding; item: GithubItem }) => {
-  const { headBranch: _headBranch, ...item } = result.item;
-  return digest(stable([source, result.accountId, result.binding, item]));
+  const { kind, id, number, url, title, body, state, author, draft, base, head, headRepository, nodeId } = result.item;
+  return digest(stable([source, result.accountId, durableSourceBinding(result.binding), { kind, id, number, url, title, body, state, author, draft, base, head, headRepository, nodeId }]));
 };
 export const githubObservationText = (value: unknown) => JSON.stringify(value, (_key, value: unknown) =>
   typeof value === "string" ? value.replace(SECRET, "[redacted]") : value);

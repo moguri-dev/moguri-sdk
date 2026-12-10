@@ -18,10 +18,17 @@ export async function runProgram(executable: string, args: string[], options: {
   let bytes = 0;
   let stopped = "";
   let escalation: ReturnType<typeof setTimeout> | undefined;
+  let exited = false;
+  child.once("exit", () => { exited = true; });
   const kill = (signal: NodeJS.Signals) => {
     if (!child.pid) return;
     try { if (process.platform === "win32") child.kill(signal); else process.kill(-child.pid, signal); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) console.error(`${options.label}: process cleanup unconfirmed.`); }
+    catch (error) {
+      const code = error instanceof Error && "code" in error ? String(error.code) : "unknown";
+      // macOS answers EPERM for a group whose leader already exited and whose members are only zombies awaiting reaping.
+      if (code === "ESRCH" || code === "EPERM" && exited) return;
+      console.error(`${options.label}: process cleanup unconfirmed (${code}).`);
+    }
   };
   const stop = (reason: string) => {
     if (stopped) return;
