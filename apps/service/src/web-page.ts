@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
-import { load } from "cheerio";
+import { parseHtml, readableText, remove, select, text as nodeText } from "./html.ts";
 import { isUtf8 } from "node:buffer";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
 import { publicAddress } from "./public-network.ts";
@@ -17,16 +17,20 @@ const pageHeaders = (url: URL, userAgent: string): Record<string, string> => isG
   { "User-Agent": userAgent, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } :
   { "User-Agent": userAgent, Accept: "text/html,text/plain" };
 /** Readable text of one fetched page, before any view bound is applied. */
+/** The title and whitespace-collapsed readable text of an HTML page, without scripts, styles, frames or forms. */
+export function readablePage(body: string): { title: string; text: string } {
+  const document = parseHtml(body);
+  remove("script,style,noscript,iframe,form", document);
+  return { title: nodeText(select("title", document)).trim(), text: readableText(document).replace(/\s+/g, " ").trim() };
+}
 export interface PageContent { source: "untrusted-web"; url: string; title: string; text: string; fetchedAt: string; cached: boolean }
 function pageContent(url: URL, body: string, type: string): PageContent {
   const githubJson = isGithubApi(url) && /application\/(?:vnd\.github\+json|json)/i.test(type);
   if (!/text\/(?:html|plain)/i.test(type) && !githubJson) throw new MoguriError("web_format", "The page is not HTML or plain text; only public GitHub REST API JSON is also supported.");
   const fetchedAt = new Date().toISOString();
   if (type.includes("text/plain") || githubJson) return { source: "untrusted-web", url: url.toString(), title: url.hostname, text: body, fetchedAt, cached: false };
-  const document = load(body);
-  document("script,style,noscript,iframe,form").remove();
-  const text = (document("main").text() || document("article").text() || document("body").text()).replace(/\s+/g, " ").trim();
-  return { source: "untrusted-web", url: url.toString(), title: document("title").text().trim(), text, fetchedAt, cached: false };
+  const { title, text } = readablePage(body);
+  return { source: "untrusted-web", url: url.toString(), title, text, fetchedAt, cached: false };
 }
 const PAGE_VIEW = 50_000;
 export interface PageView { find?: string; offset?: number; context?: number; maxMatches?: number }
@@ -63,10 +67,8 @@ function pageText(url: URL, body: string, type: string) {
   const githubJson = isGithubApi(url) && /application\/(?:vnd\.github\+json|json)/i.test(type);
   if (!/text\/(?:html|plain)/i.test(type) && !githubJson) throw new MoguriError("web_format", "The page is not HTML or plain text; only public GitHub REST API JSON is also supported.");
   if (type.includes("text/plain") || githubJson) return { source: "untrusted-web" as const, url: url.toString(), title: url.hostname, text: body.slice(0, 50_000), complete: body.length <= 50000, omittedCharacters: Math.max(0, body.length - 50000) };
-  const document = load(body);
-  document("script,style,noscript,iframe,form").remove();
-  const text = (document("main").text() || document("article").text() || document("body").text()).replace(/\s+/g, " ").trim();
-  return { source: "untrusted-web" as const, url: url.toString(), title: document("title").text().trim(),
+  const { title, text } = readablePage(body);
+  return { source: "untrusted-web" as const, url: url.toString(), title,
     text: text.slice(0, 50_000), complete: text.length <= 50000, omittedCharacters: Math.max(0, text.length - 50000) };
 }
 export async function fetchNativeSource(input: string, signal: AbortSignal, redirects = 0, access?: WebAccess, maximum = 1024 * 1024): Promise<{ url: string; body: string; type: string }> {
