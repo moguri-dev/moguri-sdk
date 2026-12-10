@@ -206,6 +206,13 @@ for that name or `*` and a default deny apply before autonomy.
   switch to read-only during a turn applies to every later approval in it.
 - Paths outside the root are denied. Approvals are serialized; a second
   concurrent request waits.
+- One exception: Claude may `Read`, `Glob`, `Grep` or `LS` its own output for the
+  bound native session, recorded as policy rule `harness-output:<nativeSessionId>`.
+  That is exactly `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<project slug>/<native session>/tasks/`
+  (background task output) and `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<project slug>/<native session>/tool-results/`.
+  The slug is the root with every non-alphanumeric character replaced by `-`. The path
+  must stay inside both lexically and after symlinks; absolute or `..` glob patterns,
+  other sessions' folders, writes and commands keep the normal outside-root denial.
 
 ### Stop and recovery
 

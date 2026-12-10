@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
-import { claudeAgentEnvironment, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
+import { claudeAgentEnvironment, claudeOwnOutputDirectories, claudeOwnOutputRead, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
 import { claudeAgentModelId, defaultClaudeAgentSettings, routingModelReady, claudeAgentModelInfo, type ClaudeAgentTransport, type UserSettings } from "../packages/protocol/src/index.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -58,6 +58,30 @@ test("Claude stream normalization keeps per-block and cumulative assistant messa
   assert.deepEqual([usage.outcome, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens, usage.harnessEstimatedUsd], ["completed", 4, 3, 1, 4, 0.5]);
   assert.equal(summarizeResult({ subtype: "error_during_execution", errors: ["boom"] }, "s").diagnostic, "boom");
   assert.equal(summarizeResult({ subtype: "success" }, "s").inputTokens, null);
+});
+
+test("Claude Agent's own output folders are exact to the native session and survive no symlink or pattern escape", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-claude-home-")));
+  try {
+    const session = "11111111-2222-4333-8444-555555555555", root = "/generated/root.repo";
+    const dirs = claudeOwnOutputDirectories(session, root, { HOME: home }, 501);
+    const results = join(home, ".claude", "projects", "-generated-root-repo", session, "tool-results");
+    assert.ok(dirs.includes(results)); assert.ok(dirs.includes(join("/tmp", "claude-501", "-generated-root-repo", session, "tasks")));
+    assert.deepEqual(claudeOwnOutputDirectories("../escape", root, { HOME: home }, 501), []);
+    assert.deepEqual(claudeOwnOutputDirectories(session, root, { HOME: home, CLAUDE_CONFIG_DIR: join(home, "config") }, 501).filter((dir) => dir.includes("tool-results")), [join(home, "config", "projects", "-generated-root-repo", session, "tool-results")]);
+    const read = (name: string, input: Record<string, unknown>) => claudeOwnOutputRead({ id: "r", name, arguments: input }, dirs);
+    assert.equal(read("Read", { file_path: join(results, "a.txt") }), true);
+    assert.equal(read("Grep", { pattern: "x", path: results }), true);
+    assert.equal(read("Glob", { pattern: "/etc/*", path: results }), false);
+    assert.equal(read("Grep", { pattern: "x", path: results, glob: "../../*" }), false);
+    assert.equal(read("Read", { file_path: join(results, "..", "a.txt") }), false);
+    assert.equal(read("Read", { file_path: "tool-results/a.txt" }), false);
+    assert.equal(read("Write", { file_path: join(results, "a.txt") }), false);
+    assert.equal(read("Bash", { command: `cat ${join(results, "a.txt")}` }), false);
+    await mkdir(results, { recursive: true }); await writeFile(join(home, "secret.txt"), "generated");
+    await symlink(join(home, "secret.txt"), join(results, "link.txt"));
+    assert.equal(read("Read", { file_path: join(results, "link.txt") }), false);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test("Claude Agent maps tools onto Moguri policy subjects, curates its environment and stays out of Kupo pools", async () => {
@@ -240,6 +264,9 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     const first = await turn("generated claude text");
     assert.equal(first.status, "completed", first.lastError ?? ""); assert.equal(first.agentSession?.resumed, false);
     assert.notEqual(first.agentSession?.nativeSessionId, argument(unconfirmed, "--session-id"));
+    // Claude may read its own task output and tool results outside the root, but not another session's or an escape from them.
+    const own = await turn("generated claude own output");
+    assert.ok(own.messages.some((message) => message.text === "Generated own output reads: true,true,false,false"), own.lastError ?? "");
 
     await settings((values) => ({ ...values, permissions: { ...values.permissions, tools: [...values.permissions.tools, { id: "generated-deny-commands", tool: "run_command", decision: "deny", pathPrefix: "" }] } }));
     const denied = await turn("generated claude script");

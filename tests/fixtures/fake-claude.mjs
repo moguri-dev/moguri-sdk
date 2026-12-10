@@ -96,6 +96,16 @@ async function turn(full) {
     write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "rejected", resetsAt: Number(seconds), rateLimitType: type } });
     write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, error: "rate_limit", message: { id: `msg_limit_${Date.now()}`, model, role: "assistant", content: [{ type: "text", text: "Generated limit reached." }] } });
     write({ type: "result", subtype: "success", is_error: true, result: "Generated limit reached.", session_id: sessionId, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: {} });
+  } else if (prompt.includes("generated claude own output")) {
+    // Claude Code's own background-task and spilled tool-result folders for this native session, then another session's.
+    const slug = process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), other = "00000000-0000-4000-8000-0000000000ff";
+    const tasks = (id) => join("/tmp", `claude-${process.getuid()}`, slug, id, "tasks", "generated.output");
+    const reads = [await tool("Read", { file_path: tasks(sessionId) }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: join(process.env.HOME, ".claude", "projects", slug, sessionId, "tool-results", "generated.txt") }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: tasks(other) }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: join(tasks(sessionId), "..", "..", "..", "generated.txt") }, `toolu_${randomUUID()}`)];
+    text(`msg_done_${Date.now()}`, `Generated own output reads: ${reads.join(",")}`);
+    result();
   } else if (prompt.includes("generated claude script")) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");

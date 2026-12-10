@@ -8,7 +8,7 @@ import { commandFollowUpFacts, followUpAllowed, wrapUpFacts } from "./session-wr
 import { existingProjectFor } from "./project-identity.ts";
 import { ACP_AGENT_SPECS, ACP_HARNESSES, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
-import { ClaudeAgentProvider, claudeEditTool, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
+import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
 import { ACP_CLIENT_VERSION, AcpAgentProvider, acpAutonomousReads, acpCommand, acpEditTool, acpPolicyCalls, acpReadOnlyTool } from "./acp-agent.ts";
 import { MOGURI_ACP_INSTRUCTIONS } from "./acp-agent-stream.ts";
@@ -6603,11 +6603,14 @@ export class ControlPlane extends EventEmitter {
       { readOnly: codexReadOnlyTool, edit: codexEditTool, calls: codexPolicyCalls,
         command: (call: ToolCall) => call.name === "command" && typeof call.arguments.command === "string" ? call.arguments.command : null };
   }
-  private agentAuthorization(session: Session, call: ToolCall, root: string, readOnly: boolean): Authorization & { humanOnly?: true } {
+  private agentAuthorization(session: Session, call: ToolCall, root: string, readOnly: boolean, nativeSessionId?: string): Authorization & { humanOnly?: true } {
     const harness = call.harness!, policy = this.agentPolicy(harness), name = agentHarnessName(harness);
     const automatic = automaticApprovalsEnabled(session.controls) && this.projection.settings.values.permissions.defaultDecision !== "deny";
     const autonomy: Authorization = { decision: "allow", ruleId: `autonomy:${session.id}`, reason: "Automatic approvals explicitly enabled by the user for this session." };
     if (readOnly && !policy.readOnly(call.name)) return { decision: "deny", actor: "policy", reason: `This Moguri session is read-only. ${name} may only read, search and plan.` };
+    if (harness === "claude-agent" && nativeSessionId && claudeOwnOutputRead(call, this.claudeAgent.ownOutputDirectories(nativeSessionId, root))) {
+      return { decision: "allow", actor: "policy", ruleId: `harness-output:${nativeSessionId}`, reason: `${name} may read its own task output and tool results for this session.` };
+    }
     if (harness === "claude-agent" && call.name === "ExitPlanMode") return { decision: "ask", reason: "Review Claude's plan before it continues." };
     const hostTool = harnessSessionTool(call.name);
     if (hostTool) return this.authorization(session, { id: call.id, name: hostTool, arguments: call.arguments }, root);
@@ -6636,7 +6639,8 @@ export class ControlPlane extends EventEmitter {
       if (run.abort.signal.aborted || run.done) throw new MoguriError("tool_stopping", "The Moguri turn is stopping. No tool was approved.", 409);
       if (run.approval) throw new MoguriError("approval_busy", `Another ${name} approval is still pending. No second request was admitted.`, 409);
       run.calls.set(call.id, call);
-      const authorization = this.agentAuthorization(session, call, agent.root, agent.readOnly || this.toolMode(session) === "read-only");
+      const authorization = this.agentAuthorization(session, call, agent.root, agent.readOnly || this.toolMode(session) === "read-only",
+        agent.binding?.nativeSessionId ?? agent.expected?.nativeSessionId);
       const approval = { id: randomUUID(), stepId: step, call, policyRevision: this.projection.policy.revision, permissionRevision: this.projection.settings.permissionRevision };
       if (authorization.decision === "deny") {
         this.commit([this.event(session, "tool.requested", { approval }, step), this.event(session, "tool.decided", { approvalId: approval.id, allow: false, actor: "policy", ...(authorization.ruleId ? { ruleId: authorization.ruleId } : {}) }, step)]);

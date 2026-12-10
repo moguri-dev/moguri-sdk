@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
 import {
@@ -183,6 +183,9 @@ export class ClaudeAgentProvider {
     }
     return { ...this.readiness, environment: claudeAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), settings: this.current };
   }
+  ownOutputDirectories(nativeSessionId: string, root: string): string[] {
+    return claudeOwnOutputDirectories(nativeSessionId, root, this.options.environment ?? process.env);
+  }
   async close(): Promise<void> { this.closed = true; this.abort.abort(); await this.task?.catch(() => {}); }
 }
 
@@ -204,3 +207,30 @@ export function claudePolicyCall(call: ToolCall, root: string): ToolCall {
   return { id: call.id, name: `claude:${call.name}`, arguments: input };
 }
 export const claudeEditTool = (name: string) => editTools.has(name);
+
+const nativeSessionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const canonical = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+/** Claude Code names a project folder after its working directory with every non-alphanumeric character replaced. */
+const projectSlug = (root: string) => root.replace(/[^a-zA-Z0-9]/g, "-");
+/** The exact folders where Claude Code writes this native session's own background task output and spilled tool results. */
+export function claudeOwnOutputDirectories(nativeSessionId: string, root: string, environment: NodeJS.ProcessEnv, uid = process.getuid?.()): string[] {
+  if (!nativeSessionPattern.test(nativeSessionId)) return [];
+  const slugs = [...new Set([root, canonical(root)].map(projectSlug))];
+  const config = environment.CLAUDE_CONFIG_DIR || join(environment.HOME || homedir(), ".claude");
+  const temps = uid === undefined ? [] : [...new Set([environment.CLAUDE_CODE_TMPDIR, "/tmp"].filter((entry): entry is string => Boolean(entry)))];
+  return [...new Set(slugs.flatMap((slug) => [join(config, "projects", slug, nativeSessionId, "tool-results"),
+    ...temps.map((temp) => join(temp, `claude-${uid}`, slug, nativeSessionId, "tasks"))]).flatMap((dir) => [resolve(dir), canonical(dir)]))];
+}
+const inside = (dir: string, target: string) => { const path = relative(dir, target); return path === "" || (!path.startsWith("..") && !isAbsolute(path)); };
+/** A read-only Read/Glob/Grep/LS whose absolute path (lexically and after symlinks) stays in one of the given folders. */
+export function claudeOwnOutputRead(call: ToolCall, directories: readonly string[]): boolean {
+  if (!directories.length || !["Read", "Glob", "Grep", "LS"].includes(call.name)) return false;
+  const path = pathArgument(call.arguments);
+  if (path === undefined || !isAbsolute(path)) return false;
+  for (const key of ["pattern", "glob"] as const) {
+    const value = call.arguments[key];
+    if ((call.name === "Glob" || key === "glob") && typeof value === "string" && (isAbsolute(value) || value.split(/[\\/]/).includes(".."))) return false;
+  }
+  const target = resolve(path), real = canonical(target);
+  return directories.some((dir) => inside(dir, target)) && directories.some((dir) => inside(dir, real));
+}
