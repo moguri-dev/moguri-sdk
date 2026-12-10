@@ -170,6 +170,11 @@ export const CommandSchema = object({
       continueWorkChoice: Type.Optional(Type.Union([Type.Literal("kanban"), Type.Literal("prompt")])) }),
     /** `attachments`, when present, replaces the item's list; new entries must come from captures staged for this item. */
     object({ type: Type.Literal("queue.edit"), ...sessionId, messageId: id, expectedRevision: revision, text, attachments: Type.Optional(attachments) }),
+    /**
+     * Protocol 131: add a prompt or slash command straight to the queue (held or not) at the exact queue revision. The composer draft is
+     * never read or changed, so a saved draft never blocks it. Live-only commands (/stop, /approve, /yolo) are refused here.
+     */
+    object({ type: Type.Literal("queue.add"), ...sessionId, expectedRevision: revision, text, held: Type.Optional(Type.Boolean()), client: Type.Optional(CommandClientSchema) }),
     /** Steer the item into the live solver turn, or run it next (released, at the front, resuming a paused chat) when idle. */
     object({ type: Type.Literal("queue.send-now"), ...sessionId, messageId: id, expectedRevision: revision }),
     object({ type: Type.Literal("queue.remove"), ...sessionId, messageId: id, expectedRevision: revision }),

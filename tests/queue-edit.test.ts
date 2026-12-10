@@ -28,3 +28,26 @@ test("editing a queued prompt survives another prompt being claimed meanwhile, b
     await assert.rejects(sdk.command({ type: "queue.reorder", sessionId: fixture.sessionId, messageIds: [second!.id], expectedRevision: opened }), /Another client changed/);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
+
+test("queue.add queues prompts and slash commands at the exact queue revision without reading or changing the saved draft", { skip: process.platform !== "darwin" }, async () => {
+  const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    await fixture.configure(); await sdk.refresh();
+    await fixture.send("Please answer generated slow direct queue task.");
+    await waitFor(() => fixture.session().turnId !== null);
+    await sdk.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision, text: "Generated unsent draft.", attachments: [] });
+    const draft = structuredClone(fixture.session().draft), revision = fixture.session().queueRevision;
+    const held = await sdk.prompts.add(fixture.sessionId, "Generated held direct prompt.", { held: true, client: "tui" });
+    await assert.rejects(sdk.prompts.add(fixture.sessionId, "Generated stale prompt.", { expectedRevision: revision }), /changed|revision/i);
+    const queued = await sdk.prompts.add(fixture.sessionId, "Generated queued direct prompt.");
+    const command = await sdk.prompts.add(fixture.sessionId, "/review generated direct command");
+    await assert.rejects(sdk.prompts.add(fixture.sessionId, "/stop"), /can't be queued/);
+    await assert.rejects(sdk.prompts.add(fixture.sessionId, "/"), /complete slash command/);
+    const queue = fixture.session().queue;
+    assert.equal(queue.find((item) => item.id === held.id)?.held, true);
+    assert.equal(queue.find((item) => item.id === queued.id)?.text, "Generated queued direct prompt.");
+    assert.equal(queue.find((item) => item.id === command.id)?.command?.name, "review");
+    assert.deepEqual(fixture.session().draft, draft, "the saved draft is untouched");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});

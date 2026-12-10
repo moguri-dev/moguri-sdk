@@ -5077,6 +5077,16 @@ export class ControlPlane extends EventEmitter {
         }
         return this.enqueuePrompt(session, session.draft, delivery, Boolean(command.held), true, finish, undefined, undefined, command.delivery === "auto");
       }
+      case "queue.add": {
+        this.revision(session.queueRevision, command.expectedRevision);
+        const input = { text: command.text, attachments: [] }, slash = parseSlashInput(command.text);
+        if (slash && ["yolo", "approve", "stop"].includes(slash.name)) {
+          throw new MoguriError("slash_delivery", `/${slash.name} acts on the live chat and can't be queued. Send it from the composer; the queue and draft were not changed.`, 409);
+        }
+        if (slash) return this.enqueueCommand(session, slash, command.client ?? "cli", "queue", Boolean(command.held), finish, input);
+        if (command.text.startsWith("/")) throw new MoguriError("slash_input", "Choose a complete slash command. Nothing was queued and the draft was not changed.");
+        return this.enqueuePrompt(session, input, "queue", Boolean(command.held), false, finish);
+      }
       case "queue.send-now":
         this.revision(session.queueRevision, command.expectedRevision);
         return this.sendQueuedNow(session, command.messageId, finish);

@@ -3058,6 +3058,16 @@ the editor is open no longer fails the save; `queue.reorder` still needs the
 exact `queueRevision`. See
 [queued prompt editing](architecture/session-workspace.md#queued-prompt-editing-and-send-now).
 
+`prompts.add(sessionId, text, { held?, client?, expectedRevision? })` (command
+`queue.add { sessionId, expectedRevision, text, held?, client? }`, protocol 131)
+queues a prompt or slash command directly at the exact `queueRevision` and
+returns the new item's `id` as its receipt. It never reads or changes the
+composer draft, so a saved draft never blocks it. It has no attachments. A
+held item waits like a Cmd/Ctrl+Enter prompt; an unheld one goes through the
+usual turn admission. `/stop`, `/approve` and `/yolo` act on the live chat and
+are refused (`slash_delivery`); an incomplete slash command is refused
+(`slash_input`). The TUI and the phone gateway use it.
+
 Release a held prompt with `prompts.release(sessionId, messageId,
 observedQueueRevision)` only after explicit user admission. A selected available
 model, ready environment and policy are required then, not when holding text.
