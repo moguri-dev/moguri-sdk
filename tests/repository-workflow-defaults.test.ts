@@ -73,7 +73,7 @@ test("failed atomic default-session persistence cannot create a branch, worktree
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("unqualified multi-repository defaults never silently acquire original Git checkouts", async () => {
+test("multi-repository chats never silently acquire original Git checkouts: Git members always get their own worktree (D97)", async () => {
   const f = await setupFixture(), git = initializeGeneratedRepository(f.project), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const projectId = f.session().projectId, configuration = (await sdk.projects.configuration(projectId)).configuration;
@@ -82,12 +82,15 @@ test("unqualified multi-repository defaults never silently acquire original Git 
     const secondConfiguration = (await sdk.projects.configuration(second.id!)).configuration;
     const folder = await sdk.projects.group("Generated exact Git group", [{ projectId, revision: configuration.revision },
       { projectId: second.id!, revision: secondConfiguration.revision }]);
-    await assert.rejects(() => sdk.sessions.createFolder(folder.id!), /one explicit Local project|original.*silently/i);
-    assert.equal(sdk.getState().snapshot!.sessions.length, 1);
+    const original = await realpath(f.project);
+    const member = (id: string) => sdk.sessions.get(id)?.repositories?.find((binding) => binding.projectId === projectId);
+    const automatic = await sdk.sessions.createFolder(folder.id!);
+    assert.ok(member(automatic.id!)?.workspaceId); assert.notEqual(member(automatic.id!)?.root.root, original);
+    // An explicit Original checkout choice still gets a worktree in a group chat; the original checkout is never used.
     const { configuration: current } = await sdk.projects.configuration(projectId);
     await sdk.projects.configure(projectId, { ...current.values, repo: { ...current.values.repo, workspaceMode: "checkout" } }, current.revision);
     const chosen = await sdk.sessions.createFolder(folder.id!);
-    assert.equal(sdk.sessions.get(chosen.id!)?.repositories?.[0]?.root.root, await realpath(f.project));
+    assert.ok(member(chosen.id!)?.workspaceId); assert.notEqual(member(chosen.id!)?.root.root, original);
     assert.equal(git(["branch", "--show-current"]), "main"); assert.equal(f.requests.length, 0);
   } finally { sdk.disconnect(); await f.close(); }
 });

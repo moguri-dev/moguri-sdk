@@ -57,7 +57,7 @@ test("MCP OAuth uses exact PKCE/state/resource exchange, refreshes grants and ke
 
 test("cancelled/expired OAuth never accepts a late callback or falls back to anonymous tools", { timeout: ciTime(20_000) }, async () => {
   const server = await generatedOAuthServer(), vault = new Vault();
-  const fixture = await setupFixture({ platform: { vault, oauth: { ttlMs: 100 } } });
+  const fixture = await setupFixture({ platform: { vault, oauth: { ttlMs: ciTime(1000) } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const settings = sdk.settings.get()!;

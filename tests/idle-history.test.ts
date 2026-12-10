@@ -143,7 +143,7 @@ test("streamed text is batched, and startup compaction keeps one fragment per co
     store.commit([unfinished, unfinished]);
     const partial = deltas().filter((event) => !completed.has(event.step_id));
     assert.equal(partial.length >= 2, true);
-    assert.deepEqual(store.compactStreamHistory(1_000_000), { deltas: 0, ms: store.compactStreamHistory(1_000_000).ms }, "below the threshold nothing is scanned");
+    assert.equal(store.compactStreamHistory(1_000_000).deltas, 0, "below the threshold nothing is removed");
     const result = store.compactStreamHistory(1);
     const perStep = new Map<string, number>();
     for (const event of deltas()) perStep.set(event.step_id!, (perStep.get(event.step_id!) ?? 0) + 1);

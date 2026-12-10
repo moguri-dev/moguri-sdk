@@ -141,7 +141,9 @@ test("a pending continuation survives a service restart", { timeout: ciTime(120_
     service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey, platform: fixture.platform, phone: { port: 0 } });
     const session = () => service!.controller.snapshot().sessions.find((value) => value.id === fixture.sessionId)!;
     assert.ok(service.controller.events(0).some((event) => event.event_type === "session.interruption_recorded" && event.payload.interruption?.turnId === interruption.turnId));
-    // A harness probe may still run at startup; the continuation then looks again a few generated seconds later.
+    // The harness probe may still run at startup. Wait in real time until it lists the chat's model, so generated time can't spend the
+    // continuation's grace period on a slow runner; then the continuation looks again a few generated seconds later.
+    await waitFor(() => service!.controller.snapshot().provider.models.some((model) => model.id === session().controls.modelId), 30_000);
     await waitFor(() => { clock.advanceBy(5000); return session().status === "completed" && !session().interruption; }, 30_000);
     assert.equal((await fixture.prompts()).length, 2);
   } finally { await service?.close(); await fixture.close(); }
