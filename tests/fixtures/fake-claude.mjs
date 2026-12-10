@@ -1,6 +1,6 @@
 // Generated Claude Code stand-in for Moguri tests. It speaks the stream-json control protocol only;
 // it never contacts Anthropic, reads credentials or runs a model.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -44,7 +44,7 @@ async function tool(name, input, id, during) {
   }
   const decision = await control({ subtype: "can_use_tool", tool_name: name, input, tool_use_id: id, permission_suggestions: [] });
   if (decision?.behavior === "allow") {
-    if (name === "Write") writeFileSync(join(process.cwd(), String(input.file_path).split("/").at(-1)), String(input.content));
+    if (name === "Write") writeFileSync(String(input.file_path).startsWith(`${process.cwd()}/`) ? String(input.file_path) : join(process.cwd(), String(input.file_path).split("/").at(-1)), String(input.content));
     const output = await during?.();
     write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: output?.isError === true,
       content: output?.text ?? (name === "Write" ? "File written." : "Generated read result.") }] } });
@@ -97,6 +97,14 @@ async function turn(full) {
     write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "rejected", resetsAt: Number(seconds), rateLimitType: type } });
     write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, error: "rate_limit", message: { id: `msg_limit_${Date.now()}`, model, role: "assistant", content: [{ type: "text", text: "Generated limit reached." }] } });
     write({ type: "result", subtype: "success", is_error: true, result: "Generated limit reached.", session_id: sessionId, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: {} });
+  } else if (prompt.includes("generated claude group")) {
+    // A group chat's working directory holds one folder per repository; write into each, then try the group folder itself.
+    const folders = readdirSync(process.cwd(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+    const writes = [];
+    for (const folder of folders) writes.push(await tool("Write", { file_path: join(process.cwd(), folder, "generated-claude-group.txt"), content: `Generated ${folder} edit.` }, `toolu_${randomUUID()}`));
+    writes.push(await tool("Write", { file_path: join(process.cwd(), "generated-outside.txt"), content: "Generated group-folder edit." }, `toolu_${randomUUID()}`));
+    text(`msg_done_${Date.now()}`, `Generated group writes: ${folders.join("+")} ${writes.join(",")}`);
+    result();
   } else if (prompt.includes("generated claude compact")) {
     write({ type: "system", subtype: "compact_boundary", session_id: sessionId, compact_metadata: { trigger: "auto", pre_tokens: 150000 } });
     text(`msg_done_${Date.now()}`, "Generated reply after compaction.");

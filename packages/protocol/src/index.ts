@@ -27,8 +27,8 @@ import { RememberApprovalSchema } from "./permissions.ts";
 import type { SessionTelemetry } from "./activity.ts";
 export { describeActivityCall } from "./activity-labels.ts";
 import {
-  currentProjectSettings, defaultProjectSettings, projectIdentifier, ProjectCloneIntentSchema, SessionRepositoriesSchema, SessionHomeRootSchema, ChatWriterSchema,
-  SessionChildrenReviewSchema, type SessionRepository, type SessionHomeRoot, type ChatWriter,
+  currentProjectSettings, defaultProjectSettings, projectIdentifier, ProjectCloneIntentSchema, SessionRepositoriesSchema, SessionGroupRootSchema, SessionHomeRootSchema, ChatWriterSchema,
+  SessionChildrenReviewSchema, type SessionRepository, type SessionGroupRoot, type SessionHomeRoot, type ChatWriter,
   insideLocalRoot, type SessionRepositoryProposal,
   ProjectWorkspaceModeSchema, SessionWorkspaceOriginSchema, type SessionWorkspaceOrigin,
 } from "./sessions.ts";
@@ -125,7 +125,7 @@ import { prAutomationEventTypes, projectPrAutomationRecord, type PrAutomationEve
 import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWorkspace, type CandidateTransportRecord } from "./candidate-workspaces.ts";
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
-/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96). */
+/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). */
 export const PROTOCOL_VERSION = 131;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
@@ -353,6 +353,8 @@ export interface Session {
   purpose?: "kanban";
   projectFolderId?: string;
   repositories?: SessionRepository[];
+  /** Protocol 131 (D97): the Moguri-owned folder holding this group chat's member worktrees; agent harnesses run with it as root. */
+  groupRoot?: SessionGroupRoot;
   homeRoot?: SessionHomeRoot;
   repositoryProposal?: SessionRepositoryProposal;
   pinned: boolean;
@@ -434,7 +436,7 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "slash.live_recorded": { control: LiveSlashControl };
   "slash.continuation_chosen": { choice: QueuedContinuationChoice };
   "project.added": { project: Project };
-  "session.created": { title: string; titleSource?: "factory" | "user"; controls: Controls; defaults?: DefaultsSnapshot; parentSessionId?: string; coordinationParentId?: string; parentSnapshotDigest?: string; readOnly?: boolean; contextDigest?: string; inheritedImages?: boolean; pasteFiles?: Extract<Attachment, { kind: "paste_file" }>[]; documents?: Extract<Attachment, { kind: "document" }>[]; kind?: SessionKind; purpose?: "kanban"; projectFolderId?: string; repositories?: SessionRepository[]; homeRoot?: SessionHomeRoot; mode?: SessionMode; prUrl?: string | null; workItemId?: string | null; workItemUrl?: string | null; githubSource?: GithubSessionOrigin; suggestionSources?: SuggestionSource[]; workspaceId?: string | null; workspaceOrigin?: SessionWorkspaceOrigin };
+  "session.created": { title: string; titleSource?: "factory" | "user"; controls: Controls; defaults?: DefaultsSnapshot; parentSessionId?: string; coordinationParentId?: string; parentSnapshotDigest?: string; readOnly?: boolean; contextDigest?: string; inheritedImages?: boolean; pasteFiles?: Extract<Attachment, { kind: "paste_file" }>[]; documents?: Extract<Attachment, { kind: "document" }>[]; kind?: SessionKind; purpose?: "kanban"; projectFolderId?: string; repositories?: SessionRepository[]; groupRoot?: SessionGroupRoot; homeRoot?: SessionHomeRoot; mode?: SessionMode; prUrl?: string | null; workItemId?: string | null; workItemUrl?: string | null; githubSource?: GithubSessionOrigin; suggestionSources?: SuggestionSource[]; workspaceId?: string | null; workspaceOrigin?: SessionWorkspaceOrigin };
   "chat.title_recorded": { title: ChatTitleRecord };
   "session.title_generated": { titleId: string; expectedTitleRevision: number; title: string };
   "session.home_bound": { root: SessionHomeRoot };
@@ -1414,6 +1416,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             previous[key] !== next[key]) ||
           JSON.stringify(previous.identity) !== JSON.stringify(next.identity)) throw new MoguriError("workspace_branch_corrupt", "Managed branch metadata lost its original verified Git operation/root/change set. State was preserved.", 409);
       }
+      const prior = managedWorkspaces.get(event.payload.workspace.id), group = event.payload.workspace.group;
+      if (prior && JSON.stringify(prior.group) !== JSON.stringify(group) ||
+        group && (typeof group.sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(group.sessionId) || typeof group.folder !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(group.folder))) {
+        throw new MoguriError("workspace_group_corrupt", "A group member worktree lost its original chat or folder. State was preserved.", 409);
+      }
       managedWorkspaces.set(event.payload.workspace.id, structuredClone(event.payload.workspace));
       if (event.payload.workspace.status === "partial") blockedWorkspaces.add(event.payload.workspace.id);
       if (event.payload.workspace.status === "removed") blockedWorkspaces.delete(event.payload.workspace.id);
@@ -1915,7 +1922,16 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           new Set(repositories.map((repository) => repository.name.toLowerCase())).size !== repositories.length ||
           new Set(repositories.map((repository) => repository.root.root)).size !== repositories.length ||
           inherited?.repositories && (inherited.projectFolderId !== event.payload.projectFolderId || JSON.stringify(inherited.repositories) !== JSON.stringify(repositories)) ||
-          !inherited?.repositories && repositories.some((repository) => projects.get(repository.projectId)?.path !== repository.root.root)) {
+          !inherited?.repositories && repositories.some((repository) => {
+            if (!repository.workspaceId) return projects.get(repository.projectId)?.path !== repository.root.root;
+            const workspace = managedWorkspaces.get(repository.workspaceId), groupRoot = event.payload.groupRoot;
+            return !groupRoot || workspace?.projectId !== repository.projectId || workspace.status !== "ready" || workspace.path !== repository.root.root ||
+              !workspace.group || workspace.group.sessionId !== event.session_id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path ||
+              workspace.identity?.inode !== repository.root.inode;
+          }) ||
+          event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !repositories.some((repository) => repository.workspaceId) ||
+            inherited?.repositories && JSON.stringify(inherited.groupRoot) !== JSON.stringify(event.payload.groupRoot)) ||
+          event.payload.groupRoot === undefined && repositories.some((repository) => repository.workspaceId)) {
           throw new MoguriError("session_repositories_corrupt", "The folder session lost its exact original project/root set. No member, common parent or replacement root was inferred.", 409);
         }
       }
@@ -1940,6 +1956,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         kind: event.payload.kind ?? (event.payload.readOnly ? "subagent" : "agent"), pinned: false, order: nextSessionOrder++, unread: false, groupId: null, archivedAt: null,
         ...(event.payload.purpose ? { purpose: event.payload.purpose } : {}),
         ...(repositories ? { projectFolderId: event.payload.projectFolderId, repositories: structuredClone(repositories) } : {}),
+        ...(event.payload.groupRoot ? { groupRoot: structuredClone(event.payload.groupRoot) } : {}),
         ...(homeRoot ? { homeRoot: structuredClone(homeRoot) } : {}),
         prUrl: event.payload.prUrl ?? null, prObservation: null, workItemId: event.payload.workItemId ?? null, workItemUrl: event.payload.workItemUrl ?? null,
         ...(origin ? { githubSource: structuredClone(origin) } : {}), browserUrl: null,

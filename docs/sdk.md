@@ -780,6 +780,26 @@ roots participate in writer admission, cancellation and uncertain-work
 quarantine, including across profiles. Per-member folder restrictions and
 project-scoped approval grants bind the actual selected repository.
 
+Local group chats (D97, protocol 131). A new Local `createFolder` chat gives
+every Git member its own managed worktree on a new branch, in one private
+Moguri-owned folder: `Session.groupRoot { root, device, inode }` holds one
+subfolder per member (`ManagedWorkspace.group { sessionId, folder }`, folder
+names made path-safe and unique). Each such `repositories[]` entry carries its
+`workspaceId`, and its `root` is the worktree. A member's own workspace mode
+never blocks a group chat, and folder-synced (read-only) Git members join the
+same way; their original folder stays untouched. Non-Git members keep their
+original folder (a read-only one is refused with `project_read_only`). Members
+are prepared one at a time; the first failure refuses the chat with
+`workspace_group_member` naming the repository, keeps already prepared or partial
+worktrees visible for inspection and starts nothing. Claude Agent runs a group
+chat whose members all have worktrees with `groupRoot` as its working
+directory; each harness path is authorized as the member it falls in (the group
+folder itself as every member; a path in no member needs a review). Moguri's own
+loop keeps selecting a member by `repository`, which now resolves to its
+worktree. A worktree group chat stays Local (`repository_env`), and a member
+worktree bound to a chat cannot be removed. Group chats created earlier keep
+their captured original roots.
+
 CLI/TUI/desktop share `/folder-group {"name":"Folder","projectIds":["ID","ID"]}`
 and `/folder-chat [FOLDER_ID] [Local|Sandbox]`; without an argument it lists
 visible folders. Env defaults to Local; explicit Sandbox requires a ready

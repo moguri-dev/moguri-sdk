@@ -3122,3 +3122,38 @@ and `Session.agentContext`; the 131 lineage check refuses them in older state.
 - **Costs stay distinct.** Per-turn and per-session token totals and the
   harness's USD estimate remain on the estimate side of retained telemetry;
   nothing here is provider-reported or billed cost or a budget entry.
+
+## D97. Group chats work across every repository in their own worktrees
+
+**Decision, 2026-12-10.** Owner request, moguri-dev/moguri#146 (SDK part).
+Protocol 131 (unreleased): `ManagedWorkspace.group`, `SessionRepository.workspaceId`
+and `Session.groupRoot`; the 131 lineage check refuses them in older state.
+
+- **Authorization.** A user's prompt in a group chat authorizes work in every
+  repository the chat captured. A member's workspace mode (worktree or original
+  checkout) never blocks a Local group chat: every Git member gets a managed
+  worktree. Synced read-only Git members join the same way and their original
+  folder stays read-only. Autonomy, approvals, deny rules, allowed Envs, budgets
+  and push/merge rules still apply.
+- **Layout.** `<state or virtual disk>/profiles/<id>/groups/<sessionId>/<folder>`,
+  one folder per member, private and user-owned. Worktrees are created on a new
+  branch from the member's main branch with hooks, filters and submodule fetches
+  disabled, exactly like single-project worktrees.
+- **Non-Git members** cannot have a worktree. A writable one keeps its original
+  folder (Moguri's loop reaches it by `repository`, as before); a read-only one
+  is refused. A group with a non-Git member does not get a harness, because the
+  member is outside the group folder.
+- **Failure.** Members are prepared in order; the first failure refuses the chat
+  (`workspace_group_member`, naming the repository) before any session exists.
+  Prepared and partial worktrees stay as ordinary managed workspaces to inspect,
+  reconcile or remove; nothing is retried, and no original checkout is used.
+- **Restart.** The session records each member's worktree ID, path and inode and
+  the group folder's identity. A restart during preparation leaves `creating`
+  worktrees `partial` (existing recovery) and no session.
+- **Harnesses.** Claude Agent runs with the group folder as its working directory
+  and gets the repository list, branches and the authorization in its system
+  prompt; each path it uses is authorized as the member it falls in. Codex and
+  ACP agents keep refusing group chats until qualified.
+- **Not yet.** A worktree group chat stays Local. Adding a repository to an
+  existing group chat, a typed "can this group start" check, and per-repository
+  PRs are follow-ups; existing group chats keep their captured original roots.

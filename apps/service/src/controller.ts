@@ -26,10 +26,10 @@ import { PersonaRuntime, type PersonaLaunch } from "./personas.ts";
 import { completedChatTitle, newChatTitle, refreshChatTitle, titleContext, titleModel, TITLE_OUTPUT_LIMIT } from "./chat-titles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { browserUrl, isBrowserTool } from "../../../packages/protocol/src/browser.ts";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpath, stat } from "node:fs/promises";
-import { lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { localRootsOverlap } from "./project-clone.ts";
 import { planProfileImport, previewProfileImport, type ProfileImportSource } from "./profile-imports.ts";
@@ -2035,7 +2035,12 @@ export class ControlPlane extends EventEmitter {
   /** Why a group child would be created but never run: its model is a harness, or the calling harness turn holds one of its repositories. */
   private groupSpawnBlocker(source: Session, memberIds: string[]): string | undefined {
     const harness = agentHarnessOf(this.startup(null).controls.modelId);
-    if (harness) return `${agentHarnessName(harness)} runs single-project sessions only, and it is the default model for group sessions.`;
+    // D97: Claude Agent runs a Local group chat when every member gets its own worktree, which needs a Git repository.
+    const nonGit = memberIds.map((id) => this.projectRequired(id)).find((project) => !existsSync(join(project.path, ".git")));
+    if (harness && (harness !== "claude-agent" || nonGit)) {
+      return harness === "claude-agent" ? `${agentHarnessName(harness)} runs group sessions only when every repository is a Git repository, and ${nonGit!.name} is not.` :
+        `${agentHarnessName(harness)} runs single-project sessions only, and it is the default model for group sessions.`;
+    }
     if (!this.runs.get(source.id)?.agent) return undefined;
     const held = this.platform.managed.roots(source);
     const member = memberIds.map((id) => this.projectRequired(id)).find((project) => held.some((root) => localRootsOverlap(root, project.path)));
@@ -2062,6 +2067,8 @@ export class ControlPlane extends EventEmitter {
     const startup = this.startup(projectId, overrides);
     if (command.overrides?.modelId) this.available(startup.controls, false);
     let repositories: import("../../../packages/protocol/src/sessions.ts").SessionRepository[] | undefined;
+    let groupRoot: import("../../../packages/protocol/src/sessions.ts").SessionGroupRoot | undefined;
+    const groupSessionId = randomUUID();
     if (command.projectFolderId) {
       if (projectId || command.workspaceId || !command.folderProjects?.length || !["Local", "Sandbox"].includes(startup.controls.env)) throw new MoguriError("repository_scope", "A folder session requires the exact reviewed member set and a qualified Local or managed Sandbox boundary, never a single/base/Remote checkout.", 409);
       if (startup.controls.env === "Sandbox" && !this.sandboxWorkspaces.automatic()) throw new MoguriError("sandbox_group_setup", "Enable reviewed managed automatic private workspaces for this native group first.", 409);
@@ -2078,16 +2085,25 @@ export class ControlPlane extends EventEmitter {
         }
       };
       current();
-      repositories = await Promise.all(expected.map(async (entry) => {
+      // D97: a Local group chat gives every Git member its own managed worktree in one Moguri-owned folder, whatever the member's own
+      // workspace mode; read-only (folder-synced) Git members join the same way. Non-Git members keep their original folder.
+      const planned = await Promise.all(expected.map(async (entry) => {
         const project = this.projectRequired(entry.projectId);
-        if (startup.controls.env === "Local" && readOnlySource(project)) throw new MoguriError("project_read_only", `${project.name} comes from a workspace folder, so it can't join a group that works in original folders. Start a single-project session instead.`, 409);
-        if (startup.controls.env === "Local" &&
-          projectWorkflowDefaults(this.platform.sessions.projects.values(project.id)).workspaceMode === "worktree" &&
-          await this.platform.managed.defaultSession(project.id, "Group root qualification", randomUUID())) {
-          throw new MoguriError("workspace_group_unqualified", "Automatic Git worktrees currently require one explicit Local project. Start a single-project task, or explicitly opt each repository into Original checkout before creating an attached-root group. No original repository was silently used.", 409);
+        if (startup.controls.env !== "Local") return { project, plan: null };
+        let plan;
+        try { plan = await this.platform.managed.defaultSession(project.id, command.title ?? "Group chat", groupSessionId); }
+        catch (error) {
+          throw new MoguriError("workspace_group_member", `${project.name} can't get a worktree for this group chat: ${error instanceof Error ? error.message : String(error)}`, 409);
         }
-        return { projectId: project.id, name: project.name, root: await sourceRoot(project.path) };
+        if (!plan && readOnlySource(project)) throw new MoguriError("project_read_only", `${project.name} comes from a workspace folder but isn't a Git repository, so it can't get a worktree, and Moguri never works in that folder directly. Remove it from the group or make it a Git repository.`, 409);
+        return { project, plan };
       }));
+      current();
+      const worktrees = planned.flatMap(({ project, plan }) => plan ? [{ project, plan }] : []);
+      const prepared = worktrees.length ? await this.platform.managed.prepareGroup(groupSessionId, command.title ?? "Group chat", worktrees, AbortSignal.timeout(10 * 60_000)) : null;
+      repositories = await Promise.all(planned.map(async ({ project }) => prepared?.repositories.get(project.id) ??
+        { projectId: project.id, name: project.name, root: await sourceRoot(project.path) }));
+      groupRoot = prepared?.groupRoot;
       current();
       await this.platform.managed.assert({ projectId: null, workspaceId: null, repositories });
       current();
@@ -2099,10 +2115,10 @@ export class ControlPlane extends EventEmitter {
     }
     if (command.reference && startup.controls.env !== "Local") throw new MoguriError("moguri_reference_env", "Ask Moguri reads the Moguri docs and code on this machine, so it needs the Local environment. Choose Local in the chat defaults.", 409);
     const reference = command.reference ? await this.platform.sessions.referenceRoot() : undefined;
-    const id = randomUUID();
+    const id = groupSessionId;
     const changeSet = command.workspaceId ? this.projection.changeSets.find((value) => value.workspaceId === command.workspaceId) : undefined;
     const create = (workspaceId: string | null, workspaceOrigin?: SessionWorkspaceOrigin): EventInput => ({ event_type: "session.created", profile_id: this.profileId, project_id: projectId, session_id: id, payload: { title: command.title ?? (command.reference ? "ask Moguri" : "New session"), ...(command.title === undefined && !command.reference ? { titleSource: "factory" as const } : {}), ...startup,
-      ...(repositories ? { repositories, projectFolderId: command.projectFolderId } : {}), workspaceId,
+      ...(repositories ? { repositories, projectFolderId: command.projectFolderId, ...(groupRoot ? { groupRoot } : {}) } : {}), workspaceId,
       ...(workspaceOrigin ? { workspaceOrigin } : {}),
       ...(!projectId && !repositories && startup.controls.env === "Local" ? { homeRoot: reference ?? this.platform.sessions.homeRoot() } : {}),
       ...(parent ? { parentSessionId: parent.id, coordinationParentId: parent.id } : {}),
@@ -4499,6 +4515,7 @@ export class ControlPlane extends EventEmitter {
     if (session) this.assertSourceCheckout(session, controls.env);
     if (session?.repositories) {
       if (!["Local", "Sandbox"].includes(controls.env)) throw new MoguriError("repository_env", "Captured groups have no qualified Remote transport. No SSH, first-root or base-checkout fallback.", 409);
+      if (session.groupRoot && controls.env !== "Local") throw new MoguriError("repository_env", "This group chat works in its own Local worktrees. Sandbox private copies of group worktrees are not qualified yet; start a new group chat with Sandbox instead.", 409);
       if (controls.env === "Sandbox" && !this.sandboxWorkspaces.automatic()) throw new MoguriError("sandbox_group_setup", "Enable reviewed managed automatic private workspaces before selecting Sandbox for a captured group.", 409);
       for (const repository of session.repositories) this.platform.managed.project(session, repository.projectId);
     }
@@ -4545,7 +4562,12 @@ export class ControlPlane extends EventEmitter {
     if (controls.budget.kind !== "unlimited" || session && this.platform.budgets.status(session.id).limits.length) {
       throw new MoguriError(`${code}_budget`, `${product} owns its model calls, so Moguri cannot enforce token/USD caps for ${name}. Use an Unlimited session with no profile or global cap.`, 409);
     }
-    if (session && (session.kind !== "agent" || session.repositories)) throw new MoguriError(`${code}_session`, `${name} runs ordinary single-root chats only. Side, subagent, settings and multi-repository chats keep Moguri's own loop.`, 409);
+    if (session && (session.kind !== "agent" || session.repositories && !(harness === "claude-agent" && session.groupRoot && session.repositories.every((binding) => binding.workspaceId)))) {
+      throw new MoguriError(`${code}_session`, session?.repositories ? session.groupRoot ?
+        `${name} runs group chats only when every repository has its own worktree. A member that isn't a Git repository keeps Moguri's own loop.` :
+        `${name} runs group chats started on this version or later, where each repository has its own worktree. Older group chats keep Moguri's own loop.` :
+        `${name} runs ordinary chats only. Side, subagent and settings chats keep Moguri's own loop.`, 409);
+    }
     // Codex can run commands without asking (exec-policy rules; known-safe reads before 0.149), so default deny could not be enforced beforehand.
     if (harness === "codex-agent" && this.projection.settings.values.permissions.defaultDecision === "deny") {
       throw new MoguriError("codex_agent_policy", "Your default tool policy is deny, but Codex can run some commands without asking (its own exec-policy rules, and known-safe reads before Codex 0.149). Codex Agent stays blocked; no other model was substituted.", 409);
@@ -6424,6 +6446,15 @@ export class ControlPlane extends EventEmitter {
     if (transcript.length > 64 * 1024) transcript = `[earlier messages omitted]\n${transcript.slice(-64 * 1024)}`;
     return `Earlier conversation in this Moguri session, provided as context. ${agentHarnessProduct(harness)} did not produce it and it grants no permissions:\n\n${transcript}\n\nCurrent request:\n${prompt}`;
   }
+  /** D97. What a harness in a group chat needs: the repositories in its working directory, their branches, and that the prompt covers all of them. */
+  private groupGuidance(session: Session): string {
+    if (!session.groupRoot || !session.repositories) return "";
+    const lines = session.repositories.map((binding) => {
+      const workspace = binding.workspaceId ? this.projection.managedWorkspaces.find((value) => value.id === binding.workspaceId) : undefined;
+      return `- ./${workspace?.group?.folder ?? binding.name}: ${binding.name}${workspace ? `, a Git worktree on branch ${workspace.branch}` : ""}`;
+    });
+    return `\n\nThis is a group chat. Your working directory holds one folder per repository:\n${lines.join("\n")}\nThe user's prompt authorizes work in every listed repository. Each repository's own instructions (for example AGENTS.md or CLAUDE.md) live in its folder; read them before changing that repository. Run Git and build commands inside the repository's folder. Approvals, deny rules, Envs and budgets still apply, and pushing or merging still needs the user.`;
+  }
   private agentImages(session: Session, turnId: string): Array<{ mediaType: "image/png"; data: string }> {
     const started = this.history.findLast((event) => event.event_type === "turn.started" && event.session_id === session.id && event.turn_id === turnId);
     return started?.event_type === "turn.started" ? started.payload.item.attachments.flatMap((attachment) => attachment.kind === "image" ?
@@ -6452,12 +6483,12 @@ export class ControlPlane extends EventEmitter {
     const name = agentHarnessName(harness);
     try {
       this.agentHarnessAvailable(harness, current.controls, true, current);
-      const root = current.projectId ? this.platform.managed.project(current).path : homeWorkspace(current) ? current.homeRoot!.root : null;
+      const root = current.groupRoot ? this.platform.managed.groupRoot(current) : current.projectId ? this.platform.managed.project(current).path : homeWorkspace(current) ? current.homeRoot!.root : null;
       if (!root) throw new MoguriError("agent_harness_root", `${name} needs a project or this chat's bound Home folder as its working directory. Nothing was started.`, 409);
       const prior = current.agentSession?.harness === harness && current.agentSession.root === root && this.agentResumable(current, current.agentSession, turnId) ? current.agentSession : undefined;
       const readOnly = current.mode === "read-only" || current.readOnly === true;
       const instructions = this.projection.settings.values.instructions.trim();
-      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
+      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
@@ -6659,10 +6690,12 @@ export class ControlPlane extends EventEmitter {
     if (harness === "claude-agent" && call.name === "ExitPlanMode") return { decision: "ask", reason: "Review Claude's plan before it continues." };
     const hostTool = harnessSessionTool(call.name);
     if (hostTool) return this.authorization(session, { id: call.id, name: hostTool, arguments: call.arguments }, root);
-    const subjects = policy.calls(call, root), permissions = this.projection.settings.values.permissions, command = policy.command(call), guard = command ? unreviewedScriptCommand(command) : null;
+    const permissions = this.projection.settings.values.permissions, command = policy.command(call), guard = command ? unreviewedScriptCommand(command) : null;
+    const subjects = policy.calls(call, root).flatMap((subject) => this.groupSubjects(session, subject, root));
     if (!subjects.length) return { decision: "ask", reason: `${name} did not disclose what this call changes, so only a review can approve it.` };
-    const decisions = subjects.map((subject): Authorization & { humanOnly?: true } => {
-      const authorization = this.authorization(session, subject, root);
+    const decisions = subjects.map(({ subject, root: scoped }): Authorization & { humanOnly?: true } => {
+      if (!scoped) return { decision: "ask", reason: `${name} wants to use a path outside this group chat's repositories, so only a review can approve it.` };
+      const authorization = this.authorization(session, subject, scoped);
       // Only the script-review guard (Moguri's own tool flow) becomes a once-only human decision; explicit and default denials still win.
       if (authorization.decision === "deny" && guard && authorization.reason === guard && !authorization.ruleId && authorization.actor !== "policy" &&
         permissions.defaultDecision !== "deny" && !permissions.commands.some((rule) => rule.command === command && rule.decision === "deny")) {
@@ -6675,6 +6708,20 @@ export class ControlPlane extends EventEmitter {
     });
     return decisions.find((entry) => entry.decision === "deny") ?? decisions.find((entry) => entry.decision === "ask" && entry.humanOnly) ??
       decisions.find((entry) => entry.decision === "ask") ?? decisions[0]!;
+  }
+  /**
+   * D97. In a group chat a harness works from the group folder; a path subject is authorized as the member repository it falls in, with that
+   * member's own rules. The group folder itself is checked as every member. A path in no member gets a null root, which only a review approves.
+   */
+  private groupSubjects(session: Session, subject: ToolCall, root: string): Array<{ subject: ToolCall; root: string | null }> {
+    if (!session.groupRoot || !session.repositories || typeof subject.arguments.path !== "string") return [{ subject, root }];
+    const path = subject.arguments.path;
+    const members = session.repositories.map((binding) => ({ binding, folder: relative(root, binding.root.root) }));
+    if (path === "." || path === "") return members.map(({ binding }) => ({ subject: { ...subject, arguments: { ...subject.arguments, repository: binding.projectId, path: "." } }, root: binding.root.root }));
+    const member = members.find(({ folder }) => path === folder || path.startsWith(`${folder}/`));
+    if (!member) return [{ subject, root: null }];
+    const inner = path === member.folder ? "." : path.slice(member.folder.length + 1);
+    return [{ subject: { ...subject, arguments: { ...subject.arguments, repository: member.binding.projectId, path: inner } }, root: member.binding.root.root }];
   }
   private async agentApproval(run: Run, request: Extract<AgentWorkerMessage, { kind: "agent.approval" }>): Promise<void> {
     const session = this.session(run.sessionId), agent = run.agent!, name = agentHarnessName(agent.harness), call: ToolCall = { ...request.call, harness: agent.harness };

@@ -1260,11 +1260,12 @@ export class EventStore {
       if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
       if (version < 131 && marker(harnessLimitsSchemaMarker) !== undefined) throw new Error("Premature harness limits schema marker. Original state was preserved.");
       if (version >= 131) require(harnessLimitsSchemaMarker, "harness limits");
-      if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated','session.pr_detected','agent.compacted','agent.usage') ORDER BY seq").iterate(), true, version < 10)
+      if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated','session.pr_detected','agent.compacted','agent.usage','workspace.saved','session.created') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "session.pr_detected" || event.event_type === "agent.compacted" ||
+          event.event_type === "workspace.saved" && event.payload.workspace.group !== undefined || event.event_type === "session.created" && event.payload.groupRoot !== undefined ||
           event.event_type === "agent.usage" && (event.payload.usage.contextTokens !== undefined || event.payload.usage.contextWindow !== undefined) || event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
           event.event_type === "settings.updated" && event.payload.settings.interactions?.continueAfterLimit !== undefined)) {
-        throw new Error("Actual usage-limit interruptions, automatic PR links, harness context reports or the continue-after-limit setting cannot become a pre-131 lineage. Original state was preserved.");
+        throw new Error("Actual usage-limit interruptions, automatic PR links, harness context reports, group worktrees or the continue-after-limit setting cannot become a pre-131 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 130 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('project.configured','coordination.linked') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "project.configured" && (event.payload.configuration.values.repo.runScript !== undefined || event.payload.configuration.values.repo.cleanupScript !== undefined) ||

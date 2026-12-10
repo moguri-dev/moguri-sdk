@@ -50,7 +50,7 @@ async function defaultModel(sdk: MoguriSdk, modelId: string) {
   await sdk.settings.update({ ...settings.values, startup: { global: { modelId }, profile: {} } }, settings.revision);
 }
 
-test("a grouped project falls back to a single-project session when the group cannot start, and reports that scope", async () => {
+test("a group with a Git worktree member starts a group session with its own worktree, and a harness default with a non-Git member falls back to one project", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const other = await secondProject(sdk, fixture.directory, "generated-worktree", fixture.modelId), child = (id: string) => fixture.service.controller.snapshot().sessions.find((session) => session.id === id)!;
@@ -61,12 +61,14 @@ test("a grouped project falls back to a single-project session when the group ca
     const configuration = (await sdk.projects.configuration(other)).configuration;
     await sdk.projects.configure(other, { ...configuration.values, repo: { ...configuration.values.repo, workspaceMode: "worktree" } }, configuration.revision);
     const source = (await sdk.sessions.create(fixture.session().projectId, "Generated orchestrator", { modelId: fixture.modelId }, undefined, "checkout")).id!;
-    const refused = child((await sdk.sessions.startInProject(source, other, "Generated task.")).id!);
-    assert.deepEqual([refused.projectId, refused.projectFolderId ?? null, refused.repositories, refused.title], [other, null, undefined, "Generated orchestrator (generated-worktree)"]);
-    assert.ok(refused.workspaceId, "the fallback keeps the target project's own worktree default");
+    // D97: the Git member gets its own worktree in the group's folder; the non-Git member keeps its original folder.
+    const grouped = child((await sdk.sessions.startInProject(source, other, "Generated task.")).id!);
+    assert.equal(grouped.projectId, null); assert.ok(grouped.groupRoot);
+    assert.deepEqual(grouped.repositories?.map((binding) => [binding.projectId, Boolean(binding.workspaceId)]).sort(),
+      [[fixture.session().projectId!, false], [other, true]].sort());
+    await defaultModel(sdk, claudeAgentModelId("sonnet"));
     const slash = await executeSlash(sdk, source, "/project-session generated-worktree Generated slash task.", "desktop");
     assert.match(slash.kind === "ok" ? slash.message : "", /single-project session/);
-    await defaultModel(sdk, claudeAgentModelId("sonnet"));
     const harness = child((await sdk.sessions.startInProject(source, other, "Generated harness-default task.")).id!);
     assert.deepEqual([harness.projectId, harness.repositories], [other, undefined]);
   } finally { sdk.disconnect(); await fixture.close(); }

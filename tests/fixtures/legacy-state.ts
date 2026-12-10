@@ -388,6 +388,7 @@ export function removeTokenlessUpdatesFixtureMarker(db: DatabaseSync, events: re
 /** Genuine 131 history (usage-limit interruptions, the continue-after-limit setting) cannot be relabelled. */
 export function removeHarnessLimitsFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
   if (events.some((event) => event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
+    event.event_type === "workspace.saved" && event.payload.workspace.group !== undefined || event.event_type === "session.created" && event.payload.groupRoot !== undefined ||
     event.event_type === "agent.compacted" || event.event_type === "agent.usage" && (event.payload.usage.contextTokens !== undefined || event.payload.usage.contextWindow !== undefined) ||
     event.event_type === "settings.updated" && event.payload.settings.interactions?.continueAfterLimit !== undefined)) {
     throw new Error("Generate genuine pre-131 history; actual usage-limit interruptions or their setting cannot be relabelled.");

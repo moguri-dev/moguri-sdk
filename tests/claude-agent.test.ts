@@ -11,6 +11,8 @@ import { claudeAgentEnvironment, claudeOwnOutputDirectories, claudeOwnOutputRead
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
 import { claudeAgentModelId, defaultClaudeAgentSettings, routingModelReady, claudeAgentModelInfo, type ClaudeAgentTransport, type UserSettings } from "../packages/protocol/src/index.ts";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
+import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { EventStore, claudeAgentSchemaMarker } from "../apps/service/src/store.ts";
 import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -330,6 +332,38 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     assert.equal(prompt.split("Using Bash.").length - 1, 3);
     assert.match(prompt, /<pasted-text lines="60"[^>]*>\ngenerated pasted line 0\n[\s\S]*generated pasted line 59\n<\/pasted-text>/);
   } finally { await fixture.close(); }
+});
+
+test("Claude Agent runs a group chat from its Moguri folder and each write is authorized as the repository it lands in", { skip: process.platform !== "darwin", timeout: ciTime(90_000) }, async () => {
+  const fixture = await claudeFixture("stream-json");
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+  try {
+    const secondPath = join(fixture.directory, "generated-group-second");
+    await mkdir(secondPath); await writeFile(join(secondPath, "second.txt"), "Generated second source.");
+    for (const path of [fixture.project, secondPath]) { git(path, "init", "-q", "-b", "main"); git(path, "add", "."); git(path, "commit", "-q", "-m", "Generated base"); }
+    const first = fixture.session().projectId!, second = (await sdk.projects.add(secondPath)).id!;
+    const revision = (id: string) => fixture.service.controller.snapshot().projectConfigurations.find((value) => value.projectId === id)?.revision ?? 0;
+    const group = await sdk.projects.group("Generated harness group", [{ projectId: first, revision: revision(first) }, { projectId: second, revision: revision(second) }]);
+    await waitFor(() => fixture.service.controller.snapshot().provider.models.some((model) => model.id === modelId), 15_000);
+    const created = await sdk.sessions.createFolder(group.id!, "Generated harness group work", { modelId, autonomy: "Autopilot" });
+    const session = () => fixture.service.controller.snapshot().sessions.find((value) => value.id === created.id)!;
+    await fixture.service.controller.dispatch(envelope({ type: "draft.save", sessionId: created.id!, expectedRevision: session().draft.revision, text: "generated claude group", attachments: [] }));
+    await fixture.service.controller.dispatch(envelope({ type: "message.send", sessionId: created.id!, expectedRevision: session().draft.revision, delivery: "queue" }));
+    // Autopilot approves writes inside each repository; a write to the group folder itself is outside every repository and needs a review.
+    const outside = await waitFor(() => session().pendingApproval, 20_000);
+    assert.match(String(outside.call.arguments.file_path), /generated-outside\.txt$/);
+    await fixture.service.controller.dispatch(envelope({ type: "approval.respond", sessionId: created.id!, approvalId: outside.id, allow: false }));
+    const done = await waitFor(() => !session().turnId && ["completed", "partial", "failed"].includes(session().status) ? session() : false, 20_000);
+    assert.equal(done.agentSession?.root, done.groupRoot?.root);
+    const folders = done.repositories!.map((binding) => binding.root.root.slice(done.groupRoot!.root.length + 1)).sort();
+    assert.ok(done.messages.some((message) => message.text === `Generated group writes: ${folders.join("+")} true,true,false`), done.lastError ?? "");
+    for (const binding of done.repositories!) assert.match(await readFile(join(binding.root.root, "generated-claude-group.txt"), "utf8"), /^Generated .* edit\.$/);
+    assert.equal(existsSync(join(secondPath, "generated-claude-group.txt")), false);
+    assert.equal(existsSync(join(done.groupRoot!.root, "generated-outside.txt")), false);
+    const args = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args?: string[] }).findLast((entry) => entry.args)!.args!;
+    assert.match(argument(args, "--append-system-prompt") ?? "", /This is a group chat[\s\S]*authorizes work in every listed repository/);
+  } finally { sdk.disconnect(); await fixture.close(); }
 });
 
 test("schema 107 upgrades to the Claude Agent marker and refuses premature markers or relabelled Claude history", async (t) => {

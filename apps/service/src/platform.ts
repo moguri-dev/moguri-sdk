@@ -520,8 +520,8 @@ export class PlatformRuntime {
       access: (scope) => this.github.controllerAccountAllowed() ? "gh-cli" : scope.access,
       branch: async (session, signal) => {
         if (!session.projectId || !session.workspaceId) return null;
-        await this.managed.assert({ projectId: session.projectId, workspaceId: session.workspaceId });
-        return readBranchHead(this.managed.filesystem(session).root, signal);
+        // Read-only: checks the worktree's identity without adopting a branch change, which only a turn or an explicit reconcile may do.
+        return readBranchHead(this.managed.project({ projectId: session.projectId, workspaceId: session.workspaceId, repositories: undefined }).path, signal);
       },
     }, this.workspace.integrations, options.integrations?.prRefreshMs);
     this.prAutomation = new PrAutomationRuntime({
