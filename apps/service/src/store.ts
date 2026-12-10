@@ -1722,6 +1722,49 @@ export class EventStore {
     if (redundant.length) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
     return { issues, jobs, ms: Date.now() - began };
   }
+  /**
+   * Drops streamed `assistant.delta` text of steps whose `model.completed` or `agent.message` (which replace the message with its full
+   * text) was retained later in the same session, keeping each step's first delta for timing. Partial text of steps that never completed
+   * stays. Only plaintext headers are read. A full pass runs once `threshold` deltas have accumulated since the previous pass.
+   */
+  compactStreamHistory(threshold = 2_000): { deltas: number; ms: number } {
+    const began = Date.now(), marker = "stream_compaction_seq";
+    const watermark = Number(this.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(marker)?.value ?? 0);
+    const type = "json_extract(data,'$.event_type')";
+    const pending = Number(this.db.prepare(`SELECT count(*) AS count FROM events INDEXED BY events_type_sequence WHERE ${type}='assistant.delta' AND seq>?`).get(watermark)?.count);
+    if (!(pending >= threshold)) return { deltas: 0, ms: Date.now() - began };
+    const through = Number(this.db.prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM events").get()?.seq);
+    const header = (row: Record<string, SQLOutputValue>) => typeof row.session === "string" && typeof row.step === "string" ? `${row.session}\n${row.step}` : null;
+    const completed = new Map<string, number>();
+    for (const row of this.db.prepare(`SELECT seq,json_extract(data,'$.session_id') AS session,json_extract(data,'$.step_id') AS step FROM events INDEXED BY events_type_sequence
+      WHERE ${type} IN ('model.completed','agent.message') ORDER BY seq`).iterate()) {
+      const key = header(row);
+      if (key) completed.set(key, Number(row.seq));
+    }
+    const redundant: number[] = [], first = new Set<string>();
+    for (const row of this.db.prepare(`SELECT seq,json_extract(data,'$.session_id') AS session,json_extract(data,'$.step_id') AS step FROM events INDEXED BY events_type_sequence
+      WHERE ${type}='assistant.delta' AND seq<=? ORDER BY seq`).iterate(through)) {
+      const key = header(row), done = key ? completed.get(key) : undefined;
+      if (!key || done === undefined || done < Number(row.seq)) continue;
+      if (first.has(key)) redundant.push(Number(row.seq)); else first.add(key);
+    }
+    const trigger = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='events_no_delete' AND tbl_name='events'").get()?.sql;
+    if (typeof trigger !== "string") throw new Error("The append-only event trigger is missing. State was preserved; no history was compacted.");
+    this.db.exec("PRAGMA secure_delete=OFF; BEGIN IMMEDIATE");
+    try {
+      if (redundant.length) {
+        this.db.exec("DROP TRIGGER events_no_delete");
+        const remove = this.db.prepare(`DELETE FROM events WHERE seq=? AND ${type}='assistant.delta'`);
+        for (const seq of redundant) remove.run(seq);
+        this.db.exec(trigger);
+      }
+      this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(marker, String(through));
+      this.db.exec("COMMIT");
+    } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+    finally { this.db.exec("PRAGMA secure_delete=ON"); }
+    if (redundant.length) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
+    return { deltas: redundant.length, ms: Date.now() - began };
+  }
   /** Event counts by type and file size, read from the type index and page metadata without decrypting history. */
   historyHealth(): { events: number; bytes: number; types: Array<{ type: string; count: number }> } {
     const types = this.db.prepare(`SELECT json_extract(data,'$.event_type') AS type,count(*) AS count FROM events INDEXED BY events_type_sequence

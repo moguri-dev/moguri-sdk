@@ -2149,6 +2149,13 @@ up to `commandReconnectWaitMs` (5000 by default; 0 refuses at once) for a
 reconnect before refusing with `disconnected`; nothing is sent while it waits,
 and a disposed client refuses at once.
 
+`assistant.delta` events arrive batched (up to 100 ms of text per session and
+step), not one per model chunk; concatenating them still yields the streamed
+text. After startup compaction a completed step may keep only its first
+fragment, so render a completed reply from `model.completed`/`agent.message`,
+not from retained deltas (D95). Each line of the standalone service's
+`service.log` starts with an ISO-8601 UTC timestamp.
+
 Embedding is explicit:
 
 ```ts

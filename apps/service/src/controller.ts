@@ -1197,7 +1197,34 @@ export class ControlPlane extends EventEmitter {
       .map((session) => ({ event_type: "session.configured", profile_id: this.profileId, project_id: session.projectId,
         session_id: session.id, payload: { controls: selectModelControls(session.controls, null) } }));
   }
+  /** Streamed text waiting to be committed as one `assistant.delta`, keyed by session and step. */
+  private readonly pendingDeltas = new Map<string, { sessionId: string; stepId: string; text: string }>();
+  private deltaTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * Streamed text is committed in batches (at most every 100 ms) instead of one event per provider chunk. Any other commit flushes the
+   * batch first, so every later event of that step, turn or session still follows its text.
+   */
+  private streamDelta(session: Session, stepId: string, text: string): void {
+    const key = `${session.id}\n${stepId}`, pending = this.pendingDeltas.get(key);
+    if (pending) pending.text += text; else this.pendingDeltas.set(key, { sessionId: session.id, stepId, text });
+    this.deltaTimer ??= setTimeout(() => { this.deltaTimer = undefined; this.flushDeltas(); }, 100);
+  }
+  private flushDeltas(): void {
+    if (!this.pendingDeltas.size) return;
+    clearTimeout(this.deltaTimer); this.deltaTimer = undefined;
+    const pending = [...this.pendingDeltas.values()];
+    this.pendingDeltas.clear();
+    const events = pending.flatMap(({ sessionId, stepId, text }) => {
+      const session = this.projection.sessions.find((value) => value.id === sessionId);
+      return session ? [this.event(session, "assistant.delta", { text }, stepId)] : [];
+    });
+    if (events.length) {
+      try { this.commit(events); }
+      catch (error) { console.error("Streamed text could not be retained; the completed response still records the full text:", error instanceof MoguriError ? error.code : "assistant_delta"); }
+    }
+  }
   private commit(events: EventInput[], receipt?: { id: string; digest: string; result: CommandResult }, forget?: ForgetRequest): void {
+    if (this.pendingDeltas.size) this.flushDeltas();
     if (events.some((event) => event.profile_id !== this.profileId)) throw new MoguriError("profile_event_scope", "An effect attempted to leave its owning profile. No cross-profile event was committed.", 409);
     events = this.platform?.checkpoints.bindAdmissions(events) ?? events;
     for (const event of events) if (event.session_id) {
@@ -6531,7 +6558,7 @@ export class ControlPlane extends EventEmitter {
         return;
       case "agent.delta":
         if (!agent.steps.has(message.stepId)) throw new MoguriError("agent_harness_step", `${name} text has no started step.`, 409);
-        this.commit([this.event(session, "assistant.delta", { text: message.text }, message.stepId)]);
+        this.streamDelta(session, message.stepId, message.text);
         return;
       case "agent.response": {
         if (!agent.steps.has(message.stepId)) throw new MoguriError("agent_harness_step", `${name} response has no started step.`, 409);
@@ -8143,7 +8170,7 @@ export class ControlPlane extends EventEmitter {
     if (request.kind === "delta") {
       if (!run.inFlight) throw new Error("Unexpected model delta.");
       if (run.kupo || run.automaticCompaction) return;
-      this.commit([this.event(session, "assistant.delta", { text: request.text }, request.stepId)]);
+      this.streamDelta(session, request.stepId, request.text);
       return;
     }
     if (request.kind === "model.complete") {
@@ -9022,6 +9049,7 @@ export class ControlPlane extends EventEmitter {
   }
   async close(options: RuntimeCloseOptions = {}): Promise<void> {
     this.shuttingDown = true;
+    this.flushDeltas();
     this.platform.sessions.terminals.beginClose();
     this.providerStartupAbort.abort();
     this.intake.close();

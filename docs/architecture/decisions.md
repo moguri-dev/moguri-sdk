@@ -3075,3 +3075,27 @@ older state.
 - **Process cleanup.** macOS answers EPERM when signalling a process group whose
   leader already exited; that is no longer logged as unconfirmed cleanup.
 
+
+## D95. Batched streamed text, stream compaction and dated service.log lines
+
+**Decision, 2026-12-10.** Owner request (slow service with an 800 MB
+`state.sqlite`). No protocol or schema version change: event types and payloads
+are unchanged, and the compaction watermark lives in `retention_metadata`.
+
+- **Batching.** The service no longer commits one `assistant.delta` per model or
+  harness chunk. Text for the same session and step is joined for up to 100 ms,
+  and any pending text is committed before every other event and on shutdown,
+  so order relative to `model.completed`, tool calls and cancellation is
+  preserved. A crash can lose at most the last 100 ms of streamed preview text;
+  the completed reply is still recorded by `model.completed`/`agent.message`.
+- **Startup compaction.** Once at least 2,000 deltas follow the last watermark,
+  startup deletes the redundant `assistant.delta` rows of steps whose final text
+  is already recorded later in the log, keeping one fragment per step. Steps
+  without a completion (stopped, failed, interrupted) keep every fragment
+  because their partial text is the only record. The pass reads only event
+  headers, re-creates the append-only trigger and vacuums, like the polling
+  compaction in `docs/architecture/startup-responsiveness.md`.
+- **Not compacted.** `operation.recorded` (accounting and cancellation
+  evidence) and `draft.saved` (draft revisions and their checks) stay complete.
+- **service.log** lines are prefixed with an ISO-8601 UTC timestamp, including
+  continuation lines. Embedded runtimes keep the host's console untouched.
