@@ -2174,8 +2174,10 @@ export class ControlPlane extends EventEmitter {
       const provider = limit.harness === "claude-agent" ? this.claudeAgent : limit.harness === "codex-agent" ? this.codexAgent : this.acpAgents[limit.harness];
       const at = Date.parse(limit.resumeAt);
       // After a restart the harness may still be probing or not list the chat's model yet; look again shortly rather than spend the
-      // one attempt on an unavailable model. After ten minutes the attempt runs and reports why it couldn't continue.
-      const waiting = (provider.discovering || !this.provider.state.models.some((model) => model.id === controls.modelId)) && now < at + 10 * 60_000;
+      // one attempt on an unavailable model. Ten minutes after the later of the reset and this service's first check, the attempt runs
+      // and reports why it couldn't continue (a reset long past at restart must not skip the wait).
+      const waiting = (provider.discovering || !this.provider.state.models.some((model) => model.id === controls.modelId)) &&
+        now < Math.max(at, this.limitWaitFrom ??= now) + 10 * 60_000;
       return [{ id, turnId, at: waiting ? Math.max(at, now + 5000) : at }];
     });
   }
@@ -6605,6 +6607,8 @@ export class ControlPlane extends EventEmitter {
     if (!reads.every((read) => this.authorization(session, read, root).decision === "allow")) return null;
     return "Codex ran this read-only command inside its sandbox without asking; Moguri checked each read against your policy afterwards.";
   }
+  /** The intake clock's time at this service's first continuation check, which bounds the wait for a harness model after a restart. */
+  private limitWaitFrom?: number;
   private agentPolicy(harness: AgentHarness) {
     if (isAcpHarness(harness)) return { readOnly: acpReadOnlyTool, edit: acpEditTool, calls: acpPolicyCalls, command: acpCommand };
     return harness === "claude-agent" ?
