@@ -49,6 +49,8 @@ test("actual generation controller SIGKILL never replays before admission, in fl
         assert.equal(budget.totals.calls, mode === "before-admission" ? 0 : 1);
         if (mode === "retained") { assert.equal(budget.totals.reportedTokens, 42); assert.equal(budget.totals.heldTokens, 0); }
         else if (mode !== "before-admission") { assert.equal(budget.totals.reportedTokens, null); assert.ok(budget.totals.heldTokens! > 0); }
+        // Background PR detection reads this worktree's branch again after the recovered turn.finished; stop it so only the replayed command can reach the guard.
+        restarted.controller.platform.sessionPrs.close();
         const root = t.mock.method(restarted.controller.platform.managed, "project", () => { throw new Error("Recovered generation cannot re-probe a root."); });
         assert.equal((await current.command(command, commandId)).id, id); assert.equal(root.mock.callCount(), 0); root.mock.restore();
         assert.equal(provider.requests.length, mode === "before-admission" ? 0 : 1);
