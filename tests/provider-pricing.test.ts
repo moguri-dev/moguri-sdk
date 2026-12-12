@@ -5,7 +5,7 @@ import { effectivePriceCatalogs, estimateRateMicros, matchProviderRate, parsePro
   stalePriceProviders } from "../apps/service/src/provider-pricing.ts";
 import { bundledPriceAgeFailure } from "../scripts/check-price-freshness.ts";
 
-const now = Date.parse("2026-11-25T00:00:00.000Z");
+const now = Date.parse(`${REFERENCE_PRICES_OBSERVED_AT}T00:00:00.000Z`);
 const catalogs = () => referencePriceCatalogs();
 const match = (id: string, name = id, date = now) => matchProviderRate({ id, apiModelId: id, name }, catalogs(), 30, date);
 
@@ -38,12 +38,14 @@ test("long-context thresholds, dated successors, promotional expiry and stale so
   assert.equal(estimateRateMicros(rate, 272000, 1000), 554000);
   assert.equal(estimateRateMicros(rate, 272001, 1000), 1103004);
   assert.equal(match("claude-opus-5.5", undefined, now + 31 * 86400000).rate, null);
-  assert.equal(match("gemini-4-argon", undefined, Date.parse("2026-11-30T23:59:59.000Z")).rate?.inputUsdPerMillion, 2);
-  const successor = match("gemini-4-argon", undefined, Date.parse("2026-12-01T00:00:00.000Z")).rate!;
-  assert.deepEqual([successor.inputUsdPerMillion, successor.outputUsdPerMillion, successor.effectiveAt], [4, 20, "2026-12-01"]);
+  assert.equal(match("gemini-3.8-flash", undefined, Date.parse("2026-12-31T23:59:59.000Z")).rate?.inputUsdPerMillion, 0.75);
+  const successor = match("gemini-3.8-flash", undefined, Date.parse("2027-01-01T00:00:00.000Z")).rate!;
+  assert.deepEqual([successor.inputUsdPerMillion, successor.outputUsdPerMillion, successor.effectiveAt], [1.5, 7.5, "2027-01-01"]);
   assert.equal(successor.source === "provider-api-equivalent" ? successor.pricing.validUntil : "", undefined);
   assert.equal(publishedPrice({ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, catalogs(), Date.parse("2027-01-01T00:00:00.000Z"))?.price.inputUsdPerMillion, 1.5);
-  assert.equal(match("gpt-5.6-sol", undefined, Date.parse("2026-12-01T00:00:00.000Z")).rate, null);
+  const promotional = [{ ...catalogs()[1]!, prices: [{ modelId: "generated-promotional", inputUsdPerMillion: 4, outputUsdPerMillion: 20, validUntil: REFERENCE_PRICES_OBSERVED_AT }] }];
+  const promotion = (date: number) => matchProviderRate({ id: "generated-promotional", name: "generated-promotional" }, promotional, 30, date).rate;
+  assert.equal(promotion(now + 86400000 - 1)?.inputUsdPerMillion, 4); assert.equal(promotion(now + 86400000), null);
   assert.equal(match("claude-opus-5.5", undefined, now - 86400000).rate, null);
 });
 
@@ -60,6 +62,10 @@ test("official price-table parsers ignore batch/free tiers and reject incomplete
 | Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | gpt-6.1-sol | $2 | $10 | $0.10 | $2.50 | $5 | $4 | $15 | $0.20 | $5 | $10 |
+### Fast pricing data
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gpt-6.1-sol | $4 | $20 | $0.20 | $5 | $10 | $8 | $30 | $0.40 | $10 | $20 |
 ### Batch pricing data
 | Model | Input | Output |
 | --- | --- | --- |
@@ -171,6 +177,7 @@ test("the newest catalog per provider wins, stale providers are listed and old G
   assert.deepEqual(stalePriceProviders([older, ...bundled.slice(1)], 20, now), [older.provider]);
   assert.equal(stalePriceProviders(bundled, 30, now + 31 * 86400000).length, bundled.length);
   assert.ok(isProviderPriceSource("google", PROVIDER_PRICE_SOURCES.google) && isProviderPriceSource("google", LEGACY_PROVIDER_PRICE_SOURCES.google[0]!));
+  assert.ok(isProviderPriceSource("xai", PROVIDER_PRICE_SOURCES.xai) && isProviderPriceSource("xai", "https://docs.x.ai/developers/models"));
   assert.equal(isProviderPriceSource("openai", LEGACY_PROVIDER_PRICE_SOURCES.google[0]!), false);
 });
 

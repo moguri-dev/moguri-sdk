@@ -2486,6 +2486,13 @@ Protocol 123.
 Protocol 123's store step only advances `user_version`; existing rows stay
 valid.
 
+**Recheck, 2026-12-12.** The table was rechecked against the four official
+pages, again removing models they no longer list. xAI prices are now read
+from `https://docs.grok.com/developers/models`, where `docs.x.ai` redirects;
+recorded catalogs with the old source still replay. The OpenAI page gained
+Fast and Ultrafast tables after the Standard ones, so the Standard tables
+are read up to the next heading instead of up to the Batch heading.
+
 ## D78. Deletion acknowledges from memory and re-authenticates afterwards
 
 **Decision, 2026-11-25, by the project owner**, tracked by
