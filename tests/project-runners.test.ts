@@ -46,7 +46,7 @@ test("run and cleanup settings must name project scripts, and removing a session
     assert.ok(!fixture.service.controller.snapshot().sessions.some((value) => value.id === session));
     sdk.disconnect(); await fixture.service.close();
     const raw = new DatabaseSync(fixture.service.store.path);
-    try { raw.exec("DELETE FROM retention_metadata WHERE id='tokenless_updates_schema'; PRAGMA user_version=129"); } finally { raw.close(); }
+    try { raw.exec("DELETE FROM retention_metadata WHERE id IN ('tokenless_updates_schema','harness_limits_schema'); PRAGMA user_version=129"); } finally { raw.close(); }
     assert.throws(() => new EventStore(fixture.service.store.path, fixture.retentionKey), /pre-130 lineage/);
   } finally { sdk.disconnect(); await fixture.close(); }
 });

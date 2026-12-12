@@ -5,9 +5,11 @@ import { runtimeBuildVersion } from "./updates.ts";
 import { pinnedInstalledApplication } from "./bundle-tree.ts";
 import { SERVICE_LAUNCH_GENERATION_ENV, serviceLaunch } from "../../../packages/client/src/service-files.ts";
 import { join } from "node:path";
+import { installLogTimestamps } from "./log-timestamps.ts";
 
 export { startService };
 if (import.meta.main) {
+  installLogTimestamps();
   try {
     const launch = serviceLaunch(process.env);
     delete process.env[SERVICE_LAUNCH_GENERATION_ENV];

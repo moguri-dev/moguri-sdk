@@ -89,6 +89,10 @@ export function projectCandidateOwners(events: readonly StoredEvent[], profileId
       const session = sessions.get(event.session_id);
       if (session && !session.prUrl) session.prUrl = event.payload.association.scope.url;
     }
+    if (event.event_type === "session.pr_detected" && event.session_id) {
+      const session = sessions.get(event.session_id);
+      if (session && !session.prUrl) session.prUrl = event.payload.detection.scope.url;
+    }
     if (event.event_type === "session.workspace_bound" && event.session_id) {
       const session = sessions.get(event.session_id); if (session) session.workspaceId = event.payload.workspaceId;
     }
@@ -105,7 +109,7 @@ export function projectCandidateOwners(events: readonly StoredEvent[], profileId
         originSessionId: "originSessionId" in record ? record.originSessionId : record.sessionId, pullRequest: null } });
       bind();
     }
-    if (["session.created", "session.organized", "session.pr_associated", "session.workspace_bound", "issue.saved", "workspace.saved", "change_set.saved"].includes(event.event_type)) bind();
+    if (["session.created", "session.organized", "session.pr_associated", "session.pr_detected", "session.workspace_bound", "issue.saved", "workspace.saved", "change_set.saved"].includes(event.event_type)) bind();
     if (event.event_type === "candidate.owner_bound") {
       const owner = event.payload.owner, source = sources.get(owner.id), original = source?.owner;
       if (!Value.Check(CandidateOwnerSchema, owner) || !original || event.artifact_id !== owner.id ||

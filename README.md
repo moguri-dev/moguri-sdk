@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 ![Platform: macOS arm64](https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg)
-![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
+![Status: beta](https://img.shields.io/badge/status-beta-yellow.svg)
 
 `@moguri-dev/sdk` is the shared foundation of [Moguri](https://github.com/moguri-dev),
 a model-agnostic AI harness for engineering work. It contains the typed SDK,
@@ -11,7 +11,7 @@ model, tool, MCP, terminal, document and SSH workers. The Moguri desktop app
 and terminal UI are clients of this package.
 
 > [!NOTE]
-> This is an **alpha** for macOS on Apple silicon (Node.js 26). The source,
+> This is a **beta** for macOS on Apple silicon (Node.js 26). The source,
 > releases and package are public. GitHub Packages still needs a token to
 > install any npm package, and nothing is on npmjs yet.
 

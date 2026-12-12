@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import WebSocket from "ws";
 import { GLOBAL_PROFILE_ID, PROTOCOL_VERSION, type Snapshot } from "../packages/protocol/src/index.ts";
 import { MoguriSdk, phoneSlash } from "../packages/sdk/src/index.ts";
-import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, tokenlessUpdatesSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
+import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, harnessLimitsSchemaMarker, tokenlessUpdatesSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -111,10 +111,22 @@ test("a paired phone reads and steers within its scope only, with device provena
     assert.equal(snapshot.protocolVersion, PROTOCOL_VERSION);
     assert.ok(snapshot.sessions.some((session) => session.id === fixture.sessionId));
     for (const refused of [{ type: "policy.set", allowedEnvs: ["Sandbox"] }, { type: "application.phone.configure", expectedRevision: 0, changes: { enabled: false } },
-      { type: "approval.respond", sessionId: fixture.sessionId, approvalId: "generated", allow: true, remember: { scope: "session" } }]) {
+      { type: "approval.respond", sessionId: fixture.sessionId, approvalId: "generated", allow: true, remember: { scope: "session" } },
+      { type: "session.create", projectId: fixture.session().projectId, overrides: { autonomy: "Autopilot" } },
+      { type: "session.create", projectId: fixture.session().projectId, reference: "moguri" },
+      { type: "session.create", projectId: fixture.session().projectId, title: "Generated phone chat" }, { type: "session.create" },
+      { type: "queue.edit", sessionId: fixture.sessionId, messageId: "generated", expectedRevision: 0, text: "x", attachments: [] },
+      { type: "queue.add", sessionId: fixture.sessionId, expectedRevision: 0, text: "x", client: "desktop" }]) {
       const response = await command(origin, device.token, refused);
       assert.equal(response.status, 403); assert.equal(await errorCode(response), "phone_scope");
     }
+    const sessions = fixture.service.controller.snapshot().sessions.length;
+    const created = await command(origin, device.token, { type: "session.create", projectId: fixture.session().projectId });
+    assert.equal(created.status, 200);
+    const { id: phoneChatId } = await created.json() as { id: string };
+    const phoneChat = fixture.service.controller.snapshot().sessions.find((value) => value.id === phoneChatId)!;
+    assert.deepEqual([fixture.service.controller.snapshot().sessions.length, phoneChat.projectId], [sessions + 1, fixture.session().projectId]);
+    assert.deepEqual(phoneChat.controls, { env: "Local", modelId: null, autonomy: "Manual", budget: { kind: "unlimited" } }, "a phone chat uses the saved defaults");
     const session = fixture.session();
     assert.equal((await command(origin, device.token, { type: "draft.save", sessionId: fixture.sessionId, expectedRevision: session.draft.revision,
       text: "Please answer generated slow phone task.", attachments: [] })).status, 200);
@@ -128,9 +140,18 @@ test("a paired phone reads and steers within its scope only, with device provena
     assert.equal(((await receipt.json()) as { status: string }).status, "committed");
     assert.equal((await command(origin, device.token, { type: "session.stop", sessionId: fixture.sessionId })).status, 200);
     await waitFor(() => fixture.session().turnId === null);
+    const draft = fixture.session().draft.text;
+    assert.equal((await command(origin, device.token, { type: "queue.add", sessionId: fixture.sessionId, expectedRevision: fixture.session().queueRevision,
+      text: "Generated phone queued prompt.", held: true })).status, 200);
+    const queued = fixture.session().queue.find((item) => item.text === "Generated phone queued prompt.");
+    assert.ok(queued); assert.equal(fixture.session().draft.text, draft, "queueing from a phone never touches the shared draft");
+    assert.equal((await command(origin, device.token, { type: "queue.remove", sessionId: fixture.sessionId, messageId: queued.id,
+      expectedRevision: fixture.session().queueRevision })).status, 200);
+    assert.equal(fixture.session().queue.some((item) => item.id === queued.id), false);
     const admitted = fixture.service.store.view(GLOBAL_PROFILE_ID).events().filter((event) => event.event_type === "application.phone_command_admitted");
     assert.deepEqual(admitted.map((event) => event.event_type === "application.phone_command_admitted" && [event.payload.deviceId, event.payload.commandType]),
-      [[device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"]]);
+      [[device.deviceId, "session.create"], [device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"],
+        [device.deviceId, "queue.add"], [device.deviceId, "queue.remove"]]);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
@@ -208,13 +229,13 @@ test("protocol 127 adds the phone gateway marker and refuses phone history relab
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
     const store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(phoneGatewaySchemaMarker)?.value, "1");
     store.commit([{ event_type: "application.phone_configured", profile_id: GLOBAL_PROFILE_ID, payload: { revision: 1, settings: { enabled: true, port: 47_821, allowedLogins: [owner] } } }]);
     store.close();
-    raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
+    raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}'); PRAGMA user_version=126;`); raw.close();
     assert.throws(() => new EventStore(path, key), /Premature phone gateway schema marker/);
     raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id='${phoneGatewaySchemaMarker}';`); raw.close();
     assert.throws(() => new EventStore(path, key), /pre-127 lineage/);

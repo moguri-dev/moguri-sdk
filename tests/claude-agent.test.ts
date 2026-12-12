@@ -1,16 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
-import { claudeAgentEnvironment, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
+import { claudeAgentEnvironment, claudeOwnOutputDirectories, claudeOwnOutputRead, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
 import { claudeAgentModelId, defaultClaudeAgentSettings, routingModelReady, claudeAgentModelInfo, type ClaudeAgentTransport, type UserSettings } from "../packages/protocol/src/index.ts";
 import { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
+import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { EventStore, claudeAgentSchemaMarker } from "../apps/service/src/store.ts";
 import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -58,6 +60,47 @@ test("Claude stream normalization keeps per-block and cumulative assistant messa
   assert.deepEqual([usage.outcome, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens, usage.harnessEstimatedUsd], ["completed", 4, 3, 1, 4, 0.5]);
   assert.equal(summarizeResult({ subtype: "error_during_execution", errors: ["boom"] }, "s").diagnostic, "boom");
   assert.equal(summarizeResult({ subtype: "success" }, "s").inputTokens, null);
+});
+
+test("Claude context filling comes from the last main-agent call, a compact_boundary resets it, and the window from the main model's modelUsage", () => {
+  const frames: AgentWorkerMessage[] = [];
+  const normalizer = new ClaudeStreamNormalizer("11111111-1111-4111-8111-111111111111", (frame) => frames.push(frame));
+  normalizer.handle({ type: "system", subtype: "init", session_id: "11111111-1111-4111-8111-111111111111", model: "generated-main" });
+  normalizer.handle({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", model: "generated-main", content: [{ type: "text", text: "A" }],
+    usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 30 } } });
+  normalizer.handle({ type: "assistant", parent_tool_use_id: "toolu_parent", message: { id: "m2", model: "generated-small", content: [{ type: "text", text: "sub" }],
+    usage: { input_tokens: 99_999, output_tokens: 1 } } });
+  normalizer.handle({ type: "result", subtype: "success", modelUsage: { "generated-main": { inputTokens: 1, outputTokens: 1, contextWindow: 200_000 }, "generated-small": { inputTokens: 1, outputTokens: 1, contextWindow: 1 } } });
+  assert.deepEqual([normalizer.result?.contextTokens, normalizer.result?.contextWindow], [1240, 200_000]);
+  normalizer.handle({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 180_000 } });
+  normalizer.handle({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual" } });
+  assert.deepEqual(frames.filter((frame) => frame.kind === "agent.compacted"), [{ kind: "agent.compacted", trigger: "auto", preTokens: 180_000 }, { kind: "agent.compacted", trigger: "manual", preTokens: null }]);
+  normalizer.handle({ type: "result", subtype: "success", modelUsage: {} });
+  assert.deepEqual([normalizer.result?.contextTokens, normalizer.result?.contextWindow], [null, null]);
+});
+
+test("Claude Agent's own output folders are exact to the native session and survive no symlink or pattern escape", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-claude-home-")));
+  try {
+    const session = "11111111-2222-4333-8444-555555555555", root = "/generated/root.repo";
+    const dirs = claudeOwnOutputDirectories(session, root, { HOME: home }, 501);
+    const results = join(home, ".claude", "projects", "-generated-root-repo", session, "tool-results");
+    assert.ok(dirs.includes(results)); assert.ok(dirs.includes(join("/tmp", "claude-501", "-generated-root-repo", session, "tasks")));
+    assert.deepEqual(claudeOwnOutputDirectories("../escape", root, { HOME: home }, 501), []);
+    assert.deepEqual(claudeOwnOutputDirectories(session, root, { HOME: home, CLAUDE_CONFIG_DIR: join(home, "config") }, 501).filter((dir) => dir.includes("tool-results")), [join(home, "config", "projects", "-generated-root-repo", session, "tool-results")]);
+    const read = (name: string, input: Record<string, unknown>) => claudeOwnOutputRead({ id: "r", name, arguments: input }, dirs);
+    assert.equal(read("Read", { file_path: join(results, "a.txt") }), true);
+    assert.equal(read("Grep", { pattern: "x", path: results }), true);
+    assert.equal(read("Glob", { pattern: "/etc/*", path: results }), false);
+    assert.equal(read("Grep", { pattern: "x", path: results, glob: "../../*" }), false);
+    assert.equal(read("Read", { file_path: join(results, "..", "a.txt") }), false);
+    assert.equal(read("Read", { file_path: "tool-results/a.txt" }), false);
+    assert.equal(read("Write", { file_path: join(results, "a.txt") }), false);
+    assert.equal(read("Bash", { command: `cat ${join(results, "a.txt")}` }), false);
+    await mkdir(results, { recursive: true }); await writeFile(join(home, "secret.txt"), "generated");
+    await symlink(join(home, "secret.txt"), join(results, "link.txt"));
+    assert.equal(read("Read", { file_path: join(results, "link.txt") }), false);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test("Claude Agent maps tools onto Moguri policy subjects, curates its environment and stays out of Kupo pools", async () => {
@@ -240,6 +283,15 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     const first = await turn("generated claude text");
     assert.equal(first.status, "completed", first.lastError ?? ""); assert.equal(first.agentSession?.resumed, false);
     assert.notEqual(first.agentSession?.nativeSessionId, argument(unconfirmed, "--session-id"));
+    // Claude may read its own task output and tool results outside the root, but not another session's or an escape from them.
+    const own = await turn("generated claude own output");
+    assert.ok(own.messages.some((message) => message.text === "Generated own output reads: true,true,false,false"), own.lastError ?? "");
+    // D96: context filling from the last main-agent call, the reported window, and Claude Code's own compaction.
+    assert.deepEqual([own.agentContext?.usedTokens, own.agentContext?.contextWindow, own.agentContext?.compactions], [1240, 200_000, 0]);
+    const compacted = await turn("generated claude compact");
+    assert.deepEqual([compacted.agentContext?.compactions, compacted.agentContext?.lastCompaction?.trigger, compacted.agentContext?.lastCompaction?.preTokens, compacted.agentContext?.usedTokens],
+      [1, "auto", 150_000, 1240]);
+    assert.ok(fixture.service.controller.events(0).some((event) => event.event_type === "agent.compacted" && event.session_id === fixture.sessionId));
 
     await settings((values) => ({ ...values, permissions: { ...values.permissions, tools: [...values.permissions.tools, { id: "generated-deny-commands", tool: "run_command", decision: "deny", pathPrefix: "" }] } }));
     const denied = await turn("generated claude script");
@@ -280,6 +332,38 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     assert.equal(prompt.split("Using Bash.").length - 1, 3);
     assert.match(prompt, /<pasted-text lines="60"[^>]*>\ngenerated pasted line 0\n[\s\S]*generated pasted line 59\n<\/pasted-text>/);
   } finally { await fixture.close(); }
+});
+
+test("Claude Agent runs a group chat from its Moguri folder and each write is authorized as the repository it lands in", { skip: process.platform !== "darwin", timeout: ciTime(90_000) }, async () => {
+  const fixture = await claudeFixture("stream-json");
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+  try {
+    const secondPath = join(fixture.directory, "generated-group-second");
+    await mkdir(secondPath); await writeFile(join(secondPath, "second.txt"), "Generated second source.");
+    for (const path of [fixture.project, secondPath]) { git(path, "init", "-q", "-b", "main"); git(path, "add", "."); git(path, "commit", "-q", "-m", "Generated base"); }
+    const first = fixture.session().projectId!, second = (await sdk.projects.add(secondPath)).id!;
+    const revision = (id: string) => fixture.service.controller.snapshot().projectConfigurations.find((value) => value.projectId === id)?.revision ?? 0;
+    const group = await sdk.projects.group("Generated harness group", [{ projectId: first, revision: revision(first) }, { projectId: second, revision: revision(second) }]);
+    await waitFor(() => fixture.service.controller.snapshot().provider.models.some((model) => model.id === modelId), 15_000);
+    const created = await sdk.sessions.createFolder(group.id!, "Generated harness group work", { modelId, autonomy: "Autopilot" });
+    const session = () => fixture.service.controller.snapshot().sessions.find((value) => value.id === created.id)!;
+    await fixture.service.controller.dispatch(envelope({ type: "draft.save", sessionId: created.id!, expectedRevision: session().draft.revision, text: "generated claude group", attachments: [] }));
+    await fixture.service.controller.dispatch(envelope({ type: "message.send", sessionId: created.id!, expectedRevision: session().draft.revision, delivery: "queue" }));
+    // Autopilot approves writes inside each repository; a write to the group folder itself is outside every repository and needs a review.
+    const outside = await waitFor(() => session().pendingApproval, 20_000);
+    assert.match(String(outside.call.arguments.file_path), /generated-outside\.txt$/);
+    await fixture.service.controller.dispatch(envelope({ type: "approval.respond", sessionId: created.id!, approvalId: outside.id, allow: false }));
+    const done = await waitFor(() => !session().turnId && ["completed", "partial", "failed"].includes(session().status) ? session() : false, 20_000);
+    assert.equal(done.agentSession?.root, done.groupRoot?.root);
+    const folders = done.repositories!.map((binding) => binding.root.root.slice(done.groupRoot!.root.length + 1)).sort();
+    assert.ok(done.messages.some((message) => message.text === `Generated group writes: ${folders.join("+")} true,true,false`), done.lastError ?? "");
+    for (const binding of done.repositories!) assert.match(await readFile(join(binding.root.root, "generated-claude-group.txt"), "utf8"), /^Generated .* edit\.$/);
+    assert.equal(existsSync(join(secondPath, "generated-claude-group.txt")), false);
+    assert.equal(existsSync(join(done.groupRoot!.root, "generated-outside.txt")), false);
+    const args = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args?: string[] }).findLast((entry) => entry.args)!.args!;
+    assert.match(argument(args, "--append-system-prompt") ?? "", /This is a group chat[\s\S]*authorizes work in every listed repository/);
+  } finally { sdk.disconnect(); await fixture.close(); }
 });
 
 test("schema 107 upgrades to the Claude Agent marker and refuses premature markers or relabelled Claude history", async (t) => {

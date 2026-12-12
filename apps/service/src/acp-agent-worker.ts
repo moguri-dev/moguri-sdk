@@ -5,6 +5,8 @@ import { AgentApprovalReplySchema, type AcpWorkerStart, type AgentApprovalReply 
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
 import { acpInitialize } from "./acp-agent.ts";
 import { acpPromptUsage, acpUsdEstimate, AcpUpdateNormalizer, type AcpUsage } from "./acp-agent-stream.ts";
+import { HarnessSessionServer, stopSessionTools } from "./harness-session-server.ts";
+import { HARNESS_SESSION_SERVER } from "./harness-session-tools.ts";
 import { CodexAppServer, CodexRpcError, isJson, type CodexServerRequest } from "./codex-app-server.ts";
 
 type Json = Record<string, unknown>;
@@ -60,6 +62,8 @@ async function run(start: AcpWorkerStart): Promise<void> {
   const normalizer = new AcpUpdateNormalizer(start.model || null, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null, initialized = false, usage: AcpUsage | null = null, usd: number | null = null;
   const began = Date.now();
+  const tools = await HarnessSessionServer.openReviewed(start.readOnly, normalizer, approve);
+  const mcpServers = tools ? [{ name: HARNESS_SESSION_SERVER, ...tools.command, env: [] }] : [];
   try {
     const live = server = new CodexAppServer(agent.spawn(start.executable, start.args, start.root, start.environment), { label: spec.product, jsonrpc: true });
     live.onRequest = (owned) => { void answer(normalizer, owned); };
@@ -73,10 +77,10 @@ async function run(start: AcpWorkerStart): Promise<void> {
     if (start.sessionId) {
       if (!capabilities.loadSession) throw new Error(`${spec.product} no longer offers session loading. Nothing was sent.`);
       sessionId = start.sessionId; loading = true;
-      await race(live.request("session/load", { sessionId: start.sessionId, cwd: start.root, mcpServers: [] }), live.exit, "session load", spec.product);
+      await race(live.request("session/load", { sessionId: start.sessionId, cwd: start.root, mcpServers }), live.exit, "session load", spec.product);
       loading = false;
     } else {
-      const opened = await race(live.request("session/new", { cwd: start.root, mcpServers: [] }), live.exit, "session start", spec.product);
+      const opened = await race(live.request("session/new", { cwd: start.root, mcpServers }), live.exit, "session start", spec.product);
       sessionId = isJson(opened) && typeof opened.sessionId === "string" ? opened.sessionId : null;
       if (!sessionId || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId)) throw new Error(`${spec.product} did not open a usable session. Nothing was sent.`);
       const models = isJson(opened) ? opened : {};
@@ -109,12 +113,14 @@ async function run(start: AcpWorkerStart): Promise<void> {
       harnessEstimatedUsd: usd, numTurns: null, durationMs: Date.now() - began });
   }
   server?.close();
+  await tools?.close();
   await agent.finish(outcome, diagnostic, escalations);
 }
 function stop(): void {
   if (stopRequested) return;
   stopRequested = true; send({ kind: "ack" });
   failPending(approvalRequests, "The Moguri turn is stopping. No tool was approved.");
+  stopSessionTools();
   if (server && sessionId) server.notify("session/cancel", { sessionId });
   escalations.push(setTimeout(() => agent.signal("SIGTERM"), 2500), setTimeout(() => agent.signal("SIGKILL"), 3500));
 }

@@ -50,7 +50,7 @@ export class CodexAppServer {
     return spawn(executable, args, { cwd, env: environment, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
   }
   private write(value: Json): void { if (!this.closed && this.child.stdin?.writable) this.child.stdin.write(`${JSON.stringify(this.wire.jsonrpc ? { jsonrpc: "2.0", ...value } : value)}\n`); }
-  request(method: string, params: Json): Promise<unknown> {
+  request(method: string, params?: Json): Promise<unknown> {
     if (this.closed) return Promise.reject(new CodexRpcError(`${this.wire.label} is closed.`, null));
     const id = ++this.counter;
     return new Promise((resolve, reject) => { this.waiters.set(id, { resolve, reject }); this.write({ id, method, params }); });

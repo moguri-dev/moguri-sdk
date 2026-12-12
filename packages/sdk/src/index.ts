@@ -2,7 +2,7 @@ import { MoguriClient as TransportClient, ClientError } from "../../client/src/i
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, QuerySchema, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformQuery, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
-import type { Attachment, AttachmentAccess, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
+import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import { kupoProfileDraft, lineageDraft } from "./compound.ts";
 import { executeSlash, type SlashResult } from "./slash.ts";
 import { runInTerminal } from "./terminal-run.ts";
@@ -386,10 +386,11 @@ export class MoguriSdk extends TransportClient {
     interrupted: () => interruptedSessions(this.getState().snapshot?.sessions ?? []),
     /** Release the chat's waiting prompts and, when a turn was running, queue the continue workflow ahead of them. */
     continueInterrupted: (sessionId: string) => this.command({ type: "session.continue", sessionId }),
-    /** Continue every interrupted chat; one chat's failure doesn't stop the others. */
+    /** Continue every interrupted chat; one chat's failure doesn't stop the others. Chats waiting for a usage limit to reset keep waiting. */
     continueAllInterrupted: async () => {
       const results: { sessionId: string; error: string | null }[] = [];
       for (const session of interruptedSessions(this.getState().snapshot?.sessions ?? [])) {
+        if (Date.parse(session.interruption!.limit?.resetsAt ?? "") > Date.now()) continue;
         try { await this.command({ type: "session.continue", sessionId: session.id }); results.push({ sessionId: session.id, error: null }); }
         catch (error) { results.push({ sessionId: session.id, error: error instanceof Error ? error.message : "The chat could not be continued." }); }
       }
@@ -1065,6 +1066,10 @@ export class MoguriSdk extends TransportClient {
     /** Save a queued prompt's text and, optionally, its complete attachment list (kept ones plus captures staged with `attachments.queued`). */
     edit: (sessionId: string, messageId: string, text: string, attachments?: Attachment[], expectedRevision = this.queueRevision(sessionId)) =>
       this.command({ type: "queue.edit", sessionId, messageId, text, ...(attachments ? { attachments } : {}), expectedRevision }),
+    /** Queue a prompt or slash command directly (held with `held: true`) without reading or changing the composer draft. Returns the new item's `id`. */
+    add: (sessionId: string, text: string, options: { held?: boolean; client?: CommandClient; expectedRevision?: number } = {}) =>
+      this.command({ type: "queue.add", sessionId, text, expectedRevision: options.expectedRevision ?? this.queueRevision(sessionId),
+        ...(options.held ? { held: true } : {}), ...(options.client ? { client: options.client } : {}) }),
   };
   readonly plans = {
     read: (sessionId: string) => this.query({ type: "plan.read", sessionId }),

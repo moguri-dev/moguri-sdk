@@ -5,7 +5,7 @@ import { join, relative, isAbsolute } from "node:path";
 import {
   MoguriError, defaultProjectSettings, generatedBranchName, readOnlySource, type ManagedWorkspace, type WorkspaceInspection, type Project, type Session, type Snapshot,
   type ManagedWorkspaceCommand, type ManagedWorkspaceQuery, type ManagedWorkspaceResponse, type EventInput, type CommandResult, type CapabilityJob, type GitWorkspaceRegistration,
-  type GithubReviewDocument, type ParkedWorkspace,
+  type GithubReviewDocument, type ParkedWorkspace, type SessionRepository, type SessionGroupRoot,
 } from "../../../packages/protocol/src/index.ts";
 import { runProgram } from "./program.ts";
 import { profileIndexId } from "./store.ts";
@@ -189,8 +189,86 @@ export class ManagedWorkspaces {
     if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await realpath(parent) !== parent) throw new MoguriError("workspace_ownership", "The managed worktree parent is not canonical/private/user-owned. Inspect it; no arbitrary path was used.", 409);
     return { parent, ...(disk ? { volume: { kind: "virtual-disk" as const, diskId: disk.diskId } } : {}) };
   }
+  /** A folder name for each group member: its project name made path-safe, unique case-insensitively in the group. */
+  static groupFolders(names: readonly string[]): string[] {
+    const used = new Set<string>();
+    return names.map((name) => {
+      const base = name.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 100) || "repository";
+      let folder = base;
+      for (let index = 2; used.has(folder.toLowerCase()); index++) folder = `${base}-${index}`;
+      used.add(folder.toLowerCase());
+      return folder;
+    });
+  }
+  private async groupParent(sessionId: string): Promise<{ root: string; volume?: ManagedWorkspace["volume"] }> {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new MoguriError("workspace_identity", "Session identity is unsafe for a group workspace.");
+    const disk = this.volume?.current() ?? null;
+    const base = disk ? join(disk.root, this.profileFolder()) : await realpath(this.stateDir), groups = join(base, "groups"), root = join(groups, sessionId);
+    await mkdir(groups, { recursive: true, mode: 0o700 });
+    await mkdir(root, { mode: 0o700 });
+    for (const folder of [groups, root]) {
+      const metadata = await lstat(folder);
+      if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await realpath(folder) !== folder) {
+        throw new MoguriError("workspace_ownership", "The group workspace folder is not canonical/private/user-owned. Inspect it; no arbitrary path was used.", 409);
+      }
+    }
+    return { root, ...(disk ? { volume: { kind: "virtual-disk" as const, diskId: disk.diskId } } : {}) };
+  }
+  /**
+   * D97. Creates one managed worktree per Git member of a new group chat, each in its own subfolder of one private Moguri-owned folder.
+   * Members are prepared one at a time; the first failure stops the rest, keeps every created or partial worktree visible and names the
+   * member. Original checkouts, indexes and branches are never touched.
+   */
+  async prepareGroup(sessionId: string, title: string, members: readonly { project: Project; plan: Extract<ManagedWorkspaceCommand, { type: "workspace.create" }> }[],
+    signal: AbortSignal): Promise<{ groupRoot: SessionGroupRoot; repositories: Map<string, SessionRepository> }> {
+    if (!this.host.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_env", "Local Git preparation is excluded by allowed-env policy. No other transport or original checkout was substituted.", 403);
+    const { root, volume } = await this.groupParent(sessionId), folders = ManagedWorkspaces.groupFolders(members.map(({ project }) => project.name));
+    const rootMetadata = await lstat(root, { bigint: true }), repositories = new Map<string, SessionRepository>();
+    for (const [index, { project, plan }] of members.entries()) {
+      signal.throwIfAborted();
+      const folder = folders[index]!, settings = this.settings().configuration(project.id), id = randomUUID(), changeSetId = randomUUID();
+      let workspace: ManagedWorkspace | undefined;
+      try {
+        const disabledFilters = await this.filters(project, signal);
+        const baseCommit = (await this.git(project, ["rev-parse", "--verify", "--end-of-options", `${settings.values.repo.mainBranch}^{commit}`], signal, disabledFilters)).trim();
+        const common = await realpath((await this.git(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal, disabledFilters)).trim());
+        await this.git(project, ["check-ref-format", "--branch", plan.branch], signal, disabledFilters);
+        workspace = { id, projectId: project.id, path: join(root, folder), branch: plan.branch, baseCommit, gitCommonDir: common, status: "creating", revision: 0,
+          createdAt: new Date().toISOString(), jobId: null, diagnostic: `Preparing ${project.name} for group chat "${title.slice(0, 80)}".`, identity: null, changeSetId,
+          group: { sessionId, folder }, ...(volume ? { volume } : {}) };
+        this.host.commit([this.event(workspace), { event_type: "change_set.saved", profile_id: this.host.snapshot().profileId, project_id: project.id,
+          payload: { changeSet: { id: changeSetId, projectId: project.id, workspaceId: id, branch: plan.branch, baseCommit, issueId: null, prUrl: null, createdAt: workspace.createdAt } } }]);
+        await this.git(project, ["worktree", "add", "--no-checkout", "--lock", "--reason", `Moguri ${id}`, "-b", plan.branch, workspace.path, baseCommit], signal, disabledFilters);
+        const target = { ...project, path: workspace.path };
+        await this.git(target, ["read-tree", baseCommit], signal, disabledFilters);
+        await this.git(target, ["checkout-index", "--all"], signal, disabledFilters);
+        signal.throwIfAborted();
+        const metadata = await lstat(workspace.path, { bigint: true });
+        const identity = { device: String(metadata.dev), inode: String(metadata.ino) };
+        this.saved(id, { status: "ready", identity, diagnostic: null });
+        repositories.set(project.id, { projectId: project.id, name: project.name, root: { root: workspace.path, ...identity }, workspaceId: id });
+      } catch (error) {
+        if (workspace) this.saved(id, { status: "partial", diagnostic: "Group preparation stopped while creating this worktree. Inspect the retained root and branch; nothing was retried or deleted." });
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new MoguriError("workspace_group_member", `Moguri couldn't prepare ${project.name} for this group chat: ${reason} No agent was started and no original checkout was used.`, 409);
+      }
+    }
+    return { groupRoot: { root, device: String(rootMetadata.dev), inode: String(rootMetadata.ino) }, repositories };
+  }
+  /** The group chat's own folder, after checking it is still the exact private directory that was captured. */
+  groupRoot(session: Pick<Session, "groupRoot">): string {
+    const captured = session.groupRoot;
+    if (!captured) throw new MoguriError("workspace_group_root", "This chat has no Moguri-owned group folder.", 409);
+    let metadata;
+    try { metadata = lstatSync(captured.root, { bigint: true }); }
+    catch { throw new MoguriError("workspace_changed", "The group chat's folder is unavailable. Inspect it; no original checkout was used.", 409); }
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || String(metadata.ino) !== captured.inode || realpathSync(captured.root) !== captured.root) {
+      throw new MoguriError("workspace_changed", "The group chat's folder identity changed. Inspect it before continuing; no fallback root was used.", 409);
+    }
+    return captured.root;
+  }
   private expectedPath(workspace: ManagedWorkspace): void {
-    const expected = join(this.base(workspace), "worktrees", workspace.projectId, workspace.id);
+    const expected = workspace.group ? join(this.base(workspace), "groups", workspace.group.sessionId, workspace.group.folder) : join(this.base(workspace), "worktrees", workspace.projectId, workspace.id);
     if (workspace.path !== expected) throw new MoguriError("workspace_ownership", "This path is not the exact owned workspace location. No deletion or fallback was attempted.", 409);
   }
   project(session: Pick<Session, "projectId" | "workspaceId" | "repositories">, repository?: string): Project {
@@ -200,6 +278,13 @@ export class ManagedWorkspaces {
       const selected = session.repositories.filter((binding) => binding.projectId === repository || binding.name === repository);
       if (selected.length !== 1) throw new MoguriError("repository_scope", "Select exactly one original captured repository by ID or name. No foreign or renamed alias was adopted.", 409);
       const binding = selected[0]!, project = this.host.project(binding.projectId);
+      if (binding.workspaceId) {
+        const member = this.project({ projectId: project.id, workspaceId: binding.workspaceId, repositories: undefined });
+        if (member.path !== binding.root.root || this.workspace(binding.workspaceId).identity?.inode !== binding.root.inode) {
+          throw new MoguriError("workspace_changed", "The group member's worktree identity changed. Inspect it before continuing; no original checkout was used.", 409);
+        }
+        return member;
+      }
       if (project.path !== binding.root.root) throw new MoguriError("repository_changed", "The captured repository was relocated. Create a new folder session to review current roots; the original checkout was not substituted.", 409);
       let metadata;
       try { metadata = lstatSync(binding.root.root, { bigint: true }); }
@@ -247,12 +332,15 @@ export class ManagedWorkspaces {
       session.homeRoot && session.controls?.env === "Local" ? [session.homeRoot.root] : [];
   }
   leaseKey(session: Session): string | null {
-    return session.repositories ? `repositories:${JSON.stringify(session.repositories.map((binding) => binding.projectId).sort())}` :
+    return session.repositories ? `repositories:${JSON.stringify(session.repositories.map((binding) => binding.workspaceId ? `${binding.projectId}:${binding.workspaceId}` : binding.projectId).sort())}` :
       session.projectId ? `${session.projectId}:${session.workspaceId ?? "base"}` : null;
   }
   async assert(session: Pick<Session, "projectId" | "workspaceId" | "repositories" | "homeRoot"> & Partial<Pick<Session, "controls">>, signal?: AbortSignal): Promise<void> {
     if (session.repositories) {
-      for (const repository of session.repositories) { signal?.throwIfAborted(); this.project(session, repository.projectId); }
+      for (const repository of session.repositories) {
+        signal?.throwIfAborted(); this.project(session, repository.projectId);
+        if (repository.workspaceId) await this.assert({ projectId: repository.projectId, workspaceId: repository.workspaceId }, signal);
+      }
       return;
     }
     if (!session.projectId && session.homeRoot && session.controls?.env === "Local") { assertChatHome(session.homeRoot); return; }
@@ -476,7 +564,7 @@ export class ManagedWorkspaces {
     if (this.workspace(workspace.id).revision !== command.expectedRevision || this.active.has(workspace.id)) throw new MoguriError("workspace_conflict", "Another client changed or claimed this worktree during inspection.", 409);
     if (!this.host.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_env", "Allowed-env policy changed during inspection. No Local removal was admitted.", 403);
     if (workspace.status !== "ready" || inspection.diagnostic || inspection.status || !inspection.registered || !inspection.canonical) throw new MoguriError("workspace_dirty", inspection.diagnostic ?? "Remove only a clean, registered, ready worktree. Dirty/untracked content was preserved.", 409);
-    if (this.host.snapshot().sessions.some((session) => session.workspaceId === workspace.id)) throw new MoguriError("workspace_bound", "This worktree still has sessions, including archived ones. Delete/unbind fresh sessions explicitly first; retention never silently removes their root.", 409);
+    if (this.host.snapshot().sessions.some((session) => session.workspaceId === workspace.id || session.repositories?.some((binding) => binding.workspaceId === workspace.id))) throw new MoguriError("workspace_bound", "This worktree still has sessions, including archived ones. Delete/unbind fresh sessions explicitly first; retention never silently removes their root.", 409);
     const project = this.host.project(workspace.projectId);
     this.job(workspace.id, "workspace.remove", project.id, async (signal) => {
       try {

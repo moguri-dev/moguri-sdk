@@ -1,5 +1,14 @@
 # Responsive startup and session navigation
 
+## Streamed text and compaction
+
+An 800 MB personal `state.sqlite` was dominated by `assistant.delta`,
+`operation.recorded` and `draft.saved`. Deltas were committed once per model
+chunk. The service now batches streamed text per session and step for 100 ms
+and, at startup, removes redundant deltas of completed steps (keeping one
+fragment per step and every fragment of an unfinished step). Accounting and
+draft history stay complete. See D95 in `decisions.md`.
+
 ## GitHub observation churn and card-history compaction
 
 A personal 20-second opening came from retained card history, not the window.

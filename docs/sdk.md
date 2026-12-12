@@ -393,6 +393,21 @@ every chat's system prompt as an escaped `<user-name>` block, and
 `executeInterruptedCommand` is the shared `/interrupted` helper. See the
 [contract](architecture/interrupted-sessions.md).
 
+Protocol 131 adds cause `limit` with `interruption.limit` (`harness`,
+`resetsAt`, `resumeAt`) when Claude Agent or Codex Agent stops at its usage
+limit. The service continues the chat at `resumeAt` unless
+`settings.interactions.continueAfterLimit` is `false` (`/interrupted limits
+ask`); `continueAllInterrupted` skips chats whose limit has not reset yet.
+`describeInterruption(interruption, automatic)` and `describeHarnessLimit`
+give the shared wording. `Snapshot.harnessPlanLimits` holds the subscription
+windows a harness last reported (Claude Agent's 5-hour and weekly limits:
+`window`, `status`, `utilization` percent, `resetsAt`, `observedAt`). It lives
+in the service's memory and refreshes on each Claude Agent turn.
+`sessionPlanLimits(session, snapshot.harnessPlanLimits)` returns a Budget label
+such as `5h 42% · week 18%` for a harness chat with an unlimited budget, or null
+to show the budget as before; `describePlanLimits` formats one harness
+([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
+
 ### Automations (protocol 115)
 
 | Surface | Contract |
@@ -447,7 +462,10 @@ and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orch
 `application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`
 and `revoke(deviceId)` manage the phone gateway, and `phoneSlash`/`/phone` wrap
 them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
-what a paired phone may send. Routes, events and threat model:
+what a paired phone may send, matching the mobile client's `scope.ts`. Since
+protocol 131 that adds `session.create` (only `projectId`, a project ID or null
+for a free chat), `queue.add` (without `client`), `queue.edit` (without
+`attachments`), `queue.reorder` and `queue.remove`. Routes, events and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)
@@ -647,7 +665,11 @@ It reads only supplied observations and grants no child control or PID authority
 
 `sessionNavigationStatus(session, snapshot)` uses the same canonical indicators
 for Finished/Error/Needs attention/In progress filtering. Idle, held and stopped
-states are not relabeled successful or active. `compareSessionPrompts(a, b,
+states are not relabeled successful or active. `new` (New chat) marks an
+unarchived chat nobody used yet: no messages, nothing queued or running and an
+empty draft (`emptySession`), so stray empty chats are easy to find and remove.
+`SESSION_NAVIGATION_STATUSES` lists the filters with their labels in display
+order. `compareSessionPrompts(a, b,
 "newest" | "oldest")` compares each session's latest acknowledged user message,
 falling back to its real creation time only when unsent. These are pure view
 selectors: they do not rewrite stored order, group/pin ownership or lifecycle.
@@ -675,6 +697,40 @@ unread state or lifecycle. Metadata is not a user answer, PR-write permission
 or evidence that the session's work succeeded. Legacy missing draft remains
 unknown; project-free scope cannot inherit a root or authenticated account.
 The schema-54 marker upgrades transactionally without rewriting ciphertext.
+
+Since protocol 131 (D94) the observer first reads a Local project session's PR
+with the project's own setting. If that read fails (a private repository read
+without credentials answers 404, or 403 once the anonymous rate limit runs
+out), it uses the account rule of `session.pr_status`: the controller's GitHub
+CLI account unless a hard policy excludes it, and keeps doing so for that PR
+while it works. `scope.access` still records the project setting. `PullRequestLink` gains
+optional `checks: { total, failed, running, truncated }` (latest check runs plus
+commit statuses on the open head) and `movedTo` (GitHub's current URL after a
+repository rename or transfer; the recorded `url` keeps its identity). Failed
+reads back off from 2 up to 30 minutes per scope.
+
+`session.pr_detected { detection, actor: "service" }` (D94) links a session that
+has no PR: a recent (6 hours) Local session in its own ready managed worktree
+whose branch has exactly one open same-repository PR. It sets `prUrl`,
+`prObservation` and `Session.prDetected { branch, headSha, at }`; changing
+`prUrl` clears it. Shared project checkouts and ambiguous branches are never
+linked. A finished turn triggers a check at once, otherwise every 2 minutes.
+
+## Harness context filling and compaction
+
+`Session.agentContext` (protocol 131, D96) is the latest context filling the
+session's harness reported for its bound native session:
+`{ harness, nativeSessionId, usedTokens, contextWindow, observedAt, compactions,
+lastCompaction: { trigger: "auto" | "manual", preTokens, at } | null }`. Claude
+Agent reports `usedTokens` (input, cache reads, cache writes and output of the
+turn's last main-agent call) and `contextWindow` at the end of each turn via
+optional `agent.usage.usage.contextTokens`/`contextWindow`; show the ratio as
+the harness's report, not a Moguri estimate. `agent.compacted { harness,
+nativeSessionId, trigger, preTokens }` arrives as soon as Claude Code compacts
+(automatically or on `/compact`) and sets `usedTokens` to null until the next
+turn reports. Per-turn and per-session token totals stay in retained telemetry
+(`agent.usage` per turn, summed per session); its USD figure is the harness's
+own estimate, separate from provider-reported and billed cost.
 
 ## Execution-machine model readiness
 
@@ -723,6 +779,26 @@ fail without selecting a first member, common parent or HOME. All captured
 roots participate in writer admission, cancellation and uncertain-work
 quarantine, including across profiles. Per-member folder restrictions and
 project-scoped approval grants bind the actual selected repository.
+
+Local group chats (D97, protocol 131). A new Local `createFolder` chat gives
+every Git member its own managed worktree on a new branch, in one private
+Moguri-owned folder: `Session.groupRoot { root, device, inode }` holds one
+subfolder per member (`ManagedWorkspace.group { sessionId, folder }`, folder
+names made path-safe and unique). Each such `repositories[]` entry carries its
+`workspaceId`, and its `root` is the worktree. A member's own workspace mode
+never blocks a group chat, and folder-synced (read-only) Git members join the
+same way; their original folder stays untouched. Non-Git members keep their
+original folder (a read-only one is refused with `project_read_only`). Members
+are prepared one at a time; the first failure refuses the chat with
+`workspace_group_member` naming the repository, keeps already prepared or partial
+worktrees visible for inspection and starts nothing. Claude Agent runs a group
+chat whose members all have worktrees with `groupRoot` as its working
+directory; each harness path is authorized as the member it falls in (the group
+folder itself as every member; a path in no member needs a review). Moguri's own
+loop keeps selecting a member by `repository`, which now resolves to its
+worktree. A worktree group chat stays Local (`repository_env`), and a member
+worktree bound to a chat cannot be removed. Group chats created earlier keep
+their captured original roots.
 
 CLI/TUI/desktop share `/folder-group {"name":"Folder","projectIds":["ID","ID"]}`
 and `/folder-chat [FOLDER_ID] [Local|Sandbox]`; without an argument it lists
@@ -1579,9 +1655,12 @@ the bundled Moguri docs and code (any harness), and
 `sessions.startInProject(sessionId, projectId, prompt, title?)`, which starts a
 linked child session in another project that the source session orchestrates
 (group-level when both projects share a group). Agents in Moguri's own loop
-reach the same through the `start_project_session` tool, which always asks
-the user. Every client gets `/project-session PROJECT TASK` (project name or
-ID).
+and, since protocol 131, agent harnesses reach the same through the
+`start_project_session` tool, which always asks the user. Every client gets
+`/project-session PROJECT TASK` (project name or ID). When a group session
+cannot start, the result has `scope: "project"` and `groupFallback` with the
+reason, and the child is a single-project session in the target project
+([D91](architecture/decisions.md#d91-agent-harnesses-start-sessions-in-other-projects)).
 
 `questions.skip(questionId, revision)` records the actual user's explicit skip
 (`answer.skipped: true`, text `Skipped`, schema 107). The model receives
@@ -2099,6 +2178,21 @@ debounced refreshes, so it can trail a change another client just committed.
 `await sdk.refresh()` resolves only after reading a snapshot requested after the
 call, even while an older refresh is still in flight, so the state then reflects
 every change committed before it.
+
+A failed snapshot refresh while the authenticated event connection is open is
+transient: `status` stays `connected`, `error` says the refresh is retrying,
+and the next refresh clears it. Only a closed or unauthenticated event
+connection, or an incompatible protocol, sets `disconnected`. `command()` waits
+up to `commandReconnectWaitMs` (5000 by default; 0 refuses at once) for a
+reconnect before refusing with `disconnected`; nothing is sent while it waits,
+and a disposed client refuses at once.
+
+`assistant.delta` events arrive batched (up to 100 ms of text per session and
+step), not one per model chunk; concatenating them still yields the streamed
+text. After startup compaction a completed step may keep only its first
+fragment, so render a completed reply from `model.completed`/`agent.message`,
+not from retained deltas (D95). Each line of the standalone service's
+`service.log` starts with an ISO-8601 UTC timestamp.
 
 Embedding is explicit:
 
@@ -3009,8 +3103,23 @@ text, attachments?)` saves a queued prompt; pass the complete attachment list,
 using kept entries plus captures from `attachments.queued.file|document|image|
 folder|github|session(sessionId, messageId, ...)`, which return `{ id,
 attachment }` for the staged capture without touching the draft;
-`attachments.queued.list(sessionId, messageId)` lists what's staged. See
+`attachments.queued.list(sessionId, messageId)` lists what's staged. Since
+protocol 131 `queue.edit` and `queue.remove` conflict only when that prompt
+changed after the client's `expectedRevision` (`Session.queueItemRevisions`,
+`queueItemConflict`), so another prompt starting or being steered in while
+the editor is open no longer fails the save; `queue.reorder` still needs the
+exact `queueRevision`. See
 [queued prompt editing](architecture/session-workspace.md#queued-prompt-editing-and-send-now).
+
+`prompts.add(sessionId, text, { held?, client?, expectedRevision? })` (command
+`queue.add { sessionId, expectedRevision, text, held?, client? }`, protocol 131)
+queues a prompt or slash command directly at the exact `queueRevision` and
+returns the new item's `id` as its receipt. It never reads or changes the
+composer draft, so a saved draft never blocks it. It has no attachments. A
+held item waits like a Cmd/Ctrl+Enter prompt; an unheld one goes through the
+usual turn admission. `/stop`, `/approve` and `/yolo` act on the live chat and
+are refused (`slash_delivery`); an incomplete slash command is refused
+(`slash_input`). The TUI and the phone gateway use it.
 
 Release a held prompt with `prompts.release(sessionId, messageId,
 observedQueueRevision)` only after explicit user admission. A selected available

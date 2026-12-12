@@ -7,7 +7,8 @@ import {
   sessionPrScope, sessionPullRequest, sessionPullRequestUrl, sessionPriority, compareSessionPriority, projectEvents, type EventInput, type PullRequestLink, type Session,
   type SessionPrObservation, type Snapshot, type StoredEvent,
 } from "../packages/sdk/src/index.ts";
-import { ProjectIntegrations, type IntegrationOptions } from "../apps/service/src/project-integrations.ts";
+import { movedPullRequest, ProjectIntegrations, type IntegrationOptions } from "../apps/service/src/project-integrations.ts";
+import { fetchJson } from "../apps/service/src/network.ts";
 import { SessionPrObserver } from "../apps/service/src/session-prs.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -22,7 +23,7 @@ function observation(session: Session, snapshot: Snapshot, changes: Partial<Pull
   assert.ok(scope);
   return { version: 1, profileId: snapshot.profileId, sessionId: session.id, scope, pullRequest: { ...linked(), checkedAt: new Date().toISOString(), ...changes } };
 }
-function harness(fixture: Awaited<ReturnType<typeof setupFixture>>, options: IntegrationOptions = {}, interval = 60_000) {
+function harness(fixture: Awaited<ReturnType<typeof setupFixture>>, options: IntegrationOptions = {}, interval = 60_000, access?: "gh-cli") {
   const snapshot = structuredClone(fixture.service.controller.snapshot()), writes: EventInput[] = [], roots: string[] = [];
   const observer = new SessionPrObserver({
     snapshot: () => snapshot,
@@ -30,6 +31,7 @@ function harness(fixture: Awaited<ReturnType<typeof setupFixture>>, options: Int
       signal.throwIfAborted();
       const scope = sessionPrScope(session, snapshot); assert.ok(scope?.root); roots.push(scope.root);
     },
+    ...(access ? { access: () => access } : {}),
     commit: (events) => {
       writes.push(...events);
       for (const event of events) {
@@ -321,6 +323,96 @@ test("read-only observation refreshes draft, ready and merged states, and stable
     await advance(480_004); await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(reads, 4); assert.equal(fixture.requests.length, 0);
   } finally { value.observer.close(); await fixture.close(); }
+});
+
+test("observation reads a renamed repository's PR and its CI through the PR view's account, and backs off after failures", async (t) => {
+  const fixture = await setupFixture(), head = "a".repeat(40), endpoints: string[] = [];
+  let failing = false;
+  const value = harness(fixture, { fetch: async () => { throw new Error("Generated fixture forbids network reads."); }, githubCliRead: async (endpoint) => {
+    endpoints.push(endpoint);
+    if (failing) throw new Error("generated gh failure");
+    if (endpoint === "repos/generated/project/pulls/7") return { ...response(), html_url: "https://github.com/generated-moved/project/pull/7", head: { sha: head } };
+    if (endpoint.startsWith(`repos/generated-moved/project/commits/${head}/check-runs`)) return { total_count: 2, check_runs: [
+      { name: "generated build", status: "completed", conclusion: "failure", head_sha: head }, { name: "generated test", status: "in_progress", conclusion: null, head_sha: head }] };
+    if (endpoint.startsWith(`repos/generated-moved/project/commits/${head}/status`)) return { total_count: 1, statuses: [{ context: "generated lint", state: "success" }] };
+    throw new Error(`unexpected generated endpoint ${endpoint}`);
+  } }, 60_000, "gh-cli");
+  value.session.prUrl = url(); value.observer.start();
+  try {
+    await waitFor(() => value.writes.length === 1);
+    const observed = value.session.prObservation!.pullRequest;
+    assert.equal(observed.url, url(), "the recorded link keeps its identity"); assert.equal(observed.movedTo, "https://github.com/generated-moved/project/pull/7");
+    assert.deepEqual(observed.checks, { total: 3, failed: 1, running: 1, truncated: false }); assert.equal(observed.diagnostic, null);
+    const advance = async (milliseconds: number) => {
+      const now = Date.now(), mocked = t.mock.method(Date, "now", () => now + milliseconds);
+      value.observer.changed(); await Promise.resolve(); mocked.mock.restore();
+    };
+    failing = true; await advance(120_001); await waitFor(() => value.writes.length === 2);
+    assert.match(value.session.prObservation!.pullRequest.diagnostic ?? "", /could not be verified|GitHub returned/);
+    const reads = endpoints.length;
+    await advance(240_002); await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(endpoints.length, reads, "one failure doubles the wait before the next read");
+    await advance(360_003); await waitFor(() => endpoints.length > reads);
+  } finally { value.observer.close(); await fixture.close(); }
+});
+
+test("a recent worktree session links the one open PR on its own branch, once, and never a shared checkout or an ambiguous branch", async () => {
+  const fixture = await setupFixture(), head = "c".repeat(40), events: EventInput[] = [];
+  let pulls = 1, probes = 0;
+  const snapshot = structuredClone(fixture.service.controller.snapshot()), session = snapshot.sessions.find((value) => value.id === fixture.sessionId)!;
+  const shared = { ...structuredClone(session), id: "generated-shared-checkout", workspaceId: null };
+  snapshot.sessions.push(shared);
+  snapshot.managedWorkspaces.push({ id: "generated-worktree", projectId: session.projectId!, path: join(fixture.directory, "generated-worktree"), branch: "generated-feature",
+    baseCommit: head, gitCommonDir: fixture.directory, status: "ready", revision: 1, createdAt: new Date().toISOString(), jobId: null, diagnostic: null, identity: null, changeSetId: "generated-change-set" });
+  session.workspaceId = "generated-worktree";
+  const pull = (number: number) => ({ number, html_url: url(number), state: "open", draft: true, merged: false, merged_at: null,
+    head: { ref: "generated-feature", sha: head, repo: { full_name: "generated/project" } } });
+  const observer = new SessionPrObserver({
+    snapshot: () => snapshot, assertRoot: async () => {}, access: () => "gh-cli",
+    branch: async (value) => { probes++; assert.equal(value.id, session.id, "a shared project checkout is never probed"); return { repository: "generated/project", branch: "generated-feature", head }; },
+    commit: (input) => {
+      events.push(...input);
+      for (const event of input) {
+        if (event.event_type === "session.pr_detected") { session.prUrl = event.payload.detection.scope.url; session.prObservation = { ...event.payload.detection }; }
+        if (event.event_type === "session.pr_observed") session.prObservation = structuredClone(event.payload.observation);
+      }
+    },
+  }, new ProjectIntegrations(fixture.terminalVault, { fetch: async () => new Response(null, { status: 404 }), githubCliRead: async (endpoint) => {
+    if (endpoint === "repos/generated/project/pulls?state=open&per_page=5&head=generated%3Ageneratedfeature".replace("generatedfeature", "generated-feature")) return Array.from({ length: pulls }, (_, index) => pull(7 + index));
+    if (endpoint === "repos/generated/project/pulls/7") return { ...pull(7), head: { sha: head } };
+    return { total_count: 0, check_runs: [], statuses: [] };
+  } }));
+  try {
+    pulls = 2; observer.start();
+    await waitFor(() => probes >= 1); await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(events.length, 0, "two open PRs on one branch are ambiguous, so nothing is linked");
+    pulls = 1; observer.changed([{ event_type: "turn.finished", session_id: session.id } as StoredEvent]);
+    const detected = await waitFor(() => events.find((event) => event.event_type === "session.pr_detected"));
+    assert.ok(detected.event_type === "session.pr_detected");
+    assert.equal(detected.payload.actor, "service"); assert.equal(detected.payload.detection.branch, "generated-feature");
+    assert.equal(detected.payload.detection.pullRequest.url, url()); assert.equal(detected.payload.detection.scope.access, "public", "the scope keeps the project's setting; the read used the PR view's account");
+    assert.equal(detected.payload.detection.scope.workspaceId, "generated-worktree");
+    observer.changed([{ event_type: "turn.finished", session_id: session.id } as StoredEvent]); await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(events.filter((event) => event.event_type === "session.pr_detected").length, 1, "a linked session keeps its PR");
+  } finally { observer.close(); await fixture.close(); }
+});
+
+test("PR identity accepts only GitHub's own rename of the same number, and fetches follow one same-origin redirect", async () => {
+  const link = { url: url(), number: 7 };
+  assert.equal(movedPullRequest(link, url()), undefined); assert.equal(movedPullRequest(link, url().replace("generated", "Generated")), undefined);
+  assert.equal(movedPullRequest(link, "https://github.com/generated-moved/project/pull/7"), "https://github.com/generated-moved/project/pull/7");
+  assert.equal(movedPullRequest(link, "https://github.com/generated-moved/project/pull/8"), null);
+  assert.equal(movedPullRequest(link, "https://example.invalid/generated/project/pull/7"), null); assert.equal(movedPullRequest(link, undefined), null);
+  const seen: string[] = [];
+  const redirecting = (location: string): typeof fetch => async (input) => {
+    seen.push(String(input));
+    return seen.length === 1 ? new Response(null, { status: 301, headers: { location } }) : Response.json({ generated: true });
+  };
+  assert.deepEqual(await fetchJson(redirecting("/repositories/1/pulls/7"), "https://api.github.invalid/repos/a/b/pulls/7", {}, AbortSignal.timeout(5000), { followSameOrigin: true }), { generated: true });
+  assert.deepEqual(seen, ["https://api.github.invalid/repos/a/b/pulls/7", "https://api.github.invalid/repositories/1/pulls/7"]);
+  seen.length = 0;
+  await assert.rejects(fetchJson(redirecting("https://elsewhere.invalid/x"), "https://api.github.invalid/repos/a/b/pulls/7", {}, AbortSignal.timeout(5000), { followSameOrigin: true }), /another origin/);
+  assert.equal(seen.length, 1);
 });
 
 test("cancellation retains the four actual in-flight slots until even uncooperative reads settle", async () => {

@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type CodexWorkerStart } from "./agent-harness-protocol.ts";
-import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
+import { failPending, HarnessProcess, pause, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
+import { codexLimit } from "./harness-limits.ts";
 import { CODEX_TOOLS } from "./codex-agent.ts";
 import { CodexItemNormalizer, codexTokenTotals, type CodexTokenTotals } from "./codex-agent-stream.ts";
+import { HarnessSessionServer, stopSessionTools } from "./harness-session-server.ts";
+import { HARNESS_SESSION_SERVER, HARNESS_TOOL_TIMEOUT_MS } from "./harness-session-tools.ts";
 import { CodexAppServer, isJson, type CodexServerRequest } from "./codex-app-server.ts";
 
 type Json = Record<string, unknown>;
@@ -42,8 +45,11 @@ async function answer(normalizer: CodexItemNormalizer, root: string, owned: Code
       const decision = await approve(call);
       live.respond(owned.id, { decision: decision.allow ? "accept" : stopRequested ? "cancel" : "decline" });
     } else if (owned.method === "item/permissions/requestApproval") live.respond(owned.id, { permissions: {}, scope: "turn" });
-    else if (owned.method === "mcpServer/elicitation/request") live.respond(owned.id, { action: "decline" });
-    else live.error(owned.id, -32601, `Moguri does not serve ${owned.method}. Nothing was granted.`);
+    else if (owned.method === "mcpServer/elicitation/request") {
+      // Codex's own question about a Moguri session tool. Moguri reviews that call itself before it runs, so this grants nothing.
+      const own = params.threadId === threadId && params.serverName === HARNESS_SESSION_SERVER && isJson(params._meta) && params._meta.codex_approval_kind === "mcp_tool_call";
+      live.respond(owned.id, own ? { action: "accept", content: {}, _meta: null } : { action: "decline", content: null, _meta: null });
+    } else live.error(owned.id, -32601, `Moguri does not serve ${owned.method}. Nothing was granted.`);
   } catch {
     live.respond(owned.id, { decision: "decline" });
   }
@@ -53,24 +59,32 @@ function race<T>(work: Promise<T>, exit: Promise<void>, label: string): Promise<
 }
 async function run(start: CodexWorkerStart): Promise<void> {
   const normalizer = new CodexItemNormalizer(start.model, send);
-  let outcome: Outcome = "failed", diagnostic: string | null = null, initialized = false, totals: CodexTokenTotals | null = null, turnError: string | null = null;
+  let outcome: Outcome = "failed", diagnostic: string | null = null, initialized = false, totals: CodexTokenTotals | null = null, turnError: string | null = null, errorInfo: unknown = null;
   const began = Date.now(), completed = Promise.withResolvers<string>();
+  const tools = await HarnessSessionServer.openReviewed(start.readOnly, normalizer, approve);
   try {
     const live = server = new CodexAppServer(codex.spawn(start.executable, ["app-server"], start.root, start.environment));
     live.onRequest = (owned) => { void answer(normalizer, start.root, owned); };
     live.onNotification = (method, params) => {
       if (typeof params.threadId === "string" && params.threadId !== threadId) return;
       if (method === "thread/tokenUsage/updated") { totals = codexTokenTotals(params) ?? totals; return; }
-      if (method === "error" && params.willRetry !== true && isJson(params.error)) { turnError = typeof params.error.message === "string" ? params.error.message.slice(0, 2000) : turnError; return; }
+      const failed = (error: unknown) => {
+        if (!isJson(error)) return;
+        if (typeof error.message === "string") turnError = error.message.slice(0, 2000);
+        errorInfo = error.codexErrorInfo ?? errorInfo;
+      };
+      if (method === "error" && params.willRetry !== true) { failed(params.error); return; }
       if (method === "turn/completed" && isJson(params.turn) && (!turnId || params.turn.id === turnId)) {
-        if (isJson(params.turn.error) && typeof params.turn.error.message === "string") turnError = params.turn.error.message.slice(0, 2000);
+        failed(params.turn.error);
         completed.resolve(String(params.turn.status)); return;
       }
       normalizer.handle(method, params);
     };
     await race(live.initialize(start.clientVersion), live.exit, "initialization");
     const common = { cwd: start.root, model: start.model, approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: start.readOnly ? "read-only" : "workspace-write",
-      developerInstructions: start.developerInstructions, config: { web_search: "disabled" } };
+      developerInstructions: start.developerInstructions,
+      // A dotted key adds this one server; a nested table would replace the user's own MCP servers.
+      config: { web_search: "disabled", ...(tools ? { [`mcp_servers.${HARNESS_SESSION_SERVER}`]: { ...tools.command, tool_timeout_sec: HARNESS_TOOL_TIMEOUT_MS / 1000 } } : {}) } };
     const opened = await race(start.threadId ? live.request("thread/resume", { ...common, threadId: start.threadId, excludeTurns: true }) :
       live.request("thread/start", { ...common, ephemeral: false }), live.exit, "thread start");
     const thread = isJson(opened) && isJson(opened.thread) && typeof opened.thread.id === "string" ? opened.thread.id : null;
@@ -88,6 +102,14 @@ async function run(start: CodexWorkerStart): Promise<void> {
     outcome = status === "completed" ? "completed" : status === "interrupted" ? stopRequested ? "stopped" : "partial" : normalizer.toolsRan ? "partial" : "failed";
     diagnostic = status === "completed" ? null : status === "interrupted" ? stopRequested ? "Stopped in Moguri; Codex interrupted the turn." : "Codex interrupted the turn." :
       `Codex reported the turn ${status}${turnError ? `: ${turnError}` : "."}`;
+    if (status === "failed" && !stopRequested && errorInfo === "usageLimitExceeded") {
+      // Reads the account's own limit windows; it starts no model call.
+      const limits = await Promise.race([live.request("account/rateLimits/read"), live.exit, pause(10_000)]).catch((error: unknown) => {
+        console.error(`Codex did not report when its usage limit resets: ${error instanceof Error ? error.message : "unknown error"}`);
+      });
+      const limit = codexLimit(errorInfo, limits);
+      if (limit) send({ kind: "agent.limit", ...limit });
+    }
   } catch (error) {
     normalizer.flush();
     outcome = stopRequested ? "stopped" : initialized && normalizer.toolsRan ? "partial" : "failed";
@@ -98,12 +120,14 @@ async function run(start: CodexWorkerStart): Promise<void> {
     send({ kind: "agent.result", nativeSessionId: threadId, outcome, diagnostic, ...usage, harnessEstimatedUsd: null, numTurns: null, durationMs: Date.now() - began });
   }
   server?.close();
+  await tools?.close();
   await codex.finish(outcome, diagnostic, escalations);
 }
 function stop(): void {
   if (stopRequested) return;
   stopRequested = true; send({ kind: "ack" });
   failPending(approvalRequests, "The Moguri turn is stopping. No tool was approved.");
+  stopSessionTools();
   if (server && threadId && turnId) void server.request("turn/interrupt", { threadId, turnId }).catch(() => {});
   escalations.push(setTimeout(() => codex.signal("SIGTERM"), 2500), setTimeout(() => codex.signal("SIGKILL"), 3500));
 }

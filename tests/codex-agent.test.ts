@@ -132,7 +132,12 @@ test("Codex Agent runs the installed app-server with Moguri approvals, resumes i
     const threads = entries.filter((entry) => entry.method === "thread/start" || entry.method === "thread/resume") as { method: string; params: Record<string, unknown> }[];
     assert.deepEqual(threads.map((entry) => entry.method), ["thread/start", "thread/resume"]);
     assert.equal(threads[1]!.params.threadId, binding.nativeSessionId);
-    for (const { params } of threads) assert.deepEqual([params.approvalPolicy, params.approvalsReviewer, params.sandbox, params.config], ["untrusted", "user", "workspace-write", { web_search: "disabled" }]);
+    for (const { params } of threads) {
+      const { "mcp_servers.moguri_session": server, ...config } = params.config as Record<string, unknown>;
+      assert.deepEqual([params.approvalPolicy, params.approvalsReviewer, params.sandbox, config], ["untrusted", "user", "workspace-write", { web_search: "disabled" }]);
+      // Only Moguri's own session server is added; the user's other Codex MCP servers stay as configured.
+      assert.equal((server as { tool_timeout_sec: number }).tool_timeout_sec, 3600);
+    }
     const turns = entries.filter((entry) => entry.method === "turn/start");
     assert.deepEqual(turns.map((entry) => [entry.approvalPolicy, entry.sandboxPolicy]), [["untrusted", { type: "workspaceWrite", networkAccess: false }], ["untrusted", { type: "workspaceWrite", networkAccess: false }]]);
     assert.deepEqual(entries.flatMap((entry) => (entry.env as string[] | undefined) ?? []), []);

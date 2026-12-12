@@ -1,6 +1,6 @@
 # Bounded local-model runtime and hardware readiness
 
-This is an informational, read-only service/SDK capability for the current macOS alpha.
+This is an informational, read-only service/SDK capability for the current macOS beta.
 It is not inference qualification or a claim that milestone 1 is complete.
 Configured endpoint `/models` availability, installed runtime metadata, explicit
 model requirements, hardware observations and capacity estimates are different

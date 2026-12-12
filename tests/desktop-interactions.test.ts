@@ -6,7 +6,6 @@ import { execFileSync } from "node:child_process";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { loadBuffer } from "cheerio";
 import { compareSessionOrder, MoguriError, MoguriSdk, parseAttachmentTrigger, projectIdentifier, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { EventStore } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
@@ -21,9 +20,7 @@ test("attachment shortcuts distinguish sessions, local paths, projects and quali
   assert.equal(parseAttachmentTrigger("https://example.test/path"), null);
   assert.equal(projectIdentifier("Generated project !", ["Generated-project"]), "Generated-project-2");
 });
-test("maintained encoding detection and native fetch preserve HTML, response and cancellation behavior", async () => {
-  const html = Buffer.from('<meta charset="windows-1252"><title>Generated caf\xe9</title>', "latin1");
-  assert.equal(loadBuffer(html)("title").text(), "Generated caf\u00e9");
+test("native fetch preserves response and cancellation behavior", async () => {
   const require = createRequire(import.meta.url);
   const nativeFetch = createRequire(require.resolve("gaxios"))("node-fetch");
   const response = await nativeFetch("data:application/json,%7B%22generated%22%3Atrue%7D");

@@ -38,13 +38,29 @@ export const AgentUsageSchema = Type.Object({
   numTurns: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   durationMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   outcome: Type.String({ minLength: 1, maxLength: 64 }),
+  /**
+   * Protocol 131 (D96): tokens in the model's context after the turn's last main-agent call (input, cache reads, cache writes and output),
+   * and the context window Claude Code reported for that model. Absent when the harness does not report them; null when unknown.
+   */
+  contextTokens: Type.Optional(tokens),
+  contextWindow: Type.Optional(tokens),
 }, { additionalProperties: false });
 export type AgentUsage = Static<typeof AgentUsageSchema>;
+export const AgentCompactionTriggerSchema = Type.Union([Type.Literal("auto"), Type.Literal("manual")]);
+export type AgentCompactionTrigger = Static<typeof AgentCompactionTriggerSchema>;
+/** Protocol 131 (D96): the latest context filling a harness reported for the session's bound native session, and its compactions. */
+export interface AgentContext {
+  harness: AgentHarness; nativeSessionId: string;
+  usedTokens: number | null; contextWindow: number | null; observedAt: string;
+  compactions: number; lastCompaction: { trigger: AgentCompactionTrigger; preTokens: number | null; at: string } | null;
+}
 export interface AgentEventPayloads {
   "agent.session_bound": { binding: AgentSessionBinding };
   "agent.step_started": { harness: AgentHarness; modelId: string };
   "agent.message": { harness: AgentHarness; message: PublicMessage; contextDigest: string };
   "agent.usage": { usage: AgentUsage };
+  /** Protocol 131 (D96): the harness compacted its own context (Claude Code `compact_boundary`), automatically or on `/compact`. */
+  "agent.compacted": { harness: AgentHarness; nativeSessionId: string; trigger: AgentCompactionTrigger; preTokens: number | null };
   /**
    * Protocol 128: the chat title the session's own harness model wrote for the first prompt, in a separate tool-less call. Its usage is the
    * harness's estimate, not a bill. It applies only over the untouched factory title.
@@ -52,7 +68,7 @@ export interface AgentEventPayloads {
   "agent.title_reported": { harness: AgentHarness; title: string; expectedTitleRevision: number;
     inputTokens: number | null; outputTokens: number | null; harnessEstimatedUsd: number | null };
 }
-export const agentEventTypes = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage", "agent.title_reported"] as const;
+export const agentEventTypes = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage", "agent.title_reported", "agent.compacted"] as const;
 /** A bounded single-line chat title: the same shape the naming model must return. */
 export const validChatTitle = (title: string): boolean => title.length > 0 && title.length <= 80 && title === title.trim() && title.isWellFormed() && !/[\u0000-\u001f\u007f]/.test(title);
 const HARNESS_LABELS: Record<AgentHarness, { name: string; product: string }> = {

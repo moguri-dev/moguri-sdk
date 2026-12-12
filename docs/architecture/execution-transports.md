@@ -363,6 +363,12 @@ The image verifies every staged payload digest, Node version and a generated
 Linux PTY primitive before success. It runs as the image's unprivileged node
 user and never publishes an image.
 
+Since D93 the same image can be built without Apple container:
+`--builder docker --archive PATH` runs docker buildx with the same flags on a
+linux/arm64 host and exports a verified OCI archive, which
+`prepareSandboxDistribution({ prebuiltImage })` checks against this SDK's
+payload and bundles without a VM.
+
 This prepares a workload prerequisite, not a ready Sandbox or a proof of
 Linux-host cancellation, guest policy, model networking or containment.
 Authenticated candidate guest installation remains a separate user action.

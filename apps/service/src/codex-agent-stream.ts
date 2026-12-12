@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
+import { MOGURI_HARNESS_WORK_RULES, type AgentHostToolReply, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
 import { CODEX_TOOLS } from "./codex-agent.ts";
 import { isJson } from "./codex-app-server.ts";
+import { HARNESS_SESSION_SERVER, harnessSessionCallName, type HarnessSessionTool } from "./harness-session-tools.ts";
 
 type Json = Record<string, unknown>;
 type Call = { id: string; name: string; arguments: Json };
@@ -95,8 +96,20 @@ export class CodexItemNormalizer {
     if (!this.calls.has(sub.id)) { this.register(sub); this.calls.get(sub.id)!.reviewed = true; owner.subcalls.push(sub.id); }
     return this.calls.get(sub.id)!.call;
   }
+  /** Records a Moguri session tool as one reviewed call; Codex's own copy of the same MCP call is skipped in `handle`. */
+  hostCall(tool: HarnessSessionTool, input: Json): Call {
+    const call = { id: `moguri:${randomUUID()}`, name: harnessSessionCallName(tool), arguments: input };
+    this.register(call);
+    this.calls.get(call.id)!.reviewed = true;
+    return call;
+  }
+  hostResult(call: Call, result: AgentHostToolReply): void {
+    this.calls.get(call.id)!.done = true; this.toolsRan = true;
+    this.emit({ kind: "agent.tool_result", callId: call.id, ...result });
+  }
   handle(method: string, params: Json): void {
     const item = isJson(params.item) ? params.item : null;
+    if (item?.type === "mcpToolCall" && item.server === HARNESS_SESSION_SERVER) return;
     if (method === "item/started" && item) {
       if (item.type === "agentMessage" || item.type === "reasoning") this.open();
       const call = codexCall(item);

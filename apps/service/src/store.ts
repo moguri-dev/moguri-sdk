@@ -12,7 +12,7 @@ import { hasBackgroundServiceHistory } from "../../../packages/protocol/src/appl
 import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } from "../../../packages/protocol/src/script-reviews.ts";
 import { hasRepositoryWorkflowHistory } from "../../../packages/protocol/src/repository-trust.ts";
 import { AUTOMATIONS_SCHEMA } from "../../../packages/protocol/src/automations.ts";
-import { INTERRUPTED_SESSIONS_SCHEMA } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { HARNESS_LIMITS_SCHEMA, INTERRUPTED_SESSIONS_SCHEMA } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { DEPENDENCY_ROUNDUPS_SCHEMA } from "../../../packages/protocol/src/dependency-roundups.ts";
 import { PERSONAS_SCHEMA } from "../../../packages/protocol/src/personas.ts";
 import { issueContent } from "./observation-content.ts";
@@ -79,6 +79,8 @@ export const harnessTitlesSchemaMarker = "harness_titles_schema";
 export const otlpGenAiSchemaMarker = "otlp_genai_schema";
 /** Protocol 130 marker: tokenless public updates, the bounded install request and branch-change reconcile for managed worktrees. */
 export const tokenlessUpdatesSchemaMarker = "tokenless_updates_schema";
+/** Protocol 131 marker: chats a harness usage limit stopped, and the setting that continues them after the reset (D92). */
+export const harnessLimitsSchemaMarker = HARNESS_LIMITS_SCHEMA;
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -890,6 +892,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=130; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 131 only adds an interruption cause, an optional setting (D92), PR CI summaries and automatic PR links (D94); no stored row changes.
+      if (version < 131) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(harnessLimitsSchemaMarker);
+          this.db.exec("PRAGMA user_version=131; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1248,6 +1258,15 @@ export class EventStore {
       if (version >= 129) require(otlpGenAiSchemaMarker, "OTLP GenAI export");
       if (version < 130 && marker(tokenlessUpdatesSchemaMarker) !== undefined) throw new Error("Premature tokenless updates schema marker. Original state was preserved.");
       if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
+      if (version < 131 && marker(harnessLimitsSchemaMarker) !== undefined) throw new Error("Premature harness limits schema marker. Original state was preserved.");
+      if (version >= 131) require(harnessLimitsSchemaMarker, "harness limits");
+      if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated','session.pr_detected','agent.compacted','agent.usage','workspace.saved','session.created') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "session.pr_detected" || event.event_type === "agent.compacted" ||
+          event.event_type === "workspace.saved" && event.payload.workspace.group !== undefined || event.event_type === "session.created" && event.payload.groupRoot !== undefined ||
+          event.event_type === "agent.usage" && (event.payload.usage.contextTokens !== undefined || event.payload.usage.contextWindow !== undefined) || event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
+          event.event_type === "settings.updated" && event.payload.settings.interactions?.continueAfterLimit !== undefined)) {
+        throw new Error("Actual usage-limit interruptions, automatic PR links, harness context reports, group worktrees or the continue-after-limit setting cannot become a pre-131 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 130 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('project.configured','coordination.linked') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "project.configured" && (event.payload.configuration.values.repo.runScript !== undefined || event.payload.configuration.values.repo.cleanupScript !== undefined) ||
           event.event_type === "coordination.linked" && event.payload.link.kind === undefined && event.payload.link.parentScope !== event.payload.link.childScope)) {
@@ -1704,6 +1723,49 @@ export class EventStore {
     finally { this.db.exec("PRAGMA secure_delete=ON"); this.keys.clear(); }
     if (redundant.length) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
     return { issues, jobs, ms: Date.now() - began };
+  }
+  /**
+   * Drops streamed `assistant.delta` text of steps whose `model.completed` or `agent.message` (which replace the message with its full
+   * text) was retained later in the same session, keeping each step's first delta for timing. Partial text of steps that never completed
+   * stays. Only plaintext headers are read. A full pass runs once `threshold` deltas have accumulated since the previous pass.
+   */
+  compactStreamHistory(threshold = 2_000): { deltas: number; ms: number } {
+    const began = Date.now(), marker = "stream_compaction_seq";
+    const watermark = Number(this.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(marker)?.value ?? 0);
+    const type = "json_extract(data,'$.event_type')";
+    const pending = Number(this.db.prepare(`SELECT count(*) AS count FROM events INDEXED BY events_type_sequence WHERE ${type}='assistant.delta' AND seq>?`).get(watermark)?.count);
+    if (!(pending >= threshold)) return { deltas: 0, ms: Date.now() - began };
+    const through = Number(this.db.prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM events").get()?.seq);
+    const header = (row: Record<string, SQLOutputValue>) => typeof row.session === "string" && typeof row.step === "string" ? `${row.session}\n${row.step}` : null;
+    const completed = new Map<string, number>();
+    for (const row of this.db.prepare(`SELECT seq,json_extract(data,'$.session_id') AS session,json_extract(data,'$.step_id') AS step FROM events INDEXED BY events_type_sequence
+      WHERE ${type} IN ('model.completed','agent.message') ORDER BY seq`).iterate()) {
+      const key = header(row);
+      if (key) completed.set(key, Number(row.seq));
+    }
+    const redundant: number[] = [], first = new Set<string>();
+    for (const row of this.db.prepare(`SELECT seq,json_extract(data,'$.session_id') AS session,json_extract(data,'$.step_id') AS step FROM events INDEXED BY events_type_sequence
+      WHERE ${type}='assistant.delta' AND seq<=? ORDER BY seq`).iterate(through)) {
+      const key = header(row), done = key ? completed.get(key) : undefined;
+      if (!key || done === undefined || done < Number(row.seq)) continue;
+      if (first.has(key)) redundant.push(Number(row.seq)); else first.add(key);
+    }
+    const trigger = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='events_no_delete' AND tbl_name='events'").get()?.sql;
+    if (typeof trigger !== "string") throw new Error("The append-only event trigger is missing. State was preserved; no history was compacted.");
+    this.db.exec("PRAGMA secure_delete=OFF; BEGIN IMMEDIATE");
+    try {
+      if (redundant.length) {
+        this.db.exec("DROP TRIGGER events_no_delete");
+        const remove = this.db.prepare(`DELETE FROM events WHERE seq=? AND ${type}='assistant.delta'`);
+        for (const seq of redundant) remove.run(seq);
+        this.db.exec(trigger);
+      }
+      this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(marker, String(through));
+      this.db.exec("COMMIT");
+    } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+    finally { this.db.exec("PRAGMA secure_delete=ON"); }
+    if (redundant.length) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
+    return { deltas: redundant.length, ms: Date.now() - began };
   }
   /** Event counts by type and file size, read from the type index and page metadata without decrypting history. */
   historyHealth(): { events: number; bytes: number; types: Array<{ type: string; count: number }> } {

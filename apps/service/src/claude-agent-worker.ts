@@ -3,7 +3,8 @@ import { createInterface } from "node:readline";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeMcpServers, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { HarnessSessionServer, runSessionTool, stopSessionTools, type SessionToolCommand } from "./harness-session-server.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 
 type Json = Record<string, unknown>;
@@ -35,8 +36,8 @@ function approve(normalizer: ClaudeStreamNormalizer, name: string, input: Json, 
 const permission = (decision: AgentApprovalReply, input: Json) => decision.allow ? { behavior: "allow" as const, updatedInput: input } :
   { behavior: "deny" as const, message: decision.message, interrupt: stopRequested };
 
-async function runStreamJson(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormalizer): Promise<void> {
-  const proc = claude.spawn(start.executable, claudeStreamArgs(start), start.root, start.environment);
+async function runStreamJson(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormalizer, tools: SessionToolCommand | null): Promise<void> {
+  const proc = claude.spawn(start.executable, claudeStreamArgs(start, tools), start.root, start.environment);
   const write = (value: unknown) => { if (proc.stdin?.writable) proc.stdin.write(`${JSON.stringify(value)}\n`); };
   const controls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   let counter = 0;
@@ -87,7 +88,7 @@ async function runStreamJson(start: ClaudeWorkerStart, normalizer: ClaudeStreamN
   for (const waiter of controls.values()) waiter.reject(new Error("Claude Code stream ended."));
 }
 
-async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormalizer): Promise<void> {
+async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormalizer, tools: SessionToolCommand | null): Promise<void> {
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const input = Promise.withResolvers<void>();
   async function* prompt() { yield claudeUserMessage(start) as never; await input.promise; }
@@ -95,6 +96,7 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
     pathToClaudeCodeExecutable: start.executable, cwd: start.root, env: start.environment, model: start.model,
     permissionMode: start.readOnly ? "plan" : "default", settingSources: ["user", "project", "local"], disallowedTools: ["AskUserQuestion"],
     includePartialMessages: true, systemPrompt: { type: "preset", preset: "claude_code", append: start.appendSystemPrompt },
+    ...(tools ? { mcpServers: claudeMcpServers(tools) } : {}),
     ...(start.resume ? { resume: start.nativeSessionId } : { sessionId: start.nativeSessionId }),
     canUseTool: async (name, value, options) => permission(await approve(normalizer, name, value, options.toolUseID), value),
     hooks: { PreToolUse: [{ hooks: [async () => preToolUseAsk()] }] },
@@ -143,12 +145,15 @@ async function run(start: ClaudeWorkerStart): Promise<void> {
   let waited: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([naming, new Promise((resolve) => { waited = setTimeout(resolve, TITLE_FIRST_WAIT_MS); })]);
   clearTimeout(waited);
+  // Claude Code asks for approval itself before it calls the tool, so each call consumes that exact grant.
+  const tools = await HarnessSessionServer.open(start.readOnly, (tool, input) => runSessionTool(tool, input));
   try {
     if (stopRequested) throw new Error("Stopped before Claude Code started.");
-    if (start.transport === "sdk") await runSdk(start, normalizer);
-    else await runStreamJson(start, normalizer);
+    if (start.transport === "sdk") await runSdk(start, normalizer, tools?.command ?? null);
+    else await runStreamJson(start, normalizer, tools?.command ?? null);
     const result = normalizer.result;
     if (result) {
+      if (normalizer.limit && !stopRequested) send({ kind: "agent.limit", ...normalizer.limit });
       send({ kind: "agent.result", ...result, outcome: stopRequested && result.outcome !== "completed" ? "stopped" : result.outcome });
       outcome = stopRequested && result.outcome !== "completed" ? "stopped" : result.outcome; diagnostic = result.diagnostic;
     } else {
@@ -162,6 +167,7 @@ async function run(start: ClaudeWorkerStart): Promise<void> {
   }
   await Promise.race([naming, new Promise((resolve) => setTimeout(resolve, 15_000))]);
   titleProcess?.kill("SIGTERM");
+  await tools?.close();
   await claude.finish(outcome, diagnostic, escalations);
 }
 function stop(): void {
@@ -169,6 +175,7 @@ function stop(): void {
   stopRequested = true; send({ kind: "ack" });
   titleProcess?.kill("SIGTERM");
   failPending(approvalRequests, "The Moguri turn is stopping. No tool was approved.");
+  stopSessionTools();
   void interrupt?.().catch(() => {});
   escalations.push(setTimeout(() => claude.signal("SIGTERM"), 2500), setTimeout(() => claude.signal("SIGKILL"), 3500));
 }

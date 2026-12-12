@@ -17,6 +17,11 @@ export interface ManagedWorkspace {
   parked?: ParkedWorkspace | null;
   /** Protocol 112: the latest archive or disk-pressure cleanup decision, shown to the user. */
   cleanup?: { outcome: "removed" | "kept"; reason: string; at: string } | null;
+  /**
+   * Protocol 131 (D97): a member worktree of a group chat. It lives at `<state>/groups/<sessionId>/<folder>`, beside the chat's other
+   * members, instead of `<state>/worktrees/<projectId>/<id>`.
+   */
+  group?: { sessionId: string; folder: string };
 }
 export interface ParkedWorkspace {
   branch: string; head: string; remoteRef: string; remote: string | null; remoteBranch: string | null;

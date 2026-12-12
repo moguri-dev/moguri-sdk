@@ -27,8 +27,8 @@ import { RememberApprovalSchema } from "./permissions.ts";
 import type { SessionTelemetry } from "./activity.ts";
 export { describeActivityCall } from "./activity-labels.ts";
 import {
-  currentProjectSettings, defaultProjectSettings, projectIdentifier, ProjectCloneIntentSchema, SessionRepositoriesSchema, SessionHomeRootSchema, ChatWriterSchema,
-  SessionChildrenReviewSchema, type SessionRepository, type SessionHomeRoot, type ChatWriter,
+  currentProjectSettings, defaultProjectSettings, projectIdentifier, ProjectCloneIntentSchema, SessionRepositoriesSchema, SessionGroupRootSchema, SessionHomeRootSchema, ChatWriterSchema,
+  SessionChildrenReviewSchema, type SessionRepository, type SessionGroupRoot, type SessionHomeRoot, type ChatWriter,
   insideLocalRoot, type SessionRepositoryProposal,
   ProjectWorkspaceModeSchema, SessionWorkspaceOriginSchema, type SessionWorkspaceOrigin,
 } from "./sessions.ts";
@@ -70,17 +70,17 @@ import { CompoundWorkflowSchema, projectCompoundWorkflow, validateCompoundLedger
 import { WinddownRecordSchema, projectWinddown, validateWinddownLedger, type WinddownRecord } from "./winddown.ts";
 import { DecisionRecordSchema, DecisionEvidenceSchema, projectDecision, validateDecisionLedger, type DecisionRecord, type DecisionEvidence } from "./decisions.ts";
 import { projectKnowledge, type KnowledgeEventPayloads, type KnowledgeRecord } from "./knowledge.ts";
-import { GithubSessionOriginSchema, projectGithubOperation, type GithubEventPayloads, type GithubOperation, type GithubSessionOrigin } from "./github-workflows.ts";
+import { githubOriginMatchesSession, projectGithubOperation, type GithubEventPayloads, type GithubOperation, type GithubSessionOrigin } from "./github-workflows.ts";
 import { projectMyWorkSource, projectMyWorkRefresh, type MyWorkSource, type MyWorkRefresh, type MyWorkEventPayloads } from "./my-work.ts";
 import { projectLinearOperation, type LinearEventPayloads, type LinearOperation } from "./linear-workflows.ts";
 import type { DependencyRegistry, WorkspaceEventPayloads } from "./workspace.ts";
 import type { TaskPlan, TaskProgressReport } from "./progress.ts";
-import { SessionPrObservationSchema, SessionPrAssociationSchema, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrAssociation } from "./session-status.ts";
+import { SessionPrObservationSchema, SessionPrAssociationSchema, SessionPrDetectionSchema, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrAssociation, type SessionPrDetection } from "./session-status.ts";
 import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLink, type CoordinationMessage, type CoordinationTaskOrigin } from "./coordination.ts";
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
 import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type KanbanEventPayloads, type ProjectWorkRun } from "./kanban.ts";
-import { AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
+import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, type AgentContext, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -101,7 +101,7 @@ import { ScheduledPromptCommandSchema, projectScheduledPrompt, type ScheduledPro
 export * from "./scheduled-prompts.ts";
 import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
-import { InterruptedSessionCommandSchema, projectInterruption, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
+import { InterruptedSessionCommandSchema, projectInterruption, type HarnessPlanLimits, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
 export * from "./interrupted-sessions.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
@@ -125,8 +125,8 @@ import { prAutomationEventTypes, projectPrAutomationRecord, type PrAutomationEve
 import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWorkspace, type CandidateTransportRecord } from "./candidate-workspaces.ts";
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
-/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). */
-export const PROTOCOL_VERSION = 130;
+/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). */
+export const PROTOCOL_VERSION = 131;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 export const PROFILE_ID = "default";
@@ -170,6 +170,11 @@ export const CommandSchema = object({
       continueWorkChoice: Type.Optional(Type.Union([Type.Literal("kanban"), Type.Literal("prompt")])) }),
     /** `attachments`, when present, replaces the item's list; new entries must come from captures staged for this item. */
     object({ type: Type.Literal("queue.edit"), ...sessionId, messageId: id, expectedRevision: revision, text, attachments: Type.Optional(attachments) }),
+    /**
+     * Protocol 131: add a prompt or slash command straight to the queue (held or not) at the exact queue revision. The composer draft is
+     * never read or changed, so a saved draft never blocks it. Live-only commands (/stop, /approve, /yolo) are refused here.
+     */
+    object({ type: Type.Literal("queue.add"), ...sessionId, expectedRevision: revision, text, held: Type.Optional(Type.Boolean()), client: Type.Optional(CommandClientSchema) }),
     /** Steer the item into the live solver turn, or run it next (released, at the front, resuming a paused chat) when idle. */
     object({ type: Type.Literal("queue.send-now"), ...sessionId, messageId: id, expectedRevision: revision }),
     object({ type: Type.Literal("queue.remove"), ...sessionId, messageId: id, expectedRevision: revision }),
@@ -320,6 +325,11 @@ export interface Session {
   draft: { revision: number; text: string; attachments: Attachment[]; source?: CommandDraftSource };
   queue: QueueItem[];
   queueRevision: number;
+  /**
+   * Protocol 131: the `queueRevision` at which each queued item last changed. An edit or removal of one prompt conflicts only when that
+   * prompt changed after the client's revision, not when another prompt was claimed or applied meanwhile. Derived; never stored.
+   */
+  queueItemRevisions?: Record<string, number>;
   messages: PublicMessage[];
   usage: Usage[];
   processes: OwnedProcess[];
@@ -343,6 +353,8 @@ export interface Session {
   purpose?: "kanban";
   projectFolderId?: string;
   repositories?: SessionRepository[];
+  /** Protocol 131 (D97): the Moguri-owned folder holding this group chat's member worktrees; agent harnesses run with it as root. */
+  groupRoot?: SessionGroupRoot;
   homeRoot?: SessionHomeRoot;
   repositoryProposal?: SessionRepositoryProposal;
   pinned: boolean;
@@ -356,6 +368,8 @@ export interface Session {
   prUrl: string | null;
   prObservation?: SessionPrObservation | null;
   prAssociations?: SessionPrAssociation[];
+  /** Protocol 131: the branch and head from which the service linked prUrl automatically; cleared when prUrl changes. */
+  prDetected?: { branch: string; headSha: string; at: string };
   workItemId: string | null;
   workItemUrl?: string | null;
   githubSource?: GithubSessionOrigin;
@@ -372,6 +386,8 @@ export interface Session {
   activeCompactionId?: string | null;
   activeRewindId?: string | null;
   agentSession?: AgentSessionBinding;
+  /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
+  agentContext?: AgentContext;
 }
 export interface ModelInfo { id: string; name: string; contextWindow: number; supportedContextWindows?: number[]; imageInput: boolean; toolInput?: boolean; thinkingLevels?: ThinkingEffort[]; kupoThinkingLevels?: ThinkingEffort[]; kupoThinkingMinimumOutput?: Partial<Record<ThinkingEffort, number>>; providerId?: string; source?: "copilot" | "local" | "hosted" | "claude-agent" | "codex-agent" | "antigravity-agent" | "gemini-agent"; apiModelId?: string; maxTokens?: number; environments?: Controls["env"][]; synthetic?: boolean; endpointBoundary?: "loopback" | "network" }
 export interface ProviderState {
@@ -402,6 +418,8 @@ export interface Snapshot extends PlatformSnapshot {
   blockedSessions: string[];
   blockedWorkspaces: string[];
   capabilities: { env: Controls["env"]; ready: boolean; reason: string }[];
+  /** Protocol 131: subscription usage windows harnesses reported since the service started (D92). Show them instead of an unlimited Budget. */
+  harnessPlanLimits?: HarnessPlanLimits[];
 }
 export interface Connection {
   protocolVersion: number;
@@ -418,7 +436,7 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "slash.live_recorded": { control: LiveSlashControl };
   "slash.continuation_chosen": { choice: QueuedContinuationChoice };
   "project.added": { project: Project };
-  "session.created": { title: string; titleSource?: "factory" | "user"; controls: Controls; defaults?: DefaultsSnapshot; parentSessionId?: string; coordinationParentId?: string; parentSnapshotDigest?: string; readOnly?: boolean; contextDigest?: string; inheritedImages?: boolean; pasteFiles?: Extract<Attachment, { kind: "paste_file" }>[]; documents?: Extract<Attachment, { kind: "document" }>[]; kind?: SessionKind; purpose?: "kanban"; projectFolderId?: string; repositories?: SessionRepository[]; homeRoot?: SessionHomeRoot; mode?: SessionMode; prUrl?: string | null; workItemId?: string | null; workItemUrl?: string | null; githubSource?: GithubSessionOrigin; suggestionSources?: SuggestionSource[]; workspaceId?: string | null; workspaceOrigin?: SessionWorkspaceOrigin };
+  "session.created": { title: string; titleSource?: "factory" | "user"; controls: Controls; defaults?: DefaultsSnapshot; parentSessionId?: string; coordinationParentId?: string; parentSnapshotDigest?: string; readOnly?: boolean; contextDigest?: string; inheritedImages?: boolean; pasteFiles?: Extract<Attachment, { kind: "paste_file" }>[]; documents?: Extract<Attachment, { kind: "document" }>[]; kind?: SessionKind; purpose?: "kanban"; projectFolderId?: string; repositories?: SessionRepository[]; groupRoot?: SessionGroupRoot; homeRoot?: SessionHomeRoot; mode?: SessionMode; prUrl?: string | null; workItemId?: string | null; workItemUrl?: string | null; githubSource?: GithubSessionOrigin; suggestionSources?: SuggestionSource[]; workspaceId?: string | null; workspaceOrigin?: SessionWorkspaceOrigin };
   "chat.title_recorded": { title: ChatTitleRecord };
   "session.title_generated": { titleId: string; expectedTitleRevision: number; title: string };
   "session.home_bound": { root: SessionHomeRoot };
@@ -434,6 +452,7 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "process.ended": { callId: string; pid: number; outcome: "completed" | "stopped" | "failed" | "partial" };
   "session.workspace_bound": { workspaceId: string | null; workspaceOrigin?: Exclude<SessionWorkspaceOrigin, "default-worktree"> };
   "session.pr_observed": { observation: SessionPrObservation };
+  "session.pr_detected": { detection: SessionPrDetection; actor: "service" };
   "session.pr_associated": { association: SessionPrAssociation; actor: "user" };
   "session.sandbox_bound": { workspaceId: string };
   "sandbox.workspace_recorded": { workspace: SandboxWorkspace };
@@ -626,7 +645,7 @@ export const eventTypes: readonly EventType[] = [
   "prompt.schedule_recorded",
   "model.request_bound", "model.authorization_changed", "model.failure_recorded", "recovery.cycle_recorded", "turn.retry_started",
   "coordination.linked", "coordination.message", "coordination.delivered", "session.wait_recorded", "command.inspected", "process.ended",
-  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
+  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
   "draft.saved", "skill.used", "skill.loaded", "skill.admission_recorded", "skill.publisher_saved", "skill.trust_blocked", "skill.consumed", "checkpoint.recorded", "checkpoint.capture_recorded", "checkpoint.capture_forgotten", "checkpoint.forgotten", "rewind.recorded", "session.rewound", "queue.enqueued", "queue.edited", "queue.removed", "queue.reordered", "queue.delivery_changed", "turn.started",
   "steer.applied", "steering.applied", "model.started", "assistant.delta", "model.completed", "tool.requested", "tool.decided",
   "tool.started", "tool.output", "process.started", "tool.completed", "tool.background_completed", "turn.recovery_entered", "turn.stop_requested", "turn.stop_acknowledged",
@@ -696,6 +715,16 @@ function assertToolCleanupSource(session: Session, event: Extract<StoredEvent, {
     !session.processes.some((process) => process.callId === event.payload.call.id && process.turnId === event.turn_id && process.stepId === event.step_id))) {
     throw new MoguriError("tool_cleanup_source", "Confirmed cleanup has no actual started Local process owner. Opaque tool output cannot attest native cleanup.", 409);
   }
+}
+/** Records the current queue revision for the changed items and forgets items that left the queue. */
+function queueItemsChanged(session: Session, ids: readonly string[]): void {
+  const previous = session.queueItemRevisions ?? {};
+  session.queueItemRevisions = Object.fromEntries(session.queue.map((item) => [item.id, ids.includes(item.id) ? session.queueRevision : previous[item.id] ?? session.queueRevision]));
+}
+/** True when a command about one queued item, made at `expectedRevision`, would act on a version the client never saw. */
+export function queueItemConflict(session: Pick<Session, "queueRevision" | "queueItemRevisions">, itemId: string, expectedRevision: number): boolean {
+  const changed = session.queueItemRevisions?.[itemId];
+  return expectedRevision > session.queueRevision || changed === undefined ? expectedRevision !== session.queueRevision : changed > expectedRevision;
 }
 export function projectEvents(events: StoredEvent[], profileId: string = PROFILE_ID): { projects: Project[]; sessions: Session[]; policy: Policy; blockedProjects: string[]; blockedSessions: string[]; blockedWorkspaces: string[]; chatTitles: ChatTitleRecord[] } & PlatformSnapshot {
   const projects = new Map<string, Project>();
@@ -1387,6 +1416,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             previous[key] !== next[key]) ||
           JSON.stringify(previous.identity) !== JSON.stringify(next.identity)) throw new MoguriError("workspace_branch_corrupt", "Managed branch metadata lost its original verified Git operation/root/change set. State was preserved.", 409);
       }
+      const prior = managedWorkspaces.get(event.payload.workspace.id), group = event.payload.workspace.group;
+      if (prior && JSON.stringify(prior.group) !== JSON.stringify(group) ||
+        group && (typeof group.sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(group.sessionId) || typeof group.folder !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(group.folder))) {
+        throw new MoguriError("workspace_group_corrupt", "A group member worktree lost its original chat or folder. State was preserved.", 409);
+      }
       managedWorkspaces.set(event.payload.workspace.id, structuredClone(event.payload.workspace));
       if (event.payload.workspace.status === "partial") blockedWorkspaces.add(event.payload.workspace.id);
       if (event.payload.workspace.status === "removed") blockedWorkspaces.delete(event.payload.workspace.id);
@@ -1888,7 +1922,16 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           new Set(repositories.map((repository) => repository.name.toLowerCase())).size !== repositories.length ||
           new Set(repositories.map((repository) => repository.root.root)).size !== repositories.length ||
           inherited?.repositories && (inherited.projectFolderId !== event.payload.projectFolderId || JSON.stringify(inherited.repositories) !== JSON.stringify(repositories)) ||
-          !inherited?.repositories && repositories.some((repository) => projects.get(repository.projectId)?.path !== repository.root.root)) {
+          !inherited?.repositories && repositories.some((repository) => {
+            if (!repository.workspaceId) return projects.get(repository.projectId)?.path !== repository.root.root;
+            const workspace = managedWorkspaces.get(repository.workspaceId), groupRoot = event.payload.groupRoot;
+            return !groupRoot || workspace?.projectId !== repository.projectId || workspace.status !== "ready" || workspace.path !== repository.root.root ||
+              !workspace.group || workspace.group.sessionId !== event.session_id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path ||
+              workspace.identity?.inode !== repository.root.inode;
+          }) ||
+          event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !repositories.some((repository) => repository.workspaceId) ||
+            inherited?.repositories && JSON.stringify(inherited.groupRoot) !== JSON.stringify(event.payload.groupRoot)) ||
+          event.payload.groupRoot === undefined && repositories.some((repository) => repository.workspaceId)) {
           throw new MoguriError("session_repositories_corrupt", "The folder session lost its exact original project/root set. No member, common parent or replacement root was inferred.", 409);
         }
       }
@@ -1898,15 +1941,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         throw new MoguriError("kanban_chat_corrupt", "A project Kanban chat must have one exact project owner, not a different workspace or duplicate chat.", 409);
       }
       const origin = event.payload.githubSource;
-      if (origin) {
-        if (!Value.Check(GithubSessionOriginSchema, origin) || !event.project_id ||
-          origin.binding.profileId !== (event.profile_id ?? PROFILE_ID) || origin.binding.projectId !== event.project_id ||
-          origin.binding.workspaceId !== (event.payload.workspaceId ?? null) ||
-          !origin.accountId.startsWith(`${origin.source.account.toLowerCase()}:`) || origin.source.accountId !== undefined && origin.source.accountId !== origin.accountId ||
-          (origin.source.kind === "pull" ? event.payload.prUrl : event.payload.workItemUrl) !==
-          `https://github.com/${origin.source.repository}/${origin.source.kind === "pull" ? "pull" : "issues"}/${origin.source.number}`) {
-          throw new MoguriError("github_source_corrupt", "The session's reviewed GitHub source lost its original account, repository or item binding.", 409);
-        }
+      if (origin && !githubOriginMatchesSession(origin, { ...event.payload, profileId: event.profile_id ?? PROFILE_ID, projectId: event.project_id ?? null })) {
+        throw new MoguriError("github_source_corrupt", "The session's reviewed GitHub source lost its original account, repository or item binding.", 409);
       }
       sessions.set(event.session_id, {
         id: event.session_id, projectId: event.project_id ?? null, workspaceId: event.payload.workspaceId ?? null, sandboxWorkspaceId: null, title: event.payload.title,
@@ -1920,6 +1956,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         kind: event.payload.kind ?? (event.payload.readOnly ? "subagent" : "agent"), pinned: false, order: nextSessionOrder++, unread: false, groupId: null, archivedAt: null,
         ...(event.payload.purpose ? { purpose: event.payload.purpose } : {}),
         ...(repositories ? { projectFolderId: event.payload.projectFolderId, repositories: structuredClone(repositories) } : {}),
+        ...(event.payload.groupRoot ? { groupRoot: structuredClone(event.payload.groupRoot) } : {}),
         ...(homeRoot ? { homeRoot: structuredClone(homeRoot) } : {}),
         prUrl: event.payload.prUrl ?? null, prObservation: null, workItemId: event.payload.workItemId ?? null, workItemUrl: event.payload.workItemUrl ?? null,
         ...(origin ? { githubSource: structuredClone(origin) } : {}), browserUrl: null,
@@ -2014,6 +2051,22 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       if (primary) session.prObservation = structuredClone(observation);
       if (association && associated) session.prAssociations = session.prAssociations!.map((value) => value !== association ? value :
         { ...structuredClone(value), scope: structuredClone(observation.scope), pullRequest: structuredClone(observation.pullRequest) });
+      continue;
+    }
+    if (event.event_type === "session.pr_detected") {
+      const detection = event.payload.detection;
+      const scope = sessionPrScope({ ...session, prUrl: detection.scope.url }, { issues: [...issues.values()], managedWorkspaces: [...managedWorkspaces.values()],
+        changeSets: [...changeSets.values()], projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] });
+      if (!Value.Check(SessionPrDetectionSchema, detection) || event.payload.actor !== "service" || detection.profileId !== profileId || detection.sessionId !== session.id ||
+        event.project_id !== session.projectId || session.workspaceId === null || session.prUrl !== null || !scope || !sameSessionPrScope(scope, detection.scope) ||
+        detection.pullRequest.url !== scope.url) {
+        throw new MoguriError("session_pr_scope", "An automatic PR link lost its exact session, worktree or root binding, or the session already had a PR. State was preserved.", 409);
+      }
+      session.prUrl = detection.scope.url;
+      const { branch, headSha, ...observation } = structuredClone(detection);
+      session.prObservation = observation;
+      session.prDetected = { branch, headSha, at: event.timestamp };
+      session.revision++;
       continue;
     }
     if (event.event_type === "session.pr_associated") {
@@ -2153,7 +2206,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         if (changes.groupId !== undefined) session.groupId = changes.groupId;
         if (changes.parentSessionId !== undefined) session.parentSessionId = changes.parentSessionId ?? undefined;
         if (changes.prUrl !== undefined) {
-          if (changes.prUrl !== session.prUrl) { session.prObservation = null; if (session.githubSource?.source.kind === "pull") delete session.githubSource; }
+          if (changes.prUrl !== session.prUrl) { session.prObservation = null; delete session.prDetected; if (session.githubSource?.source.kind === "pull") delete session.githubSource; }
           session.prUrl = changes.prUrl;
         }
         if (changes.workItemUrl !== undefined) {
@@ -2273,7 +2326,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             throw new MoguriError("automation_corrupt", "A queued automation step lost its exact original run, chat or prompt. No step was replayed.", 409);
           }
         }
-        session.queue.push(structuredClone(event.payload.item)); session.queueRevision++;
+        session.queue.push(structuredClone(event.payload.item)); session.queueRevision++; queueItemsChanged(session, [event.payload.item.id]);
         if (!session.turnId && !event.payload.item.command && ![...modelFailures.values()].some((failure) =>
           failure.sessionId === session.id && ["pending", "blocked", "exhausted"].includes(failure.status))) session.status = "queued";
         break;
@@ -2285,24 +2338,24 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           if (event.payload.command === null) delete item.command;
           else if (event.payload.command !== undefined) item.command = structuredClone(event.payload.command);
         }
-        session.queueRevision++;
+        session.queueRevision++; queueItemsChanged(session, [event.payload.messageId]);
         break;
       }
       case "queue.removed": session.queue = session.queue.filter((item) => item.id !== event.payload.messageId); session.queueRevision++; break;
       case "queue.delivery_changed": {
         const item = session.queue.find((item) => item.id === event.payload.messageId);
         if (item) { item.delivery = event.payload.delivery; delete item.targetTurnId; delete item.liveDelivery; }
-        session.queueRevision++;
+        session.queueRevision++; queueItemsChanged(session, [event.payload.messageId]);
         break;
       }
       case "queue.released": {
         const item = session.queue.find((item) => item.id === event.payload.messageId);
         if (item) item.held = false;
-        session.queueRevision++; break;
+        session.queueRevision++; queueItemsChanged(session, [event.payload.messageId]); break;
       }
       case "queue.held":
         for (const item of session.queue) if (event.payload.messageIds.includes(item.id)) item.held = true;
-        session.queueRevision++; break;
+        session.queueRevision++; queueItemsChanged(session, event.payload.messageIds); break;
       case "queue.reordered": {
         const items = new Map(session.queue.map((item) => [item.id, item]));
         session.queue = event.payload.messageIds.map((id) => items.get(id)).filter((item): item is QueueItem => item !== undefined);
@@ -2421,6 +2474,24 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           throw new MoguriError("agent_usage_corrupt", "Agent harness usage lost its exact native session or owning turn. No usage was inferred.", 409);
         }
         // Harness usage feeds the session pricing and turn information views (retained telemetry), never a chat notice.
+        if (usage.contextTokens !== undefined || usage.contextWindow !== undefined) {
+          const prior = session.agentContext?.nativeSessionId === usage.nativeSessionId && session.agentContext.harness === usage.harness ? session.agentContext : undefined;
+          session.agentContext = { harness: usage.harness, nativeSessionId: usage.nativeSessionId, usedTokens: usage.contextTokens ?? null,
+            contextWindow: usage.contextWindow ?? prior?.contextWindow ?? null, observedAt: event.timestamp,
+            compactions: prior?.compactions ?? 0, lastCompaction: prior?.lastCompaction ?? null };
+        }
+        break;
+      }
+      case "agent.compacted": {
+        const payload = event.payload;
+        if (!event.turn_id || session.turnId !== event.turn_id || session.agentSession?.harness !== payload.harness ||
+          session.agentSession.nativeSessionId !== payload.nativeSessionId || !Value.Check(AgentCompactionTriggerSchema, payload.trigger) ||
+          payload.preTokens !== null && (!Number.isSafeInteger(payload.preTokens) || payload.preTokens < 0)) {
+          throw new MoguriError("agent_usage_corrupt", "An agent harness compaction lost its exact native session or owning turn. No context state was inferred.", 409);
+        }
+        const prior = session.agentContext?.nativeSessionId === payload.nativeSessionId && session.agentContext.harness === payload.harness ? session.agentContext : undefined;
+        session.agentContext = { harness: payload.harness, nativeSessionId: payload.nativeSessionId, usedTokens: null, contextWindow: prior?.contextWindow ?? null,
+          observedAt: event.timestamp, compactions: (prior?.compactions ?? 0) + 1, lastCompaction: { trigger: payload.trigger, preTokens: payload.preTokens, at: event.timestamp } };
         break;
       }
       case "routing.response_selected": {

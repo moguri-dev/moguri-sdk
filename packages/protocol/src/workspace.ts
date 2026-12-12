@@ -57,7 +57,14 @@ export interface PullRequestLink {
   draft?: boolean | null;
   checkedAt: string | null; diagnostic: string | null;
   readyToMerge?: boolean; headSha?: string;
+  /** CI on the observed head (check runs plus commit statuses), since protocol 131. Absent when not read. */
+  checks?: PullRequestChecks;
+  /** GitHub's current URL when the repository was renamed or transferred after this link was recorded. */
+  movedTo?: string;
 }
+export interface PullRequestChecks { total: number; failed: number; running: number; truncated: boolean }
+const count = Type.Integer({ minimum: 0, maximum: 100_000 });
+export const PullRequestChecksSchema = object({ total: count, failed: count, running: count, truncated: Type.Boolean() });
 export function observedPrReadiness(value: unknown): boolean | undefined {
   if (!isRecord(value) || typeof value.mergeable !== "boolean" || typeof value.mergeable_state !== "string" || typeof value.draft !== "boolean" ||
     !isRecord(value.head) || typeof value.head.sha !== "string" || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value.head.sha)) return undefined;
@@ -71,6 +78,7 @@ export const PullRequestLinkSchema = object({
   checkedAt: Type.Union([Type.String({ maxLength: 40 }), Type.Null()]),
   diagnostic: Type.Union([Type.String({ maxLength: 4000 }), Type.Null()]),
   readyToMerge: Type.Optional(Type.Boolean()), headSha: Type.Optional(Type.String({ pattern: "^[a-f0-9]{40}(?:[a-f0-9]{24})?$" })),
+  checks: Type.Optional(PullRequestChecksSchema), movedTo: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
 });
 export const GithubIssueLinkSchema = object({
   nodeId: Type.String({ pattern: "^[A-Za-z0-9_+/=-]{1,256}$" }), databaseId: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),

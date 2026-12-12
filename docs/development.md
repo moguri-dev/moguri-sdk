@@ -111,9 +111,25 @@ separates two kinds of timing ([#1](https://github.com/moguri-dev/moguri-sdk/iss
   A reported miss is a regression to investigate; never raise a budget or
   retry a sample to clear it.
 
+[`sandbox-distribution.yml`](../.github/workflows/sandbox-distribution.yml)
+runs when the worker image or distribution scripts change (or by hand). It
+builds the worker image on `ubuntu-24.04-arm` with docker buildx and then
+assembles and verifies the bundled Sandbox distribution on `macos-15` without
+Apple `container` ([D93](architecture/decisions.md#d93-worker-image-on-github-hosted-runners)).
+macOS arm64 runners sometimes go unassigned for capacity; re-run the failed
+jobs when that happens.
+
 The tag-triggered
 [`release.yml`](../.github/workflows/release.yml) publishes releases; see
 [releasing](releasing.md).
+
+### Worker image
+
+| Command | Where | Result |
+| --- | --- | --- |
+| `node scripts/prepare-worker-image.mjs --build` | Mac with Apple `container` | Image in the local store; delete superseded `moguri-worker` images afterwards (see AGENTS.md) |
+| `node scripts/prepare-worker-image.mjs --build --builder docker --archive worker.oci.tar --receipt image.json` | linux/arm64 with docker buildx (`docker-container` driver) | Verified OCI archive and receipt |
+| `node scripts/prepare-sandbox-distribution.mjs --worker-archive worker.oci.tar --worker-receipt image.json --worker-digest sha256:...` | macOS arm64, no Apple `container` needed | Bundled distribution under `.native/sandbox-distribution` |
 
 ## Documentation
 

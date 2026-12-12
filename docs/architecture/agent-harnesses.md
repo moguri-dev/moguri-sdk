@@ -121,6 +121,14 @@ long-lived streaming session:
    tokens (cache read/write included), the harness's USD estimate and its model
    calls (`harnessCalls`), which clients show in the pricing panel and turn
    information.
+11. Context filling (D96). Each main-agent assistant message carries the API
+   call's usage; the last one (input, cache reads, cache writes and output)
+   becomes `agent.usage.contextTokens`, and the result's
+   `modelUsage[<main model>].contextWindow` becomes `contextWindow`. Subagent
+   calls never count. A `system/compact_boundary` message (automatic or
+   `/compact`) becomes `agent.compacted { trigger, preTokens }` at once and
+   clears the known filling until the next call. Both fold into
+   `Session.agentContext`.
 
 ### Tool preference
 
@@ -129,6 +137,46 @@ Every harness gets Moguri's work rules with its instructions
 native tools (Claude Code's Read, Grep and Glob) or tools Moguri exposes, not
 shell `cat`, `sed`, `awk`, `grep`, `find` or `ls`; create and change files with
 native file tools; keep the shell for builds, tests, git and programs.
+
+### Sessions in other projects (protocol 131, D91)
+
+The rules also say: when work belongs to another repository, start a linked
+session there with `start_project_session` and follow its result with
+`wait_session`; never edit another repository from this session; ask the user
+to import a project only when the tool reports it is not in Moguri.
+
+Each turn the worker serves an MCP server named `moguri_session` on a unix
+socket in a private temporary folder and hands the harness a stdio bridge
+(`dist/harness-mcp.mjs`, or `harness-mcp.ts` from source): Claude through
+`--mcp-config` or the SDK `mcpServers` option (a 60 minute tool timeout), Codex
+through the single config key `mcp_servers.moguri_session`, ACP agents through
+`mcpServers` in `session/new`. Its tools are `start_project_session`,
+`wait_session` (up to 5 minutes per call), `session_context` and
+`session_control` (`dispatch` or `stop`).
+
+A call runs only after Moguri approved that exact call through the harness's
+normal permission request. The policy subject is the same as for Moguri's own
+loop, so `start_project_session` always asks and deny rules win. Codex asks
+through an MCP elicitation, which Moguri accepts only for its own server and
+only after its own review; other servers' elicitations are declined. An ACP
+agent may ask twice in Manual. The calling turn keeps running, and the draft
+is never read or changed. If the group session cannot start, the child is a
+single-project session and the tool result says so.
+
+### Usage limits (protocol 131, D92)
+
+Claude Agent reports `rate_limit_event`; Codex Agent ends the turn with
+`usageLimitExceeded` and the worker then reads `account/rateLimits/read` (10
+second bound). The worker sends `agent.limit` before the result, and the
+service records a `limit` interruption that continues the chat after the reset
+([interrupted chats](interrupted-sessions.md#usage-limits-protocol-131-d92)).
+ACP agents report no structured limit, so their chats wait for the user.
+
+Claude Code also reports its 5-hour and weekly windows while still allowed.
+The worker forwards each as `agent.plan_window` (utilization as a percent; a
+0 to 1 fraction is scaled) and the service keeps the latest of each in
+`Snapshot.harnessPlanLimits` for the Budget label. Model-specific weekly
+windows and overage are not shown.
 
 ### Steering
 
@@ -166,6 +214,13 @@ for that name or `*` and a default deny apply before autonomy.
   switch to read-only during a turn applies to every later approval in it.
 - Paths outside the root are denied. Approvals are serialized; a second
   concurrent request waits.
+- One exception: Claude may `Read`, `Glob`, `Grep` or `LS` its own output for the
+  bound native session, recorded as policy rule `harness-output:<nativeSessionId>`.
+  That is exactly `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<project slug>/<native session>/tasks/`
+  (background task output) and `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<project slug>/<native session>/tool-results/`.
+  The slug is the root with every non-alphanumeric character replaced by `-`. The path
+  must stay inside both lexically and after symlinks; absolute or `..` glob patterns,
+  other sessions' folders, writes and commands keep the normal outside-root denial.
 
 ### Stop and recovery
 

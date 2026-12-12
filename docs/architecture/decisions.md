@@ -2805,7 +2805,8 @@ design in moguri-dev/moguri-mobile-client#1.
   `question.answer`, `question.answer_batch` and `attention.acknowledge`. The
   list lives in the protocol (`PHONE_COMMAND_TYPES`) and is checked before
   schema validation. Settings, permissions, policy, credentials, autonomy,
-  Envs and terminals stay out of reach.
+  Envs and terminals stay out of reach. Since D92 a phone may also start a
+  chat (`session.create` with only a project, title and workspace mode).
 - **Provenance.** Before a phone command runs, the gateway records
   `application.phone_command_admitted` with the device, profile, command ID,
   type and digest. A resent command ID returns its receipt and is not admitted
@@ -2906,8 +2907,7 @@ moguri#136, agento11y integration).
   allow rule. The link is a user-origin parent/child coordination link, so
   the parent can message and wait for the child like any other child. When
   both projects share a group, the child is a group-level session over the
-  group's folders. Only Moguri's own agent loop gets the tool; other harnesses
-  use the user command.
+  group's folders. Since D91 agent harnesses get the same tool.
 - **Run and cleanup scripts.** `repo.runScript` and `repo.cleanupScript` name
   existing project scripts. `project.runners` suggests start commands from
   root manifests (package.json dev/start/serve, Makefile targets, Python,
@@ -2933,3 +2933,227 @@ moguri#136, agento11y integration).
   repository, piping a download into a shell, and installing background jobs
   (`launchctl`, `crontab`). An exact allow rule for the command skips the
   prompt; deny rules, read-only mode and the default deny policy still win.
+
+## D91. Agent harnesses start sessions in other projects
+
+**Decision, 2026-12-08.** Owner request. Protocol 131.
+
+- **Tool.** Claude Agent, Codex Agent and ACP agents get a per-turn MCP server,
+  `moguri_session`, with `start_project_session`, `wait_session`,
+  `session_context` and `session_control`. The harness worker serves it on a
+  unix socket in a private (0700) temporary folder, reached through a
+  dependency-free stdio bridge (`dist/harness-mcp.mjs`). The control plane
+  runs each call; the harness never gets a service token.
+- **Rule.** The shared harness work rule tells the agent to start a linked
+  session in the other project and follow its result, never to edit another
+  repository from the current one, and to ask the user to import a project
+  only when the tool says it is not in Moguri.
+- **Policy.** Each call goes through the harness's normal approval path with
+  the same Moguri subject as Moguri's own loop. `start_project_session` always
+  asks (D89), deny rules win, and a call Moguri did not approve with exactly
+  those arguments runs nothing. Codex asks through an MCP elicitation; Moguri
+  answers only its own server's questions. An ACP agent may ask twice in
+  Manual: once through its own permission request and once through Moguri.
+- **Running turns and drafts.** The tool works while the calling turn runs and
+  never reads or changes the composer draft.
+- **Group fallback.** When a group-level session cannot start
+  (`workspace_group_unqualified`, `project_read_only`, or a harness model that
+  cannot run groups), `session.project.spawn` starts a single-project session
+  in the target project and reports `scope: "project"` with `groupFallback`
+  naming the reason.
+- **Workflows.** A harness turn started by a workflow (for example the
+  continue workflow) now gets the same workflow guidance as Moguri's own loop,
+  instead of bare text such as `/continue` that the harness would read as one
+  of its own commands.
+
+## D92. Continue after a harness usage limit, and phone chats
+
+**Decision, 2026-12-08.** Owner request. Protocol 131.
+
+- **Limit as an interruption.** When Claude Agent (`rate_limit_event` with
+  status `rejected`) or Codex Agent (`usageLimitExceeded`, then
+  `account/rateLimits/read`) ends a turn at its usage limit, the service
+  records `session.interruption_recorded` with cause `limit` and a
+  `limit: { harness, resetsAt, resumeAt }` record. Clients show it with the
+  existing interrupted-chat Continue and Dismiss (D51), so no draft is touched.
+- **Automatic continuation.** `resumeAt` is one minute after the reported
+  reset. At that time the service runs Continue once per service run. It is on
+  by default; `settings.interactions.continueAfterLimit: false` (`/interrupted
+  limits ask`) turns it off. Dismiss, Stop or a new prompt cancel a pending
+  continuation.
+- **No loop.** There is no `resumeAt` when the harness gave no reset time, the
+  time is already past or more than 32 days away, the limit needs money
+  (Claude `overage` or `credits_required`, Codex spend controls or depleted
+  credits) or a tool call in that turn has unconfirmed effects. The user then
+  continues by hand. ACP agents report no structured limit.
+- **Plan windows.** Claude Code's `rate_limit_event` also reports the 5-hour
+  and weekly windows while allowed. The service keeps the latest of each in
+  memory (`Snapshot.harnessPlanLimits`), and clients show them in place of an
+  unlimited Budget (`sessionPlanLimits`). They are the harness's own report,
+  not Moguri accounting, and never change a budget. The experimental
+  `get_usage` control is not used.
+- **Queued prompt edits.** Editing or removing a queued prompt failed with
+  `revision_conflict` whenever another prompt left the queue while the editor
+  was open, because clients send the whole-queue revision they opened with.
+  The projection now keeps the revision at which each item last changed
+  (`Session.queueItemRevisions`, derived, never stored), and those commands
+  conflict only when that item changed. Reorder keeps the strict check.
+- **New chat filter.** `sessionNavigationStatus` returns `new` for an
+  unarchived chat with no messages, nothing queued or running and an empty
+  draft.
+- **Phone chats.** A paired phone may send `session.create` with only
+  `projectId` (a project ID or null for a free chat), matching the mobile
+  client's scope. The new chat uses the saved defaults; title, workspace mode,
+  overrides, groups, folders and `reference` stay on the computer. The phone
+  scope also gains `queue.add` (without `client`), `queue.edit` (text only),
+  `queue.reorder` and `queue.remove`; see `phone-gateway.md`.
+- **Migration.** Step 131 adds the `harness_limits_schema` marker. Limit
+  interruptions and the setting refuse a pre-131 lineage.
+
+## D93. Worker image on GitHub-hosted runners
+
+**Decision, 2026-12-08.** Owner request. No protocol change.
+
+- **Build.** `prepare-worker-image.mjs --build --builder docker --archive
+  PATH --receipt PATH` builds the same Containerfile from the same
+  digest-pinned Node base on a linux/arm64 runner with docker buildx
+  (`--no-cache`, BuildKit in a digest-pinned container, no provenance or SBOM
+  attestations) and exports an OCI archive. It rewrites the archive with the
+  one-entry image index Apple Containerization identifies images by, then
+  verifies it like a consumer would before writing the receipt.
+- **Consume.** `prepareSandboxDistribution({ prebuiltImage: { archive,
+  receipt, digest } })` (CLI: `--worker-archive --worker-receipt
+  --worker-digest`) verifies the caller's expected digest, the receipt's
+  status, protocol and exact SDK payload, the archive size and SHA-512, every
+  OCI blob, linux/arm64, the launch configuration and each payload file inside
+  the layers (links, whiteouts and replaced folders are refused). It then
+  writes the combined worker plus pinned Apple init archive itself, so no
+  Apple `container` CLI, service or VM is needed. Without `prebuiltImage` the
+  local Apple container path is unchanged.
+- **Hosted macOS.** A probe on GitHub-hosted `macos-15` and `macos-26`
+  (`kern.hv_support: 0`) showed Apple `container` 1.7.1 does start with
+  `--disable-kernel-install`, and `image load`, `list`, `inspect`, `save` and
+  the init image pull and save all succeed without virtualization. Moguri
+  still uses the CLI-free assembly there, which needs no install or
+  administrator rights.
+- **Proof.** `.github/workflows/sandbox-distribution.yml` builds on
+  `ubuntu-24.04-arm`, then assembles and re-verifies on `macos-15` with Apple
+  `container` absent. It has `contents: read` only, SHA-pinned actions, and
+  publishes no image or package; the image passes between jobs as a one-day
+  workflow artifact. Runtime VM qualification stays separate; no runner proves
+  it. No SendBox change was needed.
+
+## D94. PR observation that works for private and renamed repositories
+
+**Decision, 2026-12-10.** Owner request. Protocol 131 (unreleased, so no new
+version): additive `PullRequestLink.checks`/`movedTo`, `Session.prDetected` and
+the `session.pr_detected` event; the 131 lineage check refuses those events in
+older state.
+
+- **Why it failed.** The background observer read with the project setting,
+  whose factory default is `public`. Private repositories then answered 404,
+  or 403 once the unauthenticated rate limit ran out (`remote_failed`). The PR
+  view (`session.pr_status`) already used the controller's GitHub CLI account,
+  so the two disagreed. The observer keeps the project setting first and uses
+  the PR view's account only after that read fails; see `docs/sdk.md`. Candidate
+  cleanup's own fresh merge reads are unchanged.
+- **Renamed repositories.** GitHub answers 301 for a moved repository and the
+  CLI follows it, so the returned `html_url` named the new owner and failed the
+  exact-URL check. A response for the same PR number at GitHub's own new URL is
+  accepted and recorded as `movedTo`; owner/name compare case-insensitively.
+  Credential-free reads follow one same-origin redirect.
+- **CI without a watch.** Each open-PR observation also reads the head's check
+  runs and commit statuses and records counts.
+- **Reviewed-source digests** cover the source, account, durable root binding
+  (no boot-scoped device) and the item's identity, text, state, draft and
+  branches. Live fields GitHub recomputes (merge state, readiness, CI
+  conclusion, head SHA, counts, labels, update time) are excluded. Including
+  them made "The reviewed PR or exact account changed" appear while CI ran.
+- **Folder projects.** A PR or issue session in a read-only folder project is
+  reviewed on the base checkout and then starts in a new default worktree. The
+  projection now accepts that origin (`workspaceId` null with
+  `workspaceOrigin: "default-worktree"`) instead of reporting a corrupt binding.
+- **Automatic links.** See `session.pr_detected` in `docs/sdk.md`. Detection is
+  read-only evidence and never authorizes a push, merge or review.
+- **Process cleanup.** macOS answers EPERM when signalling a process group whose
+  leader already exited; that is no longer logged as unconfirmed cleanup.
+
+
+## D95. Batched streamed text, stream compaction and dated service.log lines
+
+**Decision, 2026-12-10.** Owner request (slow service with an 800 MB
+`state.sqlite`). No protocol or schema version change: event types and payloads
+are unchanged, and the compaction watermark lives in `retention_metadata`.
+
+- **Batching.** The service no longer commits one `assistant.delta` per model or
+  harness chunk. Text for the same session and step is joined for up to 100 ms,
+  and any pending text is committed before every other event and on shutdown,
+  so order relative to `model.completed`, tool calls and cancellation is
+  preserved. A crash can lose at most the last 100 ms of streamed preview text;
+  the completed reply is still recorded by `model.completed`/`agent.message`.
+- **Startup compaction.** Once at least 2,000 deltas follow the last watermark,
+  startup deletes the redundant `assistant.delta` rows of steps whose final text
+  is already recorded later in the log, keeping one fragment per step. Steps
+  without a completion (stopped, failed, interrupted) keep every fragment
+  because their partial text is the only record. The pass reads only event
+  headers, re-creates the append-only trigger and vacuums, like the polling
+  compaction in `docs/architecture/startup-responsiveness.md`.
+- **Not compacted.** `operation.recorded` (accounting and cancellation
+  evidence) and `draft.saved` (draft revisions and their checks) stay complete.
+- **service.log** lines are prefixed with an ISO-8601 UTC timestamp, including
+  continuation lines. Embedded runtimes keep the host's console untouched.
+
+## D96. Claude Agent context filling and compaction
+
+**Decision, 2026-12-10.** Owner request. Protocol 131 (unreleased): optional
+`agent.usage.usage.contextTokens`/`contextWindow`, the `agent.compacted` event
+and `Session.agentContext`; the 131 lineage check refuses them in older state.
+
+- **Filling** is the usage of the turn's last main-agent API call (input, cache
+  reads, cache writes and output), which is what the next call starts from.
+  Subagent calls run in their own context and never count. The window is the
+  `contextWindow` Claude Code reports for that model in the result's
+  `modelUsage`; when it is missing the projection keeps the last known window.
+- **Recorded once per turn.** Filling is not committed per API call so a long
+  turn adds one value, not one event per call (see D95).
+- **Compaction** (`system/compact_boundary`, automatic or `/compact`) is
+  committed at once as `agent.compacted { trigger, preTokens }` so clients can
+  show it during the turn. It clears the known filling until the next report.
+- **Costs stay distinct.** Per-turn and per-session token totals and the
+  harness's USD estimate remain on the estimate side of retained telemetry;
+  nothing here is provider-reported or billed cost or a budget entry.
+
+## D97. Group chats work across every repository in their own worktrees
+
+**Decision, 2026-12-10.** Owner request, moguri-dev/moguri#146 (SDK part).
+Protocol 131 (unreleased): `ManagedWorkspace.group`, `SessionRepository.workspaceId`
+and `Session.groupRoot`; the 131 lineage check refuses them in older state.
+
+- **Authorization.** A user's prompt in a group chat authorizes work in every
+  repository the chat captured. A member's workspace mode (worktree or original
+  checkout) never blocks a Local group chat: every Git member gets a managed
+  worktree. Synced read-only Git members join the same way and their original
+  folder stays read-only. Autonomy, approvals, deny rules, allowed Envs, budgets
+  and push/merge rules still apply.
+- **Layout.** `<state or virtual disk>/profiles/<id>/groups/<sessionId>/<folder>`,
+  one folder per member, private and user-owned. Worktrees are created on a new
+  branch from the member's main branch with hooks, filters and submodule fetches
+  disabled, exactly like single-project worktrees.
+- **Non-Git members** cannot have a worktree. A writable one keeps its original
+  folder (Moguri's loop reaches it by `repository`, as before); a read-only one
+  is refused. A group with a non-Git member does not get a harness, because the
+  member is outside the group folder.
+- **Failure.** Members are prepared in order; the first failure refuses the chat
+  (`workspace_group_member`, naming the repository) before any session exists.
+  Prepared and partial worktrees stay as ordinary managed workspaces to inspect,
+  reconcile or remove; nothing is retried, and no original checkout is used.
+- **Restart.** The session records each member's worktree ID, path and inode and
+  the group folder's identity. A restart during preparation leaves `creating`
+  worktrees `partial` (existing recovery) and no session.
+- **Harnesses.** Claude Agent runs with the group folder as its working directory
+  and gets the repository list, branches and the authorization in its system
+  prompt; each path it uses is authorized as the member it falls in. Codex and
+  ACP agents keep refusing group chats until qualified.
+- **Not yet.** A worktree group chat stays Local. Adding a repository to an
+  existing group chat, a typed "can this group start" check, and per-repository
+  PRs are follow-ups; existing group chats keep their captured original roots.

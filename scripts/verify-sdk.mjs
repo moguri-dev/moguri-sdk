@@ -806,7 +806,7 @@ try {
       const s=await sdk.command({type:"session.create",projectId:p.id,...(PROTOCOL_VERSION>=101?{workspaceMode:"checkout"}:{})});
       ${navigationSourcesAvailable ? `{
         const snapshot=sdk.getState().snapshot,session=snapshot.sessions.find(value=>value.id===s.id);
-        assert.equal(sessionNavigationStatus(session,snapshot),null);
+        assert.equal(sessionNavigationStatus(session,snapshot),${installedSdk.SESSION_NAVIGATION_STATUSES ? '"new"' : "null"});
         ${sessionFolderAvailable ? 'assert.deepEqual(sessionLocalFolder(session,snapshot),{path:snapshot.projects.find(value=>value.id===p.id).path,identity:null});' : ""}
         const presets=globalSkillSources(join(root,"generated-global-home"));
         assert.equal(presets.every(source=>source.enabled===false),true);

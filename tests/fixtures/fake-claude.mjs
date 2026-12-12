@@ -1,10 +1,11 @@
 // Generated Claude Code stand-in for Moguri tests. It speaks the stream-json control protocol only;
 // it never contacts Anthropic, reads credentials or runs a model.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
+import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
@@ -43,9 +44,10 @@ async function tool(name, input, id, during) {
   }
   const decision = await control({ subtype: "can_use_tool", tool_name: name, input, tool_use_id: id, permission_suggestions: [] });
   if (decision?.behavior === "allow") {
-    if (name === "Write") writeFileSync(join(process.cwd(), String(input.file_path).split("/").at(-1)), String(input.content));
-    await during?.();
-    write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: name === "Write" ? "File written." : "Generated read result." }] } });
+    if (name === "Write") writeFileSync(String(input.file_path).startsWith(`${process.cwd()}/`) ? String(input.file_path) : join(process.cwd(), String(input.file_path).split("/").at(-1)), String(input.content));
+    const output = await during?.();
+    write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: output?.isError === true,
+      content: output?.text ?? (name === "Write" ? "File written." : "Generated read result.") }] } });
     return true;
   }
   write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: decision?.message ?? "denied" }] } });
@@ -54,12 +56,13 @@ async function tool(name, input, id, during) {
 function text(id, value) {
   write({ type: "stream_event", parent_tool_use_id: null, session_id: sessionId, event: { type: "message_start", message: { id, model } } });
   for (const part of value.match(/.{1,12}/g) ?? []) write({ type: "stream_event", parent_tool_use_id: null, session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } } });
-  write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { id, model, role: "assistant", content: [{ type: "text", text: value }] } });
+  write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { id, model, role: "assistant", content: [{ type: "text", text: value }],
+    usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 30 } } });
 }
 function result(subtype = "success") {
   cost += 0.0125;
   write({ type: "result", subtype, is_error: subtype !== "success", session_id: sessionId, duration_ms: 42, duration_api_ms: 40, num_turns: 1, total_cost_usd: cost,
-    usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { [model]: { inputTokens: 120, outputTokens: 30, cacheReadInputTokens: 7, cacheCreationInputTokens: 3, costUSD: cost } },
+    usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { [model]: { inputTokens: 120, outputTokens: 30, cacheReadInputTokens: 7, cacheCreationInputTokens: 3, costUSD: cost, contextWindow: 200000 } },
     errors: subtype === "success" ? [] : ["Generated turn interrupted."], permission_denials: [] });
 }
 async function turn(full) {
@@ -67,7 +70,56 @@ async function turn(full) {
   const marker = "Current request:\n", prompt = full.includes(marker) ? full.slice(full.lastIndexOf(marker) + marker.length) : full;
   if (prompt.includes("generated claude crash")) process.exit(5);
   write({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Read", "Write", "Bash"], permissionMode: option("--permission-mode") ?? "default" });
-  if (prompt.includes("generated claude script")) {
+  // "generated claude plan": generated subscription windows, as Claude Code reports them during a turn.
+  if (prompt.includes("generated claude plan")) for (const [type, utilization] of [["five_hour", 0.42], ["seven_day", 18], ["seven_day_opus", 0.9]]) {
+    write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "allowed", rateLimitType: type, utilization, resetsAt: 1_900_000_000 } });
+  }
+  if (prompt.includes("generated claude project-session ")) {
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session);
+    const run = async (name, input) => {
+      let output;
+      const allowed = await tool(`mcp__moguri_session__${name}`, input, `toolu_${randomUUID()}`, async () => { output = await tools.call(name, input); return output; });
+      return allowed ? output : { text: "denied", isError: true };
+    };
+    const unapproved = await tools.call("start_project_session", { project: "generated", prompt: "Never reviewed." });
+    if (log) appendFileSync(log, `${JSON.stringify({ tools: await tools.names(), unapproved })}\n`);
+    const started = await run("start_project_session", projectSessionInput(prompt));
+    if (started.isError) text(`msg_done_${Date.now()}`, `Generated linked session refused: ${started.text}`);
+    else {
+      const waited = await run("wait_session", { targetSessionId: JSON.parse(started.text).sessionId, timeoutMs: 60_000 });
+      text(`msg_done_${Date.now()}`, `Generated linked result: ${JSON.parse(waited.text).latestReply}`);
+    }
+    await tools.close();
+    result();
+  } else if (prompt.includes("generated claude limit")) {
+    // "generated claude limit SECONDS [TYPE]": the subscription limit notice arrives as a synthetic reply and an error result.
+    const [seconds, type = "five_hour"] = prompt.slice(prompt.indexOf("claude limit ") + 13).split("\n")[0].split(" ");
+    write({ type: "rate_limit_event", session_id: sessionId, uuid: randomUUID(), rate_limit_info: { status: "rejected", resetsAt: Number(seconds), rateLimitType: type } });
+    write({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, error: "rate_limit", message: { id: `msg_limit_${Date.now()}`, model, role: "assistant", content: [{ type: "text", text: "Generated limit reached." }] } });
+    write({ type: "result", subtype: "success", is_error: true, result: "Generated limit reached.", session_id: sessionId, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, modelUsage: {} });
+  } else if (prompt.includes("generated claude group")) {
+    // A group chat's working directory holds one folder per repository; write into each, then try the group folder itself.
+    const folders = readdirSync(process.cwd(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+    const writes = [];
+    for (const folder of folders) writes.push(await tool("Write", { file_path: join(process.cwd(), folder, "generated-claude-group.txt"), content: `Generated ${folder} edit.` }, `toolu_${randomUUID()}`));
+    writes.push(await tool("Write", { file_path: join(process.cwd(), "generated-outside.txt"), content: "Generated group-folder edit." }, `toolu_${randomUUID()}`));
+    text(`msg_done_${Date.now()}`, `Generated group writes: ${folders.join("+")} ${writes.join(",")}`);
+    result();
+  } else if (prompt.includes("generated claude compact")) {
+    write({ type: "system", subtype: "compact_boundary", session_id: sessionId, compact_metadata: { trigger: "auto", pre_tokens: 150000 } });
+    text(`msg_done_${Date.now()}`, "Generated reply after compaction.");
+    result();
+  } else if (prompt.includes("generated claude own output")) {
+    // Claude Code's own background-task and spilled tool-result folders for this native session, then another session's.
+    const slug = process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), other = "00000000-0000-4000-8000-0000000000ff";
+    const tasks = (id) => join("/tmp", `claude-${process.getuid()}`, slug, id, "tasks", "generated.output");
+    const reads = [await tool("Read", { file_path: tasks(sessionId) }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: join(process.env.HOME, ".claude", "projects", slug, sessionId, "tool-results", "generated.txt") }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: tasks(other) }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: join(tasks(sessionId), "..", "..", "..", "generated.txt") }, `toolu_${randomUUID()}`)];
+    text(`msg_done_${Date.now()}`, `Generated own output reads: ${reads.join(",")}`);
+    result();
+  } else if (prompt.includes("generated claude script")) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");
     result();

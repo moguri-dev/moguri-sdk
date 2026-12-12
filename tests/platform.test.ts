@@ -73,7 +73,7 @@ test("a project-free Moguri installation question receives first-party TUI facts
     const system = JSON.stringify(messages[0]);
     assert.match(system, /moguri-product-context/);
     assert.match(system, /docs\/setup\.md/);
-    assert.match(system, /macOS.*alpha/);
+    assert.match(system, /macOS arm64 beta/);
     assert.match(system, /Node\.js.*26/);
     assert.match(system, /brew install mbianchidev\/tap\/moguri-tui/);
     assert.match(system, /read:packages/);

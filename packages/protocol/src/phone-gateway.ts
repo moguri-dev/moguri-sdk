@@ -11,19 +11,33 @@ export const PHONE_MAX_LOGINS = 20;
 /** Unambiguous upper-case characters for typed pairing codes (no 0/O, 1/I/L). */
 export const PHONE_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-/** Commands a paired phone may send. The gateway refuses every other command, and `approval.respond` with `remember`. */
+/**
+ * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
+ * `approval.respond` with `remember`, `queue.edit` with `attachments`, `queue.add` with `client`, and `session.create` (protocol 131)
+ * with anything beyond `projectId`.
+ */
 export const PHONE_COMMAND_TYPES = [
-  "draft.save", "message.send", "queue.send-now", "session.stop", "approval.respond",
-  "question.answer", "question.answer_batch", "attention.acknowledge",
+  "session.create", "draft.save", "message.send", "queue.add", "queue.send-now", "queue.edit", "queue.reorder", "queue.remove",
+  "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
 ] as const;
 export type PhoneCommandType = (typeof PHONE_COMMAND_TYPES)[number];
 const phoneCommands = new Set<string>(PHONE_COMMAND_TYPES);
 
 /** Why a phone may not send this command, or null when it is in scope. */
-export function phoneScopeViolation(command: { type: string; remember?: unknown }): string | null {
+export function phoneScopeViolation(command: { type: string; remember?: unknown } & Record<string, unknown>): string | null {
   if (!phoneCommands.has(command.type)) return `A paired phone cannot send "${command.type}". Use Moguri on your computer for that.`;
   // Remembering an approval writes a lasting permission rule, which a phone may never change.
   if (command.type === "approval.respond" && command.remember !== undefined) return "A paired phone can allow or deny one tool call, but cannot save a permission rule.";
+  if (command.type === "queue.edit" && command.attachments !== undefined) return "A paired phone can edit the text of a queued prompt, but cannot change its attachments.";
+  // Which client queued a prompt is the gateway's provenance record, not the phone's claim.
+  if (command.type === "queue.add" && command.client !== undefined) return "A paired phone can queue a prompt, but cannot name the client that sent it.";
+  // Only the project is the phone's choice, so a new session always gets the Env, model, autonomy and budget set on the computer.
+  if (command.type === "session.create") {
+    const { type: _type, projectId, ...options } = command;
+    if (projectId !== null && (typeof projectId !== "string" || !projectId) || Object.keys(options).length) {
+      return "A paired phone can start a session in an existing project or a free chat, but cannot change its defaults.";
+    }
+  }
   return null;
 }
 

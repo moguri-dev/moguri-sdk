@@ -96,6 +96,21 @@ export function pullRequestLink(input: string): PullRequestLink {
   const repo = `${match[1]}/${match[2]}`;
   return { url: `https://github.com/${repo}/pull/${match[3]}`, repo, number: Number(match[3]), state: "unknown", draft: null, checkedAt: null, diagnostic: null };
 }
+/**
+ * Undefined when GitHub answered for exactly this PR URL (owner/repo compare case-insensitively), the current URL when GitHub followed a
+ * rename or transfer to the same PR number, and null when the response is for anything else.
+ */
+export function movedPullRequest(link: Pick<PullRequestLink, "url" | "number">, htmlUrl: unknown): string | undefined | null {
+  if (typeof htmlUrl !== "string") return null;
+  if (htmlUrl.toLowerCase() === link.url.toLowerCase()) return undefined;
+  try { const moved = pullRequestLink(htmlUrl); return moved.number === link.number && moved.url === htmlUrl ? moved.url : null; } catch { return null; }
+}
+const FAILED_CHECKS = new Set(["failure", "timed_out", "startup_failure", "action_required"]);
+export function summarizeChecks(checks: PrActivity["checks"]): PullRequestLink["checks"] {
+  const listed = checks.filter((check) => check.name !== "(more checks)");
+  return { total: listed.length, truncated: listed.length !== checks.length, running: listed.filter((check) => check.status !== "completed").length,
+    failed: listed.filter((check) => check.status === "completed" && check.conclusion !== null && FAILED_CHECKS.has(check.conclusion)).length };
+}
 export class ProjectIntegrations {
   private linearGeneration = randomUUID();
   private linearAbort = new AbortController();
@@ -301,13 +316,14 @@ export class ProjectIntegrations {
           cwd: root, signal, timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, label: "Read selected GitHub metadata",
           env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
         });
-      } catch {
+      } catch (error) {
         signal.throwIfAborted();
-        throw new MoguriError("github_cli_unavailable", "The selected GitHub CLI account could not read this reference. Check gh authentication and repository access.", 403);
+        const detail = error instanceof MoguriError ? ` (${error.message.slice(0, 300)})` : "";
+        throw new MoguriError("github_cli_unavailable", `The selected GitHub CLI account could not read this reference. Check gh authentication and repository access.${detail}`, 403);
       }
       try { return JSON.parse(text); } catch { throw new MoguriError("issue_pr_response", "GitHub CLI returned invalid reference JSON. Nothing was applied."); }
     }
-    return fetchJson(this.options.fetch ?? fetch, `https://api.github.com/${endpoint}`, { headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+    return fetchJson(this.options.fetch ?? fetch, `https://api.github.com/${endpoint}`, { headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), { followSameOrigin: true })
       .catch((error: unknown) => {
         // GitHub answers 404 to unauthenticated reads of private repositories, so say how to grant access instead of only "not found".
         if (error instanceof MoguriError && error.code === "remote_failed" && / HTTP 404\./.test(error.message)) {
@@ -316,34 +332,38 @@ export class ProjectIntegrations {
         throw error;
       });
   }
-  async pullRequest(link: PullRequestLink, board: Pick<IssueBoard, "githubAccess">, root: string | null, signal: AbortSignal): Promise<PullRequestLink> {
+  async pullRequest(link: PullRequestLink, board: Pick<IssueBoard, "githubAccess">, root: string | null, signal: AbortSignal, options: { checks?: boolean } = {}): Promise<PullRequestLink> {
     const current = pullRequestLink(link.url);
     const result = await this.githubRequest(`repos/${current.repo}/pulls/${current.number}`, board.githubAccess, root, signal);
-    if (!isRecord(result) || result.number !== current.number || result.html_url !== current.url || !["open", "closed"].includes(String(result.state)) ||
+    const moved = isRecord(result) ? movedPullRequest(current, result.html_url) : undefined;
+    if (!isRecord(result) || result.number !== current.number || moved === null || !["open", "closed"].includes(String(result.state)) ||
       typeof result.draft !== "boolean" || typeof result.merged !== "boolean" || result.merged && (result.state !== "closed" || typeof result.merged_at !== "string" || !Number.isFinite(Date.parse(result.merged_at)))) {
       throw new MoguriError("issue_pr_response", "The response did not verify this exact PR's state. No phase was changed.");
     }
-    const readiness = observedPrReadiness(result);
-    return { ...current, state: result.merged ? "merged" : result.state === "closed" ? "closed" : "open", draft: result.draft, checkedAt: new Date().toISOString(), diagnostic: null,
-      ...(readiness !== undefined && isRecord(result.head) && typeof result.head.sha === "string" ? { readyToMerge: readiness, headSha: result.head.sha } : {}) };
+    const readiness = observedPrReadiness(result), state = result.merged ? "merged" as const : result.state === "closed" ? "closed" as const : "open" as const;
+    const head = isRecord(result.head) && typeof result.head.sha === "string" && /^[a-f0-9]{40}$/.test(result.head.sha) ? result.head.sha : undefined;
+    const checks = options.checks && state === "open" && head ? summarizeChecks(await this.headChecks(`repos/${moved ? pullRequestLink(moved).repo : current.repo}`, head, board.githubAccess, root, signal)) : undefined;
+    return { ...current, state, draft: result.draft, checkedAt: new Date().toISOString(), diagnostic: null,
+      ...(readiness !== undefined && head ? { readyToMerge: readiness, headSha: head } : {}), ...(checks ? { checks } : {}), ...(moved ? { movedTo: moved } : {}) };
   }
-  /** Bounded read of one PR's head, reviews and head check runs for lifecycle follow-ups. Nothing is retained. */
-  async pullRequestActivity(link: PullRequestLink, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<PrActivity> {
-    const current = pullRequestLink(link.url), base = `repos/${current.repo}`;
-    const pull = await this.githubRequest(`${base}/pulls/${current.number}`, access, root, signal);
-    if (!isRecord(pull) || pull.number !== current.number || pull.html_url !== current.url || !isRecord(pull.head) || typeof pull.head.sha !== "string" ||
-      !/^[a-f0-9]{40}$/.test(pull.head.sha) || !["open", "closed"].includes(String(pull.state))) {
-      throw new MoguriError("issue_pr_response", "The response did not verify this exact PR's head. No follow-up was inferred.");
-    }
-    const headSha = pull.head.sha, author = isRecord(pull.user) && typeof pull.user.login === "string" ? pull.user.login : null;
-    const reviews: PrActivity["reviews"] = [];
-    for (let page = 1; page <= 3; page++) {
-      const values = await this.githubRequest(`${base}/pulls/${current.number}/reviews?per_page=100&page=${page}`, access, root, signal);
-      if (!Array.isArray(values)) throw new MoguriError("issue_pr_response", "GitHub returned an invalid review list. No follow-up was inferred.");
-      for (const value of values) if (isRecord(value) && Number.isSafeInteger(value.id) && typeof value.state === "string") reviews.push({ id: Number(value.id), state: value.state,
-        author: isRecord(value.user) && typeof value.user.login === "string" ? value.user.login : null, submittedAt: typeof value.submitted_at === "string" ? value.submitted_at : null });
-      if (values.length < 100) break;
-    }
+  /** Open PRs whose head is exactly this same-repository branch, as verified links with their head SHA. */
+  async branchPullRequests(repository: string, branch: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<PullRequestLink[]> {
+    const match = repository.match(/^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/);
+    if (!match || [".", ".."].includes(match[2]!) || !branch || branch.length > 255) throw new MoguriError("github_endpoint", "Choose an exact repository and branch.");
+    const values = await this.githubRequest(`repos/${repository}/pulls?state=open&per_page=5&head=${encodeURIComponent(`${match[1]}:${branch}`)}`, access, root, signal);
+    if (!Array.isArray(values)) throw new MoguriError("issue_pr_response", "GitHub returned an invalid pull request list. Nothing was linked.");
+    return values.flatMap((value) => {
+      if (!isRecord(value) || !isRecord(value.head) || value.head.ref !== branch || typeof value.head.sha !== "string" || !/^[a-f0-9]{40}$/.test(value.head.sha) ||
+        !isRecord(value.head.repo) || typeof value.head.repo.full_name !== "string" || value.head.repo.full_name.toLowerCase() !== repository.toLowerCase() ||
+        value.state !== "open" || typeof value.draft !== "boolean" || typeof value.html_url !== "string") return [];
+      try {
+        const link = pullRequestLink(value.html_url);
+        return link.number === value.number ? [{ ...link, state: "open" as const, draft: value.draft, headSha: value.head.sha, checkedAt: new Date().toISOString() }] : [];
+      } catch { return []; }
+    });
+  }
+  /** Latest check runs and commit statuses on one head; a truncated list reports an extra running "(more checks)" entry. */
+  private async headChecks(base: string, headSha: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<PrActivity["checks"]> {
     const runs = await this.githubRequest(`${base}/commits/${headSha}/check-runs?filter=latest&per_page=100`, access, root, signal);
     if (!isRecord(runs) || !Array.isArray(runs.check_runs)) throw new MoguriError("issue_pr_response", "GitHub returned invalid check runs. No follow-up was inferred.");
     const at = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
@@ -364,6 +384,26 @@ export class ProjectIntegrations {
         conclusion: value.state === "pending" ? null : value.state === "success" ? "success" : "failure" });
     }
     if (typeof combined.total_count === "number" && combined.total_count > combined.statuses.length) checks.push({ name: "(more checks)", status: "in_progress", conclusion: null });
+    return checks;
+  }
+  /** Bounded read of one PR's head, reviews and head check runs for lifecycle follow-ups. Nothing is retained. */
+  async pullRequestActivity(link: PullRequestLink, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<PrActivity> {
+    const current = pullRequestLink(link.url), base = `repos/${current.repo}`;
+    const pull = await this.githubRequest(`${base}/pulls/${current.number}`, access, root, signal);
+    if (!isRecord(pull) || pull.number !== current.number || movedPullRequest(current, pull.html_url) === null || !isRecord(pull.head) || typeof pull.head.sha !== "string" ||
+      !/^[a-f0-9]{40}$/.test(pull.head.sha) || !["open", "closed"].includes(String(pull.state))) {
+      throw new MoguriError("issue_pr_response", "The response did not verify this exact PR's head. No follow-up was inferred.");
+    }
+    const headSha = pull.head.sha, author = isRecord(pull.user) && typeof pull.user.login === "string" ? pull.user.login : null;
+    const reviews: PrActivity["reviews"] = [];
+    for (let page = 1; page <= 3; page++) {
+      const values = await this.githubRequest(`${base}/pulls/${current.number}/reviews?per_page=100&page=${page}`, access, root, signal);
+      if (!Array.isArray(values)) throw new MoguriError("issue_pr_response", "GitHub returned an invalid review list. No follow-up was inferred.");
+      for (const value of values) if (isRecord(value) && Number.isSafeInteger(value.id) && typeof value.state === "string") reviews.push({ id: Number(value.id), state: value.state,
+        author: isRecord(value.user) && typeof value.user.login === "string" ? value.user.login : null, submittedAt: typeof value.submitted_at === "string" ? value.submitted_at : null });
+      if (values.length < 100) break;
+    }
+    const checks = await this.headChecks(base, headSha, access, root, signal);
     const target = isRecord(pull.base) && typeof pull.base.ref === "string" && typeof pull.base.sha === "string" && /^[a-f0-9]{40}$/.test(pull.base.sha) ?
       { baseRef: pull.base.ref.slice(0, 255), baseSha: pull.base.sha } : {};
     return { headSha, headRef: typeof pull.head.ref === "string" ? pull.head.ref : "", state: pull.merged === true ? "merged" : pull.state === "closed" ? "closed" : "open", author, reviews, checks, ...target,

@@ -43,7 +43,9 @@ export async function sessionSlash(sdk: MoguriSdk, session: Session, command: { 
       const prompt = target ? argument.slice(target[1].length + 1).trim() : "";
       if (!target || !prompt) throw new ClientError("project_session_input", "Use /project-session PROJECT TASK with another project's name or ID. The new session is linked to this one, which can message it and wait for it.");
       const started = await sdk.sessions.startInProject(session.id, target[0].id, prompt);
-      return ok(`Started a linked session in ${target[0].name} (${started.id}). This session can message it and wait for its result.`);
+      const child = sdk.getState().snapshot?.sessions.find((value) => value.id === started.id);
+      const scope = !child ? "linked session" : child.projectFolderId ? "linked group session" : "linked single-project session";
+      return ok(`Started a ${scope} in ${target[0].name} (${started.id}). This session can message it and wait for its result.`);
     }
     case "sessions-bulk": {
       if (argument.startsWith("review ")) return json(await sdk.sessions.bulkPreview(parse(BulkSessionInputSchema, JSON.parse(argument.slice(7)))));

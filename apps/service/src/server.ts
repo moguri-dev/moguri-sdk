@@ -166,6 +166,12 @@ export async function startService(options: ServiceOptions) {
     } catch (error) {
       console.error("Polling history compaction failed; all history was kept:", error instanceof Error ? error.message : "unknown error");
     }
+    try {
+      const streamed = store.compactStreamHistory();
+      if (streamed.deltas) console.error(`Compacted ${streamed.deltas} streamed text fragments of completed responses in ${Math.round(streamed.ms)} ms.`);
+    } catch (error) {
+      console.error("Streamed text compaction failed; all history was kept:", error instanceof Error ? error.message : "unknown error");
+    }
     const resourceBase = stored.resourceBase ?? options.stateDir;
     const packagedRoot = options.platform?.sandbox?.distribution ? undefined : (await pinnedInstalledApplication())?.root;
     const nativeDistribution = options.platform?.sandbox?.distribution ?? (packagedRoot ? join(packagedRoot, "Contents", "Resources", "moguri-native") : undefined);

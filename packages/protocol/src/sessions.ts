@@ -162,8 +162,8 @@ export const ChatWriterSchema = object({
   inspection: Type.Optional(object({ sessionId: id, actor: Type.Literal("user") })),
 });
 export type ChatWriter = Static<typeof ChatWriterSchema>;
-export { SessionRepositorySchema, SessionRepositoriesSchema } from "./repository-roots.ts";
-export type { SessionRepository } from "./repository-roots.ts";
+export { SessionRepositorySchema, SessionRepositoriesSchema, SessionGroupRootSchema } from "./repository-roots.ts";
+export type { SessionRepository, SessionGroupRoot } from "./repository-roots.ts";
 export interface SessionGroup extends NavigationFolder { projectId: string }
 export const ProjectCloneIntentSchema = object({
   version: Type.Literal(1), projectId: id, repository: Type.String({ minLength: 1, maxLength: 2048 }), path, parent: path,

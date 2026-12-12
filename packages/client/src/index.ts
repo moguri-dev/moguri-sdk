@@ -128,8 +128,24 @@ export class MoguriClient {
     await this.refreshTask;
     if (!this.disposed) await this.refresh();
   }
+  /** How long command() waits for a reconnect before refusing; 0 refuses at once. */
+  commandReconnectWaitMs = 5000;
+  /** Resolves once connected, or rejects after `timeoutMs` without sending anything. */
+  private async awaitConnected(timeoutMs: number): Promise<void> {
+    if (this.state.status === "connected") return;
+    await new Promise<void>((resolve, reject) => {
+      const refuse = () => reject(new ClientError("disconnected", "Reconnect to Moguri before changing state. Your local edit has not been sent."));
+      if (this.disposed || timeoutMs <= 0) { refuse(); return; }
+      let unsubscribe = () => {};
+      const timer = setTimeout(() => { unsubscribe(); refuse(); }, timeoutMs);
+      unsubscribe = this.subscribe(() => {
+        if (this.state.status === "connected") { clearTimeout(timer); unsubscribe(); resolve(); }
+        else if (this.disposed) { clearTimeout(timer); unsubscribe(); refuse(); }
+      });
+    });
+  }
   async command(command: Command, id: string = crypto.randomUUID()): Promise<CommandResult> {
-    if (this.state.status !== "connected") throw new ClientError("disconnected", "Reconnect to Moguri before changing state. Your local edit has not been sent.");
+    await this.awaitConnected(this.commandReconnectWaitMs);
     const connection = this.connection, envelope: CommandEnvelope = { id, profileId: this.profileId, command: structuredClone(command) };
     let result: unknown;
     try {
@@ -176,7 +192,7 @@ export class MoguriClient {
     try {
       const snapshot = await this.request("/v1/snapshot", undefined, undefined, connection);
       if (this.disposed || generation !== this.generation || connection !== this.connection) return;
-      if (!isSnapshot(snapshot, this.profileId)) throw new Error("The service protocol is incompatible. Update both clients.");
+      if (!isSnapshot(snapshot, this.profileId)) throw new ClientError("protocol_incompatible", "The service protocol is incompatible. Update both clients.");
       const projects = new Set(snapshot.projects.map((project) => project.id));
       const sessions = new Set(snapshot.sessions.map((session) => session.id));
       if (this.state.snapshot && snapshot.seq < this.state.snapshot.seq) { this.refreshAgain = true; return; }
@@ -188,8 +204,12 @@ export class MoguriClient {
     } catch (error) {
       if (this.disposed || generation !== this.generation || connection !== this.connection) return;
       this.refreshError = error;
-      this.update({ status: "disconnected", error: error instanceof Error ? error.message : "Service connection failed." });
-      if (this.readySocket === this.socket && this.socket?.readyState === WebSocket.OPEN) this.scheduleRefresh(300);
+      const live = this.readySocket === this.socket && this.socket?.readyState === WebSocket.OPEN;
+      // A slow or failed snapshot read on an open, authenticated event connection is transient: stay connected and read again.
+      if (live && !(error instanceof ClientError && error.code === "protocol_incompatible")) {
+        this.update({ error: `Refreshing Moguri state failed (${error instanceof Error ? error.message : "unknown error"}). Retrying; the event connection is open.` });
+      } else this.update({ status: "disconnected", error: error instanceof Error ? error.message : "Service connection failed." });
+      if (live) this.scheduleRefresh(300);
     }
   }
   private scheduleRefresh(delay = 40): void {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { load } from "cheerio";
+import { parseHtml, select, text as nodeText, attribute, type Element } from "./html.ts";
 import {
   API_EQUIVALENT_NOTICE, MoguriError, PRICE_PROVIDERS, PROVIDER_PRICE_SOURCES, ProviderPriceCatalogSchema, parse,
   type ScheduledProviderPrice,
@@ -165,11 +165,12 @@ function money(value: string): number {
   return amount;
 }
 const optionalMoney = (value?: string) => value && /^\s*\$/.test(clean(value)) ? money(value) : undefined;
+const tableRows = (table: Element) => select("tr", table).map((row) => select("th,td", row).map((cell) => nodeText(cell).replace(/\s+/g, " ").trim()));
 function markdownTables(text: string): { header: string[]; rows: string[][] }[] {
   if (/<table(?:\s|>)/i.test(text)) {
-    const $ = load(text);
-    return $("table").toArray().map((table) => {
-      const rows = $(table).find("tr").toArray().map((row) => $(row).find("th,td").toArray().map((cell) => $(cell).text().replace(/\s+/g, " ").trim()));
+    const document = parseHtml(text);
+    return select("table", document).map((table) => {
+      const rows = tableRows(table);
       return { header: rows[0] ?? [], rows: rows.slice(1) };
     });
   }
@@ -227,12 +228,11 @@ function googleMarkdocSections(text: string): GoogleSection[] {
   return sections;
 }
 function googleHtmlSections(text: string): GoogleSection[] {
-  const $ = load(text), sections: GoogleSection[] = []; let model = "", mode = "";
-  for (const element of $("h2,h3,table").toArray()) {
-    const node = $(element);
-    if (element.tagName === "h2") { model = node.attr("id") ?? ""; mode = ""; continue; }
-    if (element.tagName === "h3") { mode = node.text().trim(); continue; }
-    sections.push({ model, mode, rows: node.find("tr").toArray().map((row) => $(row).find("th,td").toArray().map((cell) => $(cell).text().replace(/\s+/g, " ").trim())) });
+  const sections: GoogleSection[] = []; let model = "", mode = "";
+  for (const element of select("h2,h3,table", parseHtml(text))) {
+    if (element.name === "h2") { model = attribute(element, "id") ?? ""; mode = ""; continue; }
+    if (element.name === "h3") { mode = nodeText(element).trim(); continue; }
+    sections.push({ model, mode, rows: tableRows(element) });
   }
   return sections;
 }

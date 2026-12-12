@@ -77,6 +77,24 @@ release unchanged.
 
 ## Consumers
 
+The desktop release bundles the Sandbox distribution. On hosted runners it
+builds the worker image on a linux/arm64 job with this package's
+`scripts/prepare-worker-image.mjs --build --builder docker --archive
+worker.oci.tar --receipt image.json` (from the installed package, with docker
+buildx on the `docker-container` driver), passes the archive, receipt and the
+receipt's `digest` to the macOS job, and there calls
+
+```js
+import { prepareSandboxDistribution } from "@moguri-dev/sdk/sandbox-distribution";
+const { root, distribution } = await prepareSandboxDistribution({
+  prebuiltImage: { archive: "worker.oci.tar", receipt: "image.json", digest: process.env.WORKER_DIGEST },
+});
+```
+
+The digest must come from the build job's output, not from the archive. The
+image must be built from the same SDK version. See
+[D93](architecture/decisions.md#d93-worker-image-on-github-hosted-runners).
+
 Clients pin the exact version and keep lockfile `sha512` integrity. Their
 project `.npmrc` maps `@moguri-dev` to `https://npm.pkg.github.com`; the token
 stays in the user `~/.npmrc` or `NODE_AUTH_TOKEN`. GitHub Packages requires a

@@ -6,6 +6,7 @@ import { MoguriSdk, defaultSettings, type SandboxExecution, type SandboxResult, 
 import { captureNativeSource, captureNativeTree, materializeNativeStage, materializeNativeGroup, nativeRepositoryDirectory } from "../../apps/service/src/native-staging.ts";
 import { digest } from "../../apps/service/src/store.ts";
 import { setupFixture } from "../fixture.ts";
+import { sourceRootSync } from "../../apps/service/src/repository-source.ts";
 import { initializeGeneratedRepository } from "./git-project.ts";
 
 export async function nativePublicationFixture() {
@@ -55,7 +56,15 @@ export async function nativeGroupPublicationFixture(sourceMode?: number) {
   const folder = await sdk.projects.group("Generated native publication group", ids.map((projectId) => ({
     projectId, revision: sdk.getState().snapshot?.projectConfigurations.find((configuration) => configuration.projectId === projectId)?.revision ?? 0,
   })));
-  const created = await sdk.sessions.createFolder(folder.id!), session = fixture.service.controller.snapshot().sessions.find((session) => session.id === created.id)!;
+  // An original-root group, as Sandbox private-copy groups and group chats from before D97 capture it; new Local group chats get worktrees.
+  const created = { id: randomUUID() }, projects = fixture.service.controller.snapshot().projects;
+  fixture.service.store.commit([{ event_type: "session.created", profile_id: "default", session_id: created.id, payload: { title: "Generated native publication group",
+    projectFolderId: folder.id!, controls: fixture.session().controls, repositories: ids.map((projectId) => {
+      const project = projects.find((value) => value.id === projectId)!;
+      return { projectId, name: project.name, root: sourceRootSync(project.path) };
+    }) } }]);
+  fixture.service.controller.refreshProfile(); await sdk.refresh();
+  const session = fixture.service.controller.snapshot().sessions.find((session) => session.id === created.id)!;
   assert.ok(session.repositories); assert.equal(session.repositories.length, 2);
   const sources = await Promise.all(roots.map((root) => captureNativeTree(root, { denied: [], readOnly: [] }, AbortSignal.timeout(10000))));
   const repositories: SandboxRepository[] = session.repositories.map((binding) => {

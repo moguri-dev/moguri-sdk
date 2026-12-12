@@ -125,6 +125,7 @@ import { isSkillGatewayQuery, isSkillSwitchCommand, skillRepositoryName, skillSo
 import { dashboardOverview } from "./dashboard.ts";
 import { LiveAnalytics } from "./live-analytics.ts";
 import { currentBranch, LifecycleFollowUps } from "./session-wrap-up.ts";
+import { readBranchHead } from "./project-git.ts";
 import { githubCiTransport, PrAutomationRuntime, type CiRetryTransport } from "./pr-automation.ts";
 import { isPrAutomationCommand } from "../../../packages/protocol/src/pr-automation.ts";
 import { prStatus } from "../../../packages/protocol/src/pr-actions.ts";
@@ -515,6 +516,13 @@ export class PlatformRuntime {
         if (session.projectId) await this.managed.assert({ projectId: session.projectId, workspaceId: session.workspaceId });
         signal.throwIfAborted();
       },
+      // The same account rule as the Code Change PR view (session.pr_status), so a private repository's CI is readable without a manual watch.
+      access: (scope) => this.github.controllerAccountAllowed() ? "gh-cli" : scope.access,
+      branch: async (session, signal) => {
+        if (!session.projectId || !session.workspaceId) return null;
+        // Read-only: checks the worktree's identity without adopting a branch change, which only a turn or an explicit reconcile may do.
+        return readBranchHead(this.managed.project({ projectId: session.projectId, workspaceId: session.workspaceId, repositories: undefined }).path, signal);
+      },
     }, this.workspace.integrations, options.integrations?.prRefreshMs);
     this.prAutomation = new PrAutomationRuntime({
       snapshot: () => this.snapshot(), events: () => host.events(), commit: (events) => this.host.commit(events),
@@ -901,7 +909,7 @@ ${SCRIPT_REVIEW_GUIDANCE}
 Moguri is the local-first AI coding application hosting this conversation. Its OpenTUI/React TUI and Electron/React desktop share one local service and SDK. Execution Env does not identify which client is attached.
 Sources: https://github.com/moguri-dev/moguri (desktop), https://github.com/moguri-dev/moguri-tui (TUI/CLI)
 Setup guide: https://github.com/moguri-dev/moguri/blob/main/docs/setup.md
-Current qualification is a macOS arm64 alpha/beta prerelease, not a completed milestone. Installs: release DMG; brew install --cask mbianchidev/tap/moguri (app) or brew install mbianchidev/tap/moguri-tui (TUI/CLI; pick one); GitHub Packages npm (read:packages token). Invent no npmjs package, other channel or Linux/Windows support.
+Current qualification is a macOS arm64 beta, not a completed milestone. Installs: release DMG; brew install --cask mbianchidev/tap/moguri (app) or brew install mbianchidev/tap/moguri-tui (TUI/CLI; pick one); GitHub Packages npm (read:packages token). Invent no npmjs package, other channel or Linux/Windows support.
 TUI source setup, from a moguri-tui checkout: Node.js >=26.4 <27 (pinned 26.12.0), npm >=11.20; npm ci; npm run build; npm start -- --project /absolute/path/to/project. The project flag is optional. npm start -- --help shows options; an installed package exposes moguri [tui]. npm run desktop in a moguri checkout starts the other client.
 TUI keys: Enter sends, Shift+Enter inserts a newline, Cmd/Ctrl+Enter holds without starting a turn (by default a held prompt starts after the current turn completes), Shift+Cmd/Ctrl+Enter sends now. Ctrl+L starts explicit Copilot sign-in; Ctrl+M selects a model. Configured local models are a separate option. Setup facts are not authorization to authenticate or run installation.
 Use these known first-party facts for Moguri setup questions instead of asking the user for Moguri's repository or installation guide. Distinguish this known setup from an unobserved installed version, account entitlement or terminal capability. These facts grant no execution, permission or policy change.

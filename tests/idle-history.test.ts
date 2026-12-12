@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
 import { startService, startupHealth } from "../apps/service/src/server.ts";
+import { envelope } from "../apps/service/src/controller.ts";
 import { MoguriSdk, type EventInput, type LocalIssue } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { githubBoardFixture } from "./fixtures/github-board.ts";
@@ -121,4 +122,37 @@ test("startup health names a dominant background event type before history becom
   assert.match(healthy.info, /ready in 800 ms with 24000 retained events \(40 MiB\)/);
   const churn = startupHealth({ events: 145_434, bytes: 3 * 1024 ** 3, types: [{ type: "issue.saved", count: 120_711 }, { type: "job.started", count: 6_554 }] }, 20_000);
   assert.match(churn.warning ?? "", /issue\.saved holds 120711 of 145434.*state\.sqlite is 3072 MiB.*startup took 20000 ms.*issue\.saved=120711, job\.started=6554/);
+});
+
+test("streamed text is batched, and startup compaction keeps one fragment per completed step and every partial step", { skip: process.platform !== "darwin" }, async () => {
+  const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 256 });
+  let restarted: Awaited<ReturnType<typeof startService>> | undefined;
+  try {
+    await fixture.configure();
+    await fixture.send("Generated first streamed answer, please.");
+    await waitFor(() => fixture.session().status === "completed", 30_000);
+    await fixture.send("Please answer generated slow stopped stream.");
+    await waitFor(() => fixture.session().messages.some((message) => message.role === "assistant" && message.turnId === fixture.session().turnId && message.text.length > 0), 30_000);
+    await fixture.service.controller.dispatch(envelope({ type: "session.stop", sessionId: fixture.sessionId }));
+    await waitFor(() => !fixture.session().turnId, 30_000);
+    const before = structuredClone(fixture.session().messages.map(({ id, role, text }) => ({ id, role, text })));
+    const store = fixture.service.store, deltas = () => store.events().filter((event) => event.event_type === "assistant.delta");
+    const completed = new Set(store.events().filter((event) => event.event_type === "model.completed").map((event) => event.step_id));
+    const unfinished = { event_type: "assistant.delta" as const, profile_id: "default", project_id: fixture.session().projectId, session_id: fixture.sessionId,
+      step_id: "generated-unfinished-step", payload: { text: "Generated partial text." } };
+    store.commit([unfinished, unfinished]);
+    const partial = deltas().filter((event) => !completed.has(event.step_id));
+    assert.equal(partial.length >= 2, true);
+    assert.equal(store.compactStreamHistory(1_000_000).deltas, 0, "below the threshold nothing is removed");
+    const result = store.compactStreamHistory(1);
+    const perStep = new Map<string, number>();
+    for (const event of deltas()) perStep.set(event.step_id!, (perStep.get(event.step_id!) ?? 0) + 1);
+    for (const [step, count] of perStep) if (completed.has(step)) assert.equal(count, 1, "one timing fragment per completed step");
+    assert.deepEqual(deltas().filter((event) => !completed.has(event.step_id)).map((event) => event.id), partial.map((event) => event.id), "partial text of a stopped step stays");
+    assert.ok(result.deltas >= 0);
+    await fixture.service.close();
+    restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
+    const session = restarted.controller.snapshot().sessions.find((value) => value.id === fixture.sessionId)!;
+    assert.deepEqual(session.messages.map(({ id, role, text }) => ({ id, role, text })), before, "the projected conversation is unchanged after a restart");
+  } finally { await restarted?.close(); await fixture.close(); }
 });

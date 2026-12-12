@@ -382,7 +382,18 @@ export function removeTokenlessUpdatesFixtureMarker(db: DatabaseSync, events: re
     event.event_type === "coordination.linked" && event.payload.link.kind === undefined && event.payload.link.parentScope !== event.payload.link.childScope)) {
     throw new Error("Generate genuine pre-130 history; actual run/cleanup scripts or cross-project sessions cannot be relabelled.");
   }
+  removeHarnessLimitsFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='tokenless_updates_schema'");
+}
+/** Genuine 131 history (usage-limit interruptions, the continue-after-limit setting) cannot be relabelled. */
+export function removeHarnessLimitsFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "session.interruption_recorded" && event.payload.interruption?.cause === "limit" ||
+    event.event_type === "workspace.saved" && event.payload.workspace.group !== undefined || event.event_type === "session.created" && event.payload.groupRoot !== undefined ||
+    event.event_type === "agent.compacted" || event.event_type === "agent.usage" && (event.payload.usage.contextTokens !== undefined || event.payload.usage.contextWindow !== undefined) ||
+    event.event_type === "settings.updated" && event.payload.settings.interactions?.continueAfterLimit !== undefined)) {
+    throw new Error("Generate genuine pre-131 history; actual usage-limit interruptions or their setting cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='harness_limits_schema'");
 }
 export function removeExternalVoiceModelFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[]): void {
   if (events.some((event) => event.event_type === "job.started" && event.payload.job.kind === "voice.inspect" ||
