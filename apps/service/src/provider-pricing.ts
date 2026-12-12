@@ -22,7 +22,7 @@ const openai = (modelId: string, input: number, output: number, cached: number, 
     ...(writes ? { cacheWriteUsdPerMillion: writes[1] } : {}) } } : {}),
 });
 /** Bundled standard text prices, checked against each official page on REFERENCE_PRICES_OBSERVED_AT (D77). */
-export const REFERENCE_PRICES_OBSERVED_AT = "2026-11-25";
+export const REFERENCE_PRICES_OBSERVED_AT = "2026-12-12";
 const reference: Record<PriceProvider, ProviderPrice[]> = {
   anthropic: [
     ...["fable", "mythos"].map((name) => claude(`claude-${name}-5.2`, 8, 40, 0.2, 16)),
@@ -38,29 +38,26 @@ const reference: Record<PriceProvider, ProviderPrice[]> = {
     claude("claude-haiku-4.5", 1, 5, 0.1, 2),
   ],
   openai: [
-    openai("gpt-6.2-astra", 8, 40, 0.4, 16, 60, 0.8, [20, 40]),
+    ...["gpt-6.3-astra", "gpt-6.2-astra"].map((id) => openai(id, 8, 40, 0.4, 16, 60, 0.8, [20, 40])),
     openai("gpt-6.2-sol", 2, 10, 0.1, 4, 15, 0.2, [5, 10]),
     openai("gpt-6-astra", 10, 50, 1, 20, 75, 2, [25, 50]),
     openai("gpt-6.1-sol", 2, 10, 0.1, 4, 15, 0.2, [5, 10]),
     openai("gpt-6.1-terra", 1, 5, 0.05, 2, 7.5, 0.1, [2.5, 5]),
     openai("gpt-6-luna", 0.1, 0.5, 0.01, 0.2, 0.75, 0.02, [0.25, 0.5]),
     openai("gpt-6-sol", 2, 10, 0.2, 4, 15, 0.4, [5, 10]),
-    { ...openai("gpt-5.6-sol", 4, 20, 0.4, 8, 30, 0.8, [10, 20]), validUntil: "2026-11-30" },
+    openai("gpt-5.6-sol", 5, 30, 0.5, 10, 45, 1, [12.5, 25]),
     openai("gpt-5.6-terra", 2, 12, 0.2, 4, 18, 0.4, [5, 10]),
     openai("gpt-5.6-luna", 0.2, 1.2, 0.02, 0.4, 1.8, 0.04, [0.5, 1]),
     openai("gpt-5.5", 5, 30, 0.5, 10, 45, 1), p("gpt-5.5-pro", 30, 180, { longContext: { aboveInputTokens: 272000, inputUsdPerMillion: 60, outputUsdPerMillion: 270 } }),
     openai("gpt-5.4", 2.5, 15, 0.25, 5, 22.5, 0.5), p("gpt-5.4-pro", 30, 180, { longContext: { aboveInputTokens: 272000, inputUsdPerMillion: 60, outputUsdPerMillion: 270 } }),
     openai("gpt-5.4-mini", 0.75, 4.5, 0.075), openai("gpt-5.4-nano", 0.2, 1.25, 0.02),
     openai("gpt-5.3-codex", 1.75, 14, 0.175),
-    openai("gpt-5.2", 1.75, 14, 0.175), p("gpt-5.2-pro", 21, 168), openai("gpt-5.1", 1.25, 10, 0.125), openai("gpt-5", 1.25, 10, 0.125),
-    openai("gpt-5-mini", 0.25, 2, 0.025), openai("gpt-5-nano", 0.05, 0.4, 0.005), p("gpt-5-pro", 15, 120),
+    openai("gpt-5.2", 1.75, 14, 0.175), p("gpt-5.2-pro", 21, 168), openai("gpt-5.1", 1.25, 10, 0.125),
     openai("gpt-4.1", 2, 8, 0.5), openai("gpt-4.1-mini", 0.4, 1.6, 0.1),
     openai("gpt-4o", 2.5, 10, 1.25), openai("gpt-4o-mini", 0.15, 0.6, 0.075),
-    p("o3-pro", 20, 80), openai("o3", 2, 8, 0.5),
   ],
   google: [
-    ...["gemini-4-carbon", "gemini-4-argon"].map((id) => p(id, 2, 10, { cacheReadUsdPerMillion: 0.1, validUntil: "2026-11-30",
-      next: { effectiveFrom: "2026-12-01", inputUsdPerMillion: 4, outputUsdPerMillion: 20, cacheReadUsdPerMillion: 0.2 } })),
+    ...["gemini-4-carbon", "gemini-4-argon"].map((id) => p(id, 4, 20, { cacheReadUsdPerMillion: 0.2 })),
     p("gemini-4-neon", 3, 15, { cacheReadUsdPerMillion: 0.15 }),
     p("gemini-4-hydrogen", 1.5, 7.5, { cacheReadUsdPerMillion: 0.075 }),
     ...["gemini-3.8-flash", "gemini-3.6-flash"].map((id) => p(id, 0.75, 3.75, { cacheReadUsdPerMillion: 0.075, validUntil: "2026-12-31",
@@ -70,9 +67,6 @@ const reference: Record<PriceProvider, ProviderPrice[]> = {
     p("gemini-3.1-pro-preview", 2, 12, { cacheReadUsdPerMillion: 0.2, longContext: {
       aboveInputTokens: 200000, inputUsdPerMillion: 4, outputUsdPerMillion: 18, cacheReadUsdPerMillion: 0.4 } }),
     p("gemini-3-flash-preview", 0.5, 3, { cacheReadUsdPerMillion: 0.05 }),
-    p("gemini-2.5-pro", 1.25, 10, { cacheReadUsdPerMillion: 0.125, longContext: {
-      aboveInputTokens: 200000, inputUsdPerMillion: 2.5, outputUsdPerMillion: 15, cacheReadUsdPerMillion: 0.25 } }),
-    p("gemini-2.5-flash", 0.3, 2.5, { cacheReadUsdPerMillion: 0.03 }),
     p("gemini-2.5-flash-lite", 0.1, 0.4, { cacheReadUsdPerMillion: 0.01 }),
   ],
   xai: [
@@ -282,9 +276,11 @@ export function parseProviderPriceDocument(provider: PriceProvider, text: string
       } else add(value);
     }
   } else if (provider === "openai") {
-    const start = text.indexOf("### Standard pricing data"), end = text.indexOf("### Batch pricing data", start + 1);
+    const start = text.indexOf("### Standard pricing data");
     if (start < 0) throw new MoguriError("pricing_format", "The official standard OpenAI text-price section is missing.", 502);
-    for (const table of markdownTables(text.slice(start, end < 0 ? undefined : end))) {
+    // The Standard tables end at the next heading, whichever processing tier (Fast, Ultrafast, Batch) follows.
+    const following = text.slice(start + 1).search(/^### /m);
+    for (const table of markdownTables(text.slice(start, following < 0 ? undefined : start + 1 + following))) {
       if (table.header[0] !== "Model") continue;
       for (const row of table.rows) {
         const id = row[0]!.split(/\s/)[0]!;

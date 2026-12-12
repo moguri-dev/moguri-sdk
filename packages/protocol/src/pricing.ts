@@ -13,11 +13,11 @@ export const PROVIDER_PRICE_SOURCES: Readonly<Record<PriceProvider, string>> = {
   anthropic: "https://platform.claude.com/docs/en/about-claude/pricing",
   openai: "https://developers.openai.com/api/docs/pricing",
   google: "https://aistudio.google.com/docs/pricing",
-  xai: "https://docs.x.ai/developers/models",
+  xai: "https://docs.grok.com/developers/models",
 };
 /** Earlier official addresses that recorded catalogs may still carry; refreshes only read the current source. */
 export const LEGACY_PROVIDER_PRICE_SOURCES: Readonly<Record<PriceProvider, readonly string[]>> = {
-  anthropic: [], openai: [], google: ["https://ai.google.dev/gemini-api/docs/pricing"], xai: [],
+  anthropic: [], openai: [], google: ["https://ai.google.dev/gemini-api/docs/pricing"], xai: ["https://docs.x.ai/developers/models"],
 };
 export const isProviderPriceSource = (provider: PriceProvider, url: string) =>
   url === PROVIDER_PRICE_SOURCES[provider] || LEGACY_PROVIDER_PRICE_SOURCES[provider].includes(url);

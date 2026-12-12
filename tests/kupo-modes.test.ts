@@ -34,19 +34,19 @@ test("mode effort follows task complexity with genuine supported levels and neve
 test("Savings and Performance class models by exact published price without a profile, and Dynamic resolves a mode per request", () => {
   const all = ["low", "medium", "high", "xhigh", "max"] as const;
   const base = { contextWindow: 32768, maxTokens: 4096, imageInput: false, environments: ["Local" as const], thinkingLevels: [...all] };
-  const economy: ModelInfo = { ...base, id: "gpt-5-nano", name: "GPT-5 nano", kupoThinkingLevels: ["low", "medium", "high"] };
+  const economy: ModelInfo = { ...base, id: "gpt-5.4-nano", name: "GPT-5.4 nano", kupoThinkingLevels: ["low", "medium", "high"] };
   const frontier: ModelInfo = { ...base, id: "gpt-6-astra", name: "GPT-6 Astra", kupoThinkingLevels: ["high", "xhigh", "max"] };
   const unpriced: ModelInfo = { ...base, id: "generated-unpriced-model", name: "Generated unpriced", kupoThinkingLevels: [...all] };
   const priceCatalogs = referencePriceCatalogs();
   const pool = (mode: "savings" | "performance" | "dynamic", catalogs = priceCatalogs) =>
     automaticPool(defaultKupoSettings(), [economy, frontier, unpriced], "Local", 0, { mode, profileId: "default", priceCatalogs: catalogs });
-  assert.deepEqual(pool("savings").candidates.map((model) => model.id), ["gpt-5-nano"]);
+  assert.deepEqual(pool("savings").candidates.map((model) => model.id), ["gpt-5.4-nano"]);
   assert.deepEqual(pool("performance").candidates.map((model) => model.id), ["gpt-6-astra"], "Performance task roles are frontier only, even for README/summary/trivial work");
   assert.throws(() => pool("savings", []), /No configured model/);
   assert.throws(() => pool("performance", []), /No configured model/);
   const dynamic = pool("dynamic");
   assert.deepEqual(dynamic.capabilities.map((capability) => [capability.modelId, capability.modelClass?.category ?? null, capability.modelClass?.basis ?? null, capability.modes]), [
-    ["gpt-5-nano", "economy", "published-price", ["balanced", "savings"]], ["gpt-6-astra", "frontier", "published-price", ["balanced", "performance"]],
+    ["gpt-5.4-nano", "economy", "published-price", ["balanced", "savings"]], ["gpt-6-astra", "frontier", "published-price", ["balanced", "performance"]],
     ["generated-unpriced-model", null, null, ["balanced"]]]);
   const turn = (mode: "dynamic" | "performance") => ({ mode, candidateModelIds: dynamic.candidates.map((model) => model.id), modelSnapshots: dynamic.candidates,
     capabilities: dynamic.capabilities, cascadePairs: [], critiquePairs: [], policy: defaultKupoSettings() }) as unknown as RoutingTurn;
@@ -54,16 +54,16 @@ test("Savings and Performance class models by exact published price without a pr
     const result = automaticPlan({ pattern: "single", modelId, complexity, taskKind, confidence: 0.9, reason: "Generated route.", ...(efforts ? { efforts } : {}) }, turn(mode));
     return [result.mode ?? null, result.efforts?.[modelId]];
   };
-  assert.deepEqual(plan("gpt-5-nano", "simple", "summary"), ["savings", "low"]);
+  assert.deepEqual(plan("gpt-5.4-nano", "simple", "summary"), ["savings", "low"]);
   assert.deepEqual(plan("gpt-6-astra", "complex", "substantive"), ["performance", "xhigh"]);
-  assert.deepEqual(plan("gpt-5-nano", "moderate", "substantive"), ["balanced", "medium"]);
+  assert.deepEqual(plan("gpt-5.4-nano", "moderate", "substantive"), ["balanced", "medium"]);
   assert.deepEqual(plan("gpt-6-astra", "simple", "trivial"), ["balanced", "high"], "a frontier model is never labeled Savings");
   assert.deepEqual(plan("generated-unpriced-model", "complex", "substantive"), ["balanced", "xhigh"], "an unclassed model never runs as Performance");
   assert.deepEqual(plan("gpt-6-astra", "complex", "substantive", { "gpt-6-astra": "high" }), ["performance", "high"], "an advised High is a valid Performance effort");
   assert.throws(() => plan("gpt-6-astra", "complex", "substantive", { "gpt-6-astra": "max" } as unknown as Record<string, "high">), /effort/, "advised Max is refused, never clamped");
   assert.deepEqual(plan("gpt-6-astra", "complex", "substantive", undefined, "performance"), [null, "xhigh"]);
-  assert.throws(() => plan("gpt-5-nano", "complex", "substantive", undefined, "performance"), /non-frontier/);
-  assert.throws(() => plan("gpt-5-nano", "simple", "summary", undefined, "performance"), /non-frontier/, "no README/summary/trivial exception");
+  assert.throws(() => plan("gpt-5.4-nano", "complex", "substantive", undefined, "performance"), /non-frontier/);
+  assert.throws(() => plan("gpt-5.4-nano", "simple", "summary", undefined, "performance"), /non-frontier/, "no README/summary/trivial exception");
   assert.equal(kupoModeLabel("dynamic", "savings"), "Dynamic: Savings");
   assert.equal(kupoModeLabel("performance"), "Performance");
 });
