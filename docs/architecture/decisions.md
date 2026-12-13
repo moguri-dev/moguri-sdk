@@ -3164,3 +3164,52 @@ and `Session.groupRoot`; the 131 lineage check refuses them in older state.
 - **Not yet.** A worktree group chat stays Local. Adding a repository to an
   existing group chat, a typed "can this group start" check, and per-repository
   PRs are follow-ups; existing group chats keep their captured original roots.
+
+## D98. Slow commands and network reads are waited for, not failed
+
+**Problem.** Clients gave every command 20 seconds. Commands that create
+worktrees, clone or start a group chat legitimately run for minutes, so their
+reply was dropped and the user saw "did not acknowledge this request",
+"Signal timed out" or "has no confirmed outcome" while the service went on to
+commit the change. A dropped reply also left desktop create buttons disabled.
+GitHub and Kanban reads shared the 30-second deadline of local reads although
+they run several authenticated requests in sequence.
+
+**Decision.**
+
+- **Commands.** `COMMAND_TIMEOUT_MS` (10 minutes) is the client's reply wait
+  for `/v1/commands`. Other requests wait 60 seconds. A reply that is still
+  lost is settled from the command receipt: while the service reports the
+  command `pending`, the client keeps reading the receipt for up to
+  `COMMAND_RECEIPT_WAIT_MS` (2 minutes) and returns the original result once
+  it commits. The command is never sent twice.
+- **Reconnect.** `command()` waits up to 30 seconds for a dropped event
+  connection to return before refusing with `disconnected`; nothing is sent
+  while disconnected.
+- **Reads.** `queryTimeoutMs(type)` gives `github.*`, `linear.*`, `kanban.*`
+  and `marketplace.*` reads `NETWORK_QUERY_TIMEOUT_MS` (90 seconds). Local
+  reads keep 30 seconds. Service and clients use the same function.
+- **Errors.** A missed client deadline is `request_timeout` with a readable
+  message; a caller's own abort stays an `AbortError` for the caller to
+  discard.
+- **CI reads never ask.** `github_read` and one literal read-only `gh`
+  command (`gh pr checks|view|status|list|diff`, `gh run view|list|watch`,
+  `gh workflow view|list`, `gh api` GET on Actions, check and pull request
+  paths, optionally piped into text filters) are allowed at every autonomy
+  level (`native:ci-read`). Claude Code's sandbox may reach `github.com` and
+  `api.github.com` without a prompt. Deny rules and a deny default still win.
+- **Skills on harnesses.** A prompt with a user-selected skill is admitted by
+  agent harnesses; the skill's whole body travels in the prompt as
+  `<user-selected-skill>`. Before, such a prompt stayed in the queue.
+- **Extra worktrees.** A session may create a Git worktree of its own only at
+  `$HOME/.moguri/worktrees/<repository>/wt-<topic>`. The service enforces it:
+  every Local `git worktree add` (native command tool and agent harness
+  shells alike) is parsed, and any other target, a relative path or a path
+  that is not one literal value is denied by policy at every autonomy level.
+  `MOGURI_WORKTREES_DIR` moves the folder; a setting follows with the next
+  protocol version. The service records which session created which worktree
+  and, when that session is archived or deleted, removes the ones with no
+  uncommitted or untracked work; others stay and are logged. Agent harnesses and the
+  round wrap-up are told the same; Moguri models learn the path from the
+  denial, which keeps their system prompt short. Moguri's own managed session worktrees
+  are unchanged.

@@ -108,12 +108,35 @@ test("a pending original mutation is inspected, not resent, and its late acknowl
       return originalFetch(input, init);
     });
 
+    sdk.commandReceiptWaitMs = 0;
     await assert.rejects(() => sdk.command(command, "generated-pending-command"), { code: "command_pending" });
     assert.deepEqual(await sdk.commandReceipt(command, "generated-pending-command"), { status: "pending" });
     release.resolve(); await response; await waitFor(() => f.session().draft.revision === 1);
     assert.deepEqual(await sdk.commandReceipt(command, "generated-pending-command"), { status: "committed", result: { revision: 1 } });
     await assert.rejects(() => sdk.commandReceipt({ ...command, text: "Generated mismatched receipt input." }, "generated-pending-command"), { code: "idempotency_conflict" });
     assert.equal(writes, 1);
+    assert.equal(f.service.controller.events(0).filter((event) => event.event_type === "draft.saved").length, 1);
+  } finally { release.resolve(); await response; t.mock.restoreAll(); sdk.disconnect(); await f.close(); }
+});
+
+test("a lost reply to a slow mutation waits on its pending receipt and settles as the original result without a second write", async (t) => {
+  const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const dispatch = f.service.controller.dispatch.bind(f.service.controller), originalFetch = globalThis.fetch;
+  const command: Command = { type: "draft.save", sessionId: f.sessionId, expectedRevision: 0, text: "Generated slow original edit.", attachments: [] };
+  let writes = 0, receipts = 0, response: Promise<Response> | undefined;
+  try {
+    t.mock.method(f.service.controller, "dispatch", async (...args: Parameters<typeof dispatch>) => { entered.resolve(); await release.promise; return dispatch(...args); });
+    t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/v1/commands")) {
+        writes++; response = originalFetch(input, init); await entered.promise; throw new DOMException("Signal timed out", "TimeoutError");
+      }
+      // The service finishes the original command only after the client has seen it pending twice.
+      if (String(input).endsWith("/v1/command-receipt") && ++receipts === 2) release.resolve();
+      return originalFetch(input, init);
+    });
+    assert.deepEqual(await sdk.command(command, "generated-slow-command"), { revision: 1 });
+    assert.ok(receipts >= 2); assert.equal(writes, 1);
+    assert.equal(f.session().draft.text, "Generated slow original edit.");
     assert.equal(f.service.controller.events(0).filter((event) => event.event_type === "draft.saved").length, 1);
   } finally { release.resolve(); await response; t.mock.restoreAll(); sdk.disconnect(); await f.close(); }
 });

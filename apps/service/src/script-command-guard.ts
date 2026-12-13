@@ -105,3 +105,45 @@ export function permanentChange(command: string): string | null {
   const match = PERMANENT_CHANGES.find(([pattern]) => pattern.test(command));
   return match ? `This command ${match[1]}, so it needs your approval even on Autopilot.` : null;
 }
+
+const ciReads: Record<string, ReadonlySet<string>> = {
+  pr: new Set(["checks", "view", "status", "list", "diff"]),
+  run: new Set(["view", "list", "watch"]),
+  workflow: new Set(["view", "list"]),
+};
+const ciApiPath = /^\/?repos\/[^/\s]+\/[^/\s]+\/(?:actions\/(?:runs|jobs|workflows|artifacts)\b|commits\/[^/\s]+\/(?:check-runs|check-suites|status|statuses)\b|check-runs\/|check-suites\/|statuses\/|pulls(?:\/\d+(?:\/(?:commits|files|reviews|comments))?)?(?:\?|$))/;
+/**
+ * Reading CI and pull request state with the user's own `gh` changes nothing, so it runs without asking at every autonomy level
+ * (deny rules and a deny default still win). Only one literal `gh` read, optionally piped into plain text filters, qualifies:
+ * anything with a write flag, a redirection, a variable or a second command is an ordinary command again.
+ */
+export function readOnlyCiCommand(command: string): boolean {
+  let tokens: ParseEntry[];
+  try { tokens = parse(command, () => { throw new Error("variable"); }); } catch { return false; }
+  const groups: string[][] = [[]];
+  for (const token of tokens) {
+    if (typeof token === "string") { groups.at(-1)!.push(token); continue; }
+    if ("op" in token && token.op === "|") { groups.push([]); continue; }
+    return false;
+  }
+  const [read, ...filters] = groups;
+  if (!read || read[0] !== "gh" || filters.some((words) => !words.length || !dataPipes.has(words[0]!) || words[0] === "tee")) return false;
+  const [, group, action, ...rest] = read;
+  if (rest.some((word) => ["--web", "-w"].includes(word))) return false;
+  if (group === "api") {
+    const args = [action, ...rest].filter((word): word is string => typeof word === "string");
+    let path: string | undefined;
+    for (let index = 0; index < args.length; index++) {
+      const word = args[index]!;
+      if (["-X", "--method"].includes(word)) { if (args[++index]?.toUpperCase() !== "GET") return false; continue; }
+      if (/^(?:-X|--method=)/.test(word)) { if (word.replace(/^(?:-X|--method=)/, "").toUpperCase() !== "GET") return false; continue; }
+      if (/^(?:-f|-F|--field|--raw-field|--input)(?:=|$)/.test(word) || /^-[fF]./.test(word)) return false;
+      if (["-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache"].includes(word)) { index++; continue; }
+      if (word.startsWith("-")) continue;
+      if (path !== undefined) return false;
+      path = word;
+    }
+    return path !== undefined && ciApiPath.test(path);
+  }
+  return Boolean(group && action && ciReads[group]?.has(action));
+}

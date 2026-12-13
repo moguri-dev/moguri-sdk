@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { ControlPlane } from "./controller.ts";
 import { digest, EventStore } from "./store.ts";
 import type { ProviderAdapter } from "./provider.ts";
-import { CommandSchema, GLOBAL_PROFILE_ID, isApplicationCommand, isApplicationQuery, isUpdateQuery, isProfileCommand, isProfileQuery, MoguriError, parse, PROFILE_ID, PROTOCOL_VERSION, QUERY_TIMEOUT_MS, QUERY_ID_PATTERN, QueryCancellationSchema, QuerySchema, SpeechCaptureRequestSchema, StorageMoveRequestSchema, UpdateInstallRequestSchema, isRecord, TerminalInputSchema, type Connection, type StoredEvent, type RuntimeCloseOptions } from "../../../packages/protocol/src/index.ts";
+import { CommandSchema, GLOBAL_PROFILE_ID, isApplicationCommand, isApplicationQuery, isUpdateQuery, isProfileCommand, isProfileQuery, MoguriError, parse, PROFILE_ID, PROTOCOL_VERSION, queryTimeoutMs, QUERY_ID_PATTERN, QueryCancellationSchema, QuerySchema, SpeechCaptureRequestSchema, StorageMoveRequestSchema, UpdateInstallRequestSchema, isRecord, TerminalInputSchema, type Connection, type StoredEvent, type RuntimeCloseOptions } from "../../../packages/protocol/src/index.ts";
 import type { PlatformOptions } from "./platform.ts";
 import { retentionKey } from "./retention-key.ts";
 import { ProfileRuntime } from "./profiles.ts";
@@ -427,7 +427,8 @@ export async function startService(options: ServiceOptions) {
           const query = parse(QuerySchema, body);
           context = failureContext(query);
           const abort = new AbortController();
-          const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(QUERY_TIMEOUT_MS)]);
+          const deadlineMs = queryTimeoutMs(query.type);
+          const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(deadlineMs)]);
           const requestId = request.headers["x-moguri-query-id"];
           if (requestId !== undefined && (typeof requestId !== "string" || !new RegExp(QUERY_ID_PATTERN).test(requestId))) throw new MoguriError("query_identity", "Use one exact UUID for this cancellable query.");
           const key = requestId ? `${profileId}:${requestId}` : null;
@@ -450,7 +451,7 @@ export async function startService(options: ServiceOptions) {
             });
             if (!response.destroyed) json(result);
           } catch (error) {
-            if (signal.aborted && !abort.signal.aborted) throw new MoguriError("query_timeout", "This source read reached its thirty-second service deadline. No state was changed or original tool replayed. Inspect the selected source before explicitly reading again.", 504);
+            if (signal.aborted && !abort.signal.aborted) throw new MoguriError("query_timeout", `This source read reached its ${Math.round(deadlineMs / 1000)}-second service deadline. No state was changed or original tool replayed. Inspect the selected source before explicitly reading again.`, 504);
             throw error;
           } finally { response.off("close", disconnected); if (key) activeQueries.delete(key); }
           return;

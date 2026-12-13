@@ -20,6 +20,7 @@ import { describeHarnessLimit, type HarnessPlanWindow } from "../../../packages/
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
+import { ExtraWorktrees } from "./extra-worktrees.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
 import { PersonaRuntime, type PersonaLaunch } from "./personas.ts";
@@ -1305,6 +1306,7 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.sessions.some((session) => session.wait?.status === "waiting") &&
       appended.some((event) => event.event_type !== "session.wait_recorded")) this.wake();
     if (appended.some((event) => ["session.archived", "session.restored", "workspace.saved"].includes(event.event_type))) queueMicrotask(() => this.workspaceRetention(appended));
+    if (!this.shuttingDown) for (const event of appended) if (event.session_id && (event.event_type === "session.archived" || event.event_type === "session.deleted")) void this.extraWorktrees.cleanup(event.session_id);
     if (appended.some((event) => ["turn.started", "queue.removed", "steer.applied", "session.deleted"].includes(event.event_type))) this.platform?.inputs.prune(this.projection.sessions);
   }
   /**
@@ -1343,6 +1345,7 @@ export class ControlPlane extends EventEmitter {
     this.projection = projectEvents(this.history, this.profileId);
     this.emit("change", []);
   }
+  private readonly extraWorktrees = new ExtraWorktrees();
   /** Archive cleanup parks a clean, pushed worktree; an open session bound to a parked worktree recreates it (D46). */
   private workspaceRetention(events: StoredEvent[]): void {
     const managed = this.platform?.managed;
@@ -2568,6 +2571,7 @@ export class ControlPlane extends EventEmitter {
       return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
     }
     const context = this.permissionContext(session, call), actual = authorizeTool(this.projection.settings.values, call, root, context);
+    if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command);
     if (call.name !== "review_script" || actual.decision === "deny" || typeof call.arguments.url === "string") return actual;
     const read = authorizeTool(this.projection.settings.values, { ...call, name: "read_file" }, root, context);
     return read.decision === "deny" || read.decision === "ask" || actual.actor === "policy" && read.actor !== "policy" ? read : actual;
@@ -6040,8 +6044,8 @@ export class ControlPlane extends EventEmitter {
         this.available(session.controls, true, session); this.imageModel(session, item.attachments);
         this.fileModel(session, item.attachments, item.text);
         const itemHarness = agentHarnessOf(session.controls.modelId);
-        if (itemHarness && item.attachments.some((attachment) => attachment.kind !== "paste_file" && !(attachment.kind === "image" && itemHarness === "claude-agent"))) {
-          throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text, pasted text${itemHarness === "claude-agent" ? " and images" : ""} in this release. Remove other attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
+        if (itemHarness && item.attachments.some((attachment) => !["paste_file", "skill"].includes(attachment.kind) && !(attachment.kind === "image" && itemHarness === "claude-agent"))) {
+          throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text, pasted text, selected skills${itemHarness === "claude-agent" ? " and images" : ""} in this release. Remove other attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
         }
         this.attachments(session, item.attachments);
         if (session.kind === "agent" && (session.pendingMode ?? session.mode) === "agent" && this.otherWriter(session)) continue;
@@ -6430,8 +6434,10 @@ export class ControlPlane extends EventEmitter {
   }
   private agentPrompt(session: Session, turnId: string, resumed: boolean, harness: AgentHarness): string {
     const started = this.history.findLast((event) => event.event_type === "turn.started" && event.session_id === session.id && event.turn_id === turnId);
+    // A skill the user picked with /name travels as its complete body, the same block Moguri's own loop gives its models.
     const pasted = started?.event_type === "turn.started" ? started.payload.item.attachments.flatMap((attachment) => attachment.kind === "paste_file" ?
-      [`<pasted-text lines="${attachment.lines}" sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</pasted-text>`] : []) : [];
+      [`<pasted-text lines="${attachment.lines}" sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</pasted-text>`] : attachment.kind === "skill" ?
+      [`<user-selected-skill name=${JSON.stringify(attachment.path)} sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</user-selected-skill>`] : []) : [];
     if (started?.event_type !== "turn.started" || !started.payload.item.text.trim() && !pasted.length) throw new MoguriError("agent_harness_prompt", `The admitted turn has no text prompt for ${agentHarnessName(harness)}. Nothing was sent.`, 409);
     const { workflow } = started.payload.item;
     // Without its guidance a workflow is only text such as "/continue", which a harness reads as one of its own commands.

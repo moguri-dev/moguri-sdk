@@ -1,4 +1,4 @@
-import { GLOBAL_PROFILE_ID, isRecord, PROFILE_ID, PROTOCOL_VERSION, QUERY_TIMEOUT_MS, QUERY_REPLY_GRACE_MS, type Command, type CommandEnvelope, type CommandResult, type Connection, type Snapshot, type StoredEvent, type VirtualDiskStatus } from "../../protocol/src/index.ts";
+import { GLOBAL_PROFILE_ID, isRecord, PROFILE_ID, PROTOCOL_VERSION, COMMAND_RECEIPT_WAIT_MS, COMMAND_TIMEOUT_MS, queryTimeoutMs, QUERY_REPLY_GRACE_MS, type Command, type CommandEnvelope, type CommandResult, type Connection, type Snapshot, type StoredEvent, type VirtualDiskStatus } from "../../protocol/src/index.ts";
 import { responseTiming, type ResponseTiming } from "./request-timing.ts";
 
 export interface ClientState {
@@ -62,7 +62,7 @@ export class MoguriClient {
       (this.refreshError.status >= 500 || [408, 429].includes(this.refreshError.status)))) throw this.refreshError;
     this.openSocket();
   }
-  protected async request(path: string, body?: unknown, signal?: AbortSignal, connection = this.connection, timeoutMs = 20_000): Promise<unknown> {
+  protected async request(path: string, body?: unknown, signal?: AbortSignal, connection = this.connection, timeoutMs = path === "/v1/commands" ? COMMAND_TIMEOUT_MS : 60_000): Promise<unknown> {
     signal?.throwIfAborted();
     const began = performance.now(), generation = this.generation;
     const command = isRecord(body) && isRecord(body.command) ? body.command.type : null;
@@ -70,7 +70,7 @@ export class MoguriClient {
       command === "session.create" || command === "draft.save" || command === "message.send" ? command : "other";
     let headersMs: number | null = null, bodyMs: number | null = null, status: number | null = null, completed = false, observed: ResponseTiming | undefined;
     const requestId = path === "/v1/query" ? crypto.randomUUID() : null;
-    const deadline = AbortSignal.timeout(requestId ? QUERY_TIMEOUT_MS + QUERY_REPLY_GRACE_MS : timeoutMs);
+    const deadline = AbortSignal.timeout(requestId ? queryTimeoutMs(isRecord(body) ? body.type : undefined) + QUERY_REPLY_GRACE_MS : timeoutMs);
     const requested = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const headers = { Authorization: `Bearer ${connection.token}`, "X-Moguri-Profile": this.profileId, ...(body ? { "Content-Type": "application/json" } : {}) };
     let cancellation: Promise<ClientError | null> | undefined;
@@ -108,6 +108,10 @@ export class MoguriClient {
       const failed = cancellation ? await cancellation : null;
       if (failed) throw failed;
       if (requestId && deadline.aborted && !signal?.aborted) throw new ClientError("query_timeout", "This source read exceeded its service deadline and delivery allowance. No state was changed or source operation replayed. Inspect the selected source and retry the read explicitly.");
+      // A caller's own cancellation stays an AbortError, which callers discard; a missed deadline is a named, readable failure.
+      if (deadline.aborted && !signal?.aborted && !(error instanceof ClientError)) throw new ClientError("request_timeout", path === "/v1/commands" ?
+        "Moguri's service did not answer this change in time. Nothing was resent; its outcome is read from the command receipt." :
+        "Moguri's service took too long to answer. Nothing was changed; the request is retried when the connection is healthy.");
       throw error;
     } finally {
       requested.removeEventListener("abort", cancel);
@@ -129,7 +133,9 @@ export class MoguriClient {
     if (!this.disposed) await this.refresh();
   }
   /** How long command() waits for a reconnect before refusing; 0 refuses at once. */
-  commandReconnectWaitMs = 5000;
+  commandReconnectWaitMs = 30_000;
+  /** How long command() keeps reading the receipt of a lost reply while the service reports the command pending. */
+  commandReceiptWaitMs = COMMAND_RECEIPT_WAIT_MS;
   /** Resolves once connected, or rejects after `timeoutMs` without sending anything. */
   private async awaitConnected(timeoutMs: number): Promise<void> {
     if (this.state.status === "connected") return;
@@ -152,13 +158,21 @@ export class MoguriClient {
       result = await this.request("/v1/commands", envelope, undefined, connection);
       if (!isRecord(result)) throw new Error("Invalid command response.");
     } catch (error) {
-      if (error instanceof ClientError && error.code !== "request_failed") { await this.synchronizeCommand(); throw error; }
+      if (error instanceof ClientError && !["request_failed", "request_timeout"].includes(error.code)) { await this.synchronizeCommand(); throw error; }
       let receipt: Awaited<ReturnType<MoguriClient["readReceipt"]>> | undefined;
-      try {
-        const current = this.connection;
-        if (current === connection || connection.storeId && current.storeId === connection.storeId) receipt = await this.readReceipt(envelope, current);
-      } catch (inspection) {
-        console.error("Moguri could not inspect the original command receipt:", inspection instanceof ClientError ? inspection.code : "transport_unavailable");
+      // The reply was lost, not the command: a service still working on it reports "pending", so keep reading its receipt
+      // instead of failing a change that is about to commit. The command itself is never sent again.
+      const until = Date.now() + this.commandReceiptWaitMs;
+      for (let wait = 250; !this.disposed; wait = Math.min(wait * 2, 4000)) {
+        try {
+          const current = this.connection;
+          receipt = current === connection || connection.storeId && current.storeId === connection.storeId ? await this.readReceipt(envelope, current) : undefined;
+        } catch (inspection) {
+          receipt = undefined;
+          console.error("Moguri could not inspect the original command receipt:", inspection instanceof ClientError ? inspection.code : "transport_unavailable");
+        }
+        if (receipt?.status !== "pending" || Date.now() + wait > until) break;
+        await new Promise((resolve) => setTimeout(resolve, wait));
       }
       if (receipt?.status === "committed") result = receipt.result;
       else {
