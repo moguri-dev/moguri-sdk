@@ -3201,6 +3201,14 @@ they run several authenticated requests in sequence.
 - **Skills on harnesses.** A prompt with a user-selected skill is admitted by
   agent harnesses; the skill's whole body travels in the prompt as
   `<user-selected-skill>`. Before, such a prompt stayed in the queue.
-- **Extra worktrees.** Agents are told to create their own extra worktrees
-  only in `<folder that holds the repository>/.moguri/<repository>-wt-<topic>`
-  and to remove them once the work is pushed; the round wrap-up repeats it.
+- **Extra worktrees.** A session may create a Git worktree of its own only at
+  `$HOME/.moguri/worktrees/<repository>/wt-<topic>`. The service enforces it:
+  every Local `git worktree add` (native command tool and agent harness
+  shells alike) is parsed, and any other target, a relative path or a path
+  that is not one literal value is denied by policy at every autonomy level.
+  `MOGURI_WORKTREES_DIR` moves the folder; a setting follows with the next
+  protocol version. The service records which session created which worktree
+  and, when that session is archived or deleted, removes the ones with no
+  uncommitted or untracked work; others stay and are logged. The prompt rule
+  and the round wrap-up say the same. Moguri's own managed session worktrees
+  are unchanged.

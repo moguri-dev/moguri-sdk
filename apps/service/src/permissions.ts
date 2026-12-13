@@ -8,6 +8,7 @@ import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts"
 import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
 import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./script-command-guard.ts";
+import { extraWorktreeDenial } from "./extra-worktrees.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
@@ -183,6 +184,9 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     { decision: "allow", ruleId: `autonomy:${context.sessionId}`, reason: "Automatic approvals explicitly enabled by the user for this session." } : undefined;
   if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {
     if (typeof call.arguments.command !== "string") return { decision: "deny", reason: "Provide one exact literal command." };
+    // Extra worktrees live only under Moguri's worktree folder, whatever the autonomy level or remembered approvals.
+    const misplaced = !context || context.env === "Local" ? extraWorktreeDenial(call.arguments.command) : null;
+    if (misplaced) return { decision: "deny", actor: "policy", reason: misplaced };
     // D90: Autopilot trusts ordinary scripts and shell expressions; only changes beyond the project still ask.
     const blocked = automatic ? null : unreviewedScriptCommand(call.arguments.command, 0, new Set(context?.trustedScripts ?? []));
     if (blocked) return { decision: "deny", reason: blocked };

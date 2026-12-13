@@ -20,6 +20,7 @@ import { describeHarnessLimit, type HarnessPlanWindow } from "../../../packages/
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
+import { ExtraWorktrees } from "./extra-worktrees.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
 import { PersonaRuntime, type PersonaLaunch } from "./personas.ts";
@@ -1305,6 +1306,7 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.sessions.some((session) => session.wait?.status === "waiting") &&
       appended.some((event) => event.event_type !== "session.wait_recorded")) this.wake();
     if (appended.some((event) => ["session.archived", "session.restored", "workspace.saved"].includes(event.event_type))) queueMicrotask(() => this.workspaceRetention(appended));
+    if (!this.shuttingDown) for (const event of appended) if (event.session_id && (event.event_type === "session.archived" || event.event_type === "session.deleted")) void this.extraWorktrees.cleanup(event.session_id);
     if (appended.some((event) => ["turn.started", "queue.removed", "steer.applied", "session.deleted"].includes(event.event_type))) this.platform?.inputs.prune(this.projection.sessions);
   }
   /**
@@ -1343,6 +1345,7 @@ export class ControlPlane extends EventEmitter {
     this.projection = projectEvents(this.history, this.profileId);
     this.emit("change", []);
   }
+  private readonly extraWorktrees = new ExtraWorktrees();
   /** Archive cleanup parks a clean, pushed worktree; an open session bound to a parked worktree recreates it (D46). */
   private workspaceRetention(events: StoredEvent[]): void {
     const managed = this.platform?.managed;
@@ -2568,6 +2571,7 @@ export class ControlPlane extends EventEmitter {
       return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
     }
     const context = this.permissionContext(session, call), actual = authorizeTool(this.projection.settings.values, call, root, context);
+    if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command);
     if (call.name !== "review_script" || actual.decision === "deny" || typeof call.arguments.url === "string") return actual;
     const read = authorizeTool(this.projection.settings.values, { ...call, name: "read_file" }, root, context);
     return read.decision === "deny" || read.decision === "ask" || actual.actor === "policy" && read.actor !== "policy" ? read : actual;
