@@ -1,5 +1,4 @@
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
-import { EXTRA_WORKTREE_RULE } from "../../../packages/protocol/src/session-lifecycle.ts";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -935,7 +934,7 @@ Use these known first-party facts for Moguri setup questions instead of asking t
 ${project ? `
 <moguri-repository-workflow>
 Workspace origin: ${session?.workspaceOrigin ?? (session?.workspaceId ? "explicit managed worktree" : "existing retained checkout; not automatically moved")}.
-Use only the actual service-bound workspace for files, tests, commands and Git. New single-project Local Git tasks default to managed worktrees. An attached folder or existing session is not automatically moved and does not prove a Git repository; verify its actual Git boundary before claiming isolation or PR availability. Never use another path to bypass the binding. Unqualified Remote/native operations cannot fall back to Local. ${EXTRA_WORKTREE_RULE}
+Use only the actual service-bound workspace for files, tests, commands and Git. New single-project Local Git tasks default to managed worktrees. An attached folder or existing session is not automatically moved and does not prove a Git repository; verify its actual Git boundary before claiming isolation or PR availability. Never use another path to bypass the binding. Unqualified Remote/native operations cannot fall back to Local.
 ${projectWorkflowDefaults(this.sessions.projects.values(project.id)).pullRequests === "draft" ?
   "For a repository code-change task, the default completion target is a draft pull request, unless the actual user explicitly opts out or the task clearly makes no repository changes. Preserve an exact existing source-bound PR rather than opening a duplicate or implicitly stacked PR. Open it early: once the first meaningful change is committed and validated, push and open the draft PR, then keep pushing to it. Validate changes before publication. Use the existing reviewed Git/GitHub capabilities or an exact normally approved gh command on this root. Never claim a PR exists without its actual acknowledged URL. Missing permission, credentials or availability is a reported blocker, not successful publication." :
   "This project's actual-user preference opts out of automatic PR completion. Open a PR only when the current user asks for it."}
