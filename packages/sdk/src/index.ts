@@ -1165,7 +1165,7 @@ export class MoguriSdk extends TransportClient {
     /** D86. The phone gateway: a second loopback listener a paired phone reaches through Tailscale Serve, with its own scoped device tokens. */
     phone: {
       status: () => this.query({ type: "application.phone.status" }),
-      configure: (changes: { enabled?: boolean; port?: number; allowedLogins?: string[] }, expectedRevision: number) =>
+      configure: (changes: { enabled?: boolean; port?: number; allowedLogins?: string[]; terminals?: boolean; notifications?: boolean }, expectedRevision: number) =>
         this.command({ type: "application.phone.configure", changes, expectedRevision }),
       /** A one-time pairing code for this profile. Only this reply carries it; a lost reply means asking for a new one. */
       pair: async (): Promise<{ code: string; expiresAt: string }> => {
