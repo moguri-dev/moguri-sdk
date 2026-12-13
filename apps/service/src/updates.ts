@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, copyFile, cp, lstat, mkdir, open, realpath } from "node:fs/promises";
+import { access, chmod, copyFile, cp, lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -14,7 +14,9 @@ import {
 import { McpKeychain, type SecretVault } from "./gateway.ts";
 import { boundedBody } from "./network.ts";
 import { EventStore } from "./store.ts";
-import { stageUpdateArchive } from "./update-archive.ts";
+import { PatchUnsuitable, stageUpdateArchive } from "./update-archive.ts";
+import { stageUpdatePatch, type RangeRead } from "./update-patch.ts";
+import type { UpdateProgress } from "../../../packages/protocol/src/application-updates.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { bundleTreeSha512, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
 import { readInstallJournal, writeInstallJournal } from "./update-installation.ts";
@@ -69,6 +71,8 @@ export async function resolveReleaseRepository(fetcher: typeof fetch, signal: Ab
 }
 export interface UpdateOptions {
   version: string; arch?: "arm64" | "x64"; fetch?: typeof fetch; vault?: SecretVault;
+  /** False always downloads the whole archive instead of patching the installed app. */
+  patch?: boolean;
   installationRoot?: string; quarantine?: (path: string, id: string) => Promise<void>;
   installerSource?: string; installerRuntime?: string;
   /** Homebrew prefixes whose Caskroom may own the packaged app. Defaults to HOMEBREW_PREFIX, /opt/homebrew and /usr/local. */
@@ -142,6 +146,7 @@ export class ApplicationUpdates {
     return { enabled, currentVersion: this.options?.version ?? runtimeBuildVersion(),
       installable: Boolean(enabled && this.options?.installationRoot && !this.manager), manager: this.manager,
       operation: structuredClone([...this.records.values()].at(-1) ?? null),
+      ...(this.progress ? { progress: { ...this.progress } } : {}),
       diagnostic: !enabled ? "Updates are available only in the packaged macOS app. This development build can't check for or install them." : this.manager ? homebrewDiagnostic : null };
   }
   read(id: string): ApplicationUpdate {
@@ -169,6 +174,17 @@ export class ApplicationUpdates {
         this.record({ ...value, status: "partial", diagnostic: "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry." });
       }
     }
+  }
+  private progress: UpdateProgress | null = null;
+  private progressAt = 0;
+  /** Publishes live progress at most five times a second, and always on a phase change or at the end. */
+  private report(next: Omit<UpdateProgress, "percent"> | null): void {
+    const previous = this.progress;
+    this.progress = next ? { ...next, percent: next.totalBytes > 0 ? Math.min(100, Math.floor(next.receivedBytes / next.totalBytes * 100)) : 0 } : null;
+    const now = Date.now();
+    if (next && previous && previous.phase === next.phase && previous.percent === this.progress!.percent && now - this.progressAt < 200) return;
+    if (next && previous && previous.phase === next.phase && now - this.progressAt < 200 && this.progress!.percent < 100) return;
+    this.progressAt = now; this.changed();
   }
   private record(update: ApplicationUpdate): void {
     this.store.commit([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update } }]);
@@ -211,13 +227,20 @@ export class ApplicationUpdates {
       const diagnostic = error instanceof Error ? error.message : "Update verification failed. No executable was installed.";
       console.error("Moguri update:", cancelled ? "cancelled; original partial bytes retained" : diagnostic);
       this.record({ ...current, status: cancelled ? "cancelled" : "failed", diagnostic: cancelled ? "The original update was cancelled. Partial files remain for inspection; no installation or retry occurred." : diagnostic });
-    }).finally(() => { if (this.active?.id === value.id) this.active = undefined; });
+    }).finally(() => { if (this.active?.id === value.id) this.active = undefined; this.report(null); });
     this.active = { id: value.id, abort, done }; return result;
   }
-  private async asset(base: string, id: number, signal: AbortSignal): Promise<Response> {
+  /**
+   * Follows the asset's redirects. With `locate`, stops at the first qualified download-host URL and returns it unfetched, so the
+   * caller can read byte ranges of it; an API that answers with the bytes directly returns that response instead.
+   */
+  private async asset(base: string, id: number, signal: AbortSignal, locate: true): Promise<Response | string>;
+  private async asset(base: string, id: number, signal: AbortSignal, locate?: false): Promise<Response>;
+  private async asset(base: string, id: number, signal: AbortSignal, locate = false): Promise<Response | string> {
     let url = `${base}/releases/assets/${id}`;
     for (let redirects = 0; redirects < 4; redirects++) {
       const onApi = new URL(url).origin === api;
+      if (locate && !onApi) return url;
       const response = await (this.options?.fetch ?? fetch)(url, { redirect: "manual", signal,
         headers: onApi ? apiHeaders("application/octet-stream") : { Accept: "application/octet-stream", "User-Agent": "Moguri-updater" } });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -235,6 +258,7 @@ export class ApplicationUpdates {
   }
   private async check(value: ApplicationUpdate, requested: AbortSignal): Promise<void> {
     const signal = AbortSignal.any([requested, AbortSignal.timeout(30 * 60_000)]), fetcher = this.options?.fetch ?? fetch;
+    this.report({ phase: "checking", version: null, receivedBytes: 0, totalBytes: 0, reusedBytes: 0 });
     const repo = await resolveReleaseRepository(fetcher, signal);
     const releases = parse(Type.Array(Release, { maxItems: 10 }), await releaseJson(fetcher, `${repo.base}/releases?per_page=10`, signal));
     const eligible = releases.filter((release) => !release.draft && /^[v]?[0-9A-Za-z.+-]{1,100}$/.test(release.tag_name) && semver.valid(release.tag_name) &&
@@ -262,7 +286,34 @@ export class ApplicationUpdates {
     const root = await lstat(this.root);
     if (!root.isDirectory() || root.isSymbolicLink() || root.uid !== process.getuid?.() || root.mode & 0o077) throw new MoguriError("update_directory", "The private update resource root changed. No downloaded code was written.");
     const directory = join(await realpath(this.root), value.id); await mkdir(directory, { mode: 0o700 });
-    const archive = join(directory, manifest.archive.name), response = await this.asset(repo.base, selected.archiveAssetId, signal);
+    const archive = join(directory, manifest.archive.name), fetcher2 = this.options?.fetch ?? fetch, installed = this.options?.installationRoot;
+    const base = { version: manifest.version, reusedBytes: 0 };
+    this.report({ phase: "downloading", ...base, receivedBytes: 0, totalBytes: manifest.archive.bytes });
+    let source: Response | string = installed && this.options?.patch !== false ? await this.asset(repo.base, selected.archiveAssetId, signal, true) : await this.asset(repo.base, selected.archiveAssetId, signal);
+    let bundle: string | undefined;
+    if (typeof source === "string" && installed) {
+      const location = source;
+      const range: RangeRead = async (start, end, signal) => {
+        const response = await fetcher2(location, { redirect: "error", signal, headers: { Accept: "application/octet-stream", "User-Agent": "Moguri-updater", Range: `bytes=${start}-${end - 1}` } });
+        if (response.status !== 206) { await response.body?.cancel(); throw new PatchUnsuitable(`The release host answered a byte range with HTTP ${response.status}.`); }
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length !== end - start) throw new PatchUnsuitable("The release host returned a different byte range.");
+        return bytes;
+      };
+      try {
+        bundle = await stageUpdatePatch(range, installed, join(directory, "unpacked"), manifest, signal, (done) =>
+          this.report({ phase: "patching", version: manifest.version, receivedBytes: done.fetchedBytes, totalBytes: done.totalFetchBytes, reusedBytes: done.reusedBytes }));
+      } catch (error) {
+        signal.throwIfAborted();
+        // A patch that cannot be trusted or is not worth it never fails the update: the whole archive is downloaded and verified instead.
+        console.error(`Moguri is downloading the full update instead of patching: ${error instanceof Error ? error.message : String(error)}`);
+        await rm(join(directory, "unpacked"), { recursive: true, force: true });
+        this.report({ phase: "downloading", ...base, receivedBytes: 0, totalBytes: manifest.archive.bytes });
+      }
+    }
+    if (!bundle) {
+    if (typeof source === "string") source = await this.asset(repo.base, selected.archiveAssetId, signal);
+    const response = source;
     try {
       const file = await open(archive, "wx", 0o600);
       try {
@@ -271,13 +322,16 @@ export class ApplicationUpdates {
       try {
         while (true) { signal.throwIfAborted(); const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength;
           if (bytes > manifest.archive.bytes) throw new MoguriError("update_asset_limit", "The archive exceeded its exact manifest size. No excess bytes were accepted.");
-          await file.writeFile(next.value); }
+          await file.writeFile(next.value);
+          this.report({ phase: "downloading", ...base, receivedBytes: bytes, totalBytes: manifest.archive.bytes }); }
         if (bytes !== manifest.archive.bytes) throw new MoguriError("update_asset_size", "The archive ended before its exact reviewed byte count.");
         await file.sync();
       } finally { await reader.cancel(); reader.releaseLock(); }
       } finally { await file.close(); }
     } finally { await response.body?.cancel(); }
-    const bundle = await stageUpdateArchive(archive, join(directory, "unpacked"), manifest, signal);
+    this.report({ phase: "verifying", ...base, receivedBytes: manifest.archive.bytes, totalBytes: manifest.archive.bytes });
+    bundle = await stageUpdateArchive(archive, join(directory, "unpacked"), manifest, signal);
+    }
     await (this.options!.quarantine ?? quarantineUpdate)(bundle, value.id);
     signal.throwIfAborted(); this.record({ ...value, status: "ready", release: selected, stagedBundle: bundle, diagnostic: `Exact release and bundle bytes verified. Unsigned/ad-hoc integrity is not Apple signing or notarization. Installation and restart require separate actual-user review.` });
   }

@@ -25,7 +25,17 @@ export interface ApplicationUpdate {
   id: string; commandId: string; status: "checking" | "downloading" | "cancelling" | "ready" | "failed" | "cancelled" | "partial" | "installing" | "installed" | "completed";
   currentVersion: string; release: UpdateRelease | null; stagedBundle: string | null; installation: UpdateInstallation | null; diagnostic: string | null;
 }
+/**
+ * Protocol 132 (D99). Live progress of the running check; never stored. `patching` copies unchanged files from the installed app
+ * (`reusedBytes`) and fetches only changed ones; `downloading` fetches the whole archive. `percent` is 0 to 100 for the phase.
+ */
+export interface UpdateProgress {
+  phase: "checking" | "downloading" | "patching" | "verifying";
+  version: string | null; receivedBytes: number; totalBytes: number; reusedBytes: number; percent: number;
+}
 export interface UpdateStatus {
+  /** Present while a check, download or patch is running. */
+  progress?: UpdateProgress;
   enabled: boolean; currentVersion: string; installable: boolean;
   /** A package manager that owns this installation; the app then never replaces itself and points to that manager instead. */
   manager: "homebrew" | null;

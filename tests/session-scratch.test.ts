@@ -30,7 +30,7 @@ test("a session gets its own temporary folder, file tools may use it, and it is 
 });
 
 test("Claude Agent is started with the session's temporary folder as an additional directory", () => {
-  const start = { kind: "claude.start" as const, transport: "cli" as const, executable: "/generated/claude", environment: {}, root: "/work/sample", prompt: "Generated prompt.",
+  const start = { kind: "claude.start" as const, transport: "stream-json" as const, executable: "/generated/claude", environment: {}, root: "/work/sample", prompt: "Generated prompt.",
     model: "sonnet", nativeSessionId: "00000000-0000-4000-8000-000000000000", resume: false, readOnly: false, appendSystemPrompt: "Generated." };
   assert.equal(claudeStreamArgs(start).includes("--add-dir"), false);
   const args = claudeStreamArgs({ ...start, extraRoots: ["/tmp/moguri/session_one"] });
