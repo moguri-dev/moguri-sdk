@@ -9,6 +9,7 @@ import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
 import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./script-command-guard.ts";
 import { extraWorktreeDenial } from "./extra-worktrees.ts";
+import { insideScratch } from "./session-scratch.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
@@ -24,6 +25,8 @@ export interface PermissionContext {
   enforcedWebDomains?: string[];
   /** Protocol 112: absolute paths of verified files in skill packages this Remote session consumed; still subject to normal approval. */
   trustedScripts?: string[];
+  /** D99: the session's own temporary folder; file tools may use paths inside it as well as the workspace. */
+  scratch?: string;
 }
 export function toolWebTarget(call: ToolCall): string | undefined {
   if (["click", "type", "wait", "take_screenshot"].includes(call.name)) return typeof call.arguments.expectedUrl === "string" ? call.arguments.expectedUrl : undefined;
@@ -172,7 +175,8 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   const value = typeof call.arguments.path === "string" ? call.arguments.path : "";
   if (!root && ["list_files", "read_file", "write_file", "run_command"].includes(call.name) && !(call.name === "read_file" && isPasteFilePath(value))) return { decision: "deny", reason: "A selected project is required for workspace access." };
   const scoped = value ? normalize(root ? relative(root, resolve(root, value)) : value).replace(/\/$/, "") : "";
-  if (value && root && (isAbsolute(scoped) || scoped === ".." || scoped.startsWith("../"))) {
+  const inScratch = Boolean(value && root && context?.scratch && insideScratch(context.scratch, resolve(root, value)));
+  if (value && root && !inScratch && (isAbsolute(scoped) || scoped === ".." || scoped.startsWith("../"))) {
     return { decision: "deny", reason: "Choose a path inside the exact approved workspace, not an outside or aliased absolute root." };
   }
   const matched = settings.permissions.tools.filter((rule) => {

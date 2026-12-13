@@ -96,7 +96,7 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
     pathToClaudeCodeExecutable: start.executable, cwd: start.root, env: start.environment, model: start.model,
     permissionMode: start.readOnly ? "plan" : "default", settingSources: ["user", "project", "local"], disallowedTools: ["AskUserQuestion"],
     includePartialMessages: true, systemPrompt: { type: "preset", preset: "claude_code", append: start.appendSystemPrompt },
-    ...(tools ? { mcpServers: claudeMcpServers(tools) } : {}),
+    ...(tools ? { mcpServers: claudeMcpServers(tools) } : {}), ...(start.extraRoots?.length ? { additionalDirectories: start.extraRoots } : {}),
     ...(start.resume ? { resume: start.nativeSessionId } : { sessionId: start.nativeSessionId }),
     canUseTool: async (name, value, options) => permission(await approve(normalizer, name, value, options.toolUseID), value),
     hooks: { PreToolUse: [{ hooks: [async () => preToolUseAsk()] }] },

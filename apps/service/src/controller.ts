@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
 import { ExtraWorktrees } from "./extra-worktrees.ts";
+import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
 import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
@@ -1307,7 +1308,7 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.sessions.some((session) => session.wait?.status === "waiting") &&
       appended.some((event) => event.event_type !== "session.wait_recorded")) this.wake();
     if (appended.some((event) => ["session.archived", "session.restored", "workspace.saved"].includes(event.event_type))) queueMicrotask(() => this.workspaceRetention(appended));
-    if (!this.shuttingDown) for (const event of appended) if (event.session_id && (event.event_type === "session.archived" || event.event_type === "session.deleted")) void this.extraWorktrees.cleanup(event.session_id).then(() => this.extraWorktrees.sweep(this.projection.settings.values.workspace?.staleWorktreeDays ?? DEFAULT_STALE_WORKTREE_DAYS));
+    if (!this.shuttingDown) for (const event of appended) if (event.session_id && (event.event_type === "session.archived" || event.event_type === "session.deleted")) void removeSessionScratch(event.session_id), void this.extraWorktrees.cleanup(event.session_id).then(() => this.extraWorktrees.sweep(this.projection.settings.values.workspace?.staleWorktreeDays ?? DEFAULT_STALE_WORKTREE_DAYS));
     if (appended.some((event) => ["turn.started", "queue.removed", "steer.applied", "session.deleted"].includes(event.event_type))) this.platform?.inputs.prune(this.projection.sessions);
   }
   /**
@@ -2481,8 +2482,11 @@ export class ControlPlane extends EventEmitter {
     return { sessionId: session.id, projectId: this.toolScope(session, call).project?.id ?? session.projectId, env: session.controls.env, autonomy: session.controls.autonomy,
       automaticApprovals: automaticApprovalsEnabled(session.controls), ...(mcpBinding ? { mcpBinding } : {}), ...(cached ? { mcpSchemaDigest: cached.digest } : {}),
       ...(native ? { enforcedWebDomains: native.networkScope?.allowedDomains ?? native.config.qualification?.allowedDomains ?? [] } : {}),
-      ...(session.controls.env === "Remote" && call.name === "run_command" ? { trustedScripts: this.platform.skillAdmissions.remoteScripts(session).paths } : {}) };
+      ...(session.controls.env === "Remote" && call.name === "run_command" ? { trustedScripts: this.platform.skillAdmissions.remoteScripts(session).paths } : {}),
+      ...(this.scratchEnabled(session) ? { scratch: ensureSessionScratch(session.id) } : {}) };
   }
+  /** D99: Local sessions may also work in their own temporary folder unless the user turned that off. */
+  private scratchEnabled(session: Session): boolean { return session.controls.env === "Local" && this.projection.settings.values.workspace?.scratch !== false; }
   private grantedWebAccess(session: Session, call: ToolCall): WebAccess | undefined {
     if (!toolWebTarget(call)) return;
     const run = this.runs.get(session.id), external = this.externalRuns.get(session.id);
@@ -6496,7 +6500,8 @@ export class ControlPlane extends EventEmitter {
       const prior = current.agentSession?.harness === harness && current.agentSession.root === root && this.agentResumable(current, current.agentSession, turnId) ? current.agentSession : undefined;
       const readOnly = current.mode === "read-only" || current.readOnly === true;
       const instructions = this.projection.settings.values.instructions.trim();
-      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
+      const scratch = !readOnly && this.scratchEnabled(current) ? ensureSessionScratch(current.id) : null;
+      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
@@ -6504,7 +6509,7 @@ export class ControlPlane extends EventEmitter {
         expected = { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: readiness.environment, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}),
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;

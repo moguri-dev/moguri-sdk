@@ -29,6 +29,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   resume: Type.Boolean(),
   readOnly: Type.Boolean(),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
+  /** D99: folders outside `root` the agent may also use, such as the session's temporary folder. */
+  extraRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), { maxItems: 8 })),
   /** PNG images the user attached to this prompt, as base64, in attachment order. */
   images: Type.Optional(Type.Array(Type.Object({ mediaType: Type.Literal("image/png"), data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }) }, { additionalProperties: false }), { maxItems: 16 })),
   /** Protocol 128: name the chat from this first prompt with one separate tool-less call of the same model. */
