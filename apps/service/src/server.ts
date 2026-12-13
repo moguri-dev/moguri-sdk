@@ -279,6 +279,8 @@ export async function startService(options: ServiceOptions) {
       events: async (profileId, after) => (await rootProfiles.control(profileId)).events(after),
       execute: (envelope) => executeCommand(envelope),
       receipt: readReceipt,
+      query: async (profileId, query) => (await rootProfiles.control(profileId)).platform.query(query, AbortSignal.timeout(queryTimeoutMs(query.type))),
+      terminalInput: async (profileId, input) => (await rootProfiles.control(profileId)).platform.sessions.input(input),
     }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
     const phoneGateway = phone;
     application = new ApplicationRuntime(store, () => changed(GLOBAL_PROFILE_ID, []), {

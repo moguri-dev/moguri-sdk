@@ -1277,6 +1277,9 @@ export class EventStore {
         .some((event) => event.event_type === "workspace.saved" && event.payload.workspace.placement !== undefined || event.event_type === "settings.updated" && (event.payload.settings.workspace !== undefined || event.payload.settings.savedFilters !== undefined || event.payload.settings.video !== undefined))) {
         throw new Error("Actual placed worktrees or workspace, saved-filter or video settings cannot become a pre-132 lineage. Original state was preserved.");
       }
+      if (version >= 4 && version < 132 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_push_keys','application.phone_push_subscription') LIMIT 1").get()) {
+        throw new Error("Actual phone push keys or subscriptions cannot become a pre-132 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated','session.pr_detected','agent.compacted','agent.usage','workspace.saved','session.created') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "session.pr_detected" || event.event_type === "agent.compacted" ||
           event.event_type === "workspace.saved" && event.payload.workspace.group !== undefined || event.event_type === "session.created" && event.payload.groupRoot !== undefined ||

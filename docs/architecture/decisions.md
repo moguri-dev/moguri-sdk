@@ -3270,3 +3270,8 @@ values in older state.
   project instructions and AGENTS.md; a harness reads its own format itself
   and is pointed at the rest. Discovered MCP files are reported, never
   enabled by themselves.
+- **Phone terminals and notifications.** The phone gateway gains two
+  switches, both off by default: `terminals` (open the session's user
+  terminal, type, read) and `notifications` (metadata-only needs-input,
+  finished and failed signals over a live socket and Web Push). See
+  [phone gateway](phone-gateway.md#terminals-and-notifications-protocol-132-d99).
