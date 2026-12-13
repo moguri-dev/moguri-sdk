@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CommandSchema, defaultPhoneGatewaySettings, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_QUERY_TYPES, phoneNotificationKind, QuerySchema, TerminalInputSchema,
+  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_ACTIVITY_TOOL, PHONE_QUERY_TYPES, phoneNotificationKind, QuerySchema, TerminalInputSchema,
   type PhoneNotification, type PlatformQuery, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -324,6 +324,7 @@ export class PhoneGateway {
         // Scope comes before schema validation, so an out-of-scope read never gets shape feedback.
         const type = typeof body === "object" && body !== null && "type" in body ? body.type : null;
         if (typeof type !== "string" || !(PHONE_QUERY_TYPES as readonly string[]).includes(type) || !this.host.query) throw new MoguriError("phone_scope", "A paired phone cannot read that. Use Moguri on your computer.", 403);
+        if (type !== "terminal.read" && (body as { toolName?: unknown }).toolName !== PHONE_ACTIVITY_TOOL) throw new MoguriError("phone_scope", "A paired phone can read a session's agent commands, but no other activity.", 403);
         json(200, await this.host.query(device.profileId, parse(QuerySchema, body))); return;
       }
       if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);

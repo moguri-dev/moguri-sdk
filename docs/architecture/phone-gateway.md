@@ -98,7 +98,7 @@ Both are off by default and switched on per gateway with
 (only `sessionId`, `cols`, `rows`: the session's own folder, never another
 root or a project script) and `terminal.close`, post keystrokes and resizes to
 `POST /phone/v1/terminal` (`TerminalInputSchema`) and read output with
-`POST /phone/v1/query` (`terminal.read` only). Every other read is refused
+`POST /phone/v1/query` (`terminal.read`, plus `activity.list` and `activity.read` limited to `toolName: "run_command"`, the agent's commands). Every other read is refused
 before schema validation. The agent's own commands and their output are
 already part of the session snapshot and event stream.
 

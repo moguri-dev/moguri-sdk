@@ -70,6 +70,10 @@ test("phone terminals and notifications are off by default; once on, a phone get
     await sdk.application.phone.configure({ terminals: true, notifications: true }, status.revision);
     assert.equal(await code(await call("/phone/v1/query", device.token, { type: "session.git", sessionId: fixture.sessionId, diff: false })), "phone_scope");
     assert.equal(await code(await call("/phone/v1/query", device.token, { type: "terminal.read", terminalId: "generated", offset: 0, limit: 10 })), "terminal_missing");
+    assert.equal(await code(await call("/phone/v1/query", device.token, { type: "activity.list", sessionId: fixture.sessionId })), "phone_scope");
+    const commands = await call("/phone/v1/query", device.token, { type: "activity.list", sessionId: fixture.sessionId, toolName: "run_command" });
+    assert.equal(commands.status, 200);
+    assert.equal(((await commands.json()) as { type: string }).type, "activity.list");
     assert.equal(await code(await call("/phone/v1/terminal", device.token, { action: "input", terminalId: "generated", data: "ls\n" })), "terminal_missing");
 
     const subscriber = generatedSubscriber();

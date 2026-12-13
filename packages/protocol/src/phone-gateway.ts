@@ -23,7 +23,9 @@ export const PHONE_COMMAND_TYPES = [
 ] as const;
 /** Protocol 132 (D99): commands and reads that need the gateway's `terminals` switch, which is off by default. */
 export const PHONE_TERMINAL_COMMAND_TYPES: readonly string[] = ["terminal.open", "terminal.close"];
-export const PHONE_QUERY_TYPES = ["terminal.read"] as const;
+export const PHONE_QUERY_TYPES = ["terminal.read", "activity.list", "activity.read"] as const;
+/** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */
+export const PHONE_ACTIVITY_TOOL = "run_command";
 /**
  * Protocol 132 (D99): what a phone is told when a session wants attention. Metadata only: never a title, prompt, path or output.
  */
