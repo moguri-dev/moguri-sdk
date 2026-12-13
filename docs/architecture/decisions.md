@@ -3209,6 +3209,7 @@ they run several authenticated requests in sequence.
   `MOGURI_WORKTREES_DIR` moves the folder; a setting follows with the next
   protocol version. The service records which session created which worktree
   and, when that session is archived or deleted, removes the ones with no
-  uncommitted or untracked work; others stay and are logged. The prompt rule
-  and the round wrap-up say the same. Moguri's own managed session worktrees
+  uncommitted or untracked work; others stay and are logged. Agent harnesses and the
+  round wrap-up are told the same; Moguri models learn the path from the
+  denial, which keeps their system prompt short. Moguri's own managed session worktrees
   are unchanged.
