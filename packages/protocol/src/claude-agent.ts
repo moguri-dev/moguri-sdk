@@ -23,6 +23,8 @@ export const defaultClaudeAgentSettings = (): ClaudeAgentSettings => ({ enabled:
 export const CLAUDE_AGENT_MODELS = [
   { alias: "sonnet", name: "Claude Agent / Sonnet", contextWindow: 200_000, maxTokens: 64_000 },
   { alias: "opus", name: "Claude Agent / Opus", contextWindow: 200_000, maxTokens: 32_000 },
+  // `fable` needs a Claude Code version and account that offer Fable; Claude Code reports its own error otherwise.
+  { alias: "fable", name: "Claude Agent / Fable", contextWindow: 1_000_000, maxTokens: 64_000 },
   { alias: "haiku", name: "Claude Agent / Haiku", contextWindow: 200_000, maxTokens: 64_000 },
 ] as const;
 export type ClaudeAgentModelAlias = typeof CLAUDE_AGENT_MODELS[number]["alias"];

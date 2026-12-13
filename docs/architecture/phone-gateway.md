@@ -88,3 +88,31 @@ All root-owned (`_global` profile):
 - Tests use generated logins (`*@generated.invalid`), an ephemeral port and a
   generated client folder; no real tailnet or account is involved
   (`tests/phone-gateway.test.ts`).
+
+## Terminals and notifications (protocol 132, D99)
+
+Both are off by default and switched on per gateway with
+`application.phone.configure { terminals, notifications }`.
+
+**Terminals.** With `terminals` on, a paired phone may send `terminal.open`
+(only `sessionId`, `cols`, `rows`: the session's own folder, never another
+root or a project script) and `terminal.close`, post keystrokes and resizes to
+`POST /phone/v1/terminal` (`TerminalInputSchema`) and read output with
+`POST /phone/v1/query` (`terminal.read`, plus `activity.list` and `activity.read` limited to `toolName: "run_command"`, the agent's commands). Every other read is refused
+before schema validation. The agent's own commands and their output are
+already part of the session snapshot and event stream.
+
+**Notifications.** With `notifications` on, the gateway tells the profile's
+phones when a session needs input (question, approval, script review),
+finished or failed. The payload is metadata only: `{ id, kind, sessionId, at }`.
+It never carries a title, prompt, path or output. Two channels:
+
+- `GET /phone/v1/notifications` (WebSocket, same first `authenticate` message
+  as the event stream) for native apps that keep a background connection.
+- Web Push: `GET /phone/v1/push/key` returns the gateway's VAPID public key,
+  `POST /phone/v1/push/subscribe { subscription }` stores the browser's
+  subscription for that device, `POST /phone/v1/push/unsubscribe` removes it.
+  Messages are encrypted with `aes128gcm` (RFC 8291) and signed with VAPID
+  (RFC 8292). Only the push services of Chrome, Firefox, Safari and Edge are
+  contacted, over HTTPS. A subscription the browser dropped (404/410) is
+  forgotten. Revoking a phone drops its subscription.

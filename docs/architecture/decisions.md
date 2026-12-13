@@ -3213,3 +3213,81 @@ they run several authenticated requests in sequence.
   round wrap-up are told the same; Moguri models learn the path from the
   denial, which keeps their system prompt short. Moguri's own managed session worktrees
   are unchanged.
+
+## D99. Worktree modes, saved filters and video settings
+
+**Decision, 2026-12-13.** Owner request. Protocol 132: optional
+`settings.workspace`, `settings.savedFilters`, `settings.video` and
+`ManagedWorkspace.placement`; step 132 adds the
+`workspace_preferences_schema` marker and the lineage check refuses those
+values in older state.
+
+- **Modes.** `settings.workspace.mode` decides where a session works on a Git
+  project. `home` (default) creates the session worktree at
+  `<worktreesFolder>/<repository>/wt-<topic>`, `worktreesFolder` defaulting to
+  `$HOME/.moguri/worktrees`. `repository` creates it at
+  `<repository>/.moguri/worktrees/wt-<topic>`; `.moguri/` is added to the
+  repository's `info/exclude` at once and to the worktree's `.gitignore`, so
+  the first pull request carries the entry. `direct` works in the
+  repository's own checkout on local branches. A project's own
+  `repo.workspaceMode` still wins for that project, and projects from a
+  workspace folder always get a worktree.
+- **Placement.** A placed worktree records `placement { kind, parent }` and
+  must stay at `<parent>/wt-…`; a restored worktree returns to its own path.
+  Moguri's virtual disk, when on, still holds new worktrees. Group chat member
+  worktrees stay in the state folder (D97). A service started with an
+  explicit `MOGURI_STATE_DIR` and no `MOGURI_WORKTREES_DIR` keeps worktrees
+  inside that state folder unless Settings names a folder.
+- **Agent-made worktrees.** The D98 policy follows the setting: the allowed
+  target is `<worktreesFolder>/<repository>/wt-<topic>`, plus
+  `<repository>/.moguri/worktrees/wt-<topic>` in `repository` mode.
+- **Stale cleanup.** A recorded agent-made worktree with no uncommitted or
+  untracked work that nothing touched for `staleWorktreeDays` (default 14, 0
+  off) is removed when any session is archived or deleted. Session worktrees
+  keep their archive cleanup (D46).
+- **Saved filters.** `settings.savedFilters` holds up to 100 named session
+  searches (`id`, `name`, `query`) for clients to offer again.
+- **Video.** `settings.video` holds the frame rate (default 5 FPS), frame cap
+  (default 120) and audio transcription switch for video attachments.
+- **Temporary folder.** Unless `settings.workspace.scratch` is false, each
+  Local session may also use its own folder under the system temporary
+  directory (`<tmp>/moguri/<session>`). File tools accept paths inside it,
+  Claude Agent gets it as an additional directory, and it is removed when the
+  session is archived or deleted.
+- **Update progress and patching.** `UpdateStatus.progress` reports the live
+  phase (`checking`, `downloading`, `patching`, `verifying`), bytes and
+  percent; it is never stored. With an installed app, the updater reads the
+  release archive's index by byte range, copies every file whose path, size
+  and CRC-32 match the installed one, and fetches only changed files. The
+  staged tree must match the release bundle digest exactly as before. When
+  ranges are refused, more than 300 files or 60% of the archive would be
+  fetched, or anything fails, the whole archive is downloaded and verified.
+- **Agent configuration.** Moguri finds instruction, MCP, skill and command
+  files in `.moguri`, `.agents`, `.github`, `.claude`, `.codex` and `.cursor`
+  (repository, the folder holding it, and home) besides `AGENTS.md` and
+  `mcp.json` (`project.config.discover`). Precedence: neutral files, then the
+  running tool's own format, then `.moguri`, `.agents`, `.github`, then other
+  tools' formats. Moguri models get the instruction files in that order after
+  project instructions and AGENTS.md; a harness reads its own format itself
+  and is pointed at the rest. Discovered MCP files are reported, never
+  enabled by themselves.
+- **Phone terminals and notifications.** The phone gateway gains two
+  switches, both off by default: `terminals` (open the session's user
+  terminal, type, read) and `notifications` (metadata-only needs-input,
+  finished and failed signals over a live socket and Web Push). See
+  [phone gateway](phone-gateway.md#terminals-and-notifications-protocol-132-d99).
+- **Video attachments.** `attachment.file.add` with mode `video` (or `auto`
+  on a video extension) samples the file locally with ffmpeg at
+  `settings.video.fps` (default 5, lowered for long videos so at most
+  `maxFrames`, default 120, and never more than 128 frames are taken), tiles
+  the frames 4 by 4 into PNG contact sheets and attaches those as ordinary
+  images, so every model and harness can read them. The audio track is
+  extracted as 16 kHz PCM and transcribed by the local voice model into a
+  separate text attachment; without a ready model the attachment says so.
+  ffmpeg must be installed; nothing is uploaded for conversion.
+- **Media in replies and pull requests.** `session.media` returns an image or
+  video of the Local workspace (up to 24 MiB) so clients can show media a
+  reply references by path. Workflow guidance tells models to reference such
+  files with Markdown images, to attach before/after screenshots of UI
+  changes to the pull request, and to fold them into `<details>` when there
+  are more than three.

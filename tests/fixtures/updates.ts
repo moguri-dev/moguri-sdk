@@ -47,6 +47,8 @@ export function generatedUpdateFeed(generated: Awaited<ReturnType<typeof generat
     ] }]);
     if (url === `${base}/releases/assets/201`) return new Response(generated.manifestBytes);
     if (url === `${base}/releases/assets/202`) return new Response(null, { status: 302, headers: { Location: "https://release-assets.githubusercontent.com/generated/update.zip?generated=only" } });
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get("Range") ?? "");
+    if (url.startsWith("https://release-assets.githubusercontent.com/") && range) return new Response(new Uint8Array(generated.archive.subarray(Number(range[1]), Number(range[2]) + 1)), { status: 206 });
     if (url.startsWith("https://release-assets.githubusercontent.com/")) return new Response(new Uint8Array(generated.archive));
     throw new Error("Unexpected generated update request. No real network is allowed.");
   };

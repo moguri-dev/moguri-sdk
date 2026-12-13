@@ -9,6 +9,7 @@ import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
 import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./script-command-guard.ts";
 import { extraWorktreeDenial } from "./extra-worktrees.ts";
+import { insideScratch } from "./session-scratch.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
@@ -24,6 +25,8 @@ export interface PermissionContext {
   enforcedWebDomains?: string[];
   /** Protocol 112: absolute paths of verified files in skill packages this Remote session consumed; still subject to normal approval. */
   trustedScripts?: string[];
+  /** D99: the session's own temporary folder; file tools may use paths inside it as well as the workspace. */
+  scratch?: string;
 }
 export function toolWebTarget(call: ToolCall): string | undefined {
   if (["click", "type", "wait", "take_screenshot"].includes(call.name)) return typeof call.arguments.expectedUrl === "string" ? call.arguments.expectedUrl : undefined;
@@ -102,6 +105,11 @@ export function validateSettings(settings: UserSettings): void {
   if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId].some((modelId) => agentHarnessOf(modelId))) {
     throw new MoguriError("agent_harness_model", "Agent harness models (Claude Agent, Codex Agent) run your installed CLI and cannot serve as a naming, decision or finishing model. Choose a Moguri model.");
   }
+  if (settings.workspace?.worktreesFolder !== undefined && (!isAbsolute(settings.workspace.worktreesFolder) || /[\0\r\n]/.test(settings.workspace.worktreesFolder))) {
+    throw new MoguriError("workspace_folder", "Choose an absolute worktrees folder without control characters, or clear it to use ~/.moguri/worktrees.");
+  }
+  const filterIds = new Set((settings.savedFilters ?? []).map((filter) => filter.id));
+  if (filterIds.size !== (settings.savedFilters ?? []).length) throw new MoguriError("saved_filter_id", "Saved filter IDs must be unique.");
   const sourceIds = new Set<string>();
   for (const source of settings.skillSources ?? []) {
     if (sourceIds.has(source.id)) throw new MoguriError("skill_source_id", "Skill source IDs must be unique within the profile.");
@@ -167,7 +175,8 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   const value = typeof call.arguments.path === "string" ? call.arguments.path : "";
   if (!root && ["list_files", "read_file", "write_file", "run_command"].includes(call.name) && !(call.name === "read_file" && isPasteFilePath(value))) return { decision: "deny", reason: "A selected project is required for workspace access." };
   const scoped = value ? normalize(root ? relative(root, resolve(root, value)) : value).replace(/\/$/, "") : "";
-  if (value && root && (isAbsolute(scoped) || scoped === ".." || scoped.startsWith("../"))) {
+  const inScratch = Boolean(value && root && context?.scratch && insideScratch(context.scratch, resolve(root, value)));
+  if (value && root && !inScratch && (isAbsolute(scoped) || scoped === ".." || scoped.startsWith("../"))) {
     return { decision: "deny", reason: "Choose a path inside the exact approved workspace, not an outside or aliased absolute root." };
   }
   const matched = settings.permissions.tools.filter((rule) => {
@@ -185,7 +194,7 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {
     if (typeof call.arguments.command !== "string") return { decision: "deny", reason: "Provide one exact literal command." };
     // Extra worktrees live only under Moguri's worktree folder, whatever the autonomy level or remembered approvals.
-    const misplaced = !context || context.env === "Local" ? extraWorktreeDenial(call.arguments.command) : null;
+    const misplaced = !context || context.env === "Local" ? extraWorktreeDenial(call.arguments.command, process.env, settings.workspace) : null;
     if (misplaced) return { decision: "deny", actor: "policy", reason: misplaced };
     // D90: Autopilot trusts ordinary scripts and shell expressions; only changes beyond the project still ask.
     const blocked = automatic ? null : unreviewedScriptCommand(call.arguments.command, 0, new Set(context?.trustedScripts ?? []));

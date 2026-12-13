@@ -21,6 +21,11 @@ import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
 import { ExtraWorktrees } from "./extra-worktrees.ts";
+import { discoverConfigSync } from "./config-discovery.ts";
+import { harnessConfigProvider } from "../../../packages/protocol/src/config-discovery.ts";
+import { agentConfigHome } from "./project-policy.ts";
+import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
+import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
 import { PersonaRuntime, type PersonaLaunch } from "./personas.ts";
@@ -114,7 +119,7 @@ import type { WorkspaceFinish } from "./session-workspace.ts";
 import { CONTEXT_HEADROOM, contextHasImages, estimateModelContext, modelRequest, validateKupoThinking, validateModelOptions, validateContextSize } from "./model-controls.ts";
 import { attentionEvents, scriptReviewAttention } from "./attention.ts";
 import { toolFailure } from "./tool-errors.ts";
-import { projectWorkflowDefaults, type SessionWorkspaceOrigin } from "../../../packages/protocol/src/sessions.ts";
+import { type SessionWorkspaceOrigin } from "../../../packages/protocol/src/sessions.ts";
 import { ModelRegistry, localEndpointUrl, modelEndpointBoundary } from "./model-registry.ts";
 import { HostedAccount } from "./hosted-providers.ts";
 import { assertModelReadinessBindingCurrent, captureModelReadinessBinding, modelReadinessRootDigest } from "./model-readiness-binding.ts";
@@ -1306,7 +1311,7 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.sessions.some((session) => session.wait?.status === "waiting") &&
       appended.some((event) => event.event_type !== "session.wait_recorded")) this.wake();
     if (appended.some((event) => ["session.archived", "session.restored", "workspace.saved"].includes(event.event_type))) queueMicrotask(() => this.workspaceRetention(appended));
-    if (!this.shuttingDown) for (const event of appended) if (event.session_id && (event.event_type === "session.archived" || event.event_type === "session.deleted")) void this.extraWorktrees.cleanup(event.session_id);
+    if (!this.shuttingDown) for (const event of appended) if (event.session_id && (event.event_type === "session.archived" || event.event_type === "session.deleted")) void removeSessionScratch(event.session_id), void this.extraWorktrees.cleanup(event.session_id).then(() => this.extraWorktrees.sweep(this.projection.settings.values.workspace?.staleWorktreeDays ?? DEFAULT_STALE_WORKTREE_DAYS));
     if (appended.some((event) => ["turn.started", "queue.removed", "steer.applied", "session.deleted"].includes(event.event_type))) this.platform?.inputs.prune(this.projection.sessions);
   }
   /**
@@ -2129,7 +2134,8 @@ export class ControlPlane extends EventEmitter {
     let origin: SessionWorkspaceOrigin | undefined = command.workspaceId ? "explicit-worktree" : undefined;
     if (projectId && !command.workspaceId && startup.controls.env === "Local") {
       const configuration = this.platform.sessions.projects.configuration(projectId);
-      const choice = readOnly ? "worktree" : command.workspaceMode ?? projectWorkflowDefaults(configuration.values).workspaceMode;
+      const choice = readOnly ? "worktree" : command.workspaceMode ?? configuration.values.repo.workspaceMode ??
+        (this.projection.settings.values.workspace?.mode === "direct" ? "checkout" : "worktree");
       if (choice === "worktree") {
         const plan = await this.platform.managed.defaultSession(projectId, command.title ?? "New task", id);
         if (plan) {
@@ -2479,8 +2485,11 @@ export class ControlPlane extends EventEmitter {
     return { sessionId: session.id, projectId: this.toolScope(session, call).project?.id ?? session.projectId, env: session.controls.env, autonomy: session.controls.autonomy,
       automaticApprovals: automaticApprovalsEnabled(session.controls), ...(mcpBinding ? { mcpBinding } : {}), ...(cached ? { mcpSchemaDigest: cached.digest } : {}),
       ...(native ? { enforcedWebDomains: native.networkScope?.allowedDomains ?? native.config.qualification?.allowedDomains ?? [] } : {}),
-      ...(session.controls.env === "Remote" && call.name === "run_command" ? { trustedScripts: this.platform.skillAdmissions.remoteScripts(session).paths } : {}) };
+      ...(session.controls.env === "Remote" && call.name === "run_command" ? { trustedScripts: this.platform.skillAdmissions.remoteScripts(session).paths } : {}),
+      ...(this.scratchEnabled(session) ? { scratch: ensureSessionScratch(session.id) } : {}) };
   }
+  /** D99: Local sessions may also work in their own temporary folder unless the user turned that off. */
+  private scratchEnabled(session: Session): boolean { return session.controls.env === "Local" && this.projection.settings.values.workspace?.scratch !== false; }
   private grantedWebAccess(session: Session, call: ToolCall): WebAccess | undefined {
     if (!toolWebTarget(call)) return;
     const run = this.runs.get(session.id), external = this.externalRuns.get(session.id);
@@ -2571,7 +2580,7 @@ export class ControlPlane extends EventEmitter {
       return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
     }
     const context = this.permissionContext(session, call), actual = authorizeTool(this.projection.settings.values, call, root, context);
-    if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command);
+    if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command, this.projection.settings.values.workspace);
     if (call.name !== "review_script" || actual.decision === "deny" || typeof call.arguments.url === "string") return actual;
     const read = authorizeTool(this.projection.settings.values, { ...call, name: "read_file" }, root, context);
     return read.decision === "deny" || read.decision === "ask" || actual.actor === "policy" && read.actor !== "policy" ? read : actual;
@@ -6494,7 +6503,13 @@ export class ControlPlane extends EventEmitter {
       const prior = current.agentSession?.harness === harness && current.agentSession.root === root && this.agentResumable(current, current.agentSession, turnId) ? current.agentSession : undefined;
       const readOnly = current.mode === "read-only" || current.readOnly === true;
       const instructions = this.projection.settings.values.instructions.trim();
-      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
+      const scratch = !readOnly && this.scratchEnabled(current) ? ensureSessionScratch(current.id) : null;
+      // D99: the harness reads its own format by itself; Moguri points it at the other formats found on disk, strongest first.
+      const original = current.projectId ? this.projection.projects.find((project) => project.id === current.projectId)?.path : undefined;
+      const foreign = current.controls.env === "Local" ? discoverConfigSync({ repository: root, workspace: original ? dirname(original) : null, home: agentConfigHome() }, harnessConfigProvider(harness))
+        .filter((config) => config.applied).slice(0, 16).map((config) => config.path) : [];
+      const configuration = foreign.length ? ` Also read and follow these instruction files before working, strongest first; AGENTS.md wins over tool-specific files: ${foreign.join(", ")}.` : "";
+      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${configuration}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
@@ -6502,7 +6517,7 @@ export class ControlPlane extends EventEmitter {
         expected = { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: readiness.environment, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}),
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;

@@ -19,7 +19,21 @@ export const PHONE_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const PHONE_COMMAND_TYPES = [
   "session.create", "draft.save", "message.send", "queue.add", "queue.send-now", "queue.edit", "queue.reorder", "queue.remove",
   "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
+  "terminal.open", "terminal.close",
 ] as const;
+/** Protocol 132 (D99): commands and reads that need the gateway's `terminals` switch, which is off by default. */
+export const PHONE_TERMINAL_COMMAND_TYPES: readonly string[] = ["terminal.open", "terminal.close"];
+export const PHONE_QUERY_TYPES = ["terminal.read", "activity.list", "activity.read"] as const;
+/** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */
+export const PHONE_ACTIVITY_TOOL = "run_command";
+/**
+ * Protocol 132 (D99): what a phone is told when a session wants attention. Metadata only: never a title, prompt, path or output.
+ */
+export interface PhoneNotification { id: string; kind: "needs-input" | "finished" | "failed"; sessionId: string | null; at: string }
+/** The attention reasons a phone is notified about, by notification kind. */
+export function phoneNotificationKind(reason: string): PhoneNotification["kind"] | null {
+  return ["question", "approval", "script-review"].includes(reason) ? "needs-input" : reason === "completed" ? "finished" : reason === "failed" ? "failed" : null;
+}
 export type PhoneCommandType = (typeof PHONE_COMMAND_TYPES)[number];
 const phoneCommands = new Set<string>(PHONE_COMMAND_TYPES);
 
@@ -38,6 +52,8 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
       return "A paired phone can start a session in an existing project or a free chat, but cannot change its defaults.";
     }
   }
+  // A phone terminal always opens in the session's own folder: no other root and no project script.
+  if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
   return null;
 }
 
@@ -47,6 +63,10 @@ export const PhoneGatewaySettingsSchema = Type.Object({
   port: Type.Integer({ minimum: 1024, maximum: 65_535 }),
   /** Tailscale logins (`Tailscale-User-Login`) that may pair and use phones. Empty means nobody can. */
   allowedLogins: Type.Array(login, { maxItems: PHONE_MAX_LOGINS, uniqueItems: true }),
+  /** Protocol 132 (D99): paired phones may open a session's user terminal, type into it and read it. Absent means off. */
+  terminals: Type.Optional(Type.Boolean()),
+  /** Protocol 132 (D99): paired phones may receive metadata-only notifications (live and Web Push). Absent means off. */
+  notifications: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type PhoneGatewaySettings = Static<typeof PhoneGatewaySettingsSchema>;
 export const defaultPhoneGatewaySettings = (): PhoneGatewaySettings => ({ enabled: false, port: PHONE_GATEWAY_DEFAULT_PORT, allowedLogins: [] });
@@ -79,6 +99,7 @@ export const PhoneGatewayCommandSchema = Type.Union([
       enabled: Type.Optional(Type.Boolean()),
       port: Type.Optional(Type.Integer({ minimum: 1024, maximum: 65_535 })),
       allowedLogins: Type.Optional(Type.Array(login, { maxItems: PHONE_MAX_LOGINS, uniqueItems: true })),
+      terminals: Type.Optional(Type.Boolean()), notifications: Type.Optional(Type.Boolean()),
     }, { minProperties: 1, additionalProperties: false }),
   }, { additionalProperties: false }),
   /** Issues a one-time pairing code bound to the command's profile. The code is in the live reply only, never the receipt. */
@@ -96,8 +117,13 @@ export interface PhoneGatewayEventPayloads {
   "application.phone_device_paired": { device: PhoneDeviceRecord };
   "application.phone_device_revoked": { deviceId: string; revokedAt: string; revokedBy: "computer" | "device" };
   /** Provenance written before a phone command runs: the actual user acted through this paired device. */
+  /** Protocol 132 (D99): the gateway's Web Push identity. The private key stays in the encrypted store. */
+  "application.phone_push_keys": { publicKey: string; privateKey: string };
+  /** Protocol 132 (D99): a paired phone's browser push subscription, or null when it unsubscribed or the browser dropped it. */
+  "application.phone_push_subscription": { deviceId: string; subscription: { endpoint: string; keys: { p256dh: string; auth: string } } | null };
   "application.phone_command_admitted": { deviceId: string; profileId: string; commandId: string; commandType: PhoneCommandType; commandDigest: string };
 }
-export const phoneGatewayEventTypes = ["application.phone_configured", "application.phone_device_paired", "application.phone_device_revoked", "application.phone_command_admitted"] as const;
+export const phoneGatewayEventTypes = ["application.phone_configured", "application.phone_device_paired", "application.phone_device_revoked", "application.phone_command_admitted",
+  "application.phone_push_keys", "application.phone_push_subscription"] as const;
 
 export const phoneServeCommand = (port: number) => `tailscale serve --bg --https=443 http://127.0.0.1:${port}`;

@@ -6,10 +6,12 @@ import { Type } from "typebox";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CommandSchema, defaultPhoneGatewaySettings, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
+  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_ACTIVITY_TOOL, PHONE_QUERY_TYPES, phoneNotificationKind, QuerySchema, TerminalInputSchema,
+  type PhoneNotification, type PlatformQuery, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { digest, type EventStore } from "./store.ts";
+import { generateVapidKeys, pushEndpoint, sendPush, type PushSubscription, type VapidKeys } from "./web-push.ts";
 
 /** What the gateway needs from the service. It reaches the same command, receipt, snapshot and event paths as the main listener. */
 export interface PhoneGatewayHost {
@@ -18,13 +20,23 @@ export interface PhoneGatewayHost {
   events(profileId: string, after: number): Promise<StoredEvent[]>;
   execute(envelope: CommandEnvelope): Promise<CommandResult>;
   receipt(envelope: CommandEnvelope): Promise<{ status: "committed"; result: CommandResult } | { status: "pending" | "unknown" }>;
+  /** D99: a read on behalf of a paired phone; the gateway admits only `PHONE_QUERY_TYPES`. */
+  query?(profileId: string, query: PlatformQuery): Promise<unknown>;
+  /** D99: keystrokes or a resize for a terminal of the phone's profile. */
+  terminalInput?(profileId: string, input: TerminalInput): Promise<void>;
 }
 export interface PhoneGatewayOptions {
   /** Overrides the configured port, for example 0 in tests. */
   port?: number;
   /** The built mobile client served at `/`. Without it, `/` explains how to install one. */
   staticDir?: string;
+  /** Sends Web Push requests; tests supply generated responses. */
+  fetch?: typeof fetch;
 }
+const PushSubscriptionSchema = Type.Object({ endpoint: Type.String({ minLength: 1, maxLength: 2048 }),
+  keys: Type.Object({ p256dh: Type.String({ minLength: 80, maxLength: 100, pattern: "^[A-Za-z0-9_-]+$" }), auth: Type.String({ minLength: 20, maxLength: 30, pattern: "^[A-Za-z0-9_-]+$" }) }, { additionalProperties: false }),
+}, { additionalProperties: false });
+const SubscribeSchema = Type.Object({ subscription: PushSubscriptionSchema }, { additionalProperties: false });
 type Finish = (events: EventInput[], result?: CommandResult) => CommandResult;
 
 const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10;
@@ -55,6 +67,11 @@ export class PhoneGateway {
   private pairingFailures = 0;
   private server: Server | null = null;
   private sockets = new Map<WebSocket, PhoneDeviceRecord>();
+  /** Sockets that asked only for metadata notifications (the native apps' background connection). */
+  private notificationSockets = new Map<WebSocket, PhoneDeviceRecord>();
+  private vapid: VapidKeys | null = null;
+  private readonly subscriptions = new Map<string, PushSubscription>();
+  private readonly notified = new Set<string>();
   private websockets: WebSocketServer | null = null;
   private listening: { host: "127.0.0.1"; port: number } | null = null;
   private diagnostic: string | null = null;
@@ -68,6 +85,11 @@ export class PhoneGateway {
       else if (event.event_type === "application.phone_device_revoked") {
         const device = this.devices.get(event.payload.deviceId);
         if (device) Object.assign(device, { revokedAt: event.payload.revokedAt, revokedBy: event.payload.revokedBy });
+        this.subscriptions.delete(event.payload.deviceId);
+      }
+      else if (event.event_type === "application.phone_push_keys") this.vapid = { ...event.payload };
+      else if (event.event_type === "application.phone_push_subscription") {
+        if (event.payload.subscription) this.subscriptions.set(event.payload.deviceId, event.payload.subscription); else this.subscriptions.delete(event.payload.deviceId);
       }
     }
   }
@@ -95,6 +117,7 @@ export class PhoneGateway {
         this.revision = revision; this.settings = settings;
         if (!settings.enabled) this.pairings.clear();
         for (const [socket, device] of this.sockets) if (!settings.enabled || !settings.allowedLogins.includes(device.login)) socket.close(1008, "Phone gateway access changed.");
+        for (const [socket, device] of this.notificationSockets) if (!settings.enabled || !settings.notifications || !settings.allowedLogins.includes(device.login)) socket.close(1008, "Phone gateway access changed.");
         await this.reconcile();
         this.changed();
         return { revision };
@@ -120,8 +143,44 @@ export class PhoneGateway {
     }
   }
 
+  private pushKeys(): VapidKeys {
+    if (!this.vapid) {
+      this.vapid = generateVapidKeys();
+      this.global.commit([{ event_type: "application.phone_push_keys", profile_id: GLOBAL_PROFILE_ID, payload: { ...this.vapid } }]);
+    }
+    return this.vapid;
+  }
+  private subscribe(device: PhoneDeviceRecord, subscription: PushSubscription | null): void {
+    if (subscription) pushEndpoint(subscription.endpoint);
+    if (!subscription && !this.subscriptions.has(device.id)) return;
+    this.global.commit([{ event_type: "application.phone_push_subscription", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: device.id, subscription } }]);
+    if (subscription) this.subscriptions.set(device.id, subscription); else this.subscriptions.delete(device.id);
+  }
+  /** D99: tells the profile's phones that a session needs input, finished or failed. Metadata only, and only when the user turned it on. */
+  private notify(profileId: string, events: StoredEvent[]): void {
+    if (!this.settings.enabled || !this.settings.notifications) return;
+    for (const event of events) {
+      if (event.event_type !== "attention.raised" || event.profile_id !== profileId) continue;
+      const attention = event.payload.attention, kind = phoneNotificationKind(attention.reason);
+      if (!kind || attention.acknowledged || !attention.active || this.notified.has(attention.id)) continue;
+      this.notified.add(attention.id);
+      if (this.notified.size > 2000) this.notified.delete(this.notified.values().next().value!);
+      const notification: PhoneNotification = { id: attention.id, kind, sessionId: attention.sessionId, at: attention.createdAt };
+      for (const [socket, device] of this.notificationSockets) if (device.profileId === profileId) this.send(socket, { type: "notification", notification });
+      for (const device of this.activeDevices(profileId)) {
+        const subscription = this.subscriptions.get(device.id);
+        if (!subscription || !this.settings.allowedLogins.includes(device.login)) continue;
+        void sendPush(subscription, notification, this.pushKeys(), { subject: "https://github.com/moguri-dev/moguri", fetch: this.options.fetch }).then((outcome) => {
+          if (outcome === "gone" && !this.closed && this.global.db.isOpen) this.subscribe(device, null);
+          else if (outcome === "failed") console.error("A phone push notification was not accepted by its push service.");
+        }, (error: unknown) => console.error("A phone push notification could not be sent:", error instanceof Error ? error.message : "unknown error"));
+      }
+    }
+  }
+
   /** Fans service changes out to the phone sockets of the same profile, like the main event stream. */
   publish(profileId: string, events: StoredEvent[]): void {
+    if (profileId !== GLOBAL_PROFILE_ID && events.length) this.notify(profileId, events);
     for (const [socket, device] of this.sockets) {
       if (profileId === GLOBAL_PROFILE_ID) { this.send(socket, { type: "invalidate" }); continue; }
       if (profileId !== device.profileId) continue;
@@ -150,7 +209,8 @@ export class PhoneGateway {
     const revokedAt = new Date().toISOString(), event: EventInput = { event_type: "application.phone_device_revoked", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: device.id, revokedAt, revokedBy } };
     if (finish) finish([event]); else this.global.commit([event]);
     Object.assign(device, { revokedAt, revokedBy });
-    for (const [socket, owner] of this.sockets) if (owner.id === device.id) socket.close(1008, "This phone was unpaired.");
+    for (const [socket, owner] of [...this.sockets, ...this.notificationSockets]) if (owner.id === device.id) socket.close(1008, "This phone was unpaired.");
+    this.subscriptions.delete(device.id);
     this.changed();
   }
 
@@ -169,8 +229,9 @@ export class PhoneGateway {
     const server = createServer((request, response) => void this.handle(request, response));
     const websockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
     server.on("upgrade", (request, socket, head) => {
-      if (request.url !== "/phone/v1/events" || !this.sameOrigin(request) || !this.allowedLogin(login(request))) { socket.destroy(); return; }
-      websockets.handleUpgrade(request, socket, head, (ws) => this.accept(ws, login(request)!));
+      const notifications = request.url === "/phone/v1/notifications";
+      if (request.url !== "/phone/v1/events" && !notifications || notifications && !this.settings.notifications || !this.sameOrigin(request) || !this.allowedLogin(login(request))) { socket.destroy(); return; }
+      websockets.handleUpgrade(request, socket, head, (ws) => this.accept(ws, login(request)!, notifications));
     });
     try {
       await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
@@ -188,8 +249,8 @@ export class PhoneGateway {
   private async stopListener(): Promise<void> {
     const server = this.server, websockets = this.websockets;
     this.server = null; this.websockets = null; this.listening = null;
-    for (const socket of this.sockets.keys()) socket.terminate();
-    this.sockets.clear();
+    for (const socket of [...this.sockets.keys(), ...this.notificationSockets.keys()]) socket.terminate();
+    this.sockets.clear(); this.notificationSockets.clear();
     if (websockets) await new Promise<void>((resolve) => websockets.close(() => resolve()));
     if (server?.listening) await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); });
   }
@@ -241,12 +302,38 @@ export class PhoneGateway {
       const device = this.device(bearer(request), requestLogin, request.headers["x-moguri-profile"]);
       if (path === "/phone/v1/snapshot" && request.method === "GET") { json(200, await this.host.snapshot(device.profileId)); return; }
       if (path === "/phone/v1/device/revoke" && request.method === "POST") { this.revoke(device, "device"); json(200, { revoked: true }); return; }
+      if (path.startsWith("/phone/v1/push/")) {
+        if (!this.settings.notifications) throw new MoguriError("phone_notifications_off", "Phone notifications are off. Turn them on in Settings → Integrations → Phone.", 403);
+        if (path === "/phone/v1/push/key" && request.method === "GET") { json(200, { publicKey: this.pushKeys().publicKey, subscribed: this.subscriptions.has(device.id) }); return; }
+        if (path === "/phone/v1/push/subscribe" && request.method === "POST") {
+          const { subscription } = parse(SubscribeSchema, await this.body(request));
+          try { this.subscribe(device, subscription); } catch (error) { throw new MoguriError("push_subscription", error instanceof Error ? error.message : "The push subscription is not valid."); }
+          json(200, { subscribed: true }); return;
+        }
+        if (path === "/phone/v1/push/unsubscribe" && request.method === "POST") { this.subscribe(device, null); json(200, { subscribed: false }); return; }
+        throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
+      }
+      if (request.method === "POST" && (path === "/phone/v1/terminal" || path === "/phone/v1/query")) {
+        if (!this.settings.terminals) throw new MoguriError("phone_terminals_off", "Phone terminals are off. Turn them on in Settings → Integrations → Phone.", 403);
+        const body = await this.body(request);
+        if (path === "/phone/v1/terminal") {
+          const input = parse(TerminalInputSchema, body), snapshot = await this.host.snapshot(device.profileId);
+          if (!this.host.terminalInput || !snapshot.terminals.some((terminal) => terminal.id === input.terminalId)) throw new MoguriError("terminal_missing", "Terminal is outside this profile.", 404);
+          await this.host.terminalInput(device.profileId, input); json(200, { accepted: true }); return;
+        }
+        // Scope comes before schema validation, so an out-of-scope read never gets shape feedback.
+        const type = typeof body === "object" && body !== null && "type" in body ? body.type : null;
+        if (typeof type !== "string" || !(PHONE_QUERY_TYPES as readonly string[]).includes(type) || !this.host.query) throw new MoguriError("phone_scope", "A paired phone cannot read that. Use Moguri on your computer.", 403);
+        if (type !== "terminal.read" && (body as { toolName?: unknown }).toolName !== PHONE_ACTIVITY_TOOL) throw new MoguriError("phone_scope", "A paired phone can read a session's agent commands, but no other activity.", 403);
+        json(200, await this.host.query(device.profileId, parse(QuerySchema, body))); return;
+      }
       if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
       const body = await this.body(request);
       // Scope comes before schema validation, so an out-of-scope command never gets shape feedback.
       const requested = typeof body === "object" && body !== null && "command" in body && typeof body.command === "object" && body.command !== null ? body.command as Record<string, unknown> : null;
       const violation = typeof requested?.type === "string" ? phoneScopeViolation({ ...requested, type: requested.type }) : null;
       if (violation) throw new MoguriError("phone_scope", violation, 403);
+      if (typeof requested?.type === "string" && PHONE_TERMINAL_COMMAND_TYPES.includes(requested.type) && !this.settings.terminals) throw new MoguriError("phone_terminals_off", "Phone terminals are off. Turn them on in Settings → Integrations → Phone.", 403);
       const envelope = parse(CommandSchema, body);
       if (envelope.profileId !== device.profileId) throw new MoguriError("device_profile", "This phone is paired with a different Moguri profile.", 403);
       if (path === "/phone/v1/command-receipt") { json(200, await this.host.receipt(envelope)); return; }
@@ -292,7 +379,7 @@ export class PhoneGateway {
     return this.host.execute(envelope);
   }
 
-  private accept(socket: WebSocket, requestLogin: string): void {
+  private accept(socket: WebSocket, requestLogin: string, notifications = false): void {
     const timer = setTimeout(() => socket.close(1008, "Authentication required."), 5000);
     socket.on("error", () => console.error("A phone event connection failed."));
     socket.once("message", (data) => {
@@ -301,6 +388,14 @@ export class PhoneGateway {
           const auth = parse(AuthenticateSchema, JSON.parse(data.toString()));
           const device = this.device(auth.token, requestLogin, auth.profileId);
           if ([...this.sockets.values()].filter((owner) => owner.id === device.id).length >= MAX_SOCKETS_PER_DEVICE) throw new Error("Too many live connections for this phone.");
+          if (notifications) {
+            if ([...this.notificationSockets.values()].filter((owner) => owner.id === device.id).length >= MAX_SOCKETS_PER_DEVICE) throw new Error("Too many live connections for this phone.");
+            clearTimeout(timer);
+            this.notificationSockets.set(socket, device);
+            this.send(socket, { type: "ready" });
+            socket.on("message", () => socket.close(1008, "Unexpected client event."));
+            return;
+          }
           const replay = await this.host.events(device.profileId, auth.after);
           if (socket.readyState !== WebSocket.OPEN || device.revokedAt) { socket.close(1008, "This phone was unpaired."); return; }
           clearTimeout(timer);
@@ -313,7 +408,7 @@ export class PhoneGateway {
         }
       })();
     });
-    socket.on("close", () => { clearTimeout(timer); this.sockets.delete(socket); });
+    socket.on("close", () => { clearTimeout(timer); this.sockets.delete(socket); this.notificationSockets.delete(socket); });
   }
 
   private send(socket: WebSocket, value: unknown): void {

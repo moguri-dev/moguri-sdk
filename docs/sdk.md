@@ -102,6 +102,17 @@ Project preferences `repo.workspaceMode` and `repo.pullRequests` default to
 opts out explicitly. First-party draft-PR guidance enters capture/sizing before
 admission; it does not grant GitHub writes, authentication or merge.
 
+Since protocol 132 (D99) `settings.workspace.mode` chooses where those
+worktrees live: `home` (default, `<worktreesFolder>/<repository>/wt-<topic>`
+with `worktreesFolder` defaulting to `$HOME/.moguri/worktrees`), `repository`
+(`<repository>/.moguri/worktrees/wt-<topic>`, with `.moguri/` ignored in Git)
+or `direct` (the repository's own checkout, local branches). A project's
+`repo.workspaceMode` wins when set. `ManagedWorkspace.placement` records the
+folder. A session may run `git worktree add` only to those same locations;
+any other target is denied. `settings.workspace.staleWorktreeDays` (default
+14) removes clean agent-made worktrees nothing touched for that long.
+`settings.savedFilters` stores named session searches.
+
 `turn.recovery_entered` binds one original unconfirmed partial result to its
 actual turn/step/call. The service restricts subsequent model tools and dispatch
 to read-only inspection; uncertainty and root quarantine remain retained.

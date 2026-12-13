@@ -1,15 +1,54 @@
-import { openPromise, type Entry } from "yauzl";
+import { openPromise } from "yauzl";
+import type { Readable } from "node:stream";
 import { crc32 } from "node:zlib";
-import { lstat, mkdir, open, symlink } from "node:fs/promises";
+import { chmod, copyFile, constants, lstat, mkdir, open, readFile, symlink } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { bundleTreeSha512, fileSha512, internalBundleLink, MAX_BUNDLE_BYTES, MAX_BUNDLE_ENTRIES, verifyBundleIdentity } from "./bundle-tree.ts";
 import type { UpdateManifest } from "../../../packages/protocol/src/application-updates.ts";
 
-export async function stageUpdateArchive(archive: string, destination: string, manifest: UpdateManifest, signal: AbortSignal): Promise<string> {
+export const UPDATE_ZIP_OPTIONS = { lazyEntries: true, strictFileNames: true, validateEntrySizes: true, autoClose: false } as const;
+/** Thrown when patching would fetch about as much as the whole archive; the caller downloads it instead. */
+export class PatchUnsuitable extends Error {}
+export interface UpdateZipEntry {
+  fileName: string; externalFileAttributes: number; uncompressedSize: number; compressedSize: number; compressionMethod: number; crc32: number;
+  isEncrypted(): boolean; canDecodeFileData(): boolean;
+}
+export interface UpdateZip {
+  entryCount: number;
+  eachEntry(): AsyncIterable<UpdateZipEntry>;
+  openReadStreamPromise(entry: UpdateZipEntry): Promise<Readable>;
+  close(): void;
+}
+export interface StageOptions {
+  /**
+   * The installed application. A file there with the same path, size and CRC-32 as the archive entry is copied instead of read from
+   * the archive, so only changed files are fetched. The staged tree must still match the release bundle digest.
+   */
+  reuse?: { root: string; maxFetchedEntries: number; maxFetchedBytes: number };
+  /** Tests on other platforms replace the macOS-only bundle identity check; the bundle digest check always runs. */
+  verifyIdentity?: typeof verifyBundleIdentity;
+  progress?: (done: { fetchedBytes: number; reusedBytes: number; totalFetchBytes: number; totalBytes: number }) => void;
+}
+export async function stageUpdateArchive(archive: string, destination: string, manifest: UpdateManifest, signal: AbortSignal, options: StageOptions = {}): Promise<string> {
   const metadata = await lstat(archive);
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size !== manifest.archive.bytes || await fileSha512(archive) !== manifest.archive.sha512) throw new Error("The actual update archive failed its exact size/SHA-512 verification.");
-  const zip = await openPromise(archive, { lazyEntries: true, strictFileNames: true, validateEntrySizes: true, autoClose: false });
-  const entries: { entry: Entry; path: string; mode: number; kind: "file" | "directory" | "symlink"; target?: string }[] = [], names = new Set<string>();
+  return stageUpdateZip(await openPromise(archive, UPDATE_ZIP_OPTIONS), destination, manifest, signal, options);
+}
+async function sameInstalledFile(path: string, entry: UpdateZipEntry): Promise<boolean> {
+  try {
+    const metadata = await lstat(path);
+    if (!metadata.isFile() || metadata.size !== entry.uncompressedSize) return false;
+    const file = await open(path, "r");
+    try {
+      let checksum = 0;
+      for await (const chunk of file.createReadStream({ autoClose: false })) checksum = crc32(Buffer.from(chunk), checksum);
+      return checksum === entry.crc32;
+    } finally { await file.close(); }
+  } catch { return false; }
+}
+/** Stages the bundle from an opened archive, whose bytes are trusted only through the final bundle digest. Closes the archive. */
+export async function stageUpdateZip(zip: UpdateZip, destination: string, manifest: UpdateManifest, signal: AbortSignal, options: StageOptions = {}): Promise<string> {
+  const entries: { entry: UpdateZipEntry; path: string; mode: number; kind: "file" | "directory" | "symlink"; target?: string }[] = [], names = new Set<string>();
   let expanded = 0;
   try {
     if (zip.entryCount > MAX_BUNDLE_ENTRIES) throw new Error("Update archive exceeds its bounded entry count.");
@@ -44,6 +83,18 @@ export async function stageUpdateArchive(archive: string, destination: string, m
       const parts = entry.path.split("/");
       for (let count = 1; count < parts.length; count++) if (links.has(parts.slice(0, count).join("/").toLowerCase())) throw new Error("An archive entry has a symbolic-link parent.");
     }
+    const reusable = new Set<string>(), done = { fetchedBytes: 0, reusedBytes: 0, totalFetchBytes: 0, totalBytes: 0 };
+    let fetchedEntries = 0;
+    for (const value of entries.filter((entry) => entry.kind === "file")) {
+      signal.throwIfAborted();
+      done.totalBytes += value.entry.uncompressedSize;
+      if (options.reuse && await sameInstalledFile(join(options.reuse.root, value.path), value.entry)) reusable.add(value.path);
+      else { fetchedEntries++; done.totalFetchBytes += value.entry.compressedSize; }
+    }
+    if (options.reuse && (fetchedEntries > options.reuse.maxFetchedEntries || done.totalFetchBytes > options.reuse.maxFetchedBytes)) {
+      throw new PatchUnsuitable(`Patching would fetch ${fetchedEntries} files (${done.totalFetchBytes} bytes).`);
+    }
+    options.progress?.({ ...done });
     await mkdir(destination, { mode: 0o700 });
     const root = join(destination, "Moguri.app"); await mkdir(root, { mode: 0o755 });
     for (const value of entries.filter((entry) => entry.kind !== "symlink")) {
@@ -51,6 +102,13 @@ export async function stageUpdateArchive(archive: string, destination: string, m
       const path = join(root, value.path);
       if (value.kind === "directory") { await mkdir(path, { recursive: true, mode: value.mode }); continue; }
       await mkdir(dirname(path), { recursive: true, mode: 0o755 });
+      if (reusable.has(value.path)) {
+        await copyFile(join(options.reuse!.root, value.path), path, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        await chmod(path, value.mode);
+        if (crc32(await readFile(path)) !== value.entry.crc32) throw new Error("An installed file changed while it was copied.");
+        done.reusedBytes += value.entry.uncompressedSize; options.progress?.({ ...done });
+        continue;
+      }
       const file = await open(path, "wx", value.mode);
       let bytes = 0, checksum = 0;
       try {
@@ -64,6 +122,7 @@ export async function stageUpdateArchive(archive: string, destination: string, m
         }
         if (bytes !== value.entry.uncompressedSize || checksum !== value.entry.crc32) throw new Error("An update file failed its exact size/CRC check.");
         await file.sync();
+        done.fetchedBytes += value.entry.compressedSize; options.progress?.({ ...done });
         } finally { stream.destroy(); }
       } finally { await file.close(); }
     }
@@ -72,7 +131,7 @@ export async function stageUpdateArchive(archive: string, destination: string, m
       await mkdir(dirname(path), { recursive: true, mode: 0o755 }); await symlink(value.target!, path);
     }
     if (await bundleTreeSha512(root, signal) !== manifest.bundleSha512) throw new Error("The actual application tree does not match the release bundle digest.");
-    await verifyBundleIdentity(root, manifest.version, manifest.arch);
+    await (options.verifyIdentity ?? verifyBundleIdentity)(root, manifest.version, manifest.arch);
     return root;
   } finally { zip.close(); }
 }

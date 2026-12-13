@@ -26,6 +26,7 @@ export function claudeStreamArgs(start: ClaudeWorkerStart, tools: SessionToolCom
   return ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--include-partial-messages",
     "--model", start.model, "--permission-prompt-tool", "stdio", "--permission-mode", start.readOnly ? "plan" : "default",
     "--setting-sources", "user,project,local", "--disallowedTools", "AskUserQuestion",
+    ...(start.extraRoots?.length ? ["--add-dir", ...start.extraRoots] : []),
     "--append-system-prompt", start.appendSystemPrompt, ...(tools ? ["--mcp-config", JSON.stringify({ mcpServers: claudeMcpServers(tools) })] : []),
     ...(start.resume ? ["--resume", start.nativeSessionId] : ["--session-id", start.nativeSessionId])];
 }

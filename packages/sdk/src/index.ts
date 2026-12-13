@@ -133,6 +133,8 @@ export class MoguriSdk extends TransportClient {
   readonly repositoryTrust = {
     get: (projectId: string) => this.getState().snapshot?.repositoryTrusts.find((trust) => trust.projectId === projectId),
     preview: (projectId: string) => this.query({ type: "repository.trust.preview", projectId }),
+    /** D99: agent configuration found on disk for this project (`.moguri`, `.agents`, `.github`, `.claude`, `.codex`, `.cursor`, AGENTS.md, mcp.json), strongest first. */
+    config: (projectId: string, modelId?: string) => this.query({ type: "project.config.discover", projectId, ...(modelId ? { modelId } : {}) }),
     trust: (preview: import("../../protocol/src/repository-trust.ts").RepositoryTrustPreview) => {
       if (preview.profileId !== this.profileId) throw new ClientError("repository_trust_profile", "Review repository trust in its exact connected profile. No cross-profile decision was sent.");
       return this.command({ type: "repository.trust.approve", projectId: preview.projectId, expectedRevision: preview.expectedRevision,
@@ -945,6 +947,8 @@ export class MoguriSdk extends TransportClient {
     git: (sessionId: string, diff = true, repository?: string) => this.query({ type: "session.git", sessionId, diff, ...(repository ? { repository } : {}) }),
     files: async (sessionId: string, path = ".", repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.files", sessionId, path, ...(repository ? { repository } : {}) }); },
     file: async (sessionId: string, path: string, repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.file", sessionId, path, ...(repository ? { repository } : {}) }); },
+    /** D99: an image or video in the session's Local workspace as base64, to show media a model's reply refers to. */
+    media: async (sessionId: string, path: string, repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.media", sessionId, path, ...(repository ? { repository } : {}) }); },
     wait: async (workspaceId: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) => {
       const workspace = this.getState().snapshot?.managedWorkspaces.find((value) => value.id === workspaceId);
       if (!workspace) throw new ClientError("workspace_missing", "Connect and choose an existing managed workspace.");
@@ -1163,7 +1167,7 @@ export class MoguriSdk extends TransportClient {
     /** D86. The phone gateway: a second loopback listener a paired phone reaches through Tailscale Serve, with its own scoped device tokens. */
     phone: {
       status: () => this.query({ type: "application.phone.status" }),
-      configure: (changes: { enabled?: boolean; port?: number; allowedLogins?: string[] }, expectedRevision: number) =>
+      configure: (changes: { enabled?: boolean; port?: number; allowedLogins?: string[]; terminals?: boolean; notifications?: boolean }, expectedRevision: number) =>
         this.command({ type: "application.phone.configure", changes, expectedRevision }),
       /** A one-time pairing code for this profile. Only this reply carries it; a lost reply means asking for a new one. */
       pair: async (): Promise<{ code: string; expiresAt: string }> => {

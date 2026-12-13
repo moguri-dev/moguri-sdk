@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, lstat, realpath } from "node:fs/promises";
-import { lstatSync, realpathSync, statSync } from "node:fs";
-import { join, relative, isAbsolute } from "node:path";
+import { mkdir, lstat, readFile, realpath, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { basename, join, relative, isAbsolute } from "node:path";
+import { REPOSITORY_WORKTREES } from "../../../packages/protocol/src/platform.ts";
 import {
   MoguriError, defaultProjectSettings, generatedBranchName, readOnlySource, type ManagedWorkspace, type WorkspaceInspection, type Project, type Session, type Snapshot,
   type ManagedWorkspaceCommand, type ManagedWorkspaceQuery, type ManagedWorkspaceResponse, type EventInput, type CommandResult, type CapabilityJob, type GitWorkspaceRegistration,
@@ -20,7 +21,8 @@ export function assertProjectFolder(project: Pick<Project, "name" | "path">): vo
   }
   if (!metadata.isDirectory()) throw missing();
 }
-import { listProjectFiles, readProjectFile } from "./files.ts";
+import { listProjectFiles, readProjectFile, readRegularFile, scopedPath } from "./files.ts";
+import { SESSION_MEDIA_MAX_BYTES, sessionMediaType } from "../../../packages/protocol/src/worktrees.ts";
 import { assertFolderAccess, folderPolicy, matchesFolder } from "./project-policy.ts";
 import type { ProjectService } from "./project-service.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
@@ -75,7 +77,45 @@ export class ManagedWorkspaces {
   private readonly parking = new Set<string>();
   /** Sessions whose running turn is waiting in the disk pause; they hold no new work on the disk. */
   readonly diskWaiting = new Set<string>();
-  constructor(private readonly stateDir: string, private readonly host: Host, private readonly settings: () => ProjectService, private readonly volume?: WorkspaceVolume) {}
+  /**
+   * `worktreesHome` is the default folder of the `home` placement (`$HOME/.moguri/worktrees` in the installed service). Without it,
+   * and without a `workspace.worktreesFolder` setting, `home` keeps worktrees in the profile state folder.
+   */
+  constructor(private readonly stateDir: string, private readonly host: Host, private readonly settings: () => ProjectService, private readonly volume?: WorkspaceVolume, private readonly worktreesHome?: string) {}
+  /** The folder name of a placed worktree: `wt-<topic>` from its branch, unique in `parent`. */
+  private static placedName(parent: string, branch: string, id: string): string {
+    const topic = branch.split("/").at(-1)!.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").slice(0, 60) || "task";
+    return existsSync(join(parent, `wt-${topic}`)) ? `wt-${topic}-${id.slice(0, 8)}` : `wt-${topic}`;
+  }
+  /** Where a new worktree of this project goes under the user's `workspace` setting; null keeps the state folder or virtual disk. */
+  private async placed(project: Project): Promise<NonNullable<ManagedWorkspace["placement"]> | null> {
+    const workspace = this.host.snapshot().settings.values.workspace, mode = workspace?.mode ?? "home";
+    if (this.volume?.current()) return null;
+    if (mode === "repository") {
+      const parent = join(project.path, ...REPOSITORY_WORKTREES.split("/"));
+      await mkdir(parent, { recursive: true });
+      return { kind: "repository", parent: await realpath(parent) };
+    }
+    const home = workspace?.worktreesFolder ?? this.worktreesHome;
+    if (!home) return null;
+    if (!isAbsolute(home)) throw new MoguriError("workspace_folder", "The worktrees folder in Settings must be an absolute path. Nothing was created.", 409);
+    const name = basename(project.path).normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 100) || "repository";
+    const parent = join(home, name);
+    await mkdir(parent, { recursive: true, mode: 0o700 });
+    const metadata = await lstat(parent);
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.()) throw new MoguriError("workspace_ownership", `The worktrees folder ${parent} is not a folder you own. Inspect it; no other path was used.`, 409);
+    return { kind: "home", parent: await realpath(parent) };
+  }
+  /** Keeps `.moguri/` out of Git: at once through the repository's own exclude file, and in the worktree's `.gitignore` so the first PR carries it. */
+  private async ignoreRepositoryWorktrees(project: Project, common: string, worktree: string, signal: AbortSignal, disabledFilters: string[]): Promise<void> {
+    const exclude = join(common, "info", "exclude"), current = await readFile(exclude, "utf8").catch(() => "");
+    if (!/^\/?\.moguri\/?$/m.test(current)) { await mkdir(join(common, "info"), { recursive: true }); await writeFile(exclude, `${current}${current && !current.endsWith("\n") ? "\n" : ""}.moguri/\n`); }
+    const ignore = join(worktree, ".gitignore"), text = await readFile(ignore, "utf8").catch(() => "");
+    if (/^\/?\.moguri\/?$/m.test(text)) return;
+    const tracked = await this.git({ ...project, path: worktree }, ["ls-files", "--error-unmatch", "--", ".gitignore"], signal, disabledFilters).then(() => true, () => false);
+    if (text && !tracked) return;
+    await writeFile(ignore, `${text}${text && !text.endsWith("\n") ? "\n" : ""}.moguri/\n`);
+  }
   private workspace(id: string): ManagedWorkspace {
     const workspace = this.host.snapshot().managedWorkspaces.find((value) => value.id === id);
     if (!workspace) throw new MoguriError("workspace_missing", "Managed workspace is outside this profile.", 404);
@@ -268,6 +308,10 @@ export class ManagedWorkspaces {
     return captured.root;
   }
   private expectedPath(workspace: ManagedWorkspace): void {
+    if (workspace.placement && !workspace.group) {
+      if (workspace.path !== join(workspace.placement.parent, basename(workspace.path)) || !/^wt-[A-Za-z0-9]/.test(basename(workspace.path))) throw new MoguriError("workspace_ownership", "This path is not the exact owned workspace location. No deletion or fallback was attempted.", 409);
+      return;
+    }
     const expected = workspace.group ? join(this.base(workspace), "groups", workspace.group.sessionId, workspace.group.folder) : join(this.base(workspace), "worktrees", workspace.projectId, workspace.id);
     if (workspace.path !== expected) throw new MoguriError("workspace_ownership", "This path is not the exact owned workspace location. No deletion or fallback was attempted.", 409);
   }
@@ -436,6 +480,14 @@ export class ManagedWorkspaces {
     }
     if (query.type === "workspace.inspect") return { type: query.type, inspection: await this.inspect(query.workspaceId) };
     const session = this.session(query.sessionId);
+    if (query.type === "session.media") {
+      if (session.controls.env !== "Local") throw new MoguriError("workspace_env", "Inline media is read only from a Local workspace.", 409);
+      const { root, settings } = this.filesystem(session, query.repository), mimeType = sessionMediaType(query.path);
+      await assertFolderAccess(root, query.path, false, folderPolicy(settings));
+      if (!mimeType) throw new MoguriError("media_type", "Only PNG, JPEG, GIF, WebP, MP4, WebM and MOV files can be shown inline.", 415);
+      const bytes = await readRegularFile(await scopedPath(root, query.path), SESSION_MEDIA_MAX_BYTES);
+      return { type: query.type, path: query.path, mimeType, data: bytes.toString("base64"), bytes: bytes.length };
+    }
     if ((session.repositories || query.repository) && !["Local", "Sandbox"].includes(session.controls.env)) throw new MoguriError("repository_env", "Explicit captured repository selection has no qualified SSH transport. No alternate root or Env was substituted.", 409);
     if (session.controls.env === "Sandbox") {
       if (!this.host.nativeRead) throw new MoguriError("sandbox_workspace", "This service has no qualified native file broker. No Local source root was read.", 409);
@@ -494,10 +546,11 @@ export class ManagedWorkspaces {
       const disabledFilters = await this.filters(project, signal);
       if (this.settings().configuration(project.id).revision !== settings.revision || currentProject().path !== project.path) throw new MoguriError("workspace_changed", "Project configuration/root changed during worktree planning. Nothing was created.", 409);
       if (command.issueId && !this.host.snapshot().issues.some((issue) => issue.id === command.issueId && issue.projectId === project.id)) throw new MoguriError("workspace_issue", "Choose an existing ticket from this project.");
-      const id = randomUUID(), changeSetId = randomUUID(), { parent, volume } = await this.parent(project.id);
+      const id = randomUUID(), changeSetId = randomUUID(), placement = await this.placed(project);
+      const { parent, volume } = placement ? { parent: placement.parent, volume: undefined } : await this.parent(project.id);
       if (!this.host.snapshot().policy.allowedEnvs.includes("Local") || this.settings().configuration(project.id).revision !== settings.revision || currentProject().path !== project.path) throw new MoguriError("workspace_changed", "Project/policy changed during preparation. No Git mutation was admitted.", 409);
       const prUrl = command.prUrl ? pullRequestLink(command.prUrl).url : null;
-      let workspace: ManagedWorkspace = { id, projectId: project.id, path: join(parent, id), branch: command.branch, baseCommit, gitCommonDir: common, status: "creating", revision: 0, createdAt: new Date().toISOString(), jobId: null, diagnostic: null, identity: null, changeSetId, ...(volume ? { volume } : {}) };
+      let workspace: ManagedWorkspace = { id, projectId: project.id, path: join(parent, placement ? ManagedWorkspaces.placedName(parent, command.branch, id) : id), branch: command.branch, baseCommit, gitCommonDir: common, status: "creating", revision: 0, createdAt: new Date().toISOString(), jobId: null, diagnostic: null, identity: null, changeSetId, ...(volume ? { volume } : {}), ...(placement ? { placement } : {}) };
       this.job(id, "workspace.create", project.id, async (signal, progress) => {
         let started = false;
         try {
@@ -521,6 +574,7 @@ export class ManagedWorkspaces {
           const target = { ...project, path: workspace.path };
           await this.git(target, ["read-tree", baseCommit], signal, disabledFilters);
           await this.git(target, ["checkout-index", "--all"], signal, disabledFilters);
+          if (placement?.kind === "repository") await this.ignoreRepositoryWorktrees(project, common, workspace.path, signal, disabledFilters);
           signal.throwIfAborted();
           const metadata = await lstat(workspace.path, { bigint: true });
           this.saved(id, { status: "ready", identity: { device: String(metadata.dev), inode: String(metadata.ino) }, diagnostic: null });
@@ -702,7 +756,9 @@ export class ManagedWorkspaces {
     this.parking.add(workspaceId);
     const done = Promise.withResolvers<void>();
     try {
-      const project = this.host.project(workspace.projectId), { parent, volume } = await this.parent(project.id), path = join(parent, workspace.id);
+      const project = this.host.project(workspace.projectId);
+      if (workspace.placement) await mkdir(workspace.placement.parent, { recursive: true, mode: 0o700 });
+      const { parent, volume } = workspace.placement ? { parent: workspace.placement.parent, volume: undefined } : await this.parent(project.id), path = workspace.placement ? workspace.path : join(parent, workspace.id);
       const filters = await this.filters(project, AbortSignal.timeout(15_000));
       this.job(workspace.id, "workspace.restore", project.id, async (signal) => {
         try {

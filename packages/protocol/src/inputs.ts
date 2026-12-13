@@ -41,7 +41,7 @@ const scope = { sessionId: id, expectedRevision: revision, queueItemId: Type.Opt
 const access = Type.Union([Type.Literal("public"), Type.Literal("gh-cli"), Type.Literal("auto")]);
 export type AttachmentAccess = Static<typeof access>;
 export const InputCommandSchema = Type.Union([
-  Type.Object({ type: Type.Literal("attachment.file.add"), ...scope, path, mode: Type.Union([Type.Literal("text"), Type.Literal("image"), Type.Literal("document"), Type.Literal("auto")]), captureId: Type.Optional(id) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal("attachment.file.add"), ...scope, path, mode: Type.Union([Type.Literal("text"), Type.Literal("image"), Type.Literal("document"), Type.Literal("video"), Type.Literal("auto")]), captureId: Type.Optional(id) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.document.cancel"), sessionId: id, captureId: id }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.image.add"), ...scope, data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }), name: Type.String({ minLength: 1, maxLength: 100 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.folder.add"), ...scope, path, expectedDigest: hash, confirm: Type.Literal(true) }, { additionalProperties: false }),

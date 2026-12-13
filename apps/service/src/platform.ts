@@ -42,6 +42,10 @@ import { authorizeTool, validateSettings } from "./permissions.ts";
 import { WorkspaceRuntime, type WorkspaceOptions } from "./workspace.ts";
 import { SessionWorkspace, type SessionWorkspaceHost, type SessionWorkspaceOptions, type WorkspaceFinish } from "./session-workspace.ts";
 import { assertFolderName, assertSessionTool, folderPolicy, matchesFolder } from "./project-policy.ts";
+import { agentConfigHome } from "./project-policy.ts";
+import { discoverConfig } from "./config-discovery.ts";
+import { harnessConfigProvider } from "../../../packages/protocol/src/config-discovery.ts";
+import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
 import { pullRequestLink } from "./project-integrations.ts";
 import { SessionPrObserver } from "./session-prs.ts";
 import type { OAuthOptions } from "./mcp-oauth.ts";
@@ -282,12 +286,14 @@ export interface PlatformOptions extends WorkspaceOptions, SessionWorkspaceOptio
   prAutomation?: { transport?: CiRetryTransport };
   /** Moguri's virtual disk for new session worktrees, shared by every profile (D47). */
   virtualDisk?: import("./managed-workspaces.ts").WorkspaceVolume;
+  /** Default folder for `home` worktrees (D99); absent keeps them in the profile state folder unless Settings names a folder. */
+  worktreesHome?: string;
 }
 /** First-party guidance for UI screenshots and end-of-session installers, from the project's actual-user preferences. */
 export function workflowMediaGuidance(settings: ProjectSettings): string {
   const defaults = projectWorkflowDefaults(settings), command = settings.repo.installerCommand;
   const screenshots = defaults.screenshots === "ui-changes" ?
-    "Screenshots: whenever a change affects anything a person sees (web pages, desktop or mobile screens, components, styles, terminal UI layouts), capture each affected screen after the change, and before it when practical, as you go. Use take_screenshot on the Browser pane or the playwright tool against the app started with the project's usual dev command, under normal approvals. Include the images in your final response, and say plainly when one couldn't be captured. Screenshots supplement tests; they never replace them." :
+    "Screenshots: when a change affects what a person sees (web, desktop, mobile, terminal), capture each affected screen after it, and before it when practical, with take_screenshot on the Browser pane or the playwright tool on the app run with the project's usual dev command, under normal approvals. Put them in your final response and pull request, before/after, in <details> when over three; ![x](out/x.mp4) embeds a workspace image or video. Say when one couldn't be captured. They supplement tests, never replace them." :
     "Screenshots: this project's user opted out of automatic UI screenshots. Capture them only when asked.";
   const installers = defaults.installers === "build" ?
     `Installer: this project's user wants an installer built when a session's work is done. As the final step of a task that changed this repository, after checks pass, run ${command ? `\`${command}\`` : "the project's own installer command"} once in this session's workspace under normal approvals, then report the generated installer's path (for example a .dmg). Skip it for read-only or no-change tasks, and report a failed build instead of claiming an installer exists.` :
@@ -446,7 +452,7 @@ export class PlatformRuntime {
       nativeRead: host.nativeRead,
       job: (kind, projectId, execute, start, settled, workspaceId) => this.job(kind, projectId, null, execute, settled, start, workspaceId),
       recoverGitBranch: (inspection) => this.github.recoverManagedBranch(inspection),
-    }, () => this.sessions.projects, options.virtualDisk);
+    }, () => this.sessions.projects, options.virtualDisk, options.worktreesHome);
     this.workspace = new WorkspaceRuntime({
       snapshot: () => this.snapshot(), project: (id, workspaceId) => this.managed.project({ projectId: id, workspaceId: workspaceId ?? null }), commit: (events) => this.host.commit(events),
       job: (kind, projectId, execute, settled, workspaceId) => this.job(kind, projectId, null, execute, settled, undefined, workspaceId), wake: () => this.host.wake(),
@@ -562,7 +568,17 @@ export class PlatformRuntime {
       artifact: (publication) => this.artifacts.nativePublication(publication),
       job: (projectId, workspaceId, execute, start, settled, lifecycle) => this.job("sandbox.publish", projectId, null, execute, settled, start, workspaceId ?? undefined, lifecycle),
     });
-    this.inputs = new ContextInputs(store, this.sessions.projects, this.workspace.integrations, { snapshot: () => this.snapshot(), events: host.events, ownedRoot: (path) => this.managed.ownedRoot(path), project: (session) => this.managed.project(session) }, stateDir, options.documents);
+    this.inputs = new ContextInputs(store, this.sessions.projects, this.workspace.integrations, { snapshot: () => this.snapshot(), events: host.events, ownedRoot: (path) => this.managed.ownedRoot(path), project: (session) => this.managed.project(session),
+      transcribe: async (pcm, signal) => {
+        // A video's audio uses the same local model as dictation; without a ready model there is simply no transcript.
+        let stream;
+        try { stream = await this.voice.stream(`video-${randomUUID()}`, this.snapshot().settings.values.voice, signal, () => undefined); }
+        catch (error) { signal.throwIfAborted(); console.error("Video audio was not transcribed:", error instanceof Error ? error.message : "no local voice model"); return null; }
+        try {
+          for (let offset = 0; offset < pcm.length; offset += 32_000) { signal.throwIfAborted(); await stream.append(pcm.subarray(offset, offset + 32_000)); }
+          return (await stream.finish()).text;
+        } catch (error) { await stream.cancel().catch(() => undefined); throw error; }
+      } }, stateDir, options.documents);
     this.progress = new TaskProgressRuntime({
       profileId: store.profileId, session: (id) => this.session(id), events: host.events, commit: host.commit,
       binding: (session) => JSON.stringify([session.id, session.turnId, session.controls.env, session.workspaceId, session.sandboxWorkspaceId,
@@ -1063,6 +1079,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       return this.host.modelReadiness(query, signal ?? AbortSignal.timeout(15_000));
     }
     if (query.type === "script.review.read") return this.scriptReviews.read(query);
+    if (query.type === "project.config.discover") {
+      const project = this.project(query.projectId);
+      return { type: query.type, configs: await discoverConfig({ repository: project.path, home: agentConfigHome() }, harnessConfigProvider(agentHarnessOf(query.modelId))) };
+    }
     if (query.type === "repository.trust.preview") return { type: query.type, preview: await this.repositoryTrust.preview(query.projectId, signal ?? AbortSignal.timeout(30_000)) };
     if (isQueuedCommandQuery(query)) {
       if (!this.host.commandQuery) throw new MoguriError("command_query_unavailable", "This host has no exact queued-command result reader. No input or result was reconstructed.", 409);

@@ -188,3 +188,57 @@ test("unknown input acknowledgement clears only the local sending state and neve
     assert.equal(f.requests.length, 0);
   } finally { gate.resolve(); editor?.dispose(); client.disconnect(); await f.close(); }
 });
+
+test("sending shows the input and empties the composer at once, before the draft save or input command is acknowledged", async () => {
+  const gate = Promise.withResolvers<void>();
+  class SlowClient extends MoguriClient {
+    sent: string[] = [];
+    override async command(...args: Parameters<MoguriClient["command"]>): Promise<CommandResult> {
+      this.sent.push(args[0].type); await gate.promise;
+      return super.command(...args);
+    }
+  }
+  const f = await setupFixture(), client = new SlowClient(f.service.connection);
+  let editor: DraftEditor | undefined;
+  try {
+    await client.connect(); await waitFor(() => client.getState().status === "connected");
+    editor = new DraftEditor(client, f.sessionId, f.session().draft);
+    editor.edit("Generated instantly shown input.");
+    const sending = editor.send("queue", true);
+    // Synchronously after the call: nothing was acknowledged yet, and the unsaved text is already the pending input.
+    assert.equal(editor.getState().text, ""); assert.equal(editor.getState().pendingInput?.text, "Generated instantly shown input.");
+    assert.equal(f.session().draft.text, "");
+    editor.edit("Generated text typed while sending.");
+    gate.resolve(); const result = await sending;
+    assert.deepEqual(client.sent.slice(0, 2), ["draft.save", "message.send"]);
+    assert.equal(f.session().queue.find((item) => item.id === result.id)?.text, "Generated instantly shown input.");
+    assert.equal(editor.getState().pendingInput, null); assert.equal(editor.getState().text, "Generated text typed while sending.");
+    await editor.flush(); assert.equal(f.session().draft.text, "Generated text typed while sending.");
+    assert.equal(f.session().queue.length, 1);
+  } finally { gate.resolve(); editor?.dispose(); client.disconnect(); await f.close(); }
+});
+
+test("an input whose draft save fails returns to the composer in front of text typed since, and nothing is queued", async () => {
+  const gate = Promise.withResolvers<void>();
+  class RefusingClient extends MoguriClient {
+    override async command(...args: Parameters<MoguriClient["command"]>): Promise<CommandResult> {
+      if (args[0].type === "draft.save" && args[0].text === "Generated unsaved input.") { await gate.promise; throw new ClientError("disconnected", "Generated save refusal."); }
+      return super.command(...args);
+    }
+  }
+  const f = await setupFixture(), client = new RefusingClient(f.service.connection);
+  let editor: DraftEditor | undefined;
+  try {
+    await client.connect(); await waitFor(() => client.getState().status === "connected");
+    editor = new DraftEditor(client, f.sessionId, f.session().draft);
+    editor.edit("Generated unsaved input.");
+    const failed = assert.rejects(editor.send("queue"), { code: "disconnected" });
+    assert.equal(editor.getState().text, "");
+    editor.edit("Generated later text.");
+    gate.resolve(); await failed;
+    assert.equal(editor.getState().text, "Generated unsaved input.\n\nGenerated later text.");
+    assert.equal(editor.getState().pendingInput, null); assert.equal(editor.getState().conflict, false);
+    assert.match(editor.getState().error!, /was not sent/);
+    assert.equal(f.session().queue.length, 0);
+  } finally { gate.resolve(); editor?.dispose(); client.disconnect(); await f.close(); }
+});

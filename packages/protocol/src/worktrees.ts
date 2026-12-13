@@ -22,6 +22,11 @@ export interface ManagedWorkspace {
    * members, instead of `<state>/worktrees/<projectId>/<id>`.
    */
   group?: { sessionId: string; folder: string };
+  /**
+   * Protocol 132 (D99): the worktree lives at `<parent>/<its own folder name>` instead of the profile state folder: `home` under the
+   * user's worktrees folder (`<folder>/<repository>`), `repository` inside the repository (`<repository>/.moguri/worktrees`).
+   */
+  placement?: { kind: "home" | "repository"; parent: string };
 }
 export interface ParkedWorkspace {
   branch: string; head: string; remoteRef: string; remote: string | null; remoteBranch: string | null;
@@ -50,6 +55,8 @@ export const ManagedWorkspaceQuerySchema = Type.Union([
   object({ type: Type.Literal("session.git"), sessionId: id, diff: Type.Boolean(), repository: Type.Optional(id) }),
   object({ type: Type.Literal("session.files"), sessionId: id, path, repository: Type.Optional(id) }),
   object({ type: Type.Literal("session.file"), sessionId: id, path, repository: Type.Optional(id) }),
+  /** Protocol 132 (D99): an image or video file of the session's Local workspace, for clients to show media a model refers to in its reply. */
+  object({ type: Type.Literal("session.media"), sessionId: id, path, repository: Type.Optional(id) }),
 ]);
 export type ManagedWorkspaceQuery = Static<typeof ManagedWorkspaceQuerySchema>;
 export const isManagedWorkspaceQuery = (value: unknown): value is ManagedWorkspaceQuery => Value.Check(ManagedWorkspaceQuerySchema, value);
@@ -58,4 +65,10 @@ export type ManagedWorkspaceResponse =
   | { type: "workspace.inspect"; inspection: WorkspaceInspection }
   | { type: "session.git"; branch: string; repository: string | null; status: string; diff: string }
   | { type: "session.files"; path: string; entries: string[] }
-  | { type: "session.file"; path: string; text: string; digest: string; bytes: number };
+  | { type: "session.file"; path: string; text: string; digest: string; bytes: number }
+  | { type: "session.media"; path: string; mimeType: string; data: string; bytes: number };
+/** Media a reply may show inline, by file extension. */
+export const SESSION_MEDIA_TYPES: Readonly<Record<string, string>> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime" };
+export const SESSION_MEDIA_MAX_BYTES = 24 * 1024 * 1024;
+export const sessionMediaType = (path: string): string | null => SESSION_MEDIA_TYPES[path.split(".").at(-1)?.toLowerCase() ?? ""] ?? null;
