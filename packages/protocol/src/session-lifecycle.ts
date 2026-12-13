@@ -1,6 +1,10 @@
 import { Type, type Static } from "typebox";
 import { CONFLICT_RESOLUTION_LIMITS } from "./pr-automation.ts";
 
+/** Where an agent's own extra Git worktrees go: one `.moguri` folder next to the repositories, never loose siblings such as `<repo>-wt-<topic>`. */
+export const EXTRA_WORKTREE_FOLDER = "the `.moguri` folder beside the repository's main checkout (`<folder that holds the repository>/.moguri/<repository>-wt-<topic>`)";
+export const EXTRA_WORKTREE_RULE = `If you need an extra Git worktree of your own, create it only in ${EXTRA_WORKTREE_FOLDER}, creating \`.moguri\` if it is missing; never create it as a sibling of the repository or anywhere else in the user's workspace. Remove it with \`git worktree remove\` as soon as its work is committed and pushed.`;
+
 /**
  * Session lifecycle: what Moguri does after a request round finishes. Defaults are on; every effect still
  * goes through the session's normal tool approvals, hard policy and budgets.
@@ -114,6 +118,7 @@ End with a short status: comments addressed, the new head, and anything left for
       steps.push("Reviews: if the PR has unresolved review comments, address the valid ones, push and reply briefly where useful. Do not resolve threads on the reviewer's behalf. If there are none, stop; Moguri watches for new reviews and CI after this turn.");
     }
   }
+  if (facts.workspace !== "none" && facts.edits) steps.push(`Extra worktrees: if you created Git worktrees of your own in this session, they belong in ${EXTRA_WORKTREE_FOLDER}. Once their work is committed and pushed, remove each one with \`git worktree remove\` and run \`git worktree prune\`. Never remove a worktree you did not create or one with uncommitted work.`);
   if (facts.skills.length) steps.push(`Skills: this round loaded ${json(facts.skills)}. If one was wrong, outdated or missing a step this session needed, propose a concrete improvement with propose_skill (same name, complete revised content). Skip it when nothing reusable was learned. The user reviews proposals in Suggestions.`);
   if (facts.parent) steps.push("Parent session: this session was delegated by another session. If the parent needs the outcome, send it one concise summary with session_message.");
   return `<moguri-session-wrap-up trigger="round">

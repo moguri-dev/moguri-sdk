@@ -6040,8 +6040,8 @@ export class ControlPlane extends EventEmitter {
         this.available(session.controls, true, session); this.imageModel(session, item.attachments);
         this.fileModel(session, item.attachments, item.text);
         const itemHarness = agentHarnessOf(session.controls.modelId);
-        if (itemHarness && item.attachments.some((attachment) => attachment.kind !== "paste_file" && !(attachment.kind === "image" && itemHarness === "claude-agent"))) {
-          throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text, pasted text${itemHarness === "claude-agent" ? " and images" : ""} in this release. Remove other attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
+        if (itemHarness && item.attachments.some((attachment) => !["paste_file", "skill"].includes(attachment.kind) && !(attachment.kind === "image" && itemHarness === "claude-agent"))) {
+          throw new MoguriError("agent_harness_attachments", `${agentHarnessName(itemHarness)} accepts text, pasted text, selected skills${itemHarness === "claude-agent" ? " and images" : ""} in this release. Remove other attachments or choose a Moguri model; the queued prompt was preserved.`, 409);
         }
         this.attachments(session, item.attachments);
         if (session.kind === "agent" && (session.pendingMode ?? session.mode) === "agent" && this.otherWriter(session)) continue;
@@ -6430,8 +6430,10 @@ export class ControlPlane extends EventEmitter {
   }
   private agentPrompt(session: Session, turnId: string, resumed: boolean, harness: AgentHarness): string {
     const started = this.history.findLast((event) => event.event_type === "turn.started" && event.session_id === session.id && event.turn_id === turnId);
+    // A skill the user picked with /name travels as its complete body, the same block Moguri's own loop gives its models.
     const pasted = started?.event_type === "turn.started" ? started.payload.item.attachments.flatMap((attachment) => attachment.kind === "paste_file" ?
-      [`<pasted-text lines="${attachment.lines}" sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</pasted-text>`] : []) : [];
+      [`<pasted-text lines="${attachment.lines}" sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</pasted-text>`] : attachment.kind === "skill" ?
+      [`<user-selected-skill name=${JSON.stringify(attachment.path)} sha256="${attachment.digest}">\n${this.store.blob(attachment.digest)}\n</user-selected-skill>`] : []) : [];
     if (started?.event_type !== "turn.started" || !started.payload.item.text.trim() && !pasted.length) throw new MoguriError("agent_harness_prompt", `The admitted turn has no text prompt for ${agentHarnessName(harness)}. Nothing was sent.`, 409);
     const { workflow } = started.payload.item;
     // Without its guidance a workflow is only text such as "/continue", which a harness reads as one of its own commands.

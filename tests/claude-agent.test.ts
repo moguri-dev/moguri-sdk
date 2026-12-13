@@ -219,6 +219,26 @@ test("Claude Agent names a new chat before it starts on the request and never ke
   } finally { await fixture.close(); }
 });
 
+test("Claude Agent sends a prompt with a user-selected skill instead of leaving it queued, and receives the whole skill body", { timeout: ciTime(60_000) }, async () => {
+  const fixture = await claudeFixture("stream-json");
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    await waitFor(() => fixture.service.controller.snapshot().provider.models.some((model) => model.id === modelId), 15_000);
+    await fixture.service.controller.dispatch(envelope({ type: "session.configure", sessionId: fixture.sessionId, expectedRevision: fixture.session().revision, controls: { ...fixture.session().controls, modelId } }));
+    const root = join(fixture.directory, "generated-harness-skill"); await mkdir(root);
+    await writeFile(join(root, "SKILL.md"), "---\nname: generated-harness-skill\ndescription: Generated skill for a harness prompt\n---\nGenerated harness skill body.\n");
+    const current = sdk.settings.get()!;
+    await sdk.settings.update({ ...current.values, skillSources: [{ id: "generated-harness", name: "Generated harness source", kind: "local", path: root, enabled: true }] }, current.revision);
+    const skill = (await sdk.skills.find("", { sessionId: fixture.sessionId })).skills[0]!;
+    await sdk.skills.use(fixture.sessionId, skill.id, skill.digest, fixture.session().draft.revision, "Generated skill request.");
+    await sdk.command({ type: "message.send", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision, delivery: "auto" });
+    const done = await waitFor(() => { const session = fixture.session(); return session.messages.some((message) => message.role === "user") && !session.turnId && !session.queue.length ? session : false; }, 30_000);
+    assert.equal(done.lastError ?? null, null); assert.equal(done.status, "completed");
+    const prompts = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { prompt?: string });
+    assert.match(prompts.findLast((entry) => entry.prompt)!.prompt!, /Generated skill request\.[\s\S]*<user-selected-skill name="generated-harness-skill"[^>]*>[\s\S]*Generated harness skill body\./);
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
 test("Claude Agent denial, stop and missing sign-in keep truthful outcomes without fallback", { timeout: ciTime(60_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
   try {
@@ -331,6 +351,7 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     assert.match(prompt, /Generated Copilot response/);
     assert.equal(prompt.split("Using Bash.").length - 1, 3);
     assert.match(prompt, /<pasted-text lines="60"[^>]*>\ngenerated pasted line 0\n[\s\S]*generated pasted line 59\n<\/pasted-text>/);
+
   } finally { await fixture.close(); }
 });
 

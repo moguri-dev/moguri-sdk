@@ -21,6 +21,32 @@ test("Autopilot runs scripts and shell expressions without asking, and asks only
   assert.equal(run("brew install generated"), "allow");
 });
 
+test("reading CI and pull request state with gh never asks, at any autonomy level, and writes still do", () => {
+  const settings = defaultSettings(), run = (command: string) =>
+    authorizeTool(settings, { id: "generated-command", name: "run_command", arguments: { command } }, "/generated",
+      { sessionId: "generated-session", projectId: "generated-project", env: "Local", autonomy: "Manual" });
+  for (const command of ["gh pr checks 12", "gh pr checks 12 --watch", "gh pr view 12 --json statusCheckRollup", "gh run view 4567 --log-failed", "gh run list --limit 5",
+    "gh run watch 4567", "gh api repos/generated/generated/actions/runs/4567/jobs", "gh api repos/generated/generated/commits/abc123/check-runs --jq '.check_runs[].name'",
+    "gh api -X GET repos/generated/generated/pulls/12", "gh run view 4567 --log | grep -n error | head -40"]) {
+    const decision = run(command);
+    assert.deepEqual([decision.decision, decision.ruleId], ["allow", "native:ci-read"], command);
+  }
+  for (const command of ["gh pr merge 12", "gh pr checks 12 && gh pr merge 12", "gh run rerun 4567", "gh run cancel 4567", "gh api -X POST repos/generated/generated/actions/runs/4567/rerun",
+    "gh api repos/generated/generated/actions/runs/4567/rerun -f generated=1", "gh api repos/generated/generated/issues/1/comments", "gh pr view 12 > generated.txt",
+    "gh pr view $GENERATED", "gh run view 4567 --log | tee generated.log", "gh pr view 12 --web", "gh api user"]) {
+    assert.equal(run(command).decision, "ask", command);
+  }
+  assert.equal(authorizeTool(settings, { id: "generated-read", name: "github_read", arguments: { action: "project" } }, "/generated",
+    { sessionId: "generated-session", projectId: "generated-project", env: "Local", autonomy: "Manual" }).decision, "allow");
+  const network = (host: string) => authorizeTool(settings, { id: "generated-network", name: "claude:SandboxNetworkAccess", arguments: { host } }, "/generated",
+    { sessionId: "generated-session", projectId: "generated-project", env: "Local", autonomy: "Manual" }).decision;
+  assert.deepEqual([network("api.github.com"), network("github.com:443"), network("example.com")], ["allow", "allow", "ask"]);
+  settings.permissions.commands = [{ id: "generated-deny", command: "gh pr checks 12", decision: "deny" }];
+  assert.equal(run("gh pr checks 12").decision, "deny");
+  settings.permissions.commands = []; settings.permissions.defaultDecision = "deny";
+  assert.equal(run("gh pr checks 12").decision, "deny");
+});
+
 test("Autopilot and Max automatically approve commands and exact MCP calls without weakening hard policy", () => {
   const settings = defaultSettings();
   const command = { id: "generated-command", name: "run_command", arguments: { command: "npm test" } };

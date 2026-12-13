@@ -1303,8 +1303,19 @@ only that original receipt within the same operation bound. Do not send another
 start, use a later input or interpret `unknown` as a committed workflow.
 This does not extend mutation, VM, script or model timeouts.
 
-Reads use the service's
-30-second deadline plus a separate two-second delivery allowance, rather than
+Commands wait up to `COMMAND_TIMEOUT_MS` (10 minutes) for their reply, since
+worktree creation, cloning and group chats run inside their command. If the
+reply is lost while the original service still reports the command `pending`,
+`command()` keeps reading that receipt for up to `commandReceiptWaitMs`
+(default `COMMAND_RECEIPT_WAIT_MS`, 2 minutes) and returns the original result
+when it commits; it never sends the command again. While disconnected,
+`command()` waits up to `commandReconnectWaitMs` (default 30 seconds) for the
+event connection before refusing with `disconnected`. A missed deadline is
+`request_timeout` (D98).
+
+Reads use the service's deadline from `queryTimeoutMs(type)`: 30 seconds, or
+`NETWORK_QUERY_TIMEOUT_MS` (90 seconds) for `github.*`, `linear.*`, `kanban.*`
+and `marketplace.*` reads, plus a separate two-second delivery allowance, rather than
 an unrelated shorter transport cutoff. An expired read cancels/discards its
 original source and returns `query_timeout`; it does not disconnect healthy
 editing or silently rerun a tool. Electron forwards the same deadline and receipt

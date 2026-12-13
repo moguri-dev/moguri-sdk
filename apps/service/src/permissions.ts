@@ -7,7 +7,7 @@ import { validateLocalEndpoints } from "./model-registry.ts";
 import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
 import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
-import { permanentChange, unreviewedScriptCommand } from "./script-command-guard.ts";
+import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./script-command-guard.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
@@ -15,7 +15,7 @@ export const automaticNativeTools = new Set([
   "git_read", "read_file", "list_files", "find_files", "search_files", "diff_files", "edit_file", "write_file", "query_data",
   "sqlite_query", "sqlite_transaction", "inspect_document", "write_document", "edit_document", "discover_tools", "read_tool_result",
   "read_agent_terminal", "read_command_job", "list_documents", "read_document", "search_document", "query_state", "mutate_state", "review_script",
-  "session_context", "wait_session", "memory_search", "clock", "ask_user", "task_progress", "use_skill",
+  "session_context", "wait_session", "memory_search", "clock", "ask_user", "task_progress", "use_skill", "github_read",
 ]);
 export interface PermissionContext {
   sessionId: string; projectId: string | null; env: Controls["env"]; autonomy: Controls["autonomy"];
@@ -198,7 +198,13 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     if (rule?.decision === "deny") return { decision: "deny", ruleId: rule.id, reason: "Denied by exact command policy." };
     const permanent = automatic && exact && rule?.decision !== "allow" ? permanentChange(exact) : null;
     if (permanent) return { decision: "ask", reason: permanent };
-    return automatic ?? remembered() ?? (rule ? { decision: rule.decision, ruleId: rule.id, reason: `Exact command ${rule.decision} rule.` } : unspecified);
+    const delegated = automatic ?? remembered() ?? (rule ? { decision: rule.decision, ruleId: rule.id, reason: `Exact command ${rule.decision} rule.` } : undefined);
+    if (delegated) return delegated;
+    // Reading CI and pull request state changes nothing, so it never waits on the user.
+    if (defaultDecision !== "deny" && call.name === "run_command" && exact && readOnlyCiCommand(exact)) {
+      return { decision: "allow", actor: "policy", ruleId: "native:ci-read", reason: "Reading CI and pull request state with the user's own gh is permitted without asking." };
+    }
+    return unspecified;
   }
   const webTarget = toolWebTarget(call);
   if (!webTarget && !nativeGateway && call.name === "mcp_gateway" && call.arguments.action === "call") return automatic ?? remembered() ?? { decision: defaultDecision, reason: "External and script tools require exact nested-tool approval; annotations are not permission." };
@@ -213,6 +219,11 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     const enforced = context.env === "Sandbox" && context.enforcedWebDomains?.some((site) => webSiteMatches(site, webTarget));
     if (allowance || enforced) return { decision: "allow", actor: "policy", ruleId: allowance?.id ?? "native:enforced-network", reason: allowance ?
       `Actual-user ${allowance.scope.kind} Local website allowlist.` : "The exact verified guest already enforces this approved host." };
+  }
+  // Claude Code's sandbox asks before `gh` reaches GitHub; reading CI must not wait on that prompt.
+  if (defaultDecision !== "deny" && call.name === "claude:SandboxNetworkAccess" && typeof call.arguments.host === "string" &&
+    ["github.com", "api.github.com"].includes(call.arguments.host.toLowerCase().replace(/:443$/, ""))) {
+    return { decision: "allow", actor: "policy", ruleId: "native:github-network", reason: "Claude Code's sandbox may reach GitHub for gh without asking." };
   }
   if (defaultDecision !== "deny" && (automaticNativeTools.has(call.name) && !(call.name === "review_script" && webTarget) || nativeGateway)) {
     return { decision: "allow", actor: "policy", ruleId: `native:${call.name}`, reason: "Native operation is automatically permitted within its existing root, mode and hard policy." };
