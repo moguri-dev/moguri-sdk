@@ -39,7 +39,7 @@ export { executeOtlpCommand } from "./telemetry-export.ts";
 export { executeStainlessCommand, type StainlessCommandOutput } from "./stainless.ts";
 export { automationsSummary, executeAutomationsCommand } from "./automations.ts";
 export { roundupSummary, roundupsSlash } from "./roundups.ts";
-export { personaRunLine, personasSummary, personasSlash } from "./personas.ts";
+export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from "./personas.ts";
 export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";

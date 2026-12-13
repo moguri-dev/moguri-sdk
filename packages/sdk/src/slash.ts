@@ -24,22 +24,30 @@ import { groupSlash } from "./session-groups.ts";
 import { phoneSlash } from "./phone.ts";
 import { checkpointSlash } from "./checkpoint-slash.ts";
 import { SkillAdmissionCommandSchema } from "../../protocol/src/skill-admission.ts";
+import { personaMentionBoundary } from "../../protocol/src/personas.ts";
 
 export type { SessionPanel, ArtifactEditorRequest, PlanEditorRequest, SlashResult } from "../../protocol/src/queued-commands.ts";
 export { slashCommands };
 export { builtinSlashClash, builtinClashNotice, tuiSlashCommands } from "../../protocol/src/slash-commands.ts";
-/** Inline context triggers. A leading `!` is not one: it runs a shell line in the chat's terminal (see `parseShellCommand`). */
-export const attachmentTriggers = { "^": "Local file or folder", ":": "Session", "#": "Issue or pull request", "@": "Project file or folder, or GitHub file" } as const;
-export function parseAttachmentTrigger(text: string): { prefix: keyof typeof attachmentTriggers; query: string; start: number } | null {
+/**
+ * Inline composer triggers. `&` attaches project files/folders or `&owner/repo/path` GitHub files; `@` only mentions a
+ * persona (see `matchingPersonas`). A leading `!` is not one: it runs a shell line in the chat's terminal (see `parseShellCommand`).
+ */
+export const attachmentTriggers = { "^": "Local file or folder", ":": "Session", "#": "Issue or pull request", "&": "Project file or folder, or GitHub file", "@": "Persona" } as const;
+export type AttachmentTriggerPrefix = keyof typeof attachmentTriggers;
+export interface AttachmentTrigger { prefix: AttachmentTriggerPrefix; query: string; start: number }
+/** The trigger the caret (end of `text`) is in, if any. `@` follows the persona mention boundary; the others start a word. */
+export function parseAttachmentTrigger(text: string): AttachmentTrigger | null {
   if (text.startsWith("!")) return null;
   const sessionId = text.match(/(?:^|\s)([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i);
   if (sessionId) return { prefix: ":", query: sessionId[1]!, start: text.length - sessionId[1]!.length };
   const qualified = text.match(/(?:^|\s)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d*)$/);
   if (qualified) return { prefix: "#", query: qualified[1]!, start: text.length - qualified[1]!.length };
-  const match = text.match(/(?:^|\s)([@^:#])([^\s]*)$/);
-  if (!match || !(match[1]! in attachmentTriggers)) return null;
-  const prefix = match[1] as keyof typeof attachmentTriggers;
-  return { prefix, query: match[2]!, start: text.length - match[2]!.length - 1 };
+  const mention = text.match(/@([A-Za-z0-9-]*)$/);
+  if (mention && personaMentionBoundary(text, mention.index!)) return { prefix: "@", query: mention[1]!, start: mention.index! };
+  const match = text.match(/(?:^|\s)([&^:#])(\S*)$/);
+  if (!match) return null;
+  return { prefix: match[1] as AttachmentTriggerPrefix, query: match[2]!, start: text.length - match[2]!.length - 1 };
 }
 export function parseSlash(text: string): { name: string; argument: string } | null {
   return parseSlashInput(text);

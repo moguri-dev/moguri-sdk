@@ -462,9 +462,30 @@ means none was reported, not that a package is secure. See the
 | `personas.create(definition, preset?)` / `createPreset(preset, changes?)` | Always created `disabled`. Presets: `product-manager`, `maintenance`, `docs` (`personaPresets`). |
 | `personas.update(id, definition)` / `enable(id)` / `pause(id)` | Actual-user changes; pausing stops new runs only. |
 | `personas.delete(id, { stopRunning? })` / `stopRun(runId)` | Deletion refuses active runs unless `stopRunning`; a stop is recorded as requested and the run keeps the task's actual outcome. |
+| `personas.matching(partial, projectId)` | Autocomplete for `@`: `matchingPersonas(list(), partial, projectId)`. |
 
 Tag an enabled persona with `@handle` in a message (`personaMentions` shows
-which tokens count). `personaTask`, `stricterBudget`, `personasSummary` and
+which tokens count). `@` is the persona trigger only; project files/folders and GitHub
+files use `&` (D100).
+
+```ts
+const attachmentTriggers: { "^": "Local file or folder"; ":": "Session"; "#": "Issue or pull request";
+  "&": "Project file or folder, or GitHub file"; "@": "Persona" };
+type AttachmentTriggerPrefix = keyof typeof attachmentTriggers;
+interface AttachmentTrigger { prefix: AttachmentTriggerPrefix; query: string; start: number }
+function parseAttachmentTrigger(text: string): AttachmentTrigger | null;
+function matchingPersonas(personas: Persona[], partial: string, projectId: string | null): Persona[];
+```
+
+`parseAttachmentTrigger` reads the token ending at the caret (end of `text`);
+`start` is the trigger character's index. A session ID returns `:` and
+`owner/repo#N` returns `#` first. `@` matches on the `personaMentions` boundary
+(`personaMentionBoundary`), with a query of handle characters; a bare `@`
+returns an empty query, and `a@b`, `x/@y` and `foo.@bar` return null. `^`, `:`,
+`#` and `&` start a word and stop at whitespace, so `a&b` is not a trigger; a
+leading `!` is a shell line. `matchingPersonas` keeps enabled personas with
+`mention: true` scoped to every project or the chat's `projectId`, matches the
+handle prefix case-insensitively (a leading `@` is ignored) and sorts by handle. `personaTask`, `stricterBudget`, `personasSummary` and
 `personasSlash` are exported. See the [personas contract](architecture/personas.md)
 and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).
 
@@ -1520,7 +1541,7 @@ file with `attachments.file`; folders retain preview/digest/confirmation.
 Protected paths, stale managed roots and project denials are not bypassed.
 
 `githubPreview` / `github` additionally accept `#137`, `owner/repo#137` and
-`@owner/repo/path`. The first needs the current project's GitHub upstream.
+`&owner/repo/path` (the older `@owner/repo/path` form is still accepted). The first needs the current project's GitHub upstream.
 `access: "auto"` selects the Local controller's CLI or disclosed public-only
 access; the existing default remains `"public"` for SDK callers. Exact remote
 text bytes, base64, Git blob hash and GitHub provenance are checked before

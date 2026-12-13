@@ -3291,3 +3291,29 @@ values in older state.
   files with Markdown images, to attach before/after screenshots of UI
   changes to the pull request, and to fold them into `<details>` when there
   are more than three.
+
+## D100. `@` mentions personas; `&` attaches project and GitHub files
+
+**Decision, 2026-12-13.** Owner request (moguri-dev/moguri#156). `@` did two
+jobs: the persona mention (D67) and the inline trigger for a project file or
+folder, or a GitHub file. It now only mentions a persona.
+
+- **Triggers.** `attachmentTriggers` gains `&` ("Project file or folder, or
+  GitHub file") and `@` becomes "Persona". `parseAttachmentTrigger` returns
+  `&` at a word start with a query that stops at whitespace, so `a&b` is not a
+  trigger. It returns `@` only on the `personaMentions` boundary, now shared as
+  `personaMentionBoundary` instead of a second regex, so `a@b`, `x/@y` and
+  `foo.@bar` stay literal. A bare `@` opens persona autocomplete with an empty
+  query. Session IDs (`:`), `owner/repo#N` (`#`) and the `!` shell line keep
+  their precedence.
+- **Autocomplete.** `matchingPersonas(personas, partial, projectId)` and
+  `sdk.personas.matching` list enabled personas with mentions on that are
+  scoped to every project or the chat's project, by case-insensitive handle
+  prefix. They read the snapshot only; no durable state is added.
+- **GitHub files.** `attachments.githubPreview` / `github` accept
+  `&owner/repo/path`; the older `@owner/repo/path` input is still accepted so
+  current clients keep working until they adopt `&`.
+- **No protocol bump.** Trigger parsing and autocomplete are client-side SDK
+  helpers. No event, snapshot field, command or query shape changes, and the
+  service only widens one accepted string prefix, so `PROTOCOL_VERSION` stays
+  132.
