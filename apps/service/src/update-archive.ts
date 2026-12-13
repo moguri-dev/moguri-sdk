@@ -1,4 +1,5 @@
-import { openPromise, type Entry, type ZipFile } from "yauzl";
+import { openPromise } from "yauzl";
+import type { Readable } from "node:stream";
 import { crc32 } from "node:zlib";
 import { chmod, copyFile, constants, lstat, mkdir, open, readFile, symlink } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
@@ -8,6 +9,16 @@ import type { UpdateManifest } from "../../../packages/protocol/src/application-
 export const UPDATE_ZIP_OPTIONS = { lazyEntries: true, strictFileNames: true, validateEntrySizes: true, autoClose: false } as const;
 /** Thrown when patching would fetch about as much as the whole archive; the caller downloads it instead. */
 export class PatchUnsuitable extends Error {}
+export interface UpdateZipEntry {
+  fileName: string; externalFileAttributes: number; uncompressedSize: number; compressedSize: number; compressionMethod: number; crc32: number;
+  isEncrypted(): boolean; canDecodeFileData(): boolean;
+}
+export interface UpdateZip {
+  entryCount: number;
+  eachEntry(): AsyncIterable<UpdateZipEntry>;
+  openReadStreamPromise(entry: UpdateZipEntry): Promise<Readable>;
+  close(): void;
+}
 export interface StageOptions {
   /**
    * The installed application. A file there with the same path, size and CRC-32 as the archive entry is copied instead of read from
@@ -23,7 +34,7 @@ export async function stageUpdateArchive(archive: string, destination: string, m
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size !== manifest.archive.bytes || await fileSha512(archive) !== manifest.archive.sha512) throw new Error("The actual update archive failed its exact size/SHA-512 verification.");
   return stageUpdateZip(await openPromise(archive, UPDATE_ZIP_OPTIONS), destination, manifest, signal, options);
 }
-async function sameInstalledFile(path: string, entry: Entry): Promise<boolean> {
+async function sameInstalledFile(path: string, entry: UpdateZipEntry): Promise<boolean> {
   try {
     const metadata = await lstat(path);
     if (!metadata.isFile() || metadata.size !== entry.uncompressedSize) return false;
@@ -36,8 +47,8 @@ async function sameInstalledFile(path: string, entry: Entry): Promise<boolean> {
   } catch { return false; }
 }
 /** Stages the bundle from an opened archive, whose bytes are trusted only through the final bundle digest. Closes the archive. */
-export async function stageUpdateZip(zip: ZipFile, destination: string, manifest: UpdateManifest, signal: AbortSignal, options: StageOptions = {}): Promise<string> {
-  const entries: { entry: Entry; path: string; mode: number; kind: "file" | "directory" | "symlink"; target?: string }[] = [], names = new Set<string>();
+export async function stageUpdateZip(zip: UpdateZip, destination: string, manifest: UpdateManifest, signal: AbortSignal, options: StageOptions = {}): Promise<string> {
+  const entries: { entry: UpdateZipEntry; path: string; mode: number; kind: "file" | "directory" | "symlink"; target?: string }[] = [], names = new Set<string>();
   let expanded = 0;
   try {
     if (zip.entryCount > MAX_BUNDLE_ENTRIES) throw new Error("Update archive exceeds its bounded entry count.");
