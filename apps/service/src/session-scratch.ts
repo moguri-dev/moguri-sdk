@@ -20,4 +20,4 @@ export async function removeSessionScratch(sessionId: string, base = tmpdir(), l
   try { await rm(sessionScratch(sessionId, base), { recursive: true, force: true, maxRetries: 2 }); }
   catch (error) { log(`Moguri could not remove the session's temporary folder: ${error instanceof Error ? error.message : String(error)}`); }
 }
-export const scratchGuidance = (scratch: string) => ` Temporary files that do not belong in the project go in this session's own folder, ${scratch}; Moguri removes it when the session ends. Do not use any other folder outside the workspace.`;
+export const scratchGuidance = (scratch: string) => ` Temporary files go in ${scratch}, removed with the session; no other folder outside the workspace.`;
