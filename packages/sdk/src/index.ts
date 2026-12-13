@@ -947,6 +947,8 @@ export class MoguriSdk extends TransportClient {
     git: (sessionId: string, diff = true, repository?: string) => this.query({ type: "session.git", sessionId, diff, ...(repository ? { repository } : {}) }),
     files: async (sessionId: string, path = ".", repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.files", sessionId, path, ...(repository ? { repository } : {}) }); },
     file: async (sessionId: string, path: string, repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.file", sessionId, path, ...(repository ? { repository } : {}) }); },
+    /** D99: an image or video in the session's Local workspace as base64, to show media a model's reply refers to. */
+    media: async (sessionId: string, path: string, repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.media", sessionId, path, ...(repository ? { repository } : {}) }); },
     wait: async (workspaceId: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) => {
       const workspace = this.getState().snapshot?.managedWorkspaces.find((value) => value.id === workspaceId);
       if (!workspace) throw new ClientError("workspace_missing", "Connect and choose an existing managed workspace.");

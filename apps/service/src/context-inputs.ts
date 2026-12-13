@@ -4,6 +4,8 @@ import { isUtf8 } from "node:buffer";
 import { lstat, realpath, readdir } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import sharp from "sharp";
+import { sampleVideo, sheetName, videoAudioPcm, VIDEO_EXTENSIONS } from "./video-frames.ts";
+import { DEFAULT_VIDEO_FPS, DEFAULT_VIDEO_MAX_FRAMES } from "../../../packages/protocol/src/platform.ts";
 import { Value } from "typebox/value";
 import { attachmentDigests,
   attachmentBytes, documentDescriptor, DocumentDataSchema, DOCUMENT_LIMITS, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, parse,
@@ -29,6 +31,8 @@ const MAX_TEXT_BYTES = MAX_CONTEXT_TEXT_BYTES, MAX_IMAGE_BYTES = 8 * 1024 * 1024
 interface Host {
   snapshot(): Snapshot; events(): StoredEvent[]; ownedRoot(path: string): { path: string; projectId: string } | undefined;
   project(session: Pick<Session, "projectId" | "workspaceId">): Project;
+  /** D99: transcribes 16 kHz mono PCM with the user's local voice model; absent or null when no model is ready. */
+  transcribe?(pcm: Buffer, signal: AbortSignal): Promise<string | null>;
 }
 interface Capture { preview: Omit<ContextPreview, "destination">; text: string }
 export class ContextInputs {
@@ -430,6 +434,9 @@ export class ContextInputs {
       this.editableQueueItem(session, queueItemId);
     } else if (session.draft.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "The destination draft changed. Your selection is preserved; review the current draft.", 409);
     if (command.type === "attachment.file.add" && command.mode !== "image" && (command.mode === "document" || [".pdf", ".docx", ".xlsx"].includes(extname(command.path).toLowerCase()))) return this.captureDocument(command, finish);
+    if (command.type === "attachment.file.add" && (command.mode === "video" || command.mode === "auto" && VIDEO_EXTENSIONS.test(command.path))) {
+      return this.attachMany(session.id, command.expectedRevision, await this.video(await this.clientPath(command.path)), finish, queueItemId);
+    }
     let attachment: Attachment;
     if (command.type === "attachment.image.add") {
       const data = Buffer.from(command.data, "base64");
@@ -448,6 +455,38 @@ export class ContextInputs {
       attachment = { id: randomUUID(), kind: captured.preview.kind, path: captured.preview.label, digest: this.store.putBlob(captured.text), bytes: captured.preview.bytes, source: captured.preview.source };
     }
     return this.attach(session.id, command.expectedRevision, attachment, finish, queueItemId);
+  }
+  /**
+   * D99: a video reaches any model as contact sheets of frames sampled at the user's rate (5 FPS unless changed, lowered for long
+   * videos), plus its audio transcribed separately by the local voice model when one is ready.
+   */
+  private async video(path: string): Promise<Attachment[]> {
+    const settings = this.host.snapshot().settings.values.video, signal = AbortSignal.timeout(15 * 60_000), file = basename(path);
+    const sample = await sampleVideo(path, { fps: settings?.fps ?? DEFAULT_VIDEO_FPS, maxFrames: settings?.maxFrames ?? DEFAULT_VIDEO_MAX_FRAMES, signal });
+    const attachments: Attachment[] = [];
+    for (const sheet of sample.sheets) attachments.push(await this.image(sheet.png, sheetName(file, sheet, sample), { kind: "client-video", location: path }));
+    if (sample.hasAudio && settings?.transcribeAudio !== false && this.host.transcribe) {
+      let note: string;
+      try {
+        const text = (await this.host.transcribe(await videoAudioPcm(path, signal), signal))?.trim();
+        note = text ? `Audio transcript of ${file} (local speech recognition, may contain errors):\n\n${text}\n` : `The audio of ${file} was not transcribed: no local voice model is ready, or it has no speech.\n`;
+      } catch (error) { signal.throwIfAborted(); note = `The audio of ${file} could not be transcribed (${error instanceof Error ? error.message.slice(0, 200) : "failed"}).\n`; }
+      attachments.push({ id: randomUUID(), kind: "local_file", path: `${file} audio transcript.txt`.slice(0, 200), digest: this.store.putBlob(note), bytes: Buffer.byteLength(note), source: { kind: "client-video", location: path, revision: digest(note) } });
+    }
+    return attachments;
+  }
+  private attachMany(sessionId: string, expectedRevision: number, added: Attachment[], finish: WorkspaceFinish, queueItemId?: string) {
+    const current = this.session(sessionId);
+    if (queueItemId) {
+      this.editableQueueItem(current, queueItemId);
+      if (added.reduce((total, attachment) => total + attachmentBytes(attachment), 0) > 12 * 1024 * 1024) throw new MoguriError("attachment_limit", "Use at most 12 MiB of original plus extracted content. The queued prompt was preserved.");
+      for (const attachment of added) this.stage(current, queueItemId, attachment);
+      return finish([], { id: added[0]!.id });
+    }
+    if (current.draft.revision !== expectedRevision) throw new MoguriError("revision_conflict", "The draft changed during capture. No attachment was silently substituted.", 409);
+    const attachments = [...current.draft.attachments, ...added];
+    if (attachments.length > 16 || attachments.reduce((total, attachment) => total + attachmentBytes(attachment), 0) > 12 * 1024 * 1024) throw new MoguriError("attachment_limit", "This video's frames do not fit beside the draft's other attachments (16 attachments, 12 MiB). Lower the frame rate or frame cap in Settings, or trim the video. The draft was preserved.");
+    return finish([{ event_type: "draft.saved", profile_id: this.host.snapshot().profileId, project_id: current.projectId, session_id: current.id, payload: { text: current.draft.text, attachments } }], { id: added[0]!.id, revision: current.draft.revision + 1 });
   }
   private attach(sessionId: string, expectedRevision: number, attachment: Attachment, finish: WorkspaceFinish, queueItemId?: string) {
     const current = this.session(sessionId);

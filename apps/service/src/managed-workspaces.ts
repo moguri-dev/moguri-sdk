@@ -21,7 +21,8 @@ export function assertProjectFolder(project: Pick<Project, "name" | "path">): vo
   }
   if (!metadata.isDirectory()) throw missing();
 }
-import { listProjectFiles, readProjectFile } from "./files.ts";
+import { listProjectFiles, readProjectFile, readRegularFile, scopedPath } from "./files.ts";
+import { SESSION_MEDIA_MAX_BYTES, sessionMediaType } from "../../../packages/protocol/src/worktrees.ts";
 import { assertFolderAccess, folderPolicy, matchesFolder } from "./project-policy.ts";
 import type { ProjectService } from "./project-service.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
@@ -479,6 +480,14 @@ export class ManagedWorkspaces {
     }
     if (query.type === "workspace.inspect") return { type: query.type, inspection: await this.inspect(query.workspaceId) };
     const session = this.session(query.sessionId);
+    if (query.type === "session.media") {
+      if (session.controls.env !== "Local") throw new MoguriError("workspace_env", "Inline media is read only from a Local workspace.", 409);
+      const { root, settings } = this.filesystem(session, query.repository), mimeType = sessionMediaType(query.path);
+      await assertFolderAccess(root, query.path, false, folderPolicy(settings));
+      if (!mimeType) throw new MoguriError("media_type", "Only PNG, JPEG, GIF, WebP, MP4, WebM and MOV files can be shown inline.", 415);
+      const bytes = await readRegularFile(await scopedPath(root, query.path), SESSION_MEDIA_MAX_BYTES);
+      return { type: query.type, path: query.path, mimeType, data: bytes.toString("base64"), bytes: bytes.length };
+    }
     if ((session.repositories || query.repository) && !["Local", "Sandbox"].includes(session.controls.env)) throw new MoguriError("repository_env", "Explicit captured repository selection has no qualified SSH transport. No alternate root or Env was substituted.", 409);
     if (session.controls.env === "Sandbox") {
       if (!this.host.nativeRead) throw new MoguriError("sandbox_workspace", "This service has no qualified native file broker. No Local source root was read.", 409);

@@ -294,12 +294,13 @@ export interface PlatformOptions extends WorkspaceOptions, SessionWorkspaceOptio
 export function workflowMediaGuidance(settings: ProjectSettings): string {
   const defaults = projectWorkflowDefaults(settings), command = settings.repo.installerCommand;
   const screenshots = defaults.screenshots === "ui-changes" ?
-    "Screenshots: whenever a change affects anything a person sees (web pages, desktop or mobile screens, components, styles, terminal UI layouts), capture each affected screen after the change, and before it when practical, as you go. Use take_screenshot on the Browser pane or the playwright tool against the app started with the project's usual dev command, under normal approvals. Include the images in your final response, and say plainly when one couldn't be captured. Screenshots supplement tests; they never replace them." :
+    "Screenshots: whenever a change affects anything a person sees (web pages, desktop or mobile screens, components, styles, terminal UI layouts), capture each affected screen after the change, and before it when practical, as you go. Use take_screenshot on the Browser pane or the playwright tool against the app started with the project's usual dev command, under normal approvals. Include the images in your final response, and say plainly when one couldn't be captured. When the change gets a pull request, attach the screenshots to its description as before/after pairs (commit them under the project's docs or assets folder, or upload them, and reference them with Markdown images); when there are more than three, put them inside a <details><summary>Screenshots</summary> block so the description stays short. Screenshots supplement tests; they never replace them." :
     "Screenshots: this project's user opted out of automatic UI screenshots. Capture them only when asked.";
   const installers = defaults.installers === "build" ?
     `Installer: this project's user wants an installer built when a session's work is done. As the final step of a task that changed this repository, after checks pass, run ${command ? `\`${command}\`` : "the project's own installer command"} once in this session's workspace under normal approvals, then report the generated installer's path (for example a .dmg). Skip it for read-only or no-change tasks, and report a failed build instead of claiming an installer exists.` :
     `Installer: don't build installers (DMG, MSI, AppImage and similar) unless the user asks${defaults.installers === "ask" ? "; Moguri asks the user separately whether to build them for this project" : ""}.`;
-  return `${screenshots}\n${installers}`;
+  const media = "Media in replies: to show the user an image or a video you produced or found in the workspace, reference its workspace-relative path with a Markdown image, for example ![what it shows](artifacts/demo.mp4). PNG, JPEG, GIF, WebP, MP4, WebM and MOV up to 24 MiB are shown inline.";
+  return `${screenshots}\n${media}\n${installers}`;
 }
 /** Service rule appended to every effective prompt, independent of the user's editable system prompt. */
 /** Kept short: it is in every Moguri system prompt. Background commands that finish after the turn get a lifecycle follow-up turn. */
@@ -569,7 +570,17 @@ export class PlatformRuntime {
       artifact: (publication) => this.artifacts.nativePublication(publication),
       job: (projectId, workspaceId, execute, start, settled, lifecycle) => this.job("sandbox.publish", projectId, null, execute, settled, start, workspaceId ?? undefined, lifecycle),
     });
-    this.inputs = new ContextInputs(store, this.sessions.projects, this.workspace.integrations, { snapshot: () => this.snapshot(), events: host.events, ownedRoot: (path) => this.managed.ownedRoot(path), project: (session) => this.managed.project(session) }, stateDir, options.documents);
+    this.inputs = new ContextInputs(store, this.sessions.projects, this.workspace.integrations, { snapshot: () => this.snapshot(), events: host.events, ownedRoot: (path) => this.managed.ownedRoot(path), project: (session) => this.managed.project(session),
+      transcribe: async (pcm, signal) => {
+        // A video's audio uses the same local model as dictation; without a ready model there is simply no transcript.
+        let stream;
+        try { stream = await this.voice.stream(`video-${randomUUID()}`, this.snapshot().settings.values.voice, signal, () => undefined); }
+        catch (error) { signal.throwIfAborted(); console.error("Video audio was not transcribed:", error instanceof Error ? error.message : "no local voice model"); return null; }
+        try {
+          for (let offset = 0; offset < pcm.length; offset += 32_000) { signal.throwIfAborted(); await stream.append(pcm.subarray(offset, offset + 32_000)); }
+          return (await stream.finish()).text;
+        } catch (error) { await stream.cancel().catch(() => undefined); throw error; }
+      } }, stateDir, options.documents);
     this.progress = new TaskProgressRuntime({
       profileId: store.profileId, session: (id) => this.session(id), events: host.events, commit: host.commit,
       binding: (session) => JSON.stringify([session.id, session.turnId, session.controls.env, session.workspaceId, session.sandboxWorkspaceId,

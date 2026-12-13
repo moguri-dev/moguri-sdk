@@ -3275,3 +3275,18 @@ values in older state.
   terminal, type, read) and `notifications` (metadata-only needs-input,
   finished and failed signals over a live socket and Web Push). See
   [phone gateway](phone-gateway.md#terminals-and-notifications-protocol-132-d99).
+- **Video attachments.** `attachment.file.add` with mode `video` (or `auto`
+  on a video extension) samples the file locally with ffmpeg at
+  `settings.video.fps` (default 5, lowered for long videos so at most
+  `maxFrames`, default 120, and never more than 128 frames are taken), tiles
+  the frames 4 by 4 into PNG contact sheets and attaches those as ordinary
+  images, so every model and harness can read them. The audio track is
+  extracted as 16 kHz PCM and transcribed by the local voice model into a
+  separate text attachment; without a ready model the attachment says so.
+  ffmpeg must be installed; nothing is uploaded for conversion.
+- **Media in replies and pull requests.** `session.media` returns an image or
+  video of the Local workspace (up to 24 MiB) so clients can show media a
+  reply references by path. Workflow guidance tells models to reference such
+  files with Markdown images, to attach before/after screenshots of UI
+  changes to the pull request, and to fold them into `<details>` when there
+  are more than three.
