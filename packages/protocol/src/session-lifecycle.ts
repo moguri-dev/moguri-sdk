@@ -2,8 +2,8 @@ import { Type, type Static } from "typebox";
 import { CONFLICT_RESOLUTION_LIMITS } from "./pr-automation.ts";
 
 /** Where an agent's own extra Git worktrees go: one `.moguri` folder next to the repositories, never loose siblings such as `<repo>-wt-<topic>`. */
-export const EXTRA_WORKTREE_FOLDER = "the `.moguri` folder beside the repository's main checkout (`<folder that holds the repository>/.moguri/<repository>-wt-<topic>`)";
-export const EXTRA_WORKTREE_RULE = `If you need an extra Git worktree of your own, create it only in ${EXTRA_WORKTREE_FOLDER}, creating \`.moguri\` if it is missing; never create it as a sibling of the repository or anywhere else in the user's workspace. Remove it with \`git worktree remove\` as soon as its work is committed and pushed.`;
+export const EXTRA_WORKTREE_FOLDER = "Moguri's worktree folder, at the literal absolute path `$HOME/.moguri/worktrees/<repository>/wt-<topic>`";
+export const EXTRA_WORKTREE_RULE = `If you need an extra Git worktree of your own, create it only in ${EXTRA_WORKTREE_FOLDER}; Moguri refuses \`git worktree add\` to any other path, such as a sibling of the repository. Remove it with \`git worktree remove\` as soon as its work is committed and pushed.`;
 
 /**
  * Session lifecycle: what Moguri does after a request round finishes. Defaults are on; every effect still
