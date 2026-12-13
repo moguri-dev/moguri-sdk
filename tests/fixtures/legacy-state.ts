@@ -382,8 +382,17 @@ export function removeTokenlessUpdatesFixtureMarker(db: DatabaseSync, events: re
     event.event_type === "coordination.linked" && event.payload.link.kind === undefined && event.payload.link.parentScope !== event.payload.link.childScope)) {
     throw new Error("Generate genuine pre-130 history; actual run/cleanup scripts or cross-project sessions cannot be relabelled.");
   }
+  removeWorkspacePreferencesFixtureMarker(db, events);
   removeHarnessLimitsFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='tokenless_updates_schema'");
+}
+/** Genuine 132 history (workspace, saved-filter or video settings) cannot be relabelled. */
+export function removeWorkspacePreferencesFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "workspace.saved" && event.payload.workspace.placement !== undefined || event.event_type === "settings.updated" && (event.payload.settings.workspace !== undefined ||
+    event.payload.settings.savedFilters !== undefined || event.payload.settings.video !== undefined))) {
+    throw new Error("Generate genuine pre-132 history; actual workspace, saved-filter or video settings cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='workspace_preferences_schema'");
 }
 /** Genuine 131 history (usage-limit interruptions, the continue-after-limit setting) cannot be relabelled. */
 export function removeHarnessLimitsFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {

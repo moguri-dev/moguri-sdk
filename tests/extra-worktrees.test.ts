@@ -31,6 +31,10 @@ test("a session may create its own worktree only at <root>/<repository>/wt-<topi
     "bash -c 'git worktree add /work/sample-wt-x'",
     "git worktree add /home/generated/.moguri/worktrees/sample/wt-a\ngit worktree add /work/other",
   ]) assert.match(extraWorktreeDenial(refused, env) ?? "", /\.moguri\/worktrees\/<repository>\/wt-<topic>/, refused);
+  assert.equal(extraWorktreeDenial("git worktree add /data/trees/sample/wt-a", env, { worktreesFolder: "/data/trees" }), null);
+  assert.match(extraWorktreeDenial("git worktree add /home/generated/.moguri/worktrees/sample/wt-a", env, { worktreesFolder: "/data/trees" }) ?? "", /\/data\/trees/);
+  assert.equal(extraWorktreeDenial("git worktree add /work/sample/.moguri/worktrees/wt-a", env, { mode: "repository" }), null);
+  assert.match(extraWorktreeDenial("git worktree add /work/sample/.moguri/worktrees/wt-a", env, { mode: "home" }) ?? "", /wt-<topic>/);
   assert.deepEqual(worktreeAddTargets("git worktree add ~/.moguri/worktrees/sample/wt-a", env), ["/home/generated/.moguri/worktrees/sample/wt-a"]);
 });
 
@@ -65,5 +69,9 @@ test("ending a session removes its own clean extra worktrees and keeps ones with
     rmSync(join(dirty, "unsaved.txt"));
     assert.deepEqual(await worktrees.cleanup("session-a"), { removed: [dirty], kept: [] });
     assert.deepEqual(await worktrees.cleanup("session-a"), { removed: [], kept: [] });
+    assert.deepEqual(await worktrees.sweep(14), []);
+    assert.deepEqual(await worktrees.sweep(0, Date.now() + 30 * 86_400_000), []);
+    assert.deepEqual(await worktrees.sweep(14, Date.now() + 30 * 86_400_000), [other]);
+    assert.equal(existsSync(other), false);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });

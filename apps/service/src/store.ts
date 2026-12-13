@@ -13,6 +13,7 @@ import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } f
 import { hasRepositoryWorkflowHistory } from "../../../packages/protocol/src/repository-trust.ts";
 import { AUTOMATIONS_SCHEMA } from "../../../packages/protocol/src/automations.ts";
 import { HARNESS_LIMITS_SCHEMA, INTERRUPTED_SESSIONS_SCHEMA } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { WORKSPACE_PREFERENCES_SCHEMA } from "../../../packages/protocol/src/platform.ts";
 import { DEPENDENCY_ROUNDUPS_SCHEMA } from "../../../packages/protocol/src/dependency-roundups.ts";
 import { PERSONAS_SCHEMA } from "../../../packages/protocol/src/personas.ts";
 import { issueContent } from "./observation-content.ts";
@@ -81,6 +82,8 @@ export const otlpGenAiSchemaMarker = "otlp_genai_schema";
 export const tokenlessUpdatesSchemaMarker = "tokenless_updates_schema";
 /** Protocol 131 marker: chats a harness usage limit stopped, and the setting that continues them after the reset (D92). */
 export const harnessLimitsSchemaMarker = HARNESS_LIMITS_SCHEMA;
+/** Protocol 132 marker: the workspace (worktree folder, scratch), saved-filter and video settings (D99). */
+export const workspacePreferencesSchemaMarker = WORKSPACE_PREFERENCES_SCHEMA;
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -900,6 +903,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=131; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 132 only adds optional settings (D99); no stored row changes.
+      if (version < 132) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(workspacePreferencesSchemaMarker);
+          this.db.exec("PRAGMA user_version=132; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1260,6 +1271,12 @@ export class EventStore {
       if (version >= 130) require(tokenlessUpdatesSchemaMarker, "tokenless updates");
       if (version < 131 && marker(harnessLimitsSchemaMarker) !== undefined) throw new Error("Premature harness limits schema marker. Original state was preserved.");
       if (version >= 131) require(harnessLimitsSchemaMarker, "harness limits");
+      if (version < 132 && marker(workspacePreferencesSchemaMarker) !== undefined) throw new Error("Premature workspace preferences schema marker. Original state was preserved.");
+      if (version >= 132) require(workspacePreferencesSchemaMarker, "workspace preferences");
+      if (version >= 4 && version < 132 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('settings.updated','workspace.saved') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "workspace.saved" && event.payload.workspace.placement !== undefined || event.event_type === "settings.updated" && (event.payload.settings.workspace !== undefined || event.payload.settings.savedFilters !== undefined || event.payload.settings.video !== undefined))) {
+        throw new Error("Actual placed worktrees or workspace, saved-filter or video settings cannot become a pre-132 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 131 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.interruption_recorded','settings.updated','session.pr_detected','agent.compacted','agent.usage','workspace.saved','session.created') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "session.pr_detected" || event.event_type === "agent.compacted" ||
           event.event_type === "workspace.saved" && event.payload.workspace.group !== undefined || event.event_type === "session.created" && event.payload.groupRoot !== undefined ||

@@ -3212,3 +3212,39 @@ they run several authenticated requests in sequence.
   uncommitted or untracked work; others stay and are logged. The prompt rule
   and the round wrap-up say the same. Moguri's own managed session worktrees
   are unchanged.
+
+## D99. Worktree modes, saved filters and video settings
+
+**Decision, 2026-12-13.** Owner request. Protocol 132: optional
+`settings.workspace`, `settings.savedFilters`, `settings.video` and
+`ManagedWorkspace.placement`; step 132 adds the
+`workspace_preferences_schema` marker and the lineage check refuses those
+values in older state.
+
+- **Modes.** `settings.workspace.mode` decides where a session works on a Git
+  project. `home` (default) creates the session worktree at
+  `<worktreesFolder>/<repository>/wt-<topic>`, `worktreesFolder` defaulting to
+  `$HOME/.moguri/worktrees`. `repository` creates it at
+  `<repository>/.moguri/worktrees/wt-<topic>`; `.moguri/` is added to the
+  repository's `info/exclude` at once and to the worktree's `.gitignore`, so
+  the first pull request carries the entry. `direct` works in the
+  repository's own checkout on local branches. A project's own
+  `repo.workspaceMode` still wins for that project, and projects from a
+  workspace folder always get a worktree.
+- **Placement.** A placed worktree records `placement { kind, parent }` and
+  must stay at `<parent>/wt-…`; a restored worktree returns to its own path.
+  Moguri's virtual disk, when on, still holds new worktrees. Group chat member
+  worktrees stay in the state folder (D97). A service started with an
+  explicit `MOGURI_STATE_DIR` and no `MOGURI_WORKTREES_DIR` keeps worktrees
+  inside that state folder unless Settings names a folder.
+- **Agent-made worktrees.** The D98 policy follows the setting: the allowed
+  target is `<worktreesFolder>/<repository>/wt-<topic>`, plus
+  `<repository>/.moguri/worktrees/wt-<topic>` in `repository` mode.
+- **Stale cleanup.** A recorded agent-made worktree with no uncommitted or
+  untracked work that nothing touched for `staleWorktreeDays` (default 14, 0
+  off) is removed when any session is archived or deleted. Session worktrees
+  keep their archive cleanup (D46).
+- **Saved filters.** `settings.savedFilters` holds up to 100 named session
+  searches (`id`, `name`, `query`) for clients to offer again.
+- **Video.** `settings.video` holds the frame rate (default 5 FPS), frame cap
+  (default 120) and audio transcription switch for video attachments.

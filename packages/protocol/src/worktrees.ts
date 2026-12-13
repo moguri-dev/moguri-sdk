@@ -22,6 +22,11 @@ export interface ManagedWorkspace {
    * members, instead of `<state>/worktrees/<projectId>/<id>`.
    */
   group?: { sessionId: string; folder: string };
+  /**
+   * Protocol 132 (D99): the worktree lives at `<parent>/<its own folder name>` instead of the profile state folder: `home` under the
+   * user's worktrees folder (`<folder>/<repository>`), `repository` inside the repository (`<repository>/.moguri/worktrees`).
+   */
+  placement?: { kind: "home" | "repository"; parent: string };
 }
 export interface ParkedWorkspace {
   branch: string; head: string; remoteRef: string; remote: string | null; remoteBranch: string | null;

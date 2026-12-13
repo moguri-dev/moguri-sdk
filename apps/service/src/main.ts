@@ -1,3 +1,4 @@
+import { installedWorktreesHome } from "./extra-worktrees.ts";
 import { stateDirectory } from "../../../packages/client/src/node.ts";
 import { startService } from "./server.ts";
 import { stateLocationDirectory } from "../../../packages/client/src/state-location.ts";
@@ -15,7 +16,8 @@ if (import.meta.main) {
     delete process.env[SERVICE_LAUNCH_GENERATION_ENV];
     const installed = await pinnedInstalledApplication();
     const service = await startService({ stateDir: stateDirectory(), launch, storage: { locatorDirectory: stateLocationDirectory(), explicitOverride: Boolean(process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0") },
-      platform: { sandbox: { distribution: installed ? join(installed.root, "Contents", "Resources", "moguri-native") : undefined },
+      // D99: worktrees default to $HOME/.moguri/worktrees; an explicitly isolated state folder keeps them inside itself.
+      platform: { worktreesHome: installedWorktreesHome(process.env), sandbox: { distribution: installed ? join(installed.root, "Contents", "Resources", "moguri-native") : undefined },
         // D89: the Moguri docs and code an "ask Moguri" chat works in, bundled with the app or pointed to explicitly.
         reference: process.env.MOGURI_REFERENCE_DIR || (installed ? join(installed.root, "Contents", "Resources", "moguri-reference") : undefined) },
       updates: { version: installed?.version ?? runtimeBuildVersion(), installationRoot: installed?.root },

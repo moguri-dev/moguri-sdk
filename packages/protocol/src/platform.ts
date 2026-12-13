@@ -322,8 +322,37 @@ export const SettingsSchema = object({
    * Protocol 117 (D54). How Moguri addresses the user. Optional and per profile; when set, the name is added to each chat's system prompt
    * (so it reaches that chat's model provider) and to desktop greetings. It grants nothing.
    */
-  user: Type.Optional(object({ name: Type.Optional(Type.String({ minLength: 1, maxLength: 80, pattern: "^[^\\u0000-\\u001f\\u007f<>]+$" })) })),
+  user: Type.Optional(object({ name: Type.Optional(Type.String({ minLength: 1, maxLength: 80, pattern: "^[^\\u0000-\\u001f\\u007f<>]+$" })) })),  /**
+   * Protocol 132 (D99). Where sessions work on a Git project.
+   * `mode`: `home` (absent) puts every worktree at `<worktreesFolder>/<repository>/wt-<topic>`, `repository` puts it inside the
+   * repository at `<repository>/.moguri/worktrees/wt-<topic>` (and ignores `.moguri/` in Git), `direct` works in the repository's own
+   * checkout on local branches. A project's own `repo.workspaceMode` still wins for that project.
+   * `worktreesFolder`: the absolute folder for `home`; absent means `$HOME/.moguri/worktrees`.
+   * `staleWorktreeDays`: a session-made worktree with no uncommitted work that nothing touched for this many days is removed;
+   * absent means 14, 0 turns it off.
+   * `scratch`: sessions may also work in their own folder under the system temporary directory, removed when the session ends;
+   * absent means on.
+   */
+  workspace: Type.Optional(object({
+    mode: Type.Optional(Type.Union([Type.Literal("home"), Type.Literal("repository"), Type.Literal("direct")])),
+    worktreesFolder: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+    staleWorktreeDays: Type.Optional(Type.Integer({ minimum: 0, maximum: 3650 })),
+    scratch: Type.Optional(Type.Boolean()) })),
+  /** Protocol 132 (D99). Named session searches the user saved to reuse, such as `project: test state: error`. */
+  savedFilters: Type.Optional(Type.Array(object({ id, name: Type.String({ minLength: 1, maxLength: 80 }), query: Type.String({ minLength: 1, maxLength: 2000 }) }), { maxItems: 100 })),
+  /**
+   * Protocol 132 (D99). How a video attachment reaches a model: frames sampled at `fps` (absent means 5) up to `maxFrames` (absent
+   * means 120), and its audio track transcribed separately unless `transcribeAudio` is false.
+   */
+  video: Type.Optional(object({ fps: Type.Optional(Type.Number({ minimum: 0.1, maximum: 30 })), maxFrames: Type.Optional(Type.Integer({ minimum: 1, maximum: 600 })),
+    transcribeAudio: Type.Optional(Type.Boolean()) })),
 });
+/** Protocol 132 store marker for the workspace, saved-filter and video settings (D99). */
+export const WORKSPACE_PREFERENCES_SCHEMA = "workspace_preferences_schema";
+export const DEFAULT_STALE_WORKTREE_DAYS = 14;
+export const REPOSITORY_WORKTREES = ".moguri/worktrees";
+export const DEFAULT_VIDEO_FPS = 5;
+export const DEFAULT_VIDEO_MAX_FRAMES = 120;
 /** Preset ages offered for automatic archive and deletion; saved custom values stay valid. */
 export const RETENTION_DAY_CHOICES = [1, 7, 30, 60, 90] as const;
 export type UserSettings = Static<typeof SettingsSchema>;
@@ -376,7 +405,7 @@ const section = Type.Union([
   Type.Literal("decisions"),
   Type.Literal("guidance"), Type.Literal("shortcuts"), Type.Literal("lifecycle"), Type.Literal("integrations"),
   Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("prTour"), Type.Literal("scriptReview"),
-  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"),
+  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("video"),
 ]);
 export const PlatformCommandSchema = Type.Union([
   OtlpCommandSchema,

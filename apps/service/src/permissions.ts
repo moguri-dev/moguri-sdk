@@ -102,6 +102,11 @@ export function validateSettings(settings: UserSettings): void {
   if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId].some((modelId) => agentHarnessOf(modelId))) {
     throw new MoguriError("agent_harness_model", "Agent harness models (Claude Agent, Codex Agent) run your installed CLI and cannot serve as a naming, decision or finishing model. Choose a Moguri model.");
   }
+  if (settings.workspace?.worktreesFolder !== undefined && (!isAbsolute(settings.workspace.worktreesFolder) || /[\0\r\n]/.test(settings.workspace.worktreesFolder))) {
+    throw new MoguriError("workspace_folder", "Choose an absolute worktrees folder without control characters, or clear it to use ~/.moguri/worktrees.");
+  }
+  const filterIds = new Set((settings.savedFilters ?? []).map((filter) => filter.id));
+  if (filterIds.size !== (settings.savedFilters ?? []).length) throw new MoguriError("saved_filter_id", "Saved filter IDs must be unique.");
   const sourceIds = new Set<string>();
   for (const source of settings.skillSources ?? []) {
     if (sourceIds.has(source.id)) throw new MoguriError("skill_source_id", "Skill source IDs must be unique within the profile.");
@@ -185,7 +190,7 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {
     if (typeof call.arguments.command !== "string") return { decision: "deny", reason: "Provide one exact literal command." };
     // Extra worktrees live only under Moguri's worktree folder, whatever the autonomy level or remembered approvals.
-    const misplaced = !context || context.env === "Local" ? extraWorktreeDenial(call.arguments.command) : null;
+    const misplaced = !context || context.env === "Local" ? extraWorktreeDenial(call.arguments.command, process.env, settings.workspace) : null;
     if (misplaced) return { decision: "deny", actor: "policy", reason: misplaced };
     // D90: Autopilot trusts ordinary scripts and shell expressions; only changes beyond the project still ask.
     const blocked = automatic ? null : unreviewedScriptCommand(call.arguments.command, 0, new Set(context?.trustedScripts ?? []));
