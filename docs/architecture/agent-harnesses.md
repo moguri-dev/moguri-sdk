@@ -66,9 +66,12 @@ user's consent to run their installed executable. Discovery then:
    are discarded. Exit 1 or `none` means not signed in.
 
 Probes start no session, MCP server, hook or model call. They have a 10-second
-deadline and kill their own process group on timeout. Sonnet, Opus and Haiku
-aliases (`claude-agent.sonnet` and so on) become selectable only after a
-successful probe against the current settings.
+deadline and kill their own process group on timeout. Sonnet, Opus, Fable and
+Haiku aliases (`claude-agent.sonnet` and so on) become selectable only after a
+successful probe against the current settings. Each alias is passed to
+`claude --model` unchanged, so it resolves to the account's current model of
+that tier (`fable` is Fable 5.2 on the Anthropic API). An account or Claude
+Code version without Fable reports Claude Code's own error for that turn.
 
 ## Turn lifecycle
 
