@@ -293,13 +293,12 @@ export interface PlatformOptions extends WorkspaceOptions, SessionWorkspaceOptio
 export function workflowMediaGuidance(settings: ProjectSettings): string {
   const defaults = projectWorkflowDefaults(settings), command = settings.repo.installerCommand;
   const screenshots = defaults.screenshots === "ui-changes" ?
-    "Screenshots: whenever a change affects anything a person sees (web, desktop, mobile or terminal UI), capture each affected screen after the change, and before it when practical. Use take_screenshot on the Browser pane or the playwright tool against the app started with the project's usual dev command, under normal approvals. Include the images in your final response and say plainly when one couldn't be captured. In a pull request description show them before/after, in a <details> block when over three. Screenshots supplement tests; they never replace them." :
+    "Screenshots: when a change affects what a person sees (web, desktop, mobile, terminal), capture each affected screen after it, and before it when practical, with take_screenshot on the Browser pane or the playwright tool on the app run with the project's usual dev command, under normal approvals. Put them in your final response and pull request, before/after, in <details> when over three; ![x](out/x.mp4) embeds a workspace image or video. Say when one couldn't be captured. They supplement tests, never replace them." :
     "Screenshots: this project's user opted out of automatic UI screenshots. Capture them only when asked.";
   const installers = defaults.installers === "build" ?
     `Installer: this project's user wants an installer built when a session's work is done. As the final step of a task that changed this repository, after checks pass, run ${command ? `\`${command}\`` : "the project's own installer command"} once in this session's workspace under normal approvals, then report the generated installer's path (for example a .dmg). Skip it for read-only or no-change tasks, and report a failed build instead of claiming an installer exists.` :
     `Installer: don't build installers (DMG, MSI, AppImage and similar) unless the user asks${defaults.installers === "ask" ? "; Moguri asks the user separately whether to build them for this project" : ""}.`;
-  const media = "Media: ![demo](out/demo.mp4) shows a workspace image or video inline.";
-  return `${screenshots}\n${media}\n${installers}`;
+  return `${screenshots}\n${installers}`;
 }
 /** Service rule appended to every effective prompt, independent of the user's editable system prompt. */
 /** Kept short: it is in every Moguri system prompt. Background commands that finish after the turn get a lifecycle follow-up turn. */
