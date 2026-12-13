@@ -18,7 +18,7 @@ export interface FolderDiscovery {
 }
 export interface DiscoveryLimits { depth: number; entries: number; ms: number; repositories: number }
 const DEFAULT_LIMITS: DiscoveryLimits = { depth: WORKSPACE_FOLDER_SCAN_DEPTH, entries: 20_000, ms: 10_000, repositories: WORKSPACE_FOLDER_MAX_REPOSITORIES };
-const SKIPPED_DIRECTORIES = new Set(["node_modules"]);
+const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".moguri", ".Trash", ".cache", ".npm"]);
 const missing = (error: unknown) => error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code));
 const inside = (root: string, path: string) => path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
 
@@ -34,7 +34,10 @@ async function gitMarker(directory: string): Promise<"repository" | "linked" | n
   } catch (error) { if (missing(error)) return null; throw error; }
 }
 
-/** Read-only, bounded discovery. It never follows links, enters dot folders or node_modules, or descends below a repository root. */
+/**
+ * Read-only, bounded discovery. It never follows links, enters node_modules or descends below a repository root. A dot folder
+ * that is itself a repository (for example `.github-private`) is found; any other dot folder is not entered.
+ */
 export async function discoverRepositories(path: string, skip: readonly string[], signal: AbortSignal, limits: DiscoveryLimits = DEFAULT_LIMITS): Promise<FolderDiscovery> {
   if (!isAbsolute(path)) throw new MoguriError("workspace_folder_path", "Choose an absolute folder path.", 400);
   let canonical;
@@ -43,13 +46,13 @@ export async function discoverRepositories(path: string, skip: readonly string[]
     throw error;
   }
   const root = await sourceRoot(canonical).catch(() => { throw new MoguriError("workspace_folder_path", "Choose a real folder, not a file or link.", 400); });
-  const deadline = Date.now() + limits.ms, repositories: DiscoveredRepository[] = [], pending = [{ directory: canonical, depth: 0 }];
+  const deadline = Date.now() + limits.ms, repositories: DiscoveredRepository[] = [], pending: { directory: string; depth: number; hidden?: boolean }[] = [{ directory: canonical, depth: 0 }];
   let entries = 0, linkedWorktrees = 0, complete = true, diagnostic: string | null = null;
   const stop = (reason: string) => { complete = false; diagnostic = reason; pending.length = 0; };
   while (pending.length) {
     signal.throwIfAborted();
     if (Date.now() >= deadline) { stop("The scan took too long and stopped early. Choose a smaller folder to see everything."); break; }
-    const { directory, depth } = pending.shift()!;
+    const { directory, depth, hidden } = pending.shift()!;
     if (skip.some((excluded) => inside(excluded, directory))) continue;
     const marker = await gitMarker(directory);
     if (marker === "linked") { linkedWorktrees++; continue; }
@@ -59,7 +62,7 @@ export async function discoverRepositories(path: string, skip: readonly string[]
       repositories.push({ path: directory, relative, name: basename(directory) || directory });
       continue;
     }
-    if (depth >= limits.depth) continue;
+    if (hidden || depth >= limits.depth) continue;
     let children;
     try { children = await readdir(directory, { withFileTypes: true }); } catch (error) {
       if (missing(error) || error instanceof Error && "code" in error && ["EACCES", "EPERM"].includes(String(error.code))) continue;
@@ -67,7 +70,8 @@ export async function discoverRepositories(path: string, skip: readonly string[]
     }
     for (const child of children.sort((left, right) => left.name.localeCompare(right.name))) {
       if (++entries > limits.entries) { stop("The folder has too many entries and the scan stopped early. Choose a smaller folder."); break; }
-      if (child.isDirectory() && !child.name.startsWith(".") && !SKIPPED_DIRECTORIES.has(child.name)) pending.push({ directory: join(directory, child.name), depth: depth + 1 });
+      if (!child.isDirectory() || SKIPPED_DIRECTORIES.has(child.name)) continue;
+      pending.push({ directory: join(directory, child.name), depth: depth + 1, ...(child.name.startsWith(".") ? { hidden: true } : {}) });
     }
   }
   const after = await sourceRoot(canonical).catch(() => null);

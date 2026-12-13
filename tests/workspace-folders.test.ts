@@ -32,13 +32,15 @@ async function generatedWorkspace(root: string) {
 }
 const errorCode = (code: string) => (error: unknown) => (error as { code?: string }).code === code;
 
-test("discovery lists real repositories without following links, entering repositories or hidden folders", async () => {
+test("discovery lists real repositories, dot-folder repositories included, without following links or entering repositories and other hidden folders", async () => {
   const f = await setupFixture();
   try {
     const root = join(f.directory, "workspace");
     await generatedWorkspace(root);
+    // A dot folder that is itself a repository is importable; repositories nested in other dot folders stay hidden.
+    await repository(join(root, ".generated-private"));
     const result = await discoverRepositories(root, [join(f.directory, "state")], AbortSignal.timeout(10_000));
-    assert.deepEqual(result.repositories.map((repository) => repository.relative), ["alpha", "group/beta"]);
+    assert.deepEqual(result.repositories.map((repository) => repository.relative), [".generated-private", "alpha", "group/beta"]);
     assert.equal(result.linkedWorktrees, 1);
     assert.equal(result.complete, true);
     const limited = await discoverRepositories(root, [], AbortSignal.timeout(10_000), { depth: 3, entries: 100, ms: 10_000, repositories: 1 });
