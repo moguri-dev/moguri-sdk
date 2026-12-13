@@ -21,6 +21,9 @@ import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
 import { ExtraWorktrees } from "./extra-worktrees.ts";
+import { discoverConfigSync } from "./config-discovery.ts";
+import { harnessConfigProvider } from "../../../packages/protocol/src/config-discovery.ts";
+import { agentConfigHome } from "./project-policy.ts";
 import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
 import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
@@ -6501,7 +6504,12 @@ export class ControlPlane extends EventEmitter {
       const readOnly = current.mode === "read-only" || current.readOnly === true;
       const instructions = this.projection.settings.values.instructions.trim();
       const scratch = !readOnly && this.scratchEnabled(current) ? ensureSessionScratch(current.id) : null;
-      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
+      // D99: the harness reads its own format by itself; Moguri points it at the other formats found on disk, strongest first.
+      const original = current.projectId ? this.projection.projects.find((project) => project.id === current.projectId)?.path : undefined;
+      const foreign = current.controls.env === "Local" ? discoverConfigSync({ repository: root, workspace: original ? dirname(original) : null, home: agentConfigHome() }, harnessConfigProvider(harness))
+        .filter((config) => config.applied).slice(0, 16).map((config) => config.path) : [];
+      const configuration = foreign.length ? ` Also read and follow these instruction files before working, strongest first; AGENTS.md wins over tool-specific files: ${foreign.join(", ")}.` : "";
+      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${configuration}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();

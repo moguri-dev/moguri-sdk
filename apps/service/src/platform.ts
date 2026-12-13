@@ -43,6 +43,10 @@ import { authorizeTool, validateSettings } from "./permissions.ts";
 import { WorkspaceRuntime, type WorkspaceOptions } from "./workspace.ts";
 import { SessionWorkspace, type SessionWorkspaceHost, type SessionWorkspaceOptions, type WorkspaceFinish } from "./session-workspace.ts";
 import { assertFolderName, assertSessionTool, folderPolicy, matchesFolder } from "./project-policy.ts";
+import { agentConfigHome } from "./project-policy.ts";
+import { discoverConfig } from "./config-discovery.ts";
+import { harnessConfigProvider } from "../../../packages/protocol/src/config-discovery.ts";
+import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
 import { pullRequestLink } from "./project-integrations.ts";
 import { SessionPrObserver } from "./session-prs.ts";
 import type { OAuthOptions } from "./mcp-oauth.ts";
@@ -1066,6 +1070,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       return this.host.modelReadiness(query, signal ?? AbortSignal.timeout(15_000));
     }
     if (query.type === "script.review.read") return this.scriptReviews.read(query);
+    if (query.type === "project.config.discover") {
+      const project = this.project(query.projectId);
+      return { type: query.type, configs: await discoverConfig({ repository: project.path, home: agentConfigHome() }, harnessConfigProvider(agentHarnessOf(query.modelId))) };
+    }
     if (query.type === "repository.trust.preview") return { type: query.type, preview: await this.repositoryTrust.preview(query.projectId, signal ?? AbortSignal.timeout(30_000)) };
     if (isQueuedCommandQuery(query)) {
       if (!this.host.commandQuery) throw new MoguriError("command_query_unavailable", "This host has no exact queued-command result reader. No input or result was reconstructed.", 409);

@@ -3248,3 +3248,25 @@ values in older state.
   searches (`id`, `name`, `query`) for clients to offer again.
 - **Video.** `settings.video` holds the frame rate (default 5 FPS), frame cap
   (default 120) and audio transcription switch for video attachments.
+- **Temporary folder.** Unless `settings.workspace.scratch` is false, each
+  Local session may also use its own folder under the system temporary
+  directory (`<tmp>/moguri/<session>`). File tools accept paths inside it,
+  Claude Agent gets it as an additional directory, and it is removed when the
+  session is archived or deleted.
+- **Update progress and patching.** `UpdateStatus.progress` reports the live
+  phase (`checking`, `downloading`, `patching`, `verifying`), bytes and
+  percent; it is never stored. With an installed app, the updater reads the
+  release archive's index by byte range, copies every file whose path, size
+  and CRC-32 match the installed one, and fetches only changed files. The
+  staged tree must match the release bundle digest exactly as before. When
+  ranges are refused, more than 300 files or 60% of the archive would be
+  fetched, or anything fails, the whole archive is downloaded and verified.
+- **Agent configuration.** Moguri finds instruction, MCP, skill and command
+  files in `.moguri`, `.agents`, `.github`, `.claude`, `.codex` and `.cursor`
+  (repository, the folder holding it, and home) besides `AGENTS.md` and
+  `mcp.json` (`project.config.discover`). Precedence: neutral files, then the
+  running tool's own format, then `.moguri`, `.agents`, `.github`, then other
+  tools' formats. Moguri models get the instruction files in that order after
+  project instructions and AGENTS.md; a harness reads its own format itself
+  and is pointed at the rest. Discovered MCP files are reported, never
+  enabled by themselves.

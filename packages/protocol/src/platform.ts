@@ -63,6 +63,8 @@ import { WorkflowCommandSchema } from "./workflows.ts";
 export * from "./workflows.ts";
 import { ScriptReviewCommandSchema, ScriptReviewQuerySchema, type ScriptReviewResponse, type ScriptReviewsSnapshot } from "./script-reviews.ts";
 export * from "./script-reviews.ts";
+import { ConfigDiscoveryQuerySchema, type ConfigDiscoveryResponse } from "./config-discovery.ts";
+export * from "./config-discovery.ts";
 import { RepositoryTrustCommandSchema, RepositoryTrustQuerySchema, type RepositoryTrustResponse, type RepositoryTrustSnapshot } from "./repository-trust.ts";
 export * from "./repository-trust.ts";
 import { QueuedCommandCommandSchema, QueuedCommandQuerySchema, type QueuedCommandResponse, type QueuedCommandsSnapshot } from "./queued-commands.ts";
@@ -513,6 +515,7 @@ export const QuerySchema = Type.Union([
   ModelReadinessTargetQuerySchema,
   ScriptReviewQuerySchema,
   RepositoryTrustQuerySchema,
+  ConfigDiscoveryQuerySchema,
   QueuedCommandQuerySchema,
   PricingQuerySchema,
   KanbanQuerySchema,
@@ -724,6 +727,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | ModelReadinessTargetResponse
   | ScriptReviewResponse
   | RepositoryTrustResponse
+  | ConfigDiscoveryResponse
   | PricingResponse
   | KanbanResponse
   | SkillGatewayResponse

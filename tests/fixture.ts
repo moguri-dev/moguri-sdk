@@ -66,6 +66,8 @@ export async function homeCommand(sdk: MoguriSdk, sessionId: string, command: st
   return sdk.tools.execute(sessionId, tool.name, { command, timeoutMs }, tool.schemaDigest);
 }
 
+// Tests never read the developer's own global agent configuration (~/.claude, ~/.codex, ...).
+process.env.MOGURI_AGENT_CONFIG_HOME ??= "";
 // Generous by default: only a condition that is late waits longer. MOGURI_TEST_TIME_SCALE stretches it on slower CI runners.
 export async function waitFor<T>(read: () => T | null | undefined | false, timeout = 20_000): Promise<NonNullable<T>> {
   const deadline = Date.now() + ciTime(timeout);

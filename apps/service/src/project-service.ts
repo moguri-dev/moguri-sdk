@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   defaultProjectConfiguration, defaultProjectSettings, defaultSettings, isRecord, McpServerSchema, MoguriError, parse,
   type Project, type ProjectConfiguration, type ProjectSettings, type SessionWorkspaceResponse, type Snapshot,
@@ -64,7 +64,9 @@ export class ProjectService {
     return { type: "project.sources", ...source, mcp, mcpPath: values.mcpPath, mcpDigest: mcp === null ? null : digest(mcp) };
   }
   async context(project: Project): Promise<string> {
-    return repositoryContext(project.path, this.configuration(project.id).values);
+    // A worktree's parent is Moguri's own folder, so workspace-level configuration is read beside the original repository.
+    const original = this.snapshot().projects.find((entry) => entry.id === project.id)?.path ?? project.path;
+    return repositoryContext(project.path, this.configuration(project.id).values, ".", dirname(original));
   }
   async repositories(project: Project, signal: AbortSignal) {
     const layout = await repositoryLayout(project.path, this.configuration(project.id).values.deniedFolders, signal);

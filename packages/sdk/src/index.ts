@@ -133,6 +133,8 @@ export class MoguriSdk extends TransportClient {
   readonly repositoryTrust = {
     get: (projectId: string) => this.getState().snapshot?.repositoryTrusts.find((trust) => trust.projectId === projectId),
     preview: (projectId: string) => this.query({ type: "repository.trust.preview", projectId }),
+    /** D99: agent configuration found on disk for this project (`.moguri`, `.agents`, `.github`, `.claude`, `.codex`, `.cursor`, AGENTS.md, mcp.json), strongest first. */
+    config: (projectId: string, modelId?: string) => this.query({ type: "project.config.discover", projectId, ...(modelId ? { modelId } : {}) }),
     trust: (preview: import("../../protocol/src/repository-trust.ts").RepositoryTrustPreview) => {
       if (preview.profileId !== this.profileId) throw new ClientError("repository_trust_profile", "Review repository trust in its exact connected profile. No cross-profile decision was sent.");
       return this.command({ type: "repository.trust.approve", projectId: preview.projectId, expectedRevision: preview.expectedRevision,
