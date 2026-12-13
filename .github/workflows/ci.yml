@@ -11,9 +11,41 @@ concurrency:
   group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: true
 jobs:
+  # A merge to main whose exact tree a branch run already verified (a squash or fast-forward merge of an up-to-date pull request)
+  # skips the repeat suite. Any other main commit, including a merge of a stale branch, is verified in full.
+  reuse:
+    name: Reuse a verified branch tree
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - id: check
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tree="$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)"
+          for head in "$SHA" $(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[].head.sha'); do
+            [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
+            run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$head&status=success&per_page=100" \
+              --jq '[.workflow_runs[] | select(.head_branch != "main")][0].html_url // empty')"
+            if [ -n "$run" ]; then
+              echo "::notice::Tree $tree already passed CI on a branch ($run); the full suite is not repeated on main."
+              echo "verified=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          done
+          echo "No successful branch run verified tree $tree; running the full suite."
   # Audit and types are the same on every runner, so they run once.
   static:
     name: Audit and typecheck
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -29,6 +61,8 @@ jobs:
   # Three macOS shards plus verify-sdk make four concurrent macOS jobs.
   test:
     name: Test (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +118,8 @@ jobs:
   # keeps CI at four macOS jobs; GitHub sometimes fails to acquire a fifth macOS arm64 runner.
   verify-sdk:
     name: Packed SDK and latency budgets (macos-15)
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

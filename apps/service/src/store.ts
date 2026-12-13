@@ -18,7 +18,7 @@ import { DEPENDENCY_ROUNDUPS_SCHEMA } from "../../../packages/protocol/src/depen
 import { PERSONAS_SCHEMA } from "../../../packages/protocol/src/personas.ts";
 import { issueContent } from "./observation-content.ts";
 import { hasNativeCandidateIdentityHistory, NATIVE_CANDIDATE_IDENTITY_SCHEMA } from "../../../packages/protocol/src/candidate-workspaces.ts";
-import { attachmentDigests, eventTypes, hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, isRecord, MoguriError, PROFILE_ID, PROTOCOL_VERSION, projectCandidateGeneration, type CandidateGenerationRecord, type CommandResult, type EventInput, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { attachmentDigests, eventTypes, hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, isRecord, MoguriError, PROFILE_ID, PROTOCOL_VERSION, projectCandidateGeneration, type CandidateGenerationRecord, type CommandResult, type EventInput, type LocalIssue, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const workspaceSchemaMarkers = ["queued_slash_schema", "project_folder_actions_schema", "sandbox_multi_root_schema"] as const;
@@ -240,10 +240,16 @@ function references(input: EventInput): string[] {
     default: return [];
   }
 }
+type PolledCard = { seq: number; actor: string; issue: LocalIssue; content?: unknown };
 export class EventStore {
   readonly db: DatabaseSync;
   private keys = new Map<string, Buffer>();
   private pending = new Map<string, string>();
+  /**
+   * Rows the startup compaction pass just authenticated and decoded, keyed by sequence with their exact stored text. The next read
+   * reuses an entry only for byte-identical row text whose scope key still exists, then drops them all.
+   */
+  private decoded = new Map<number, { data: string; event: StoredEvent }>();
   constructor(readonly path: string, private readonly masterKey = initialKey(path), keyId: string = randomUUID(), readonly profileId: string = PROFILE_ID) {
     if (masterKey.byteLength !== 32) throw new Error("A retention master key must contain exactly 32 bytes.");
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(profileId)) throw new Error("A store view needs an explicit safe profile identity. No Default fallback was used.");
@@ -1678,15 +1684,19 @@ export class EventStore {
       const data = this.validEvent(JSON.parse(String(row.data)), Number(row.seq)), key = this.key(scopeFor(data, data.artifact_id ?? null), false);
       return key ? this.validEvent({ ...data, payload: JSON.parse(unseal(data.payload, key, `event:${data.id}`)) }, data.seq) : null;
     };
-    const redundant: number[] = [], cards = new Map<string, { seq: number; actor: string; content: unknown }>();
+    const redundant: number[] = [], cards = new Map<string, PolledCard>();
     let issues = 0;
+    this.decoded.clear();
     for (const row of this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='issue.saved' ORDER BY seq").iterate()) {
       const event = decode(row);
       if (event?.event_type !== "issue.saved") continue;
+      if (event.profile_id === this.profileId) this.decoded.set(event.seq, { data: String(row.data), event });
       const owner = JSON.stringify([event.profile_id, event.project_id ?? null, event.payload.issue.id]), previous = cards.get(owner);
-      const content = issueContent(event.payload.issue);
-      if (previous && previous.actor === event.payload.actor && isDeepStrictEqual(previous.content, content)) { redundant.push(previous.seq); issues++; }
-      cards.set(owner, { seq: event.seq, actor: event.payload.actor, content });
+      const issue = event.payload.issue, card: PolledCard = { seq: event.seq, actor: event.payload.actor, issue };
+      // Changed text already proves a revision is not polling-only, so only an unchanged card pays for normalization.
+      if (previous && previous.actor === card.actor && previous.issue.title === issue.title && previous.issue.body === issue.body &&
+        isDeepStrictEqual(previous.content ??= issueContent(previous.issue), card.content = issueContent(issue))) { redundant.push(previous.seq); issues++; }
+      cards.set(owner, card);
     }
     const refreshes = new Map<string, { owner: string; scope: string; seqs: number[]; outcome?: string; digest: string | null }>();
     for (const row of this.db.prepare(`SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('job.started','job.progress','job.finished')
@@ -1824,16 +1834,17 @@ export class EventStore {
     this.keys.clear();
     const issueLinks = new Map(previous?.flatMap((event) => event.event_type === "issue.saved" && event.profile_id === this.profileId && event.payload.issue.github ?
       [[event.id, event.payload.issue.github] as const] : []) ?? []);
-    const events: StoredEvent[] = [];
+    const events: StoredEvent[] = [], compacted = legacyArtifactScopes ? new Map<number, { data: string; event: StoredEvent }>() : this.decoded;
+    this.decoded = new Map();
     for (const row of rows) {
-      const event: unknown = JSON.parse(String(row.data));
-      const data = this.validEvent(event, Number(row.seq));
+      const text = String(row.data), seq = Number(row.seq), reused = compacted.get(seq);
+      const data = reused?.data === text ? reused.event : this.validEvent(JSON.parse(text), seq);
       if (!allProfiles && data.profile_id !== this.profileId) continue;
       const encrypted: unknown = data.payload, legacy = scopeFor(data);
       const scope = legacyArtifactScopes && isRecord(encrypted) && encrypted.scope === legacy.scope ? legacy : scopeFor(data, data.artifact_id ?? null);
       const key = this.key(scope, false);
       if (!key) continue;
-      const decoded = this.validEvent({ ...data, payload: JSON.parse(unseal(data.payload, key, `event:${data.id}`)) }, Number(row.seq));
+      const decoded = reused?.data === text ? reused.event : this.validEvent({ ...data, payload: JSON.parse(unseal(data.payload, key, `event:${data.id}`)) }, seq);
       if (!legacyArtifactScopes && artifactIdentity(decoded) !== (data.artifact_id ?? null)) throw new Error("Artifact retention identity is corrupt. State was preserved.");
       if (decoded.event_type === "issue.saved") {
         // Reuse a validation witness only after authenticating the freshly decoded row and exact metadata.

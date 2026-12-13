@@ -77,7 +77,12 @@ microphones or live provider logins. Fresh macOS checkouts need
 [`ci.yml`](../.github/workflows/ci.yml) runs on pushes to every branch, so a
 pull request's head branch is verified before it merges; pull request events
 and tags do not trigger it. On `main` every commit keeps its own run; on other
-branches a new push cancels the superseded run. Audit
+branches a new push cancels the superseded run. A `main` commit whose exact Git
+tree already passed CI on another branch (a squash or fast-forward merge of an
+up-to-date pull request, found through the commit's associated pull requests)
+skips the suite: its first job links the verified branch run and the others
+show as skipped. Any other `main` commit, such as a merge of a branch behind
+`main`, runs everything. Audit
 and typecheck run once on Ubuntu. `npm test` runs on macOS and Ubuntu, split
 into three shards per OS, because one shared macOS runner needs about 100
 minutes for the whole suite. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
