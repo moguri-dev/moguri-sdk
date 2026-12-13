@@ -15,7 +15,7 @@ import { retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-stat
 test("attachment shortcuts distinguish sessions, local paths, projects and qualified GitHub references", () => {
   assert.deepEqual(parseAttachmentTrigger("Attach :remove-component"), { prefix: ":", query: "remove-component", start: 7 });
   assert.deepEqual(parseAttachmentTrigger("^/generated/folder/"), { prefix: "^", query: "/generated/folder/", start: 0 });
-  assert.deepEqual(parseAttachmentTrigger("@studio-duo/docs/README.md"), { prefix: "@", query: "studio-duo/docs/README.md", start: 0 });
+  assert.deepEqual(parseAttachmentTrigger("&studio-duo/docs/README.md"), { prefix: "&", query: "studio-duo/docs/README.md", start: 0 });
   assert.deepEqual(parseAttachmentTrigger("generated/example#137"), { prefix: "#", query: "generated/example#137", start: 0 });
   assert.equal(parseAttachmentTrigger("https://example.test/path"), null);
   assert.equal(projectIdentifier("Generated project !", ["Generated-project"]), "Generated-project-2");
@@ -89,8 +89,9 @@ test("GitHub shortcuts resolve the current repository, detect PRs and verify imm
     execFileSync("git", ["-C", fixture.project, "init", "--quiet"]);
     execFileSync("git", ["-C", fixture.project, "remote", "add", "origin", "https://github.com/generated/example.git"]);
     assert.equal((await sdk.attachments.githubPreview(fixture.sessionId, "#7")).preview.kind, "github_pr");
-    const source = "@generated/example/README.md", preview = (await sdk.attachments.githubPreview(fixture.sessionId, source)).preview;
+    const source = "&generated/example/README.md", preview = (await sdk.attachments.githubPreview(fixture.sessionId, source)).preview;
     assert.equal(preview.kind, "github_file"); assert.equal(preview.text, text);
+    assert.equal((await sdk.attachments.githubPreview(fixture.sessionId, "@generated/example/README.md")).preview.digest, preview.digest, "the older @ form still resolves the same file");
     text = "Generated changed remote file.\n";
     await assert.rejects(() => sdk.attachments.github(fixture.sessionId, source, "public", preview.digest, true), /changed after preview/);
     const fresh = (await sdk.attachments.githubPreview(fixture.sessionId, source)).preview;

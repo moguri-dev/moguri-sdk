@@ -167,13 +167,19 @@ export function stricterBudget(a: Static<typeof SessionBudgetSchema>, b: Static<
 }
 
 const stripCode = (text: string) => text.replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+/** Characters that may not directly precede a persona `@`, so emails and paths (`a@b`, `x/@y`, `foo.@bar`) never mention one. */
+const MENTION_BLOCKERS = "A-Za-z0-9_.@/\\\\-";
+const mentionBlocker = new RegExp(`[${MENTION_BLOCKERS}]`);
+const mentionPattern = new RegExp(`(^|[^${MENTION_BLOCKERS}])@([A-Za-z][A-Za-z0-9-]{0,30}[A-Za-z0-9])(?![A-Za-z0-9_@/\\\\-]|\\.[A-Za-z0-9])`, "g");
+/** Whether an `@` at `index` of `text` sits on the boundary where a persona mention may start. */
+export const personaMentionBoundary = (text: string, index: number): boolean => index === 0 || !mentionBlocker.test(text[index - 1]!);
 /**
  * The distinct `@handle` tokens in a message, in order, outside code. A mention is only a request to start an
  * enabled persona; it grants no permission. Emails and paths (`a@b`, `x/@y`) are not mentions.
  */
 export function personaMentions(text: string): string[] {
   const handles: string[] = [];
-  for (const match of stripCode(text).matchAll(/(^|[^A-Za-z0-9_.@/\\-])@([A-Za-z][A-Za-z0-9-]{0,30}[A-Za-z0-9])(?![A-Za-z0-9_@/\\-]|\.[A-Za-z0-9])/g)) {
+  for (const match of stripCode(text).matchAll(mentionPattern)) {
     const handle = match[2]!.toLowerCase();
     if (!handles.includes(handle)) handles.push(handle);
   }

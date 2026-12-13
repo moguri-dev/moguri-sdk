@@ -4,6 +4,16 @@ import {
 } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
+/**
+ * Personas an `@partial` in a chat of `projectId` (null: project-free) may mention: enabled, mentions on and in scope,
+ * matched by case-insensitive handle prefix (a leading `@` is ignored) and sorted by handle. Client-side autocomplete only.
+ */
+export function matchingPersonas(personas: Persona[], partial: string, projectId: string | null): Persona[] {
+  const prefix = partial.replace(/^@/, "").toLowerCase();
+  return personas.filter((persona) => persona.status === "enabled" && persona.mention && (persona.projectId === null || persona.projectId === projectId) &&
+    persona.handle.toLowerCase().startsWith(prefix)).sort((a, b) => a.handle.localeCompare(b.handle));
+}
+
 /** Taggable personas (protocol 119, #10). Definitions start disabled; tagging an enabled one starts a linked subsession. */
 export function createPersonasApi(sdk: MoguriSdk) {
   const list = () => sdk.getState().snapshot?.personas ?? [];
@@ -14,6 +24,8 @@ export function createPersonasApi(sdk: MoguriSdk) {
   };
   return {
     list,
+    /** Enabled, mentionable personas in scope for a chat of `projectId` whose handle starts with `partial` (see `matchingPersonas`). */
+    matching: (partial: string, projectId: string | null) => matchingPersonas(list(), partial, projectId),
     runs: (personaId?: string) => (sdk.getState().snapshot?.personaRuns ?? []).filter((run) => personaId === undefined || run.personaId === personaId),
     presets: () => structuredClone(personaPresets),
     get: record,

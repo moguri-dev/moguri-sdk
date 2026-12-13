@@ -281,7 +281,7 @@ export class ContextInputs {
       }
       input = `https://github.com/${repository}/issues/${short[2]}`;
     }
-    const remoteFile = input.match(/^@?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(.+)$/);
+    const remoteFile = input.match(/^[&@]?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(.+)$/);
     if (remoteFile) return this.githubFile(remoteFile[1]!, remoteFile[2]!, access, root?.path ?? this.stateDir);
     let url: URL;
     try { url = new URL(input); } catch { throw new MoguriError("attachment_github", "Use an exact https://github.com/OWNER/REPO/issues/NUMBER or /pull/NUMBER URL."); }
