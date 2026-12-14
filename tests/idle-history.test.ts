@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startService, startupHealth } from "../apps/service/src/server.ts";
+import { EventStore } from "../apps/service/src/store.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { MoguriSdk, type EventInput, type LocalIssue } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -114,6 +118,29 @@ test("startup compaction drops polling-only card revisions and repeated refresh 
     const ids = new Set(restarted.store.events().map((event) => event.id));
     assert.ok(retained.every((event) => ids.has(event.id)), "an ordinary later start removes nothing");
   } finally { await restarted?.close(); await fixture.close(); }
+});
+
+test("the first read after compaction reuses its decoded rows only while their exact text and scope key remain", async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-compaction-handoff-"))), path = join(directory, "state.sqlite"), key = randomBytes(32);
+  const open = () => new EventStore(path, key, "generated-key-id");
+  let store = open();
+  try {
+    store.commit([...generatedIssueRevisions("generated-kept-project", 600, 3), ...generatedIssueRevisions("generated-forgotten-project", 600, 3)]);
+    store.close(); store = open();
+    const fresh = store.events();
+    assert.equal(store.compactPollingHistory().issues, 0, "changed revisions are never polling-only");
+    assert.deepEqual(store.events(), fresh);
+    store.compactPollingHistory(0);
+    // A peer forgets the project the way a committed deletion does.
+    for (const row of store.db.prepare("SELECT scope FROM retention_keys WHERE project_id=?").all("generated-forgotten-project")) {
+      store.db.prepare("INSERT INTO retention_forgotten VALUES (?,?)").run(String(row.scope), new Date().toISOString());
+    }
+    store.db.prepare("DELETE FROM retention_keys WHERE project_id=?").run("generated-forgotten-project");
+    const read = store.events();
+    assert.equal(read.length, 600);
+    assert.ok(read.every((event) => event.project_id === "generated-kept-project"), "a decoded row never outlives its scope key");
+    assert.deepEqual(read, fresh.filter((event) => event.project_id === "generated-kept-project"));
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test("startup health names a dominant background event type before history becomes slow", () => {

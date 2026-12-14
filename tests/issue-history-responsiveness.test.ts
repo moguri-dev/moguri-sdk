@@ -70,7 +70,7 @@ test("overwritten historical issue sources are still checked after cached valida
 
 test("cold issue-source revision reuse cannot bypass complete schema checks or change valid retained observations", async (t) => {
   for (const change of ["node", "database", "repo", "number", "url", "state", "reason", "updated", "checked", "source", "title", "body",
-    "unknown-undefined", "nested-invalid", "valid-observation"] as const) await t.test(change, () => {
+    "uppercase-digest", "long-time", "empty-time", "unknown-undefined", "nested-invalid", "valid-observation"] as const) await t.test(change, () => {
     const history = retained(generatedIssueRevisions("generated-project", 2, 1));
     const event = history[1];
     assert.ok(event?.event_type === "issue.saved" && event.payload.issue.github);
@@ -87,6 +87,9 @@ test("cold issue-source revision reuse cannot bypass complete schema checks or c
     if (change === "source") link.sourceDigest = "generated-invalid-digest";
     if (change === "title") link.titleDigest = "generated-invalid-digest";
     if (change === "body") link.bodyDigest = "generated-invalid-digest";
+    if (change === "uppercase-digest") link.sourceDigest = link.sourceDigest.toUpperCase();
+    if (change === "long-time") link.updatedAt = link.updatedAt.padEnd(41, " ");
+    if (change === "empty-time") link.checkedAt = "";
     if (change === "unknown-undefined") Reflect.set(link, "generatedUnknown", undefined);
     if (change === "nested-invalid") link.pullRequests.push({ url: "https://github.com/generated/responsiveness/pull/1",
       repo: "generated/responsiveness", number: 0, state: "open", checkedAt: null, diagnostic: null });

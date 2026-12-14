@@ -697,7 +697,17 @@ function validIssueSourceIdentity(link: GithubIssueLink): boolean {
   return link.url === `https://github.com/${link.repo}/issues/${link.number}` &&
     Number.isFinite(Date.parse(link.checkedAt)) && Number.isFinite(Date.parse(link.updatedAt));
 }
-function validRetainedIssueLink(link: GithubIssueLink, sources: Map<string, GithubIssueLink>, revisionSchema: TSchema): boolean {
+const issueRevisionSchema = Type.Pick(GithubIssueLinkSchema, ["updatedAt", "checkedAt", "sourceDigest", "titleDigest", "bodyDigest"]);
+const issueRevisionDigest = /^[a-f0-9]{64}$/;
+// Every revision of every retained card is checked on each cold projection. Code units bound grapheme counts from above, so short
+// timestamps and exact digests pass here without the generic schema walk; anything else gets the schema's exact answer.
+const shortIssueTime = (value: unknown) => typeof value === "string" && value.length >= 1 && value.length <= 40;
+const issueDigest = (value: unknown) => typeof value === "string" && issueRevisionDigest.test(value);
+function validIssueRevision(revision: Pick<GithubIssueLink, "updatedAt" | "checkedAt" | "sourceDigest" | "titleDigest" | "bodyDigest">): boolean {
+  return shortIssueTime(revision.updatedAt) && shortIssueTime(revision.checkedAt) && issueDigest(revision.sourceDigest) &&
+    issueDigest(revision.titleDigest) && issueDigest(revision.bodyDigest) || Value.Check(issueRevisionSchema, revision);
+}
+function validRetainedIssueLink(link: GithubIssueLink, sources: Map<string, GithubIssueLink>): boolean {
   const checked = issueLinkChecks.get(link);
   // Inputs are mutable to in-process callers; only an exact private-copy match reuses validation.
   if (checked && Value.Equal(checked, link)) return true;
@@ -708,7 +718,7 @@ function validRetainedIssueLink(link: GithubIssueLink, sources: Map<string, Gith
     const revision = { updatedAt: link.updatedAt, checkedAt: link.checkedAt, sourceDigest: link.sourceDigest,
       titleDigest: link.titleDigest, bodyDigest: link.bodyDigest };
     const candidate = { ...previous, ...revision };
-    if (Value.Check(revisionSchema, revision) && Value.Equal(candidate, link) && validIssueSourceIdentity(candidate)) {
+    if (validIssueRevision(revision) && Value.Equal(candidate, link) && validIssueSourceIdentity(candidate)) {
       issueLinkChecks.set(link, candidate); sources.set(key, candidate); return true;
     }
   }
@@ -782,7 +792,6 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const boards = new Map<string, IssueBoard>();
   const issues = new Map<string, LocalIssue>();
   const issueSources = new Map<string, GithubIssueLink>();
-  const issueRevisionSchema = Type.Pick(GithubIssueLinkSchema, ["updatedAt", "checkedAt", "sourceDigest", "titleDigest", "bodyDigest"]);
   const scriptReviews = new Map<string, ScriptReviewRecord>();
   const repositoryTrusts = new Map<string, RepositoryTrustRecord>(), trustedScriptAttempts = new Map<string, TrustedScriptAttempt>();
   const skillAdmissions = new Map<string, SkillAdmission>();
@@ -1625,7 +1634,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "issue.saved") {
       const issue = event.payload.issue, link = issue.github;
       if (typeof issue.title !== "string" || typeof issue.body !== "string" ||
-        issue.order !== undefined && (!Number.isSafeInteger(issue.order) || issue.order < 0) || link && !validRetainedIssueLink(link, issueSources, issueRevisionSchema)) {
+        issue.order !== undefined && (!Number.isSafeInteger(issue.order) || issue.order < 0) || link && !validRetainedIssueLink(link, issueSources)) {
         throw new MoguriError("github_sync_corrupt", "The retained card lost its exact order or GitHub source identity. State was preserved.", 409);
       }
       issues.set(issue.id, issue);
