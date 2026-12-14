@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { pinnedInstalledApplication, verifyBundleIdentity } from "../apps/service/src/bundle-tree.ts";
+import { pinnedInstalledApplication, translocationOrigin, verifyBundleIdentity } from "../apps/service/src/bundle-tree.ts";
 import { stageUpdateArchive } from "../apps/service/src/update-archive.ts";
 import { generatedZip } from "./fixtures/documents.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
@@ -56,5 +56,34 @@ test("bundle identity accepts the embedded and installed-SDK service layouts and
     const partial = await generatedApplication(join(directory, "partial"), "0.33.0-alpha.7", arch, "partial");
     await assert.rejects(() => verifyBundleIdentity(partial.root, "0.33.0-alpha.7", arch), /missing an actual required runtime file/);
     await assert.rejects(() => verifyBundleIdentity(partial.root, "0.32.0-alpha.1", arch), /exact reviewed Moguri version/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a translocated app resolves to its original location from the nullfs mount table", async () => {
+  const mount = "/private/var/folders/ab/generated/T/AppTranslocation/A23EB23D-C0AB-4A2E-80CB-FDE8F813D91D", running = `${mount}/d/Moguri.app`;
+  const table = (origin: string) => async () => `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n${origin} on ${mount} (nullfs, local, nodev, nosuid, read-only, nobrowse, mounted by generated)\n`;
+  assert.equal(await translocationOrigin("/Applications/Moguri.app", table("/Applications/Moguri.app")), undefined);
+  assert.equal(await translocationOrigin(running, table("/Applications/Other.app")), null);
+  assert.equal(await translocationOrigin(running, async () => ""), null);
+  assert.equal(await translocationOrigin(running, async () => { throw new Error("generated mount failure"); }), null);
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-translocation-")));
+  try {
+    await mkdir(join(directory, "My Apps"));
+    const origin = join(directory, "My Apps", "Moguri.app"); await mkdir(origin);
+    assert.equal(await translocationOrigin(running, table(origin)), origin);
+    assert.equal(await translocationOrigin(running, table(join(directory, "Missing", "Moguri.app"))), null);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("the pinned app is the original location of a translocated bundle, and stays translocated when that original doesn't verify", { skip: process.platform !== "darwin" }, async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-pinned-translocation-")));
+  try {
+    const arch = process.arch === "x64" ? "x64" : "arm64", mount = join(directory, "AppTranslocation", "A23EB23D-C0AB-4A2E-80CB-FDE8F813D91D");
+    await mkdir(join(mount, "d"), { recursive: true }); await mkdir(join(directory, "Applications"));
+    const running = await generatedApplication(join(mount, "d"), "0.33.1", arch), origin = await generatedApplication(join(directory, "Applications"), "0.33.1", arch);
+    const node = join(running.root, "Contents/Resources/app/node_modules/node/bin/node"), table = async () => `${origin.root} on ${mount} (nullfs, local, read-only)\n`;
+    assert.deepEqual(await pinnedInstalledApplication(node, table), { root: origin.root, version: "0.33.1" });
+    await writeFile(join(origin.root, "Contents/Resources/app/package.json"), JSON.stringify({ name: "moguri", version: "0.32.6", main: "dist/desktop/main.mjs" }));
+    assert.deepEqual(await pinnedInstalledApplication(node, table), { root: running.root, version: "0.33.1" });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

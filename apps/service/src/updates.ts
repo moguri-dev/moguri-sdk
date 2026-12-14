@@ -105,16 +105,17 @@ export async function reconcileInstallation(value: ApplicationUpdate, running: {
     const read = await readInstallJournal(installation.journal);
     if (read.id === value.id && installation.intentDigest && read.intentDigest === installation.intentDigest) journal = read;
   } catch { journal = null; }
-  const unconfirmed = { status: journal?.state === "installed" ? "installed" as const : "partial" as const,
-    diagnostic: journal?.diagnostic ?? (journal ? "Original installation is unconfirmed. Inspect its exact private journal/backup; no action was replayed." :
+  const unconfirmed = journal?.state === "installed"
+    ? { status: "installed" as const, diagnostic: `Moguri ${target ?? "update"} was installed in ${review.destination}, but Moguri couldn't confirm it's running from there. Quit Moguri and open it from ${review.destination}.` }
+    : { status: "partial" as const, diagnostic: journal?.diagnostic ?? (journal ? "Original installation is unconfirmed. Inspect its exact private journal/backup; no action was replayed." :
       "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry.") };
   const settled = journal && ["installed", "partial", "cancelled"].includes(journal.state);
   if (!settled && installation.helperPid && processMayExist(installation.helperPid)) return unconfirmed;
   if (running.root !== review.destination || !target || !semver.valid(running.version) || !semver.valid(target)) return unconfirmed;
   const hash = () => bundleTreeSha512(review.destination).catch(() => null);
   if (semver.gte(running.version, target)) {
-    if (await hash() === value.release!.manifest.bundleSha512) return { status: "completed", diagnostic: "The new running bundle matches the exact retained installed bytes/version. No installer or model was replayed." };
-    return { status: "completed", diagnostic: `Moguri ${running.version} is running from the reviewed location, so this update to ${target} is settled. Its retained backup, if any, stays at ${review.backup}; nothing was replayed.` };
+    if (await hash() === value.release!.manifest.bundleSha512) return { status: "completed", diagnostic: "The update finished installing." };
+    return { status: "completed", diagnostic: `Moguri ${running.version} replaced this update to ${target}. The previous app's backup, if any, stays at ${review.backup}.` };
   }
   if (await absent(review.backup) || await hash() === review.oldBundleSha512) {
     return { status: "failed", diagnostic: `The original installation never replaced the app: Moguri ${running.version} still runs from the reviewed location (installer journal: ${journal?.state ?? "missing"}). Nothing was replayed; check for updates again.` };
@@ -214,7 +215,7 @@ export class ApplicationUpdates {
     if (!finish.intent) throw new MoguriError("update_intent", "An original root-owned user update command is required.", 409);
     if ([...this.records.values()].some((record) => record.commandId === finish.intent!.id)) throw new MoguriError("update_no_replay", "This original update command already has retained work. Inspect it; no network or executable was replayed.", 409);
     if (this.active) throw new MoguriError("update_busy", "One original update check/download is already owned. No duplicate was started.", 409);
-    if (this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "An original installation remains unconfirmed. Inspect its actual journal/backup; no new download or installation was admitted.", 409);
+    if (this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Moguri couldn't confirm that the last update finished installing, so it won't download another yet. Quit Moguri and open it from Applications, then check again.", 409);
     const pending = [...this.records.values()].some((record) => ["partial", "installing", "installed"].includes(record.status) ||
       record.status === "ready" && record.release && semver.gt(record.release.manifest.version, this.options!.version));
     if (command.automatic && (!this.automatic() || pending)) throw new MoguriError("update_automatic_blocked", "Automatic checks are disabled or an exact staged/partial update needs review. Nothing was retried.", 409);

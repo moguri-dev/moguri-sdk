@@ -105,16 +105,42 @@ export async function verifyBundleIdentity(root: string, version: string, arch: 
  * Pins the packaged Moguri.app whose bundled Node runs this service. The desktop app versions independently of the SDK,
  * so its version comes from the verified bundle itself rather than from this SDK build.
  */
-export async function pinnedInstalledApplication(execPath = process.execPath): Promise<{ root: string; version: string } | undefined> {
+export async function pinnedInstalledApplication(execPath = process.execPath, mountTable = readMountTable): Promise<{ root: string; version: string } | undefined> {
   if (process.platform !== "darwin" || !["arm64", "x64"].includes(process.arch)) return undefined;
   const runtime = await realpath(execPath), suffix = "/Contents/Resources/app/node_modules/node/bin/node";
   if (!runtime.endsWith(suffix)) return undefined;
-  const root = runtime.slice(0, -suffix.length);
-  if (!root.endsWith("/Moguri.app")) return undefined;
-  const { version } = await bundlePackage(root);
+  const running = runtime.slice(0, -suffix.length);
+  if (!running.endsWith("/Moguri.app")) return undefined;
+  const { version } = await bundlePackage(running);
   if (typeof version !== "string" || !semver.valid(version)) throw new Error("The packaged application has no valid version.");
-  await verifyBundleIdentity(root, version, process.arch === "arm64" ? "arm64" : "x64");
-  return { root, version };
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  await verifyBundleIdentity(running, version, arch);
+  const origin = await translocationOrigin(running, mountTable);
+  if (origin === undefined) return { root: running, version };
+  if (origin) {
+    try { await verifyBundleIdentity(origin, version, arch); return { root: origin, version }; }
+    catch (error) { console.error(`Moguri runs translocated from ${running}; its original ${origin} did not verify:`, error instanceof Error ? error.message : error); }
+  } else console.error(`Moguri runs translocated from ${running} and its original location could not be read. Updates can't be installed until Moguri is opened from Applications.`);
+  return { root: running, version };
+}
+const TRANSLOCATED = /^(\/private\/var\/folders\/.+\/AppTranslocation\/[0-9A-Fa-f-]{36})\/d\/Moguri\.app$/;
+const readMountTable = async () => (await promisify(execFile)("/sbin/mount", [], { timeout: 5000, maxBuffer: 1024 * 1024 })).stdout;
+/**
+ * Gatekeeper runs a quarantined app from a random read-only nullfs mount of its real location (App Translocation).
+ * The mount table names that location: undefined when not translocated, null when the original can't be resolved.
+ */
+export async function translocationOrigin(root: string, mountTable: () => Promise<string> = readMountTable): Promise<string | null | undefined> {
+  const mount = TRANSLOCATED.exec(root)?.[1];
+  if (!mount) return undefined;
+  let table: string;
+  try { table = await mountTable(); }
+  catch (error) { console.error("Moguri: the mount table could not be read:", error instanceof Error ? error.message : error); return null; }
+  const marker = ` on ${mount} (nullfs`;
+  const line = table.split("\n").find((entry) => entry.includes(marker));
+  const origin = line?.slice(0, line.indexOf(marker));
+  if (!origin || !origin.startsWith("/") || !origin.endsWith("/Moguri.app")) return null;
+  try { return await realpath(origin) === origin ? origin : null; }
+  catch { return null; }
 }
 export async function verifyStandaloneInstallerRuntime(path: string): Promise<void> {
   if (process.platform !== "darwin") throw new Error("The captured installer runtime is qualified only on macOS.");

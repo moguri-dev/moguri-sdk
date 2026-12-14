@@ -3057,7 +3057,13 @@ unconfirmed. A failed preparation never armed its helper, so it is failed, not
 partial.
 Source/embedded runtimes need explicit `updates` authority to check releases;
 production derives the packaged installation root from the actual pinned Node
-runtime, never a user-selected arbitrary application path.
+runtime, never a user-selected arbitrary application path. Updated bundles keep
+macOS quarantine, so Gatekeeper may run them from a random read-only App
+Translocation mount. The service then reads the mount table to find the
+original location and uses it as the installation root once that copy verifies
+as the same Moguri version; otherwise it keeps the translocated root, logs why,
+and an installed update asks the user to reopen Moguri from the reviewed
+location.
 
 `needsInputSound` and `completedSound` each default to
 `{enabled: true, id: "default"}`; `soundWhileFocused` defaults true. Saved explicit
