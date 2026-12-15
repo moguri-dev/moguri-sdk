@@ -29,7 +29,7 @@ export async function performBundleReplacement(intent: UpdateInstallerIntent, in
     const parent = await open(dirname(intent.destination), "r"); try { await parent.sync(); } finally { await parent.close(); }
     if (await bundleTreeSha512(intent.destination) !== intent.bundleSha512) throw new Error("The actual replacement bytes did not verify. The previous app and original stage remain retained.");
     verified = true;
-    await write("installed", "Exact bundle replacement verified; normal OS launch is requested, not proof the new app has started.");
+    await write("installed", `Moguri ${intent.version} was installed and is reopening.`);
     await hooks.launch(intent.destination);
   } catch (error) {
     await write(verified ? "installed" : "partial", error instanceof Error ? error.message : "Application replacement is unconfirmed. Inspect original candidate, destination and previous-app backup.");

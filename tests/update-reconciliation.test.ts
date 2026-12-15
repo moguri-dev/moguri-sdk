@@ -49,18 +49,27 @@ test("the exact installed bytes running from the reviewed location complete the 
   await scenario(async ({ old, update, value, write, sibling }) => {
     await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
     await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
-    await write("installed", "Exact bundle replacement verified.");
+    await write("installed", "Moguri update was installed and is reopening.");
     const outcome = await reconcileInstallation(value(), { root: old.root, version: update.manifest.version });
-    assert.equal(outcome.status, "completed"); assert.match(outcome.diagnostic!, /matches the exact retained installed bytes/);
+    assert.equal(outcome.status, "completed"); assert.equal(outcome.diagnostic, "The update finished installing.");
   });
 });
 
 test("a newer app installed by other means settles an older unconfirmed update", async () => {
   await scenario(async ({ old, value, write, sibling }) => {
     await mkdir(join(sibling, "previous.app"));
-    await write("installed", "Exact bundle replacement verified; normal OS launch is requested.");
+    await write("installed", "Moguri update was installed and is reopening.");
     const outcome = await reconcileInstallation(value(), { root: old.root, version: "0.40.0" });
-    assert.equal(outcome.status, "completed"); assert.match(outcome.diagnostic!, /0\.40\.0 is running/);
+    assert.equal(outcome.status, "completed"); assert.match(outcome.diagnostic!, /Moguri 0\.40\.0 replaced this update/);
+  });
+});
+
+test("an installed update running from another copy, such as a translocated one, asks to reopen from the reviewed location", async () => {
+  await scenario(async ({ old, update, value, write }) => {
+    await write("installed", "Moguri update was installed and is reopening.");
+    const outcome = await reconcileInstallation(value(), { root: "/private/var/folders/generated/T/AppTranslocation/00000000-0000-0000-0000-000000000000/d/Moguri.app", version: update.manifest.version });
+    assert.equal(outcome.status, "installed");
+    assert.equal(outcome.diagnostic, `Moguri ${update.manifest.version} was installed in ${old.root}, but Moguri couldn't confirm it's running from there. Quit Moguri and open it from ${old.root}.`);
   });
 });
 
