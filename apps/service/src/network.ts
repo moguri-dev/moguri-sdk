@@ -38,3 +38,24 @@ export async function fetchJson(fetcher: typeof fetch, url: string, init: Reques
   try { return JSON.parse((await boundedBody(response, 2 * 1024 * 1024, signal)).toString("utf8")); }
   catch (error) { if (error instanceof SyntaxError) throw new MoguriError("remote_format", "The configured service returned invalid JSON; no result was applied.", 502); throw error; }
 }
+/**
+ * Limits how long each request may go without receiving anything, instead of how long it may take in total, so a large transfer over a
+ * slow connection can finish. Only waiting on the network counts; time the caller spends between reads does not.
+ */
+export function stallLimitedFetch(fetcher: typeof fetch, limitMs: number, reason: () => Error): typeof fetch {
+  return async (input, init) => {
+    const stalled = new AbortController(), signal = init?.signal ? AbortSignal.any([init.signal, stalled.signal]) : stalled.signal;
+    const within = async <T>(pending: Promise<T>): Promise<T> => {
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { const error = reason(); stalled.abort(error); reject(error); }, limitMs); });
+      try { return await Promise.race([pending, limit]); } finally { clearTimeout(timer); }
+    };
+    const response = await within(fetcher(input, { ...init, signal }));
+    if (!response.body) return response;
+    const reader = response.body.getReader();
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) { const { value, done } = await within(reader.read()); if (done) controller.close(); else controller.enqueue(value); },
+      async cancel(cause) { await reader.cancel(cause); },
+    }, { highWaterMark: 0 }), { status: response.status, statusText: response.statusText, headers: response.headers });
+  };
+}

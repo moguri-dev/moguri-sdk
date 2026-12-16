@@ -119,6 +119,7 @@ export async function stageUpdateZip(zip: UpdateZip, destination: string, manife
           const buffer = Buffer.from(chunk); bytes += buffer.length;
           if (bytes > value.entry.uncompressedSize) throw new Error("An update file exceeded its exact declared size.");
           checksum = crc32(buffer, checksum); await file.writeFile(buffer);
+          if (bytes < value.entry.uncompressedSize) options.progress?.({ ...done, fetchedBytes: done.fetchedBytes + Math.floor(value.entry.compressedSize * bytes / value.entry.uncompressedSize) });
         }
         if (bytes !== value.entry.uncompressedSize || checksum !== value.entry.crc32) throw new Error("An update file failed its exact size/CRC check.");
         await file.sync();

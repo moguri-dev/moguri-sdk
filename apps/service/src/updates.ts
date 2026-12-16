@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import semver from "semver";
 import { Type } from "typebox";
 import {
@@ -12,7 +13,7 @@ import {
   type UpdateInstallRequest, type UpdateInstallReview, type UpdateInstallerIntent, type UpdateInstallJournal,
 } from "../../../packages/protocol/src/index.ts";
 import { McpKeychain, type SecretVault } from "./gateway.ts";
-import { boundedBody } from "./network.ts";
+import { boundedBody, stallLimitedFetch } from "./network.ts";
 import { EventStore } from "./store.ts";
 import { PatchUnsuitable, stageUpdateArchive } from "./update-archive.ts";
 import { stageUpdatePatch, type RangeRead } from "./update-patch.ts";
@@ -26,6 +27,10 @@ declare const __MOGURI_BUILD_VERSION__: string | undefined;
 export const runtimeBuildVersion = () => typeof __MOGURI_BUILD_VERSION__ === "string" ? __MOGURI_BUILD_VERSION__ : "development";
 const api = "https://api.github.com";
 const repository = `${api}/repos/${MOGURI_RELEASE_REPOSITORIES[0]}`;
+/** How long the release host may send nothing before a request is given up. Nothing limits an update's total duration. */
+const STALL_MS = 30_000;
+/** Consecutive failed attempts, none of which received anything, before a byte range is given up. */
+const RANGE_ATTEMPTS = 5;
 const integer = Type.Integer({ minimum: 1 }), text = Type.String({ minLength: 1, maxLength: 200 });
 const Asset = Type.Object({ id: integer, name: text, size: Type.Integer({ minimum: 1, maximum: 1024 * 1024 * 1024 }) });
 const Release = Type.Object({ id: integer, tag_name: text, draft: Type.Boolean(), prerelease: Type.Boolean(), published_at: Type.Union([Type.String(), Type.Null()]), assets: Type.Array(Asset, { maxItems: 1000 }) });
@@ -73,6 +78,8 @@ export interface UpdateOptions {
   version: string; arch?: "arm64" | "x64"; fetch?: typeof fetch; vault?: SecretVault;
   /** False always downloads the whole archive instead of patching the installed app. */
   patch?: boolean;
+  /** Milliseconds a request may go without receiving anything. Defaults to 30 seconds. */
+  stallMs?: number;
   installationRoot?: string; quarantine?: (path: string, id: string) => Promise<void>;
   installerSource?: string; installerRuntime?: string;
   /** Homebrew prefixes whose Caskroom may own the packaged app. Defaults to HOMEBREW_PREFIX, /opt/homebrew and /usr/local. */
@@ -130,12 +137,17 @@ export class ApplicationUpdates {
   private closed = false;
   private manager: UpdateStatus["manager"] = null;
   private readonly keyId: string;
+  private readonly stallMs: number;
+  private readonly fetch: typeof fetch;
   private installer?: { child: ChildProcess; id: string; digest: string; journal: string; armed: boolean };
   private preparing?: { abort: AbortController; done: Promise<{ id: string; journal: string; intentDigest: string }> };
   constructor(private readonly store: EventStore, resourceBase: string, readonly options: UpdateOptions | undefined,
     private readonly automatic: () => boolean, private readonly changed: () => void) {
     const keyId = store.db.prepare("SELECT value FROM retention_metadata WHERE id='key_id'").get()?.value;
     this.keyId = String(keyId);
+    this.stallMs = options?.stallMs ?? STALL_MS;
+    this.fetch = stallLimitedFetch(options?.fetch ?? fetch, this.stallMs, () => new MoguriError("update_stalled",
+      `The update stopped because GitHub stopped sending data for ${Math.ceil(this.stallMs / 1000)} seconds. Check your connection, then check for updates again.`, 504));
     this.vault = options?.vault ?? new McpKeychain(`dev.moguri.application.updates.${String(keyId)}`);
     this.root = join(resourceBase, "updates");
     for (const event of store.events()) if (event.event_type === "application.update_recorded") this.records.set(event.payload.update.id, event.payload.update);
@@ -242,7 +254,7 @@ export class ApplicationUpdates {
     for (let redirects = 0; redirects < 4; redirects++) {
       const onApi = new URL(url).origin === api;
       if (locate && !onApi) return url;
-      const response = await (this.options?.fetch ?? fetch)(url, { redirect: "manual", signal,
+      const response = await this.fetch(url, { redirect: "manual", signal,
         headers: onApi ? apiHeaders("application/octet-stream") : { Accept: "application/octet-stream", "User-Agent": "Moguri-updater" } });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get("Location"); await response.body?.cancel();
@@ -257,8 +269,43 @@ export class ApplicationUpdates {
     }
     throw new MoguriError("update_redirect", "The release asset exceeded its redirect bound. Nothing was downloaded.");
   }
-  private async check(value: ApplicationUpdate, requested: AbortSignal): Promise<void> {
-    const signal = AbortSignal.any([requested, AbortSignal.timeout(30 * 60_000)]), fetcher = this.options?.fetch ?? fetch;
+  /**
+   * Streams byte ranges of an archive asset. A dropped, stalled or refused request continues from the last received byte with a fresh
+   * link, because GitHub's signed links expire while a long update is still running.
+   */
+  private ranges(base: string, id: number, link: string): RangeRead {
+    let location: string | undefined = link;
+    return async function* (this: ApplicationUpdates, start: number, end: number, signal: AbortSignal) {
+      for (let at = start, failures = 0; at < end;) {
+        try {
+          if (!location) {
+            const next = await this.asset(base, id, signal, true);
+            if (typeof next !== "string") { await next.body?.cancel(); throw new PatchUnsuitable("The release host no longer offers byte ranges."); }
+            location = next;
+          }
+          const response: Response = await this.fetch(location, { redirect: "error", signal, headers: { Accept: "application/octet-stream", "User-Agent": "Moguri-updater", Range: `bytes=${at}-${end - 1}` } });
+          if (response.status !== 206 || !response.body) {
+            await response.body?.cancel();
+            const message = `The release host answered a byte range with HTTP ${response.status}.`;
+            throw response.ok ? new PatchUnsuitable(message) : new MoguriError("update_http", message, 502);
+          }
+          for await (const chunk of response.body) {
+            if (at + chunk.byteLength > end) throw new PatchUnsuitable("The release host returned a different byte range.");
+            at += chunk.byteLength; failures = 0; yield Buffer.from(chunk);
+          }
+          if (at < end) throw new MoguriError("update_body", "The release host ended a byte range early.", 502);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof PatchUnsuitable || ++failures >= RANGE_ATTEMPTS) throw error;
+          console.error(`Moguri update: retrying a byte range: ${error instanceof Error ? error.message : String(error)}`);
+          await delay(Math.min(1000 * failures, this.stallMs), undefined, { signal });
+          location = undefined;
+        }
+      }
+    }.bind(this);
+  }
+  private async check(value: ApplicationUpdate, signal: AbortSignal): Promise<void> {
+    const fetcher = this.fetch;
     this.report({ phase: "checking", version: null, receivedBytes: 0, totalBytes: 0, reusedBytes: 0 });
     const repo = await resolveReleaseRepository(fetcher, signal);
     const releases = parse(Type.Array(Release, { maxItems: 10 }), await releaseJson(fetcher, `${repo.base}/releases?per_page=10`, signal));
@@ -287,25 +334,20 @@ export class ApplicationUpdates {
     const root = await lstat(this.root);
     if (!root.isDirectory() || root.isSymbolicLink() || root.uid !== process.getuid?.() || root.mode & 0o077) throw new MoguriError("update_directory", "The private update resource root changed. No downloaded code was written.");
     const directory = join(await realpath(this.root), value.id); await mkdir(directory, { mode: 0o700 });
-    const archive = join(directory, manifest.archive.name), fetcher2 = this.options?.fetch ?? fetch, installed = this.options?.installationRoot;
+    const archive = join(directory, manifest.archive.name), installed = this.options?.patch !== false ? this.options?.installationRoot : undefined;
     const base = { version: manifest.version, reusedBytes: 0 };
-    this.report({ phase: "downloading", ...base, receivedBytes: 0, totalBytes: manifest.archive.bytes });
-    let source: Response | string = installed && this.options?.patch !== false ? await this.asset(repo.base, selected.archiveAssetId, signal, true) : await this.asset(repo.base, selected.archiveAssetId, signal);
+    // What a patch must fetch is known only after its index is read and compared, so it starts without a total.
+    this.report(installed ? { phase: "patching", ...base, receivedBytes: 0, totalBytes: 0 } : { phase: "downloading", ...base, receivedBytes: 0, totalBytes: manifest.archive.bytes });
+    let source: Response | string = installed ? await this.asset(repo.base, selected.archiveAssetId, signal, true) : await this.asset(repo.base, selected.archiveAssetId, signal);
     let bundle: string | undefined;
     if (typeof source === "string" && installed) {
-      const location = source;
-      const range: RangeRead = async (start, end, signal) => {
-        const response = await fetcher2(location, { redirect: "error", signal, headers: { Accept: "application/octet-stream", "User-Agent": "Moguri-updater", Range: `bytes=${start}-${end - 1}` } });
-        if (response.status !== 206) { await response.body?.cancel(); throw new PatchUnsuitable(`The release host answered a byte range with HTTP ${response.status}.`); }
-        const bytes = Buffer.from(await response.arrayBuffer());
-        if (bytes.length !== end - start) throw new PatchUnsuitable("The release host returned a different byte range.");
-        return bytes;
-      };
       try {
-        bundle = await stageUpdatePatch(range, installed, join(directory, "unpacked"), manifest, signal, (done) =>
+        bundle = await stageUpdatePatch(this.ranges(repo.base, selected.archiveAssetId, source), installed, join(directory, "unpacked"), manifest, signal, (done) =>
           this.report({ phase: "patching", version: manifest.version, receivedBytes: done.fetchedBytes, totalBytes: done.totalFetchBytes, reusedBytes: done.reusedBytes }));
       } catch (error) {
         signal.throwIfAborted();
+        // A larger download over a connection that went quiet would not finish either.
+        if (error instanceof MoguriError && error.code === "update_stalled") throw error;
         // A patch that cannot be trusted or is not worth it never fails the update: the whole archive is downloaded and verified instead.
         console.error(`Moguri is downloading the full update instead of patching: ${error instanceof Error ? error.message : String(error)}`);
         await rm(join(directory, "unpacked"), { recursive: true, force: true });

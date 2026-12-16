@@ -3262,6 +3262,11 @@ values in older state.
   staged tree must match the release bundle digest exactly as before. When
   ranges are refused, more than 300 files or 60% of the archive would be
   fetched, or anything fails, the whole archive is downloaded and verified.
+  The index is read in at most two requests; until it is compared,
+  `patching` reports no total. Nothing limits an update's total duration: a
+  request fails only after 30 seconds without data. A byte range that drops,
+  stalls or outlives GitHub's signed link continues from the last received
+  byte with a fresh link, for up to five attempts without progress.
 - **Agent configuration.** Moguri finds instruction, MCP, skill and command
   files in `.moguri`, `.agents`, `.github`, `.claude`, `.codex` and `.cursor`
   (repository, the folder holding it, and home) besides `AGENTS.md` and
