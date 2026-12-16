@@ -32,6 +32,34 @@ test("the private speech host reaps only its exact child when its controller pip
   }
 });
 
+test("a stop that lands while the private speech host starts its recognizer still reaps it", { timeout: ciTime(10_000) }, async () => {
+  // Raises SIGTERM the moment spawn returns, the earliest point where the host owns a recognizer it must not orphan.
+  const interrupt = `data:text/javascript,${encodeURIComponent(`
+    import child_process from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const { spawn } = child_process;
+    child_process.spawn = (...args) => { const child = spawn(...args); process.stderr.write(child.pid + "\\n"); process.kill(process.pid, "SIGTERM"); return child; };
+    syncBuiltinESMExports();
+  `)}`;
+  const host = spawn(process.execPath, ["--import", interrupt, resolve("apps/service/src/speech-host.ts"), process.execPath, "-e", "setInterval(()=>{},1000)"],
+    { stdio: ["pipe", "ignore", "pipe"] });
+  let diagnostic = "";
+  host.stderr.on("data", (chunk: Buffer) => { diagnostic += chunk.toString(); });
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => host.once("exit", (code, signal) => done({ code, signal })));
+  const closed = new Promise<void>((done) => host.once("close", () => done()));
+  const recognizer = () => Number(/^(\d+)$/m.exec(diagnostic)?.[1]);
+  try {
+    assert.deepEqual(await exited, { code: 0, signal: null });
+    await closed;
+    assert.ok(recognizer() > 1, diagnostic);
+    assert.throws(() => process.kill(recognizer(), 0), { code: "ESRCH" });
+  } finally {
+    if (host.exitCode === null && host.signalCode === null) host.kill("SIGKILL");
+    if (recognizer() > 1) { try { process.kill(recognizer(), "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; } }
+    await closed;
+  }
+});
+
 test("the private speech host preserves an unexpected recognizer signal in its failure diagnostic", { timeout: ciTime(5000) }, async () => {
   const host = spawn(process.execPath, [resolve("apps/service/src/speech-host.ts"), process.execPath, "-e", "process.kill(process.pid,'SIGTERM')"],
     { stdio: ["pipe", "ignore", "pipe"] });

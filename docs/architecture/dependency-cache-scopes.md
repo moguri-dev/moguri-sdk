@@ -30,7 +30,7 @@ builds on the host.
 
 ## Change contract
 
-Reuse cacache 21.0.1 (ISC), semver 7.8.5 (ISC), YAML 2.9.1 (ISC), Node's crypto,
+Reuse cacache 21.0.1 (ISC), semver 7.8.6 (ISC), YAML 2.9.1 (ISC), Node's crypto,
 HTTP and filesystem primitives, the existing SecretVault/keychain abstraction,
 and maintained native npm, pinned pnpm (MIT), pip (MIT), Cargo (MIT/Apache-2.0)
 and Go tooling (BSD-3-Clause). No new library or installer dependency is added.

@@ -8,7 +8,7 @@ this slice is local.
 ## Phase 0 and sources
 
 Reuse Node crypto/SQLite/HTTP, TypeBox, YAML and the existing OS keychain. Add
-`cacache` 21.0.1 (ISC), semver 7.8.5 (ISC), their development declarations and pinned pnpm 12.14.0
+`cacache` 21.0.1 (ISC), semver 7.8.6 (ISC), their development declarations and pinned pnpm 12.14.0
 (MIT). pnpm's optional native binary is used through its maintained launcher;
 its installer scripts are denied. No project lifecycle code is evaluated by
 the cache.
