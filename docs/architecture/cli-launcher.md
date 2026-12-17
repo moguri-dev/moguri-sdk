@@ -139,7 +139,12 @@ clients inspect them. A read that sees a file change or disappear mid-read
 root again within its unchanged deadline, applying every identity check from
 the start; it never adopts the partially read owner. This includes a registry
 that changes between the probe's own read and the startup review's second
-read, which happens when a launch publishes it in between. While an unlink is in
+read, which happens when a launch publishes it in between, and a `service.lock`
+that a launch republishes between any two reads of the same unpinned discovery
+pass (loop read, review, review guard, post-health guard) under the same root.
+`reviewServiceStartup` then reports `ServiceFileChanged` so its caller can
+inspect again. A changed root stays fatal, and an owner already pinned by an
+explicit `startupReview` still refuses any lock change. While an unlink is in
 progress, macOS can still resolve the path to the same inode with no links and
 a new ctime, so a file with no remaining links is classified as disappeared,
 not changed.
