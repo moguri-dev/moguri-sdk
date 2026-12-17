@@ -178,8 +178,10 @@ test("a dropped broker connection still reports the owner lost", timeout, async 
   try {
     const pending = channel.request({ action: "info" });
     broker.drop();
-    await assert.rejects(() => pending, { code: "terminal_disconnected" });
+    // macOS surfaces the drop as a closed stream, Linux as ECONNRESET; both are transport loss.
+    await assert.rejects(() => pending, (error: NodeJS.ErrnoException) => ["terminal_disconnected", "ECONNRESET"].includes(String(error.code)));
     assert.equal(lost.length, 1);
+    await assert.rejects(() => channel.request({ action: "info" }), { code: "terminal_disconnected" });
   } finally { channel.detach(); await broker.close(); }
 });
 
