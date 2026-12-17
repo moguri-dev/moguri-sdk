@@ -21,7 +21,11 @@ import type { TerminalLaunchOptions } from "./terminal-engine.ts";
 import { frameDigest } from "./worker-wire.ts";
 import type { RemoteConsoles, RemoteConsoleAdmission } from "./remote-terminals.ts";
 
-export interface TerminalOptions extends TerminalLaunchOptions { vault?: SecretVault; brokerPath?: string; defaultRoot?: string }
+export interface TerminalOptions extends TerminalLaunchOptions {
+  vault?: SecretVault; brokerPath?: string; defaultRoot?: string;
+  /** Bounded automatic reconcile of the same owner after unexpected control loss. */
+  autoReconcile?: { attempts?: number; baseMs?: number; maxMs?: number };
+}
 interface Host {
   snapshot(): Snapshot; changed(terminal: TerminalState): void; ownerChanged(owner: TerminalOwner): void;
   inputAllowed(terminal: TerminalState): void;
@@ -36,6 +40,7 @@ export class TerminalManager {
   private creating = new Map<string, Promise<TerminalOwner>>();
   private recovering = new Map<string, Promise<void>>();
   private closing = false;
+  private readonly autoReconcile = new Map<string, { attempts: number; timer?: ReturnType<typeof setTimeout> }>();
   private readonly admissionAbort = new AbortController();
   private readonly admissions = new Set<Promise<TerminalState>>();
   constructor(private readonly host: Host, private readonly options: TerminalOptions = {}) {
@@ -63,9 +68,38 @@ export class TerminalManager {
     const attached = this.attached.get(owner.id);
     if (attached) void Promise.resolve(attached.channel.detach()).catch(() => console.error("Terminal owner transport detach remains unconfirmed."));
     this.attached.delete(owner.id);
-    this.host.ownerChanged({ ...this.owner(owner.id), status: "unconfirmed", updatedAt: new Date().toISOString(), diagnostic });
+    const current = this.owner(owner.id);
+    this.host.ownerChanged({ ...current, status: "unconfirmed", updatedAt: new Date().toISOString(), diagnostic });
     for (const terminal of this.snapshot().terminals.filter((terminal) => terminal.ownerId === owner.id && !["closed", "failed", "acknowledged"].includes(terminal.status))) {
       this.host.changed({ ...terminal, status: "unconfirmed", diagnostic: `${diagnostic} Reconcile only the existing owner; no shell or input was replayed.` });
+    }
+    if (!["stopped", "acknowledged"].includes(current.status)) this.scheduleReconcile(owner.id);
+  }
+  // Reconcile authenticates and inspects only the exact retained owner, so retrying it cannot launch a shell or replay input.
+  private scheduleReconcile(id: string): void {
+    if (this.closing) return;
+    const owner = this.snapshot().terminalOwners.find((entry) => entry.id === id);
+    if (!owner || owner.directory === null || ["stopped", "acknowledged"].includes(owner.status)) return;
+    const { attempts: limit = 5, baseMs = 500, maxMs = 30_000 } = this.options.autoReconcile ?? {};
+    const entry = this.autoReconcile.get(id) ?? { attempts: 0 };
+    this.autoReconcile.set(id, entry);
+    if (entry.timer) return;
+    if (entry.attempts >= limit) {
+      console.error(`Automatic terminal owner reconcile stopped after ${limit} attempts. Reconcile it explicitly; no shell or input was replayed.`);
+      return;
+    }
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined; entry.attempts++;
+      if (this.closing) return;
+      void this.reconcileOwner(id).catch((error: unknown) =>
+        console.error("Automatic terminal owner reconcile failed:", error instanceof MoguriError ? error.code : "terminal_reconcile"));
+    }, Math.min(baseMs * 2 ** entry.attempts, maxMs));
+    entry.timer.unref();
+  }
+  private resetAutoReconcile(id?: string): void {
+    for (const [key, entry] of this.autoReconcile) {
+      if (id !== undefined && key !== id) continue;
+      clearTimeout(entry.timer); this.autoReconcile.delete(key);
     }
   }
   private validate(state: TerminalState, actual: unknown): TerminalState {
@@ -105,6 +139,7 @@ export class TerminalManager {
       const actual = await connected.channel.request({ action: "inspect", terminalId: terminal.id });
       this.host.changed(this.validate(terminal, actual));
     }
+    this.resetAutoReconcile(owner.id);
   }
   async recover(): Promise<void> {
     const legacy = this.snapshot().terminals.filter((terminal) => !terminal.ownerId && ["running", "stopping", "starting", "reattaching"].includes(terminal.status));
@@ -363,7 +398,14 @@ export class TerminalManager {
     const attached = this.attached.get(terminal.ownerId!);
     if (!attached) throw new MoguriError("terminal_unconfirmed", "Existing terminal owner cleanup cannot be authenticated. Its key/metadata were retained.", 409);
     this.host.changed({ ...terminal, status: "stopping", diagnostic: "Stop requested for this exact authenticated user terminal." });
-    const result = this.validate(terminal, await attached.channel.request({ action: "close", terminalId: id, bindingDigest: terminal.binding!.digest }));
+    let result: TerminalState;
+    try { result = this.validate(terminal, await attached.channel.request({ action: "close", terminalId: id, bindingDigest: terminal.binding!.digest })); }
+    catch (error) {
+      const current = this.terminal(id);
+      if (current.status === "stopping") this.host.changed({ ...current, status: "unconfirmed",
+        diagnostic: error instanceof MoguriError ? `${error.message} Reconcile the existing owner to observe whether it stopped.` : "Terminal stop is unconfirmed. Reconcile the existing owner; nothing was replayed." });
+      throw error;
+    }
     this.host.changed(result); return result;
   }
   async closeSession(id: string): Promise<void> {
@@ -396,6 +438,7 @@ export class TerminalManager {
   }
   beginClose(): void {
     this.closing = true;
+    this.resetAutoReconcile();
     this.admissionAbort.abort(new Error("Terminal controller shutdown requested."));
   }
   async closeAll(options: RuntimeCloseOptions = {}): Promise<void> {

@@ -136,6 +136,37 @@ handle before any PTY request; an unobserved stop remains unconfirmed. A partial
 secret write cleans its exact slot. Missing credentials for an existing owner
 never select another backend or create a replacement.
 
+### Slow replies, sleep and automatic reconcile
+
+Each control request has a 5-second deadline. A deadline timer that fires much
+later than scheduled (wall clock jumped after macOS sleep, or the service event
+loop stalled, for example during a large-state startup) re-arms once, because
+timers run before Node reads replies that arrived meanwhile. Only a deadline
+that really elapsed while the process was awake expires.
+
+An expired request rejects alone with `terminal_request_timeout`. Its effect
+(input, resize, open, close) stays uncertain and is never resent; a reply that
+arrives later is dropped. The authenticated channel and every other console of
+that owner stay attached, so one slow reply no longer marks the whole owner
+unconfirmed. An expired `open` or `close` marks only that terminal
+unconfirmed until reconciled. Three consecutive unanswered requests prove the
+broker unresponsive and tear the channel down (`terminal_unresponsive`).
+
+Rejecting the single request was chosen over "tear down, then reconnect":
+the channel lease, owner PID and HMAC authentication are unaffected by a late
+reply, and tearing down would turn one uncertain request into uncertainty for
+every console of the owner.
+
+Real channel loss (socket closed, unresponsive broker, failed reconcile) still
+marks the owner and its live consoles unconfirmed, then the service
+automatically reconciles the **same** owner: at most 5 attempts with
+exponential backoff from 500 ms (capped at 30 s), reset after any successful
+attach. It never runs during service stop/restart (`beginClose`), for stopped or
+acknowledged owners, or for an unprepared Remote owner. Reconcile only
+authenticates and inspects the retained owner, so it cannot start a shell,
+adopt a different PID or replay input. After the bounded attempts an explicit
+reconcile (SDK, CLI or desktop) is still required.
+
 Profile recovery includes owners and pending private cleanup in profiles no
 client reopened. Owner metadata is independent of session retention; removing
 a session first confirms its known groups stopped and forgets its volatile
@@ -257,6 +288,10 @@ restart, same owner/PTY PIDs, lost command receipt and metadata publication,
 partial secret writes, admission cancellation, missing key restoration, private
 endpoint/root changes, shared-owner profile isolation, unloaded-profile stop,
 migration-23 rollback and retryable cleanup without recursive removal.
+`tests/terminal-channel-resilience.test.ts` uses a generated broker on a private
+socket for slow and late replies, simulated sleep/stalled timers, unresponsive
+teardown without input replay, detach/drop semantics, and bounded automatic
+reconcile back to the same running owner/PID.
 
 Hidden native tests exercise real Ghostty idle pages, queued-input detachment,
 closed-console reopening and actual service restart with the same process.
