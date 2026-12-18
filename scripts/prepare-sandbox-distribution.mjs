@@ -126,7 +126,7 @@ export async function prepareSandboxDistribution({ prebuiltImage } = {}) {
   assert.deepEqual(archiveIndex(imageArchive).manifests.map((value) => value.digest).sort(), [image.digest, init.indexDigest].sort(),
     "The combined archive must contain exactly the worker and the pinned Apple init image.");
   const distribution = {
-    format: "moguri-sandbox-distribution", version: 1, protocol: PROTOCOL_VERSION, nodeVersion: "26.12.0",
+    format: "moguri-sandbox-distribution", version: 1, protocol: PROTOCOL_VERSION, nodeVersion: "26.15.1",
     vendor: { ...vendor, installer: { path: installerName, bytes: (await stat(installer)).size, sha512: await sandboxFileHash(installer, "sha512", signal) } },
     worker: { image: image.image, workerDigest: image.payload.files["dist/worker.mjs"], bridgeDigest: image.payload.files["dist/remote-bridge.mjs"],
       mcpWorkerDigest: image.payload.files["dist/mcp-worker.mjs"], payloadDigest,

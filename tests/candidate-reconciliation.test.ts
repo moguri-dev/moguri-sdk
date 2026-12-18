@@ -19,7 +19,7 @@ test("reconciliation retains exact original late receipts but never invents thei
     root, device: "1", inode: "2", gitCommonDir: `${root}/.git`, head: "b".repeat(40), branch: "main", boundary }, files: [] };
   const complete = { kind: "candidate.complete" as const, requestId: "result", operationId: id, operationDigest: hash, result };
   const terminal = { kind: "finished" as const, requestId: "terminal", outcome: "completed" as const, diagnostic: null };
-  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: hash, nodeVersion: "26.12.0", platform: "darwin", root };
+  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: hash, nodeVersion: "26.15.1", platform: "darwin", root };
   const status: BridgeStatus = { runId: id, workerPid: 12345, port: 0, acknowledged: 1, sequence: 3,
     status: "unconfirmed", cancellation: "requested", cleanup: "owned-worker-stopped", diagnostic: "Generated lost original terminal ACK." };
   const frames = [complete, terminal].map((request, index) => ({ kind: "frame" as const, sequence: index + 2, digest: frameDigest(request), request }));

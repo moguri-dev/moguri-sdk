@@ -38,7 +38,7 @@ export const SandboxVendorSchema = object({
 });
 export const SandboxDistributionSchema = object({
   format: Type.Literal("moguri-sandbox-distribution"), version: Type.Literal(1),
-  protocol: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), nodeVersion: Type.Literal("26.12.0"),
+  protocol: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), nodeVersion: Type.Literal("26.15.1"),
   vendor: SandboxVendorSchema,
   worker: object({
     image: Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._/:-]*@sha256:[a-f0-9]{64}$", maxLength: 4096 }),

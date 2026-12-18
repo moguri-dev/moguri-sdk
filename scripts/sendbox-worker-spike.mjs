@@ -42,7 +42,7 @@ assert.ok(hostVersion, "The exact installed host version must be present before 
 assert.equal(manifest.expected_host_version, hostVersion, "Installed host and signed bundle versions disagree. No VM was launched.");
 assert.equal(manifest.expected_guest_version, hostVersion, "Installed host and signed guest versions disagree. No VM was launched.");
 if (candidate.version !== undefined) assert.equal(hostVersion, candidate.version, "Installed release differs from the exact reviewed version. No VM was launched.");
-const runtimeVersions = { host: hostVersion, guest: manifest.expected_guest_version, architecture: manifest.architecture, node: "26.12.0", protocol: PROTOCOL_VERSION, releaseSequence: manifest.release_sequence };
+const runtimeVersions = { host: hostVersion, guest: manifest.expected_guest_version, architecture: manifest.architecture, node: "26.15.1", protocol: PROTOCOL_VERSION, releaseSequence: manifest.release_sequence };
 const inventory = () => JSON.parse(execFileSync("container", ["ls", "--all", "--format", "json"], { encoding: "utf8", timeout: 10_000 }));
 const before = inventory(), beforeIds = new Set(before.map((vm) => vm.configuration.id));
 const root = resolve(".native/qualification"); await mkdir(root, { recursive: true, mode: 0o700 });
@@ -138,7 +138,7 @@ try {
   const plain = await run("/usr/local/bin/node", ["-e", nativeCode], "node-result.jsonl"), lines = plain.stdout.trimEnd().split("\n");
   assert.equal(lines[0], "GENERATED_MOGURI_NODE_BOUNDARY_READY");
   const controls = JSON.parse(lines[1]); assert.ok(controls.uid > 0); assert.equal(controls.nnp, "1"); assert.equal(controls.seccomp, "2"); assert.match(controls.capabilities, /^0+$/);
-  assert.equal(controls.node, "26.12.0"); assert.equal(controls.protocol, PROTOCOL_VERSION); assert.equal(lines.length, 2);
+  assert.equal(controls.node, "26.15.1"); assert.equal(controls.protocol, PROTOCOL_VERSION); assert.equal(lines.length, 2);
   if (values.network) {
     const observed = async () => {
       const gate = `const fs=require("node:fs");(async()=>{const s=fs.readFileSync("/proc/self/status","utf8");if(process.getuid()===0||!/^NoNewPrivs:\\s*1$/m.test(s)||!/^Seccomp:\\s*2$/m.test(s)||!/^CapEff:\\s*0+$/m.test(s))throw Error("Workload controls changed");fs.writeFileSync("/workspace/generated-workload-ready","ready");const end=Date.now()+60000;while(!fs.existsSync("/workspace/generated-observer-ready")){if(Date.now()>end)throw Error("Owned observer did not become ready");await new Promise(r=>setTimeout(r,20));}await import("file:///workspace/generated-network-diagnostic.mjs");while(!fs.existsSync("/workspace/generated-observer-finished")){if(Date.now()>end)throw Error("Owned observer did not finish");await new Promise(r=>setTimeout(r,20));}})().catch(()=>{console.error("Generated observed network workload failed");process.exitCode=1;});`;
@@ -296,7 +296,7 @@ try {
     if (failure) throw failure;
     assert.equal(exit.exitCode, expectedOutcome === "partial" ? 2 : expectedOutcome === "stopped" ? 130 : 0);
     assert.equal(exit.signal ?? 0, 0); assert.equal(bootstraps, 1);
-    assert.equal(info?.platform, "linux"); assert.equal(info?.nodeVersion, "26.12.0");
+    assert.equal(info?.platform, "linux"); assert.equal(info?.nodeVersion, "26.15.1");
     assert.equal(info?.workerDigest, workload.payload.files["dist/worker.mjs"]); assert.equal(info?.root, "/workspace");
     if (values.turn) {
       assert.equal(finished, true); assert.equal(modelCalls, values.stop ? 1 : 3); assert.equal(toolCalls, values.stop === "model" || values.stop === "control" ? 0 : values.stop === "command" ? 1 : 2);

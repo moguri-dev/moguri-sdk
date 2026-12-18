@@ -1,4 +1,4 @@
-FROM docker.io/library/node@sha256:f6e55fb0e92f7f115549278ab36f68f0659790f5d4fd7cb4446486d8ed70d842
+FROM docker.io/library/node@sha256:3f1389bfb6b39d3df0859f58606a2d6757a900a123f58109611a4c5cb18e015c
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates nftables python3 make g++ ripgrep jq \
@@ -18,7 +18,7 @@ RUN node --input-type=module -e '\
     import pty from "node-pty"; \
     import * as cache from "./dist/cacache.mjs"; \
     const payload = JSON.parse(await readFile("payload.json", "utf8")); \
-    if (process.versions.node !== "26.12.0") throw new Error("Unexpected workload Node version"); \
+    if (process.versions.node !== "26.15.1") throw new Error("Unexpected workload Node version"); \
     const entry = "/usr/local/bin/node"; \
     if (!(await lstat(entry)).isFile() || await realpath(entry) !== entry) throw new Error("SendBox entrypoint must be a regular canonical executable, never a symlink"); \
     for (const [path, expected] of Object.entries(payload.files)) { \

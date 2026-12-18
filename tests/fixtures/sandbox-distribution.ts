@@ -11,7 +11,7 @@ export async function generatedSandboxDistribution(vendor: Omit<SandboxVendor, "
   const image = Buffer.from("GENERATED_OCI_BYTES_NOT_AN_EXECUTABLE"), installer = Buffer.from("GENERATED_PACKAGE_NOT_AN_INSTALLER");
   const hash = (bytes: Buffer) => createHash("sha512").update(bytes).digest("hex");
   const distribution: SandboxDistribution = {
-    format: "moguri-sandbox-distribution", version: 1, protocol: PROTOCOL_VERSION, nodeVersion: "26.12.0",
+    format: "moguri-sandbox-distribution", version: 1, protocol: PROTOCOL_VERSION, nodeVersion: "26.15.1",
     vendor: { ...vendor, installer: { path: "assets/generated.pkg", bytes: installer.length, sha512: hash(installer) } },
     worker: { image: `generated/worker@sha256:${"a".repeat(64)}`, workerDigest: "b".repeat(64), bridgeDigest: "c".repeat(64),
       mcpWorkerDigest: "d".repeat(64), payloadDigest: "e".repeat(64),
