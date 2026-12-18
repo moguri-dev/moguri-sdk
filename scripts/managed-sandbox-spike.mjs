@@ -100,7 +100,7 @@ try {
   }
   policy.policy.commands.allowlist = ["/usr/local/bin/node -e *"];
   const policyPath = join(directory, "sendbox.json"); await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 });
-  const program = `const fs=require("node:fs");const s=fs.readFileSync("/proc/self/status","utf8");if(process.getuid()===0||!/^NoNewPrivs:\\s*1$/m.test(s)||!/^Seccomp:\\s*2$/m.test(s)||!/^CapEff:\\s*0+$/m.test(s)||process.versions.node!=="26.12.0")throw Error("Generated guest controls differ");fs.writeFileSync("/workspace/generated-distribution-witness.txt",${JSON.stringify(randomUUID())});const pty=require("/opt/moguri/node_modules/node-pty");const child=pty.spawn("/bin/sh",["-c","printf GENERATED_BUNDLED_PTY_READY"],{cwd:"/workspace",env:{PATH:"/usr/bin:/bin"}});let output="";child.onData(value=>output+=value);child.onExit(value=>{if(value.exitCode!==0||output!=="GENERATED_BUNDLED_PTY_READY")throw Error("Generated native dependency failed");console.log("GENERATED_BUNDLED_RUNTIME_READY");});${networkCode}`;
+  const program = `const fs=require("node:fs");const s=fs.readFileSync("/proc/self/status","utf8");if(process.getuid()===0||!/^NoNewPrivs:\\s*1$/m.test(s)||!/^Seccomp:\\s*2$/m.test(s)||!/^CapEff:\\s*0+$/m.test(s)||process.versions.node!=="26.15.1")throw Error("Generated guest controls differ");fs.writeFileSync("/workspace/generated-distribution-witness.txt",${JSON.stringify(randomUUID())});const pty=require("/opt/moguri/node_modules/node-pty");const child=pty.spawn("/bin/sh",["-c","printf GENERATED_BUNDLED_PTY_READY"],{cwd:"/workspace",env:{PATH:"/usr/bin:/bin"}});let output="";child.onData(value=>output+=value);child.onExit(value=>{if(value.exitCode!==0||output!=="GENERATED_BUNDLED_PTY_READY")throw Error("Generated native dependency failed");console.log("GENERATED_BUNDLED_RUNTIME_READY");});${networkCode}`;
   const command = { program: "/usr/local/bin/node", arguments: ["-e", program] }, launched = Date.now();
   report.nativeLaunch = { name, workspace, image: workload.image, command, createdAfter: Math.floor(launched / 1000) - 2 };
   await writeFile(join(directory, "intent.json"), JSON.stringify(report.nativeLaunch), { flag: "wx", mode: 0o600 });
@@ -116,7 +116,7 @@ try {
     workspace, image: workload.image, command, createdAfter: Math.floor(launched / 1000) - 2, createdBefore: Math.ceil(Date.now() / 1000) + 2 });
   const inventory = JSON.parse(run("container", ["ls", "--all", "--format", "json"]));
   assert.equal(inventory.some((entry) => entry.configuration.id === `${name}-${result.session_id}`), false);
-  report.gates.bundledActualGuest = { status: "PASS", node: "26.12.0", nativePty: true, bundledHostExecutable: true, rootOwnedGuest: true,
+  report.gates.bundledActualGuest = { status: "PASS", node: "26.15.1", nativePty: true, bundledHostExecutable: true, rootOwnedGuest: true,
     nativeSessionId: result.session_id, signedPlan: evidence.planDigest, ownedGuestAbsent: true, ms: Date.now() - launched };
   if (values.network || values.wildcards) {
     const proof = JSON.parse((await evidence.read("generated-network-proof.json")).content.toString("utf8"));

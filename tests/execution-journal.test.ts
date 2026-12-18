@@ -11,7 +11,7 @@ import type { BridgeInfo } from "../apps/service/src/remote-protocol.ts";
 
 test("owned execution journals retain authenticated encrypted frames before delivery and advance only exact durable cursors", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-journal-"))), key = randomBytes(32), runId = randomUUID();
-  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.12.0", platform: "linux", root: "/workspace" };
+  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.15.1", platform: "linux", root: "/workspace" };
   const status = { runId, workerPid: 123, port: 0, acknowledged: 0, sequence: 0, status: "running" as const, cancellation: "none" as const, cleanup: "pending" as const, diagnostic: null };
   try {
     const journal = await ExecutionJournal.create(root, key, info, status);
@@ -32,7 +32,7 @@ test("owned execution journals retain authenticated encrypted frames before deli
 
 test("foreground delivery waits for the exact encrypted frame and acknowledges only after the controller cursor", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-journal-delivery-"))), key = randomBytes(32), runId = randomUUID();
-  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.12.0", platform: "linux", root: "/workspace" };
+  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.15.1", platform: "linux", root: "/workspace" };
   const status = { runId, workerPid: 123, port: 0, acknowledged: 0, sequence: 0, status: "running" as const, cancellation: "none" as const, cleanup: "pending" as const, diagnostic: null };
   let delivered = 0, failure: Error | undefined;
   try {
@@ -56,7 +56,7 @@ test("foreground delivery waits for the exact encrypted frame and acknowledges o
 test("original snapshot journal bytes survive live-root replacement without adopting its new run or accepting missing, oversized or forged evidence", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-journal-snapshot-"))), key = randomBytes(32), runId = randomUUID();
   const directory = join(root, "journal"), info: BridgeInfo = {
-    protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.12.0", platform: "linux", root: "/workspace",
+    protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.15.1", platform: "linux", root: "/workspace",
   };
   const status = { runId, workerPid: 123, port: 0, acknowledged: 0, sequence: 0,
     status: "running" as const, cancellation: "none" as const, cleanup: "pending" as const, diagnostic: null };
@@ -83,7 +83,7 @@ test("original snapshot journal bytes survive live-root replacement without adop
 
 for (const mutation of ["frame", "status", "gap"] as const) test(`owned journal rejects ${mutation} corruption without replay or a success-shaped fallback`, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-journal-corrupt-"))), key = randomBytes(32), runId = randomUUID();
-  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.12.0", platform: "linux", root: "/workspace" };
+  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.15.1", platform: "linux", root: "/workspace" };
   try {
     const journal = await ExecutionJournal.create(root, key, info, { runId, workerPid: null, port: 0, acknowledged: 0, sequence: 0, status: "launching", cancellation: "none", cleanup: "pending", diagnostic: null });
     await journal.append({ kind: "delta", stepId: "generated-corruption", text: "Generated exact retained content." });
@@ -99,7 +99,7 @@ for (const mutation of ["frame", "status", "gap"] as const) test(`owned journal 
 
 test("journal ownership is create-only and storage failure prevents subsequent appends or acknowledgements", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-journal-failed-"))), key = randomBytes(32), runId = randomUUID();
-  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.12.0", platform: "linux", root: "/workspace" };
+  const info: BridgeInfo = { protocol: PROTOCOL_VERSION, workerDigest: "a".repeat(64), nodeVersion: "26.15.1", platform: "linux", root: "/workspace" };
   const status = { runId, workerPid: null, port: 0, acknowledged: 0, sequence: 0, status: "launching" as const, cancellation: "none" as const, cleanup: "pending" as const, diagnostic: null };
   try {
     const journal = await ExecutionJournal.create(root, key, info, status);

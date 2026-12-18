@@ -379,7 +379,7 @@ class NativeWorker implements NativeConnection {
         const message = parse(BridgeEnvelopeSchema, packet);
         if (message.kind === "probe" || message.kind === "ready") {
           const info = message.info, native = info.native;
-          if (!this.binding || info.platform !== "linux" || info.nodeVersion !== "26.12.0" || info.workerDigest !== config.qualification.workerDigest || info.root !== this.spec.root ||
+          if (!this.binding || info.platform !== "linux" || info.nodeVersion !== "26.15.1" || info.workerDigest !== config.qualification.workerDigest || info.root !== this.spec.root ||
             !native || native.bridgeDigest !== config.qualification.bridgeDigest || native.uid === 0 || native.noNewPrivs !== 1 || native.seccomp !== 2 ||
             !/^0+$/.test(native.capabilities) || !native.enforcedProxy || message.kind === "ready" && message.status.runId !== this.spec.id ||
             this.probe && this.spec.providerProbe && (!native.networkProbe || native.networkProbe.url !== "https://api.githubcopilot.com" || native.networkProbe.status >= 500)) stopped("Actual guest runtime/build/process controls or explicitly reviewed cold provider networking differ from the exact native review.");

@@ -17,7 +17,7 @@ assert.ok(process.env.HTTPS_PROXY && process.env.ALL_PROXY);
 for (const name of ["GITHUB_TOKEN", "GH_TOKEN", "COPILOT_GITHUB_TOKEN", "GITHUB_COPILOT_TOKEN", "SSH_AUTH_SOCK",
   "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) assert.equal(process.env[name], undefined);
 assert.equal(payload.protocol, input.protocol);
-assert.equal(process.versions.node, "26.12.0");
+assert.equal(process.versions.node, "26.15.1");
 const started = performance.now(), proof = { uid: process.getuid(), node: process.versions.node, kernel: (await import("node:os")).release(),
   protocol: payload.protocol, enforcedProxy: true, credentials: false, modelCalls: 0, requests: [], providerAliases: [] };
 await writeFile("/workspace/generated-network-started.json", JSON.stringify({ id: input.id, provider: input.provider }), { mode: 0o600 });
