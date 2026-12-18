@@ -3160,7 +3160,7 @@ and `Session.groupRoot`; the 131 lineage check refuses them in older state.
 - **Harnesses.** Claude Agent runs with the group folder as its working directory
   and gets the repository list, branches and the authorization in its system
   prompt; each path it uses is authorized as the member it falls in. Codex and
-  ACP agents keep refusing group chats until qualified.
+  ACP agents keep refusing group chats until qualified (superseded by D101).
 - **Not yet.** A worktree group chat stays Local. Adding a repository to an
   existing group chat, a typed "can this group start" check, and per-repository
   PRs are follow-ups; existing group chats keep their captured original roots.
@@ -3322,3 +3322,38 @@ folder, or a GitHub file. It now only mentions a persona.
   helpers. No event, snapshot field, command or query shape changes, and the
   service only widens one accepted string prefix, so `PROTOCOL_VERSION` stays
   132.
+
+## D101. Every agent works in group chats, and group chats can grow
+
+**Decision, 2026-12-18.** Owner request, moguri-dev/moguri#146 (follow-ups to
+D97). Protocol 133.
+
+- **Commands in group chats.** A harness subject without a path (a Bash or
+  Codex command, a search with no path) is authorized as every member, each
+  with its own rules; a deny in any member wins. Before, it reached the
+  single-root check and was denied with "Select an explicit repository", so a
+  Claude Agent group chat could edit files but never run Git or builds.
+- **Codex and ACP agents.** Any harness runs a Local group chat whose members
+  all have worktrees, with the group folder as its working directory and the
+  same repository guidance. Codex's workspace-write sandbox also gets each
+  member's common Git folder (at most 8) so commits work; a single-project
+  worktree chat gets its own. Non-Git members still keep the chat on Moguri's
+  own loop, and `session.create` now refuses a harness for such a group up
+  front instead of failing the first turn.
+- **Readiness check.** `projects.group_readiness` (read-only) evaluates the
+  same rules as `session.create` without preparing anything: missing member
+  folders, read-only non-Git members, harness plus non-Git member, Env, Sandbox
+  setup and model availability. Clients show the blockers before the click.
+- **Adding a repository.** `session.repository.add` adds one Git project to an
+  idle, open Local group chat after an explicit user action. The new worktree
+  goes in a free, unique folder of the chat's folder; earlier members are not
+  touched, and running turns are never changed. `session.repositories_changed`
+  carries the whole new set; the projection checks that every earlier member
+  keeps its project, name and worktree.
+- **Archive and restore.** Archive cleanup (D46) covers every member worktree:
+  clean, pushed members are parked and the rest are kept with a reason.
+  Restoring recreates each member at its own group path, and the chat adopts
+  its new directory identity with `session.repositories_changed`
+  (`restored`).
+- **Not yet.** Per-repository PR linking stays a desktop concern; Sandbox and
+  Remote group worktrees are unchanged.

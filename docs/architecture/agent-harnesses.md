@@ -166,6 +166,15 @@ agent may ask twice in Manual. The calling turn keeps running, and the draft
 is never read or changed. If the group session cannot start, the child is a
 single-project session and the tool result says so.
 
+### Group chats (D97, D101)
+
+Every harness runs a Local group chat whose members all have their own
+worktree, with the chat's folder as its working directory and the repository
+list, branches and authorization in its instructions. A path is authorized as
+the member it falls in; a command or search without a path is checked as every
+member. Codex also gets the members' common Git folders as writable sandbox
+roots. A group with a non-Git member stays on Moguri's own loop.
+
 ### Usage limits (protocol 131, D92)
 
 Claude Agent reports `rate_limit_event`; Codex Agent ends the turn with

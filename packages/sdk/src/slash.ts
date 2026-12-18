@@ -166,6 +166,8 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       const folder = snapshot.projectFolders.find((folder) => folder.id === id);
       if (!folder) throw new ClientError("project_folder", "Choose an exact folder ID from /folder-chat. No previous project or first repository was substituted.");
       if (extra || env !== "Local" && env !== "Sandbox") throw new ClientError("project_folder_env", "Use /folder-chat FOLDER_ID [Local|Sandbox]. Remote host groups are not qualified and cannot fall back.");
+      const readiness = await sdk.projects.groupReadiness(folder.id, { env });
+      if (!readiness.ready) throw new ClientError(readiness.blockers[0]!.code, readiness.blockers.map((blocker) => blocker.message).join(" "));
       const result = await sdk.sessions.createFolder(folder.id, `${folder.name} chat`, { env });
       return { kind: "session", sessionId: result.id!, side: false };
     }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, join, relative, isAbsolute } from "node:path";
+import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { REPOSITORY_WORKTREES } from "../../../packages/protocol/src/platform.ts";
 import {
   MoguriError, defaultProjectSettings, generatedBranchName, readOnlySource, type ManagedWorkspace, type WorkspaceInspection, type Project, type Session, type Snapshot,
@@ -71,6 +71,10 @@ export function workspaceDiagnostic(changes: { registered: boolean; repository: 
   if (!reasons.length) return null;
   const branchOnly = reasons.length === 1 && changes.branch?.to;
   return `Workspace registration or identity changed: ${reasons.join(", ")}. ${branchOnly ? "Reconcile to adopt the new branch." : "Inspect it before reconciling."}`;
+}
+/** Sessions working in a managed worktree: its own single-project chat or a group chat that has it as a member (D101). */
+export function boundSessions<T extends Pick<Session, "workspaceId" | "repositories">>(sessions: readonly T[], workspaceId: string): T[] {
+  return sessions.filter((session) => session.workspaceId === workspaceId || Boolean(session.repositories?.some((binding) => binding.workspaceId === workspaceId)));
 }
 export class ManagedWorkspaces {
   private readonly active = new Set<string>();
@@ -266,34 +270,53 @@ export class ManagedWorkspaces {
     const rootMetadata = await lstat(root, { bigint: true }), repositories = new Map<string, SessionRepository>();
     for (const [index, { project, plan }] of members.entries()) {
       signal.throwIfAborted();
-      const folder = folders[index]!, settings = this.settings().configuration(project.id), id = randomUUID(), changeSetId = randomUUID();
-      let workspace: ManagedWorkspace | undefined;
-      try {
-        const disabledFilters = await this.filters(project, signal);
-        const baseCommit = (await this.git(project, ["rev-parse", "--verify", "--end-of-options", `${settings.values.repo.mainBranch}^{commit}`], signal, disabledFilters)).trim();
-        const common = await realpath((await this.git(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal, disabledFilters)).trim());
-        await this.git(project, ["check-ref-format", "--branch", plan.branch], signal, disabledFilters);
-        workspace = { id, projectId: project.id, path: join(root, folder), branch: plan.branch, baseCommit, gitCommonDir: common, status: "creating", revision: 0,
-          createdAt: new Date().toISOString(), jobId: null, diagnostic: `Preparing ${project.name} for group chat "${title.slice(0, 80)}".`, identity: null, changeSetId,
-          group: { sessionId, folder }, ...(volume ? { volume } : {}) };
-        this.host.commit([this.event(workspace), { event_type: "change_set.saved", profile_id: this.host.snapshot().profileId, project_id: project.id,
-          payload: { changeSet: { id: changeSetId, projectId: project.id, workspaceId: id, branch: plan.branch, baseCommit, issueId: null, prUrl: null, createdAt: workspace.createdAt } } }]);
-        await this.git(project, ["worktree", "add", "--no-checkout", "--lock", "--reason", `Moguri ${id}`, "-b", plan.branch, workspace.path, baseCommit], signal, disabledFilters);
-        const target = { ...project, path: workspace.path };
-        await this.git(target, ["read-tree", baseCommit], signal, disabledFilters);
-        await this.git(target, ["checkout-index", "--all"], signal, disabledFilters);
-        signal.throwIfAborted();
-        const metadata = await lstat(workspace.path, { bigint: true });
-        const identity = { device: String(metadata.dev), inode: String(metadata.ino) };
-        this.saved(id, { status: "ready", identity, diagnostic: null });
-        repositories.set(project.id, { projectId: project.id, name: project.name, root: { root: workspace.path, ...identity }, workspaceId: id });
-      } catch (error) {
-        if (workspace) this.saved(id, { status: "partial", diagnostic: "Group preparation stopped while creating this worktree. Inspect the retained root and branch; nothing was retried or deleted." });
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new MoguriError("workspace_group_member", `Moguri couldn't prepare ${project.name} for this group chat: ${reason} No agent was started and no original checkout was used.`, 409);
-      }
+      repositories.set(project.id, await this.groupMember(sessionId, title, root, folders[index]!, volume, project, plan, signal));
     }
     return { groupRoot: { root, device: String(rootMetadata.dev), inode: String(rootMetadata.ino) }, repositories };
+  }
+  /** One member worktree of a group chat, in `folder` under the chat's own folder. Never touches the original checkout. */
+  private async groupMember(sessionId: string, title: string, root: string, folder: string, volume: ManagedWorkspace["volume"] | undefined, project: Project,
+    plan: Extract<ManagedWorkspaceCommand, { type: "workspace.create" }>, signal: AbortSignal): Promise<SessionRepository> {
+    const settings = this.settings().configuration(project.id), id = randomUUID(), changeSetId = randomUUID();
+    let workspace: ManagedWorkspace | undefined;
+    try {
+      const disabledFilters = await this.filters(project, signal);
+      const baseCommit = (await this.git(project, ["rev-parse", "--verify", "--end-of-options", `${settings.values.repo.mainBranch}^{commit}`], signal, disabledFilters)).trim();
+      const common = await realpath((await this.git(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal, disabledFilters)).trim());
+      await this.git(project, ["check-ref-format", "--branch", plan.branch], signal, disabledFilters);
+      workspace = { id, projectId: project.id, path: join(root, folder), branch: plan.branch, baseCommit, gitCommonDir: common, status: "creating", revision: 0,
+        createdAt: new Date().toISOString(), jobId: null, diagnostic: `Preparing ${project.name} for group chat "${title.slice(0, 80)}".`, identity: null, changeSetId,
+        group: { sessionId, folder }, ...(volume ? { volume } : {}) };
+      this.host.commit([this.event(workspace), { event_type: "change_set.saved", profile_id: this.host.snapshot().profileId, project_id: project.id,
+        payload: { changeSet: { id: changeSetId, projectId: project.id, workspaceId: id, branch: plan.branch, baseCommit, issueId: null, prUrl: null, createdAt: workspace.createdAt } } }]);
+      await this.git(project, ["worktree", "add", "--no-checkout", "--lock", "--reason", `Moguri ${id}`, "-b", plan.branch, workspace.path, baseCommit], signal, disabledFilters);
+      const target = { ...project, path: workspace.path };
+      await this.git(target, ["read-tree", baseCommit], signal, disabledFilters);
+      await this.git(target, ["checkout-index", "--all"], signal, disabledFilters);
+      signal.throwIfAborted();
+      const metadata = await lstat(workspace.path, { bigint: true });
+      const identity = { device: String(metadata.dev), inode: String(metadata.ino) };
+      this.saved(id, { status: "ready", identity, diagnostic: null });
+      return { projectId: project.id, name: project.name, root: { root: workspace.path, ...identity }, workspaceId: id };
+    } catch (error) {
+      if (workspace) this.saved(id, { status: "partial", diagnostic: "Group preparation stopped while creating this worktree. Inspect the retained root and branch; nothing was retried or deleted." });
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new MoguriError("workspace_group_member", `Moguri couldn't prepare ${project.name} for this group chat: ${reason} No agent was started and no original checkout was used.`, 409);
+    }
+  }
+  /**
+   * Protocol 133 (D101). Adds one member to an existing group chat: a new worktree in a free folder of the chat's own, still-identical folder.
+   * Earlier members are not touched; a failure keeps the created or partial worktree visible and adds nothing.
+   */
+  async addGroupMember(session: Pick<Session, "id" | "title" | "groupRoot" | "repositories">, project: Project,
+    plan: Extract<ManagedWorkspaceCommand, { type: "workspace.create" }>, signal: AbortSignal): Promise<SessionRepository> {
+    if (!this.host.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_env", "Local Git preparation is excluded by allowed-env policy. Nothing was added.", 403);
+    const root = this.groupRoot(session), snapshot = this.host.snapshot();
+    const workspaces = (session.repositories ?? []).flatMap((binding) => binding.workspaceId ? snapshot.managedWorkspaces.filter((value) => value.id === binding.workspaceId) : []);
+    const used = workspaces.flatMap((workspace) => workspace.group ? [workspace.group.folder] : []);
+    let folder = ManagedWorkspaces.groupFolders([...used, project.name]).at(-1)!;
+    for (let index = 2; existsSync(join(root, folder)); index++) folder = `${ManagedWorkspaces.groupFolders([project.name])[0]}-${index}`;
+    return this.groupMember(session.id, session.title, root, folder, workspaces.find((workspace) => workspace.volume)?.volume, project, plan, signal);
   }
   /** The group chat's own folder, after checking it is still the exact private directory that was captured. */
   groupRoot(session: Pick<Session, "groupRoot">): string {
@@ -636,7 +659,7 @@ export class ManagedWorkspaces {
   }
   /** Why this worktree can't be parked now, or null when every bound session is archived and nothing else holds it. */
   private parkBlocker(workspace: ManagedWorkspace): string | null {
-    const snapshot = this.host.snapshot(), bound = snapshot.sessions.filter((session) => session.workspaceId === workspace.id);
+    const snapshot = this.host.snapshot(), bound = boundSessions(snapshot.sessions, workspace.id);
     if (workspace.status !== "ready") return "The worktree is still being prepared or needs inspection.";
     if (!bound.length) return "No archived session owns this worktree.";
     if (bound.some((session) => session.status !== "archived")) return "Another open session still uses this worktree.";
@@ -675,7 +698,7 @@ export class ManagedWorkspaces {
   private resumeParked(id: string): void {
     if (this.parking.has(id) || this.active.has(id)) return;
     const snapshot = this.host.snapshot(), workspace = snapshot.managedWorkspaces.find((value) => value.id === id);
-    if (workspace?.status !== "removed" || !workspace.parked || !snapshot.sessions.some((session) => session.workspaceId === id && session.status !== "archived")) return;
+    if (workspace?.status !== "removed" || !workspace.parked || !boundSessions(snapshot.sessions, id).some((session) => session.status !== "archived")) return;
     void this.unpark(id).catch((error: unknown) => console.error("Recreating an archived worktree failed:", error instanceof Error ? error.message : "unknown error"));
   }
   private async parkOnce(id: string, reason: ParkedWorkspace["reason"]): Promise<ParkOutcome | null> {
@@ -758,7 +781,9 @@ export class ManagedWorkspaces {
     try {
       const project = this.host.project(workspace.projectId);
       if (workspace.placement) await mkdir(workspace.placement.parent, { recursive: true, mode: 0o700 });
-      const { parent, volume } = workspace.placement ? { parent: workspace.placement.parent, volume: undefined } : await this.parent(project.id), path = workspace.placement ? workspace.path : join(parent, workspace.id);
+      // A group member comes back in its own folder of the chat's folder, which archiving kept (D101).
+      const { parent, volume } = workspace.placement || workspace.group ? { parent: dirname(workspace.path), volume: workspace.group ? workspace.volume : undefined } : await this.parent(project.id),
+        path = workspace.placement || workspace.group ? workspace.path : join(parent, workspace.id);
       const filters = await this.filters(project, AbortSignal.timeout(15_000));
       this.job(workspace.id, "workspace.restore", project.id, async (signal) => {
         try {

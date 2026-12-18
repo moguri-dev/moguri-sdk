@@ -236,6 +236,8 @@ export interface PlatformHost {
   groupStopping?(groupId: string): boolean;
   /** Protocol 129 (moguri-sdk#43): read-only dry run of the actual tool authorization for one session. */
   permissionCheck?(query: import("../../../packages/protocol/src/permissions.ts").PermissionCheckQuery): import("../../../packages/protocol/src/permissions.ts").PermissionCheckResponse;
+  /** Protocol 133 (D101): whether a group chat can start on a project group, and which member or setting blocks it. */
+  groupReadiness?(query: import("../../../packages/protocol/src/group-readiness.ts").GroupReadinessQuery): import("../../../packages/protocol/src/group-readiness.ts").GroupReadinessResponse;
   generationCommand(command: CandidateGenerationCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleProposal(id: string): import("../../../packages/protocol/src/index.ts").CandidateRoleProposalRead;
   compoundProposal(workflowId: string, stepId: string): CompoundCandidateProposal;
@@ -1094,6 +1096,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (query.type === "permissions.check") {
       if (!this.host.permissionCheck) throw new MoguriError("permission_check_authority", "The authoritative tool policy is unavailable. No decision was guessed.", 409);
       return this.host.permissionCheck(query);
+    }
+    if (query.type === "projects.group_readiness") {
+      if (!this.host.groupReadiness) throw new MoguriError("group_readiness_authority", "The authoritative group check is unavailable. No readiness was guessed.", 409);
+      return this.host.groupReadiness(query);
     }
     if (query.type === "dashboard.overview") return dashboardOverview(this.snapshot(), this.host.events(), this.budgets, query);
     if (isSkillGatewayQuery(query)) return this.skills.query(query, signal);

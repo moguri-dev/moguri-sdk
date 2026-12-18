@@ -81,6 +81,7 @@ import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
 import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type KanbanEventPayloads, type ProjectWorkRun } from "./kanban.ts";
 import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, type AgentContext, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
+export * from "./group-readiness.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -125,9 +126,9 @@ import { prAutomationEventTypes, projectPrAutomationRecord, type PrAutomationEve
 import { projectCandidateWorkspace, projectCandidateTransport, type CandidateWorkspace, type CandidateTransportRecord } from "./candidate-workspaces.ts";
 import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
-/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). */
+/** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). Protocol 133: the `projects.group_readiness` check, the `session.repository.add` command and `session.repositories_changed` for group chats (D101). */
 /** Protocol 132 (D99): optional `workspace`, `savedFilters` and `video` settings. */
-export const PROTOCOL_VERSION = 132;
+export const PROTOCOL_VERSION = 133;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -164,6 +165,8 @@ export const CommandSchema = object({
       /** Protocol 130 (D89): an "ask Moguri" chat, a project-free chat that works in the bundled Moguri docs and code. */
       reference: Type.Optional(Type.Literal("moguri")) }),
     object({ type: Type.Literal("session.configure"), ...sessionId, expectedRevision: revision, controls: ControlsSchema, rememberModelSelection: Type.Optional(Type.Literal(true)) }),
+    /** Protocol 133 (D101): add one project to a Local group chat; it gets its own worktree in the chat's folder. Running chats are never changed silently. */
+    object({ type: Type.Literal("session.repository.add"), ...sessionId, expectedRevision: revision, projectId: id }),
     object({ type: Type.Literal("session.autonomy"), ...sessionId, expectedRevision: revision, autonomy: ControlsSchema.properties.autonomy }),
     object({ type: Type.Literal("session.yolo"), ...sessionId, expectedRevision: revision }),
     object({ type: Type.Literal("session.archive"), ...sessionId, expectedRevision: Type.Optional(revision), children: Type.Optional(SessionChildrenReviewSchema),
@@ -467,6 +470,11 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "session.workspace_bound": { workspaceId: string | null; workspaceOrigin?: Exclude<SessionWorkspaceOrigin, "default-worktree"> };
   "session.pr_observed": { observation: SessionPrObservation };
   "session.pr_detected": { detection: SessionPrDetection; actor: "service" };
+  /**
+   * Protocol 133 (D101): a group chat's repository set after the user added a member (`added`) or after an archived member worktree was
+   * recreated on restore (`restored`). Every earlier member keeps its project, name and worktree; only a restored member's directory identity moves.
+   */
+  "session.repositories_changed": { repositories: SessionRepository[]; reason: "added" | "restored" };
   "session.pr_associated": { association: SessionPrAssociation; actor: "user" };
   "session.sandbox_bound": { workspaceId: string };
   "sandbox.workspace_recorded": { workspace: SandboxWorkspace };
@@ -659,7 +667,7 @@ export const eventTypes: readonly EventType[] = [
   "prompt.schedule_recorded",
   "model.request_bound", "model.authorization_changed", "model.failure_recorded", "recovery.cycle_recorded", "turn.retry_started",
   "coordination.linked", "coordination.message", "coordination.delivered", "session.wait_recorded", "command.inspected", "process.ended",
-  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
+  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.repositories_changed", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
   "draft.saved", "skill.used", "skill.loaded", "skill.admission_recorded", "skill.publisher_saved", "skill.trust_blocked", "skill.consumed", "checkpoint.recorded", "checkpoint.capture_recorded", "checkpoint.capture_forgotten", "checkpoint.forgotten", "rewind.recorded", "session.rewound", "queue.enqueued", "queue.edited", "queue.removed", "queue.reordered", "queue.delivery_changed", "turn.started",
   "steer.applied", "steering.applied", "model.started", "assistant.delta", "model.completed", "tool.requested", "tool.decided",
   "tool.started", "tool.output", "process.started", "tool.completed", "tool.background_completed", "turn.recovery_entered", "turn.stop_requested", "turn.stop_acknowledged",
@@ -2079,6 +2087,25 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       if (primary) session.prObservation = structuredClone(observation);
       if (association && associated) session.prAssociations = session.prAssociations!.map((value) => value !== association ? value :
         { ...structuredClone(value), scope: structuredClone(observation.scope), pullRequest: structuredClone(observation.pullRequest) });
+      continue;
+    }
+    if (event.event_type === "session.repositories_changed") {
+      const before = session.repositories, after = event.payload.repositories, groupRoot = session.groupRoot;
+      const same = (a: SessionRepository, b: SessionRepository) => a.projectId === b.projectId && a.name === b.name && a.workspaceId === b.workspaceId;
+      if (!before || !groupRoot || !Value.Check(SessionRepositoriesSchema, after) || !["added", "restored"].includes(event.payload.reason) ||
+        after.length !== before.length + (event.payload.reason === "added" ? 1 : 0) || before.some((binding, index) => !same(binding, after[index]!)) ||
+        new Set(after.map((binding) => binding.projectId)).size !== after.length || new Set(after.map((binding) => binding.name.toLowerCase())).size !== after.length ||
+        new Set(after.map((binding) => binding.root.root)).size !== after.length ||
+        after.some((binding, index) => {
+          if (!binding.workspaceId) return index >= before.length || JSON.stringify(binding.root) !== JSON.stringify(before[index]!.root);
+          const workspace = managedWorkspaces.get(binding.workspaceId);
+          return workspace?.projectId !== binding.projectId || workspace.status !== "ready" || workspace.path !== binding.root.root || !workspace.group ||
+            workspace.group.sessionId !== session.id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path || workspace.identity?.inode !== binding.root.inode;
+        })) {
+        throw new MoguriError("session_repositories_corrupt", "A group chat's repository change lost its exact members, worktrees or folder. No member was dropped or replaced.", 409);
+      }
+      session.repositories = structuredClone(after);
+      session.revision++;
       continue;
     }
     if (event.event_type === "session.pr_detected") {

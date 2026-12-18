@@ -832,6 +832,24 @@ worktree. A worktree group chat stays Local (`repository_env`), and a member
 worktree bound to a chat cannot be removed. Group chats created earlier keep
 their captured original roots.
 
+Group chat follow-ups (D101, protocol 133). Codex Agent and ACP agents run
+group chats like Claude Agent; Codex also gets each member's common Git folder
+as a writable sandbox root so it can commit. A harness command or search
+without a path is checked as every member instead of being refused for lacking
+a `repository`. `sdk.projects.groupReadiness(folderId, overrides?)` answers
+the `projects.group_readiness` query: whether a chat can start with those
+controls, each member's `workspace` (`worktree`, `original`, `sandbox` or
+`refused`) and every blocker with its `code`, message and member. Nothing is
+prepared. `/folder-chat` refuses with those messages before creating anything.
+`sdk.sessions.addRepository(sessionId, projectId)` (`session.repository.add`)
+adds a Git project to an idle, open Local group chat: it gets its own worktree
+in a free folder of the chat's folder and `session.repositories_changed`
+(`reason: "added"`) appends it. Running turns, archived chats and plain project
+chats are refused. Archiving a group chat applies archive cleanup (D46) to every
+member worktree, keeping dirty or unpushed work; restoring recreates each parked
+member in its own folder and records its new directory identity
+(`reason: "restored"`).
+
 CLI/TUI/desktop share `/folder-group {"name":"Folder","projectIds":["ID","ID"]}`
 and `/folder-chat [FOLDER_ID] [Local|Sandbox]`; without an argument it lists
 visible folders. Env defaults to Local; explicit Sandbox requires a ready
