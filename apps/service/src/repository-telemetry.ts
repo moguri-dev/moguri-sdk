@@ -9,6 +9,8 @@ import type { ProjectIntegrations } from "./project-integrations.ts";
 import { loadRepository, repositoryIdentity, type RepositoryApiMetadata } from "./repository-metadata.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 
+// Matches the Remote SSH query deadline: a Remote binding check includes an SSH and worker cold start, not only local Git.
+const BINDING_INSPECTION_MS = 15_000;
 interface Host {
   snapshot(): Snapshot;
   scope(session: Session): RepositoryScope;
@@ -51,10 +53,10 @@ export class RepositoryTelemetry {
       lookupBoundary: scope.access === "public" ? "control-plane-public" : scope.env === "Remote" ? "remote-gh-cli" : "control-plane-gh-cli" };
   }
   async query(query: RepositoryQuery): Promise<RepositoryResponse> {
-    if (query.type === "repository.preview") return { type: query.type, preview: await this.context(query.sessionId, AbortSignal.timeout(8000)) };
+    if (query.type === "repository.preview") return { type: query.type, preview: await this.context(query.sessionId, AbortSignal.timeout(BINDING_INSPECTION_MS)) };
     const session = this.session(query.sessionId), scope = this.host.scope(session), observation = this.observation(scope.scopeKey);
     if (observation?.scopeDigest !== scope.scopeDigest || observation.status !== "active") return { type: query.type, observation: null };
-    const repository = await this.host.git(session, AbortSignal.timeout(8000));
+    const repository = await this.host.git(session, AbortSignal.timeout(BINDING_INSPECTION_MS));
     if (this.host.scope(this.session(query.sessionId)).scopeDigest !== scope.scopeDigest) throw new MoguriError("repository_scope_changed", "Repository scope changed while its current upstream was checked. No stale observation was returned.", 409);
     return { type: query.type, observation: repository === observation.repository?.url ? structuredClone(observation) : null };
   }
@@ -67,7 +69,7 @@ export class RepositoryTelemetry {
       const observation: RepositoryObservation = { ...previous, revision: previous.revision + 1, repository: null, status: "cleared", jobId: null, updatedAt: new Date().toISOString() };
       return finish([this.event(observation)], { id: observation.id, revision: observation.revision });
     }
-    const preview = await this.context(session.id, AbortSignal.timeout(8000));
+    const preview = await this.context(session.id, AbortSignal.timeout(BINDING_INSPECTION_MS));
     if (preview.bindingDigest !== command.expectedBinding || preview.revision !== command.expectedRevision) throw new MoguriError("repository_binding", "The reviewed repository binding or revision changed. No lookup was started.", 409);
     if (this.active.has(preview.scopeKey)) throw new MoguriError("repository_pending", "Another metadata refresh already owns this scope.", 409);
     const id = this.host.job(this.session(session.id), async (signal, jobId) => {
