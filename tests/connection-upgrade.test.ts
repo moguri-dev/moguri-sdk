@@ -91,6 +91,36 @@ test("discovery inspects again when the registry is republished between its two 
   }
 });
 
+test("discovery inspects again when the writer lock is republished between any two startup-review reads instead of failing", async (t) => {
+  const fixture = await setupFixture(), directory = join(fixture.directory, "state"), lockPath = await fsPromises.realpath(join(directory, "service.lock"));
+  const open = fsPromises.open.bind(fsPromises), original = await readFile(lockPath, "utf8");
+  const republished = JSON.stringify(JSON.parse(original), null, 1);
+  try {
+    // A launching owner can rewrite its lock at any point of the loop read, the review read and the review guard. Rewrite it
+    // once at each successive lock read, then settle it on the following read, as a finishing writer would.
+    for (let rewriteAt = 1; rewriteAt <= 6; rewriteAt++) {
+      let lockOpens = 0;
+      t.mock.method(fsPromises, "open", async (...args: Parameters<typeof open>) => {
+        if (args[0] === lockPath) {
+          lockOpens++;
+          if (lockOpens === rewriteAt) await writeFile(lockPath, republished);
+          else if (lockOpens === rewriteAt + 1) await writeFile(lockPath, original);
+        }
+        return open(...args);
+      });
+      syncBuiltinESMExports();
+      assert.deepEqual(await ensureConnection({ stateDir: directory, servicePath: resolve("tests/fixtures/startup-failure.mjs") }), fixture.service.connection,
+        `lock republished at read ${rewriteAt}`);
+      t.mock.restoreAll(); syncBuiltinESMExports();
+      if (await readFile(lockPath, "utf8") !== original) await writeFile(lockPath, original);
+    }
+  } finally {
+    t.mock.restoreAll(); syncBuiltinESMExports();
+    if (await readFile(lockPath, "utf8") !== original) await writeFile(lockPath, original);
+    await fixture.close();
+  }
+});
+
 test("cold service startup authenticates its recovered owner without waiting eleven seconds for unrelated discovery or resetting its retained draft", { timeout: ciTime(25000) }, async () => {
   const fixture = await setupFixture(), directory = join(fixture.directory, "state"), previous = await new MoguriSdk(fixture.service.connection).ready();
   let connection: Awaited<ReturnType<typeof ensureConnection>> | undefined, current: MoguriSdk | undefined;

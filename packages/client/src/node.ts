@@ -88,10 +88,12 @@ async function startupRoot(stateDir: string): Promise<{ stateDir: string; rootId
 }
 const startupLockFingerprint = (root: string, lock: PrivateServiceFile | null) => lock ? createHash("sha256")
   .update(JSON.stringify({ root, dev: lock.metadata.dev, ino: lock.metadata.ino, text: lock.text })).digest("hex") : null;
-async function guardStartup(review: ServiceStartupReview): Promise<void> {
-  const root = await startupRoot(review.stateDir), lock = await readServiceLock(join(root.stateDir, "service.lock"));
-  if (root.stateDir !== review.stateDir || root.rootId !== review.rootId ||
-    startupLockFingerprint(root.stateDir, lock) !== review.lockFingerprint || lock && lock.pid !== review.pid) {
+async function guardStartup(review: ServiceStartupReview, rediscoverable = false): Promise<void> {
+  const root = await startupRoot(review.stateDir), path = join(root.stateDir, "service.lock"), lock = await readServiceLock(path);
+  const rootChanged = root.stateDir !== review.stateDir || root.rootId !== review.rootId;
+  if (rootChanged || startupLockFingerprint(root.stateDir, lock) !== review.lockFingerprint || lock && lock.pid !== review.pid) {
+    // Unpinned discovery has adopted nothing yet, so a launch republishing the lock under the same root is safe to inspect again.
+    if (rediscoverable && !rootChanged) throw new ServiceFileChanged(path);
     throw new Error("The captured original service root or writer lock changed. No different owner was adopted or started.");
   }
 }
@@ -114,7 +116,7 @@ export async function reviewServiceStartup(stateDir = stateDirectory()): Promise
   const review: ServiceStartupReview = { ...root, pid, lockFingerprint: startupLockFingerprint(root.stateDir, lock),
     connectionFingerprint: connection?.pid === pid ? fingerprint : null,
     staleConnectionFingerprint: connection && connection.pid !== pid ? fingerprint : null };
-  await guardStartup(review);
+  await guardStartup(review, true);
   return review;
 }
 export class ServiceHealthTimeout extends Error {
@@ -213,7 +215,8 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
   };
   const captureOwner = async (lock: PrivateServiceFile) => {
     const root = await captureRoot(), review = await reviewServiceStartup(root.stateDir);
-    if (review.rootId !== root.rootId || review.lockFingerprint !== startupLockFingerprint(root.stateDir, lock)) throw new Error("The captured original writer changed during startup review. No different owner was adopted or started.");
+    if (review.rootId !== root.rootId) throw new Error("The captured original writer changed during startup review. No different owner was adopted or started.");
+    if (review.lockFingerprint !== startupLockFingerprint(root.stateDir, lock)) throw new ServiceFileChanged(join(root.stateDir, "service.lock"));
     return review;
   };
   const matching = async (connection: Connection) => {
@@ -237,11 +240,11 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
     if (review.connectionFingerprint !== fingerprint) throw new Error("The captured original connection changed before health inspection. No different endpoint was adopted.");
     try {
       const health = await readAuthenticatedServiceHealth(connection, root.stateDir, deadline, options.signal);
-      await guardStartup(review); readyLifecycle(health); options.signal?.throwIfAborted();
+      await guardStartup(review, true); readyLifecycle(health); options.signal?.throwIfAborted();
       return matching(connection);
     } catch (error) {
       if (error instanceof ServiceHealthTimeout) {
-        await guardStartup(review);
+        await guardStartup(review, true);
         throw new ServiceStartupUnconfirmed(review, { cause: error });
       }
       throw error;

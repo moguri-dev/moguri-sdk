@@ -169,7 +169,10 @@ export class RemoteRuntime {
         const deadline = setTimeout(() => reject(new MoguriError("remote_timeout", "Remote qualification/query timed out. No fallback or duplicate worker was started.", 409)), init.action === "checkpoint" ? 60_000 : 15_000);
         const settle = (value?: BridgeEnvelope, error?: Error) => { clearTimeout(deadline); if (error) reject(error); else if (value) resolve(value); };
         connection.child.once("error", () => settle(undefined, new MoguriError("ssh_start", "Could not start OpenSSH. Install its client explicitly.", 503)));
-        connection.child.once("exit", () => settle(undefined, new MoguriError("ssh_connection", connection.diagnostic(), 409)));
+        // A caller deadline stops ssh itself; report that deadline rather than an unexplained connection loss.
+        connection.child.once("exit", () => settle(undefined, signal.aborted && signal.reason instanceof DOMException && signal.reason.name === "TimeoutError" ?
+          new MoguriError("remote_timeout", "Remote operation exceeded its deadline and its SSH worker was stopped. No fallback or duplicate worker was started.", 409) :
+          new MoguriError("ssh_connection", connection.diagnostic(), 409)));
         connection.wire.on("error", () => settle(undefined, new MoguriError("remote_protocol", "Remote control framing failed; no fallback or duplicate work.", 409)));
         connection.wire.on("message", (raw) => {
           if (!Value.Check(BridgeEnvelopeSchema, raw)) { settle(undefined, new MoguriError("remote_protocol", "Remote worker protocol/build is incompatible.", 409)); return; }

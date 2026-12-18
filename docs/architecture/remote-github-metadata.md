@@ -72,6 +72,12 @@ response before transfer; the controller validates it again against its current
 Git binding before retention. A lost/aborted query leaves remote cleanup
 unconfirmed and the job partial. No reconnect or program retry occurs.
 
+Git binding inspection for preview, state and refresh uses the same 15-second
+bound as a Remote query, because on a Remote session it includes an SSH and
+worker cold start, not only local Git. A query stopped by its caller deadline
+reports `remote_timeout`; `ssh_connection` stays reserved for an SSH or worker
+exit the controller did not cause.
+
 SDK/CLI/shared `/repository` expose the same DTOs. Desktop shows captured
 account/key before refresh and original observation host/root afterward.
 Project settings disclose that linked-PR observation and client attachments
