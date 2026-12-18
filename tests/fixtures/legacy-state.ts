@@ -392,7 +392,15 @@ export function removeWorkspacePreferencesFixtureMarker(db: DatabaseSync, events
     event.payload.settings.savedFilters !== undefined || event.payload.settings.video !== undefined))) {
     throw new Error("Generate genuine pre-132 history; actual workspace, saved-filter or video settings cannot be relabelled.");
   }
+  removeGroupRepositoriesFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='workspace_preferences_schema'");
+}
+/** Genuine 133 history (group chat repository changes) cannot be relabelled. */
+export function removeGroupRepositoriesFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "session.repositories_changed")) {
+    throw new Error("Generate genuine pre-133 history; actual group chat repository changes cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='group_repositories_schema'");
 }
 /** Genuine 131 history (usage-limit interruptions, the continue-after-limit setting) cannot be relabelled. */
 export function removeHarnessLimitsFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {

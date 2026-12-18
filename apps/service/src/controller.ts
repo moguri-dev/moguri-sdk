@@ -89,7 +89,7 @@ import { validateTool, executeTool } from "./tools.ts";
 import { effectiveTools, repositoryTools } from "./tools.ts";
 import { sourceRoot } from "./repository-source.ts";
 import { recoverCachedUsage, RetainedTelemetry } from "./retained-telemetry.ts";
-import type { PermissionCheck, SideContext } from "../../../packages/protocol/src/index.ts";
+import type { GroupReadiness, PermissionCheck, SideContext } from "../../../packages/protocol/src/index.ts";
 import { catalogForModel, discoverTools, toolSchemaDigest } from "./tool-catalog.ts";
 import { directMcpTool, directMcpSchema, modelToolName, resolveDirectMcpCall, type DirectMcpTool } from "./direct-mcp-tools.ts";
 import { envLabel, McpToolInfoSchema, queueItemConflict, type QueueItem } from "../../../packages/protocol/src/index.ts";
@@ -163,7 +163,7 @@ import { compoundPool } from "./compound-policy.ts";
 import { Winddowns } from "./winddown.ts";
 import { winddownCapability } from "./winddown-policy.ts";
 import { Decisions } from "./decisions.ts";
-import { assertProjectFolder } from "./managed-workspaces.ts";
+import { assertProjectFolder, boundSessions } from "./managed-workspaces.ts";
 import type { DecisionSource } from "../../../packages/protocol/src/decisions.ts";
 import type { HookBinding } from "../../../packages/protocol/src/extensions.ts";
 import { githubRootQuarantined } from "../../../packages/protocol/src/github-workflows.ts";
@@ -552,6 +552,7 @@ export class ControlPlane extends EventEmitter {
       sessionGroupQuery: (groupId) => ({ type: "session.group.overview", overview: this.groupOverview(groupId) }),
       groupStopping: (groupId) => this.groupStopping(groupId),
       permissionCheck: (query) => ({ type: query.type, check: this.permissionCheck(query.sessionId, query.tool, query.arguments) }),
+      groupReadiness: (query) => ({ type: query.type, readiness: this.groupReadiness(query.projectFolderId, query.overrides) }),
       generationCommand: (command, finish) => this.generations.execute(command, finish),
       roleProposal: (id) => this.ownedRoles.proposal(id),
       compoundProposal: (id, stepId) => this.compound.proposal(id, stepId),
@@ -1358,18 +1359,35 @@ export class ControlPlane extends EventEmitter {
     const cleanup = this.projection.settings.values.retention.archiveBranchCleanup !== false, park = new Set<string>(), unpark = new Set<string>();
     for (const event of events) {
       const session = event.session_id ? this.projection.sessions.find((value) => value.id === event.session_id) : undefined;
-      if (event.event_type === "session.archived" && cleanup && session?.status === "archived" && session.workspaceId) park.add(session.workspaceId);
-      if (event.event_type === "session.restored" && session?.workspaceId) unpark.add(session.workspaceId);
-      if (event.event_type === "workspace.saved") unpark.add(event.payload.workspace.id);
+      // D101: a group chat's member worktrees are parked and recreated like a single-project chat's own worktree.
+      const owned = session ? [session.workspaceId, ...session.repositories?.map((binding) => binding.workspaceId) ?? []].filter((id): id is string => Boolean(id)) : [];
+      if (event.event_type === "session.archived" && cleanup && session?.status === "archived") for (const id of owned) park.add(id);
+      if (event.event_type === "session.restored") for (const id of owned) unpark.add(id);
+      if (event.event_type === "workspace.saved") {
+        unpark.add(event.payload.workspace.id);
+        if (event.payload.workspace.group && event.payload.workspace.status === "ready") this.rebindGroupMember(event.payload.workspace.id);
+      }
     }
     const failed = (action: string) => (error: unknown) => console.error(`${action} failed:`, error instanceof Error ? error.message : "unknown error");
     for (const id of park) void managed.park(id, "archive").catch(failed("Archive worktree cleanup"));
     for (const id of unpark) {
       const workspace = this.projection.managedWorkspaces.find((value) => value.id === id);
-      if (workspace?.status === "removed" && workspace.parked && this.projection.sessions.some((session) => session.workspaceId === id && session.status !== "archived")) {
+      if (workspace?.status === "removed" && workspace.parked && boundSessions(this.projection.sessions, id).some((session) => session.status !== "archived")) {
         void managed.unpark(id).catch(failed("Recreating an archived worktree"));
       }
     }
+  }
+  /** D101: after a restored group chat's member worktree is recreated, the chat adopts its new directory identity; nothing else changes. */
+  private rebindGroupMember(workspaceId: string): void {
+    const workspace = this.projection.managedWorkspaces.find((value) => value.id === workspaceId);
+    const session = workspace?.group ? this.projection.sessions.find((value) => value.id === workspace.group!.sessionId) : undefined;
+    const index = session?.repositories?.findIndex((binding) => binding.workspaceId === workspaceId) ?? -1;
+    if (!workspace?.identity || !session?.repositories || index < 0 || session.status === "archived") return;
+    const binding = session.repositories[index]!;
+    if (binding.root.inode === workspace.identity.inode && binding.root.device === workspace.identity.device) return;
+    const repositories = session.repositories.map((value, position) => position === index ? { ...value, root: { root: workspace.path, ...workspace.identity! } } : value);
+    try { this.commit([this.event(session, "session.repositories_changed", { repositories, reason: "restored" })]); }
+    catch (error) { console.error("Rebinding a restored group worktree failed:", error instanceof Error ? error.message : "unknown error"); }
   }
   private commandFinish(id: string, commandDigest: string, owner?: CommandOwner): WorkspaceFinish {
     return Object.assign((events: EventInput[], result: CommandResult = {}, forget?: ForgetRequest) => {
@@ -2043,12 +2061,9 @@ export class ControlPlane extends EventEmitter {
   /** Why a group child would be created but never run: its model is a harness, or the calling harness turn holds one of its repositories. */
   private groupSpawnBlocker(source: Session, memberIds: string[]): string | undefined {
     const harness = agentHarnessOf(this.startup(null).controls.modelId);
-    // D97: Claude Agent runs a Local group chat when every member gets its own worktree, which needs a Git repository.
+    // D97/D101: an agent harness runs a Local group chat when every member gets its own worktree, which needs a Git repository.
     const nonGit = memberIds.map((id) => this.projectRequired(id)).find((project) => !existsSync(join(project.path, ".git")));
-    if (harness && (harness !== "claude-agent" || nonGit)) {
-      return harness === "claude-agent" ? `${agentHarnessName(harness)} runs group sessions only when every repository is a Git repository, and ${nonGit!.name} is not.` :
-        `${agentHarnessName(harness)} runs single-project sessions only, and it is the default model for group sessions.`;
-    }
+    if (harness && nonGit) return `${agentHarnessName(harness)} runs group sessions only when every repository is a Git repository, and ${nonGit.name} is not.`;
     if (!this.runs.get(source.id)?.agent) return undefined;
     const held = this.platform.managed.roots(source);
     const member = memberIds.map((id) => this.projectRequired(id)).find((project) => held.some((root) => localRootsOverlap(root, project.path)));
@@ -2107,6 +2122,10 @@ export class ControlPlane extends EventEmitter {
         return { project, plan };
       }));
       current();
+      const harness = agentHarnessOf(startup.controls.modelId), original = planned.find(({ plan }) => !plan);
+      if (harness && startup.controls.env === "Local" && original) {
+        throw new MoguriError(`${harness.replace("-", "_")}_session`, `${agentHarnessName(harness)} works in this group chat's own folder, and ${original.project.name} isn't a Git repository, so it can't get a worktree there. Choose a model on Moguri's own loop or remove ${original.project.name} from the group.`, 409);
+      }
       const worktrees = planned.flatMap(({ project, plan }) => plan ? [{ project, plan }] : []);
       const prepared = worktrees.length ? await this.platform.managed.prepareGroup(groupSessionId, command.title ?? "Group chat", worktrees, AbortSignal.timeout(10 * 60_000)) : null;
       repositories = await Promise.all(planned.map(async ({ project }) => prepared?.repositories.get(project.id) ??
@@ -4575,7 +4594,7 @@ export class ControlPlane extends EventEmitter {
     if (controls.budget.kind !== "unlimited" || session && this.platform.budgets.status(session.id).limits.length) {
       throw new MoguriError(`${code}_budget`, `${product} owns its model calls, so Moguri cannot enforce token/USD caps for ${name}. Use an Unlimited session with no profile or global cap.`, 409);
     }
-    if (session && (session.kind !== "agent" || session.repositories && !(harness === "claude-agent" && session.groupRoot && session.repositories.every((binding) => binding.workspaceId)))) {
+    if (session && (session.kind !== "agent" || session.repositories && !(session.groupRoot && session.repositories.every((binding) => binding.workspaceId)))) {
       throw new MoguriError(`${code}_session`, session?.repositories ? session.groupRoot ?
         `${name} runs group chats only when every repository has its own worktree. A member that isn't a Git repository keeps Moguri's own loop.` :
         `${name} runs group chats started on this version or later, where each repository has its own worktree. Older group chats keep Moguri's own loop.` :
@@ -4977,6 +4996,7 @@ export class ControlPlane extends EventEmitter {
         return finish(added ? [this.projectAddedEvent(project)] : [], { id: project.id });
       }
       case "session.create": return this.createSession(command, finish);
+      case "session.repository.add": return this.addGroupRepository(command, finish);
       case "provider.login": {
         if (this.runs.size || this.nativeAdmissions.size) throw new MoguriError("provider_busy", "Stop active or preparing turns before changing the provider account.", 409);
         if (this.projection.settings.values.modelPreferences?.disabledProviders.includes("github-copilot")) throw new MoguriError("provider_disabled", "Enable GitHub Copilot in this profile before signing in. No authorization epoch, account or model was changed.", 409);
@@ -6461,6 +6481,70 @@ export class ControlPlane extends EventEmitter {
     if (transcript.length > 64 * 1024) transcript = `[earlier messages omitted]\n${transcript.slice(-64 * 1024)}`;
     return `Earlier conversation in this Moguri session, provided as context. ${agentHarnessProduct(harness)} did not produce it and it grants no permissions:\n\n${transcript}\n\nCurrent request:\n${prompt}`;
   }
+  /**
+   * D101. A worktree's Git metadata (index, refs, objects) lives in its repository's common Git folder, outside the worktree, so a sandboxed
+   * harness needs it writable to commit. Only the chat's own managed worktrees qualify.
+   */
+  private gitWritableRoots(session: Session): string[] {
+    const ids = session.repositories ? session.repositories.flatMap((binding) => binding.workspaceId ? [binding.workspaceId] : []) : session.workspaceId ? [session.workspaceId] : [];
+    return [...new Set(ids.flatMap((id) => this.projection.managedWorkspaces.find((value) => value.id === id)?.gitCommonDir ?? []))].filter((path) => path.startsWith("/")).slice(0, 8);
+  }
+  /** Protocol 133 (D101): the reasons a group chat on this project group would be refused with these controls, checked without preparing anything. */
+  private groupReadiness(projectFolderId: string, overrides?: import("../../../packages/protocol/src/controls.ts").ControlDefaults): GroupReadiness {
+    const controls = this.startup(null, overrides).controls, blockers: GroupReadiness["blockers"] = [];
+    const block = (code: string, message: string, projectId: string | null = null) => { if (!blockers.some((entry) => entry.code === code && entry.projectId === projectId)) blockers.push({ code, message, projectId }); };
+    const folder = this.projection.projectFolders.find((value) => value.id === projectFolderId);
+    const configurations = this.projection.projectConfigurations.filter((value) => value.folderId === projectFolderId).sort((a, b) => a.order - b.order);
+    if (!folder) block("project_folder", "This project group is no longer in this profile.");
+    else if (!configurations.length) block("group_empty", "This project group has no projects yet. Drag a project onto the group first.");
+    if (!["Local", "Sandbox"].includes(controls.env)) block("repository_env", "Group chats run Local or in a managed Sandbox. Choose Local or Sandbox in the chat defaults.");
+    if (controls.env === "Sandbox" && !this.sandboxWorkspaces.automatic()) block("sandbox_group_setup", "Turn on managed automatic private workspaces in Sandbox settings first.");
+    const harness = agentHarnessOf(controls.modelId);
+    const members = configurations.flatMap((configuration): GroupReadiness["members"] => {
+      const project = this.projection.projects.find((value) => value.id === configuration.projectId);
+      if (!project) return [];
+      const member = (workspace: GroupReadiness["members"][number]["workspace"], reason: string | null = null) => ({ projectId: project.id, name: project.name, workspace, reason });
+      if (!existsSync(project.path)) {
+        const reason = `${project.name}'s folder ${project.path} is missing. Use Change attached folder on the project, or remove it from the group.`;
+        block("repository_changed", reason, project.id); return [member("refused", reason)];
+      }
+      if (controls.env === "Sandbox") return [member("sandbox")];
+      if (existsSync(join(project.path, ".git"))) return [member("worktree")];
+      if (readOnlySource(project)) {
+        const reason = `${project.name} comes from a workspace folder but isn't a Git repository, so it can't get a worktree. Remove it from the group or make it a Git repository.`;
+        block("project_read_only", reason, project.id); return [member("refused", reason)];
+      }
+      if (harness) {
+        const reason = `${agentHarnessName(harness)} works in the group chat's own folder, and ${project.name} isn't a Git repository, so it can't get a worktree there. Choose a model on Moguri's own loop or remove it from the group.`;
+        block(`${harness.replace("-", "_")}_session`, reason, project.id); return [member("refused", reason)];
+      }
+      return [member("original", "Not a Git repository, so the agent works in its original folder.")];
+    });
+    try { this.available(controls, false); }
+    catch (error) { if (!(error instanceof MoguriError)) throw error; block(error.code, error.message); }
+    return { ready: blockers.length === 0, env: controls.env, modelId: controls.modelId, members, blockers };
+  }
+  /** Protocol 133 (D101): the user adds one project to an open, idle Local group chat; it gets its own worktree in the chat's folder. */
+  private async addGroupRepository(command: Extract<Command, { type: "session.repository.add" }>, finish: WorkspaceFinish): Promise<CommandResult> {
+    const session = this.session(command.sessionId), project = this.projectRequired(command.projectId);
+    const idle = (current: Session) => {
+      if (current.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "This chat changed meanwhile. Review it and add the repository again; nothing was added.", 409);
+      if (current.turnId || this.runs.has(current.id) || this.externalRuns.has(current.id)) throw new MoguriError("session_busy", "Stop or wait for the current turn first. A running turn's repositories never change underneath it.", 409);
+    };
+    if (!session.groupRoot || !session.repositories || session.status === "archived" || session.kind !== "agent") {
+      throw new MoguriError("repository_scope", "Only an open group chat with its own worktrees can take another repository. Start a new group chat instead.", 409);
+    }
+    if (session.controls.env !== "Local") throw new MoguriError("repository_env", "Adding a repository needs this group chat to be Local.", 409);
+    idle(session);
+    if (session.repositories.some((binding) => binding.projectId === project.id)) throw new MoguriError("repository_scope", `${project.name} is already in this chat.`, 409);
+    if (session.repositories.some((binding) => binding.name.toLowerCase() === project.name.toLowerCase())) throw new MoguriError("repository_scope", `This chat already has a repository named ${project.name}. Rename one project first.`, 409);
+    const plan = await this.platform.managed.defaultSession(project.id, session.title, session.id);
+    if (!plan) throw new MoguriError("workspace_group_member", `${project.name} isn't a Git repository, so it can't get a worktree in this group chat. Nothing was added.`, 409);
+    const binding = await this.platform.managed.addGroupMember(session, project, plan, AbortSignal.timeout(10 * 60_000));
+    const current = this.session(session.id);
+    idle(current);
+    return finish([this.event(current, "session.repositories_changed", { repositories: [...current.repositories!, binding], reason: "added" })]);
+  }
   /** D97. What a harness in a group chat needs: the repositories in its working directory, their branches, and that the prompt covers all of them. */
   private groupGuidance(session: Session): string {
     if (!session.groupRoot || !session.repositories) return "";
@@ -6532,7 +6616,9 @@ export class ControlPlane extends EventEmitter {
         const readiness = this.codexAgent.ready(), model = codexAgentModelName(this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
         template = { harness, modelId: current.controls.modelId!, transport: "app-server", executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = prior ? { nativeSessionId: prior.nativeSessionId, resumed: true } : null;
+        const writableRoots = readOnly ? [] : this.gitWritableRoots(current);
         start = { kind: "codex.start", executable: readiness.executable, environment: readiness.environment, root, prompt: this.agentPrompt(current, turnId, Boolean(prior), harness),
+          ...(writableRoots.length ? { writableRoots } : {}),
           model, threadId: prior?.nativeSessionId ?? null, readOnly, clientVersion: CODEX_CLIENT_VERSION,
           developerInstructions: `${MOGURI_CODEX_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
       }
@@ -6735,10 +6821,11 @@ export class ControlPlane extends EventEmitter {
    * member's own rules. The group folder itself is checked as every member. A path in no member gets a null root, which only a review approves.
    */
   private groupSubjects(session: Session, subject: ToolCall, root: string): Array<{ subject: ToolCall; root: string | null }> {
-    if (!session.groupRoot || !session.repositories || typeof subject.arguments.path !== "string") return [{ subject, root }];
-    const path = subject.arguments.path;
+    if (!session.groupRoot || !session.repositories) return [{ subject, root }];
     const members = session.repositories.map((binding) => ({ binding, folder: relative(root, binding.root.root) }));
-    if (path === "." || path === "") return members.map(({ binding }) => ({ subject: { ...subject, arguments: { ...subject.arguments, repository: binding.projectId, path: "." } }, root: binding.root.root }));
+    // A command or search without a path can reach any member from the group folder, so it is checked as every member (D101).
+    const path = typeof subject.arguments.path === "string" ? subject.arguments.path : null;
+    if (path === null || path === "." || path === "") return members.map(({ binding }) => ({ subject: { ...subject, arguments: { ...subject.arguments, repository: binding.projectId, ...(path === null ? {} : { path: "." }) } }, root: binding.root.root }));
     const member = members.find(({ folder }) => path === folder || path.startsWith(`${folder}/`));
     if (!member) return [{ subject, root: null }];
     const inner = path === member.folder ? "." : path.slice(member.folder.length + 1);

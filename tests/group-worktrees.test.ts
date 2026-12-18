@@ -7,7 +7,7 @@ import test from "node:test";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { ManagedWorkspaces } from "../apps/service/src/managed-workspaces.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { setupFixture } from "./fixture.ts";
+import { setupFixture, waitFor } from "./fixture.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid",
   "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
@@ -81,5 +81,92 @@ test("a group whose Git member can't get a worktree starts nothing, names the me
     const retained = fixture.service.controller.snapshot().managedWorkspaces.filter((value) => value.group);
     assert.ok(retained.every((value) => ["ready", "partial"].includes(value.status)), "prepared and partial members stay visible");
     assert.equal(git(secondPath, "status", "--porcelain").trim(), "?? second.txt");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+const twoMemberGroup = async (fixture: Awaited<ReturnType<typeof setupFixture>>, sdk: MoguriSdk, options: { secondGit?: boolean; remote?: string } = {}) => {
+  const first = fixture.session().projectId!, secondPath = join(fixture.directory, "generated-member");
+  await mkdir(secondPath); await writeFile(join(secondPath, "member.txt"), "Generated member source.");
+  initRepository(fixture.project);
+  if (options.secondGit !== false) initRepository(secondPath);
+  if (options.remote) { git(fixture.project, "remote", "add", "origin", options.remote); git(fixture.project, "push", "-q", "origin", "main"); }
+  const second = (await sdk.projects.add(secondPath)).id!;
+  const revision = (id: string) => fixture.service.controller.snapshot().projectConfigurations.find((value) => value.projectId === id)?.revision ?? 0;
+  const group = await sdk.projects.group("Generated readiness group", [{ projectId: first, revision: revision(first) }, { projectId: second, revision: revision(second) }]);
+  return { first, second, secondPath, folderId: group.id! };
+};
+
+test("the group readiness check names a non-Git member an agent harness can't reach, and reports every member's workspace", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    const { first, second, folderId } = await twoMemberGroup(fixture, sdk, { secondGit: false });
+    const own = await sdk.projects.groupReadiness(folderId);
+    assert.deepEqual(own.members.map((member) => [member.projectId, member.workspace]), [[first, "worktree"], [second, "original"]]);
+    assert.equal(own.blockers.some((blocker) => blocker.projectId !== null), false);
+    const harness = await sdk.projects.groupReadiness(folderId, { modelId: "codex-agent.generated" });
+    assert.equal(harness.ready, false);
+    const member = harness.blockers.find((blocker) => blocker.projectId === second)!;
+    assert.equal(member.code, "codex_agent_session");
+    assert.match(member.message, /generated-member isn't a Git repository/);
+    assert.equal((await sdk.projects.groupReadiness("generated-missing-folder")).blockers[0]?.code, "project_folder");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("a repository added to an idle group chat gets its own worktree in the chat's folder and the original stays untouched", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    const { first, second, folderId } = await twoMemberGroup(fixture, sdk), addedPath = join(fixture.directory, "generated-added");
+    await mkdir(addedPath); await writeFile(join(addedPath, "added.txt"), "Generated added source.");
+    initRepository(addedPath);
+    const added = (await sdk.projects.add(addedPath)).id!;
+    const created = await sdk.sessions.createFolder(folderId, "Generated growing work");
+    const session = () => fixture.service.controller.snapshot().sessions.find((value) => value.id === created.id)!;
+    const before = session();
+    await sdk.sessions.addRepository(created.id!, added, before.revision);
+    const after = session();
+    assert.deepEqual(after.repositories?.map((binding) => binding.projectId), [first, second, added]);
+    assert.deepEqual(after.repositories!.slice(0, 2), before.repositories, "earlier members are untouched");
+    const binding = after.repositories![2]!;
+    assert.ok(binding.workspaceId && binding.root.root.startsWith(`${after.groupRoot!.root}/`));
+    assert.ok((await sdk.workspaces.files(created.id!, ".", added)).entries.includes("added.txt"));
+    assert.deepEqual([git(addedPath, "status", "--porcelain").trim(), git(addedPath, "branch", "--show-current").trim()], ["", "main"]);
+    await assert.rejects(() => sdk.sessions.addRepository(created.id!, added, session().revision), { code: "repository_scope" });
+    await assert.rejects(() => sdk.sessions.addRepository(created.id!, added, before.revision), { code: "revision_conflict" });
+    // A plain project chat has no group folder to grow.
+    await assert.rejects(() => sdk.sessions.addRepository(fixture.sessionId, added), { code: "repository_scope" });
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("an agent harness command in a group chat is checked as every member, not refused for lacking a repository", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    const { folderId } = await twoMemberGroup(fixture, sdk);
+    const created = await sdk.sessions.createFolder(folderId, "Generated harness command work", { autonomy: "Autopilot" });
+    const session = fixture.service.controller.snapshot().sessions.find((value) => value.id === created.id)!;
+    const controller = fixture.service.controller as unknown as { agentAuthorization(session: unknown, call: unknown, root: string, readOnly: boolean): { decision: string; reason: string } };
+    for (const call of [{ id: "generated-bash", name: "Bash", arguments: { command: "git status" }, harness: "claude-agent" },
+      { id: "generated-grep", name: "Grep", arguments: { pattern: "Generated" }, harness: "claude-agent" }]) {
+      const decision = controller.agentAuthorization(session, call, session.groupRoot!.root, false);
+      assert.doesNotMatch(decision.reason, /explicit repository/);
+      assert.notEqual(decision.decision, "deny", decision.reason);
+    }
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("archiving a group chat applies worktree cleanup to every member and keeps unpushed work", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    const { folderId } = await twoMemberGroup(fixture, sdk);
+    const created = await sdk.sessions.createFolder(folderId, "Generated archived group");
+    const session = fixture.service.controller.snapshot().sessions.find((value) => value.id === created.id)!;
+    await sdk.command({ type: "session.archive", sessionId: created.id! });
+    const workspace = (id: string) => fixture.service.controller.snapshot().managedWorkspaces.find((value) => value.id === id)!;
+    const ids = session.repositories!.map((binding) => binding.workspaceId!);
+    await waitFor(() => ids.every((id) => workspace(id).cleanup), 20_000);
+    for (const id of ids) {
+      assert.equal(workspace(id).status, "ready");
+      assert.equal(workspace(id).cleanup?.outcome, "kept");
+      assert.doesNotMatch(workspace(id).cleanup!.reason, /No archived session owns/);
+    }
   } finally { sdk.disconnect(); await fixture.close(); }
 });

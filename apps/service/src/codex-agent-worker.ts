@@ -93,7 +93,8 @@ async function run(start: CodexWorkerStart): Promise<void> {
     send({ kind: "agent.initialized", nativeSessionId: thread, model: isJson(opened) && typeof opened.model === "string" ? opened.model.slice(0, 256) : start.model });
     if (stopRequested) throw new Error("Stopped before the Codex turn started.");
     const started = await race(live.request("turn/start", { threadId: thread, input: [{ type: "text", text: start.prompt, text_elements: [] }], cwd: start.root, model: start.model,
-      approvalPolicy: "untrusted", approvalsReviewer: "user", sandboxPolicy: start.readOnly ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", networkAccess: false } }), live.exit, "turn start");
+      approvalPolicy: "untrusted", approvalsReviewer: "user", sandboxPolicy: start.readOnly ? { type: "readOnly", networkAccess: false } :
+        { type: "workspaceWrite", networkAccess: false, ...(start.writableRoots?.length ? { writableRoots: start.writableRoots } : {}) } }), live.exit, "turn start");
     turnId = isJson(started) && isJson(started.turn) && typeof started.turn.id === "string" ? started.turn.id : null;
     if (!turnId) throw new Error("Codex did not report the started turn.");
     if (stopRequested) void live.request("turn/interrupt", { threadId: thread, turnId }).catch(() => {});

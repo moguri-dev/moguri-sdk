@@ -49,6 +49,8 @@ export const CodexWorkerStartSchema = Type.Object({
   readOnly: Type.Boolean(),
   developerInstructions: Type.String({ maxLength: 16 * 1024 }),
   clientVersion: Type.String({ minLength: 1, maxLength: 64 }),
+  /** D101: extra folders the workspace-write sandbox may write, such as the common Git folders of the chat's worktrees. */
+  writableRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), { maxItems: 8 })),
 }, { additionalProperties: false });
 export type CodexWorkerStart = Static<typeof CodexWorkerStartSchema>;
 /** Protocol 124 (D79). One ACP agent turn: `agy acp` or `gemini --acp`. */
