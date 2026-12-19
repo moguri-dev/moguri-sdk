@@ -6,7 +6,7 @@ import {
   GLOBAL_PROFILE_ID, MoguriError, virtualDiskReserve, formatDiskBytes,
   type CommandResult, type EventInput, type VirtualDisk, type VirtualDiskCommand, type VirtualDiskStatus,
 } from "../../../packages/protocol/src/index.ts";
-import { runProgram } from "./program.ts";
+import { ProgramFailure, runProgram } from "./program.ts";
 import type { EventStore } from "./store.ts";
 import type { WorkspaceVolume } from "./managed-workspaces.ts";
 
@@ -28,12 +28,16 @@ export interface VirtualDiskDriver {
 const hdiutil = (args: string[], signal: AbortSignal) => runProgram("/usr/bin/hdiutil", args, {
   cwd: "/", signal, timeoutMs: 120_000, maxBytes: 64 * 1024, label: "Moguri virtual disk",
 }).then(() => undefined);
+const HDIUTIL_BUSY = 16, DISK_IN_USE = "virtual_disk_open";
 const megabytes = (bytes: number) => `${Math.round(bytes / 1024 ** 2)}m`;
 export const hdiutilDriver: VirtualDiskDriver = {
   supported: process.platform === "darwin",
   create: (image, bytes, signal) => hdiutil(["create", "-size", megabytes(bytes), "-type", "SPARSEBUNDLE", "-fs", "APFS", "-volname", "Moguri Sessions", "-quiet", image], signal),
   attach: (image, mountpoint, signal) => hdiutil(["attach", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mountpoint, "-quiet", image], signal),
-  detach: (mountpoint, signal) => hdiutil(["detach", mountpoint, "-quiet"], signal),
+  detach: (mountpoint, signal) => hdiutil(["detach", mountpoint, "-quiet"], signal).catch((error: unknown) => {
+    if (error instanceof ProgramFailure && error.exitCode === HDIUTIL_BUSY) throw new MoguriError(DISK_IN_USE, "another app still has a file or folder open on it. Close it, then try again.", 409);
+    throw error;
+  }),
   resize: (image, bytes, signal) => hdiutil(["resize", "-size", megabytes(bytes), image], signal),
   compact: (image, signal) => hdiutil(["compact", image, "-quiet"], signal),
   mounted: (mountpoint) => {
@@ -47,6 +51,8 @@ export const hdiutilDriver: VirtualDiskDriver = {
 };
 export interface VirtualDiskOptions {
   driver?: VirtualDiskDriver;
+  /** Pause between unmount attempts while another program still has the disk open. */
+  busyRetryMs?: number;
   /** How often the pressure monitor reads free space. */
   intervalMs?: number;
   reserve?: (totalBytes: number) => number;
@@ -123,6 +129,16 @@ export class VirtualDiskRuntime implements WorkspaceVolume {
     let marker = "";
     try { marker = readFileSync(join(disk.mountpoint, "moguri", MARKER), "utf8").trim(); } catch { /* checked below */ }
     if (marker !== disk.id) throw new MoguriError("virtual_disk_identity", "The mounted volume is not Moguri's recorded virtual disk. No other volume was used.", 409);
+  }
+  /** Spotlight and similar services hold files for a moment, so a disk in use is tried again before giving up. It is never forced. */
+  private async unmount(mountpoint: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try { return await this.driver.detach(mountpoint, AbortSignal.timeout(60_000)); }
+      catch (error) {
+        if (this.closed || attempt >= 30 || !(error instanceof MoguriError) || error.code !== DISK_IN_USE) throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, this.options.busyRetryMs ?? 1000));
+    }
   }
   private space(): { freeBytes: number; totalBytes: number } | null {
     const disk = this.disk;
@@ -209,7 +225,7 @@ export class VirtualDiskRuntime implements WorkspaceVolume {
       this.save({ status: "ready", diagnostic: null });
     } catch (error) {
       if (created) {
-        if (this.driver.mounted(disk.mountpoint)) await this.driver.detach(disk.mountpoint, AbortSignal.timeout(60_000)).catch(() => undefined);
+        if (this.driver.mounted(disk.mountpoint)) await this.unmount(disk.mountpoint).catch(() => undefined);
         await rm(disk.image, { recursive: true, force: true }).catch(() => undefined);
       }
       // A refused creation leaves the disk off, so turning it "off" later can never delete an image Moguri didn't create.
@@ -219,7 +235,7 @@ export class VirtualDiskRuntime implements WorkspaceVolume {
   }
   private async resize(previous: VirtualDisk, size: number): Promise<void> {
     try {
-      await this.driver.detach(previous.mountpoint, AbortSignal.timeout(60_000));
+      await this.unmount(previous.mountpoint);
     } catch (error) {
       this.save({ status: "ready", diagnostic: `The disk is in use, so it wasn't resized: ${this.message(error)}` });
       throw error;
@@ -238,7 +254,7 @@ export class VirtualDiskRuntime implements WorkspaceVolume {
   }
   private async turnOff(previous: VirtualDisk): Promise<void> {
     try {
-      if (this.driver.mounted(previous.mountpoint)) await this.driver.detach(previous.mountpoint, AbortSignal.timeout(60_000));
+      if (this.driver.mounted(previous.mountpoint)) await this.unmount(previous.mountpoint);
     } catch (error) {
       this.save({ status: "ready", diagnostic: `The disk is in use, so it stayed on: ${this.message(error)}` });
       throw error;

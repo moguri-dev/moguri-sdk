@@ -140,6 +140,28 @@ test("virtual disk changes refuse unsupported hosts, busy resizes, too-small shr
   } finally { await owned.close(); }
 });
 
+test("a disk that another app holds open is unmounted once it is free, and stays on and unchanged when it never is", async () => {
+  const driver = fakeDriver({ freeBytes: 9 * GiB, totalBytes: 10 * GiB }), folder = await mkdtemp(join(tmpdir(), "moguri-generated-disk-"));
+  const store = new EventStore(join(folder, "state.sqlite"), GENERATED_RETENTION_KEY), global = store.view(GLOBAL_PROFILE_ID);
+  const disk = new VirtualDiskRuntime(global, folder, { changed: () => {}, reclaim: async () => {}, owners: () => [], worktrees: () => 0 }, { driver, intervalMs: 60_000, busyRetryMs: 1 });
+  const configure = (sizeGiB: number | null) => disk.configure({ type: "application.virtual_disk.configure", sizeGiB, expectedRevision: disk.status().disk?.revision ?? 0 },
+    (events, result = {}) => { global.commit(events); return result; });
+  let busy = 0;
+  driver.detach = async () => { driver.calls.push("detach"); if (busy-- > 0) throw new MoguriError("virtual_disk_open", "another app still has a file or folder open on it.", 409); };
+  try {
+    configure(10); await until(async () => disk.status().disk?.status === "ready");
+    driver.calls.length = 0; busy = 2; configure(20);
+    await until(async () => disk.status().disk?.status === "ready");
+    assert.equal(disk.status().disk!.sizeGiB, 20); assert.equal(disk.status().disk!.diagnostic, null);
+    assert.deepEqual(driver.calls, ["detach", "detach", "detach", "resize", "compact"]);
+
+    driver.calls.length = 0; busy = Infinity; configure(null);
+    await until(async () => disk.status().disk?.status === "ready");
+    assert.match(disk.status().disk!.diagnostic ?? "", /stayed on: another app still has a file or folder open/);
+    assert.deepEqual(new Set(driver.calls), new Set(["detach"]), "a disk in use is never forced, deleted or resized");
+  } finally { await disk.close(); store.close(); await rm(folder, { recursive: true, force: true }); }
+});
+
 test("a disk image that already exists is never adopted, attached or deleted, and the disk stays off", async () => {
   const driver = fakeDriver({ freeBytes: GiB, totalBytes: GiB }), t = await runtime(driver);
   try {
