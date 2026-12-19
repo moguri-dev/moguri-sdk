@@ -15,11 +15,11 @@ export const harnesses = {
 } as const satisfies Record<string, { kind: string; modelId: string; settings: Partial<UserSettings> }>;
 export type Harness = keyof typeof harnesses;
 
-/** A session on a generated harness executable, plus a second project named `generated-other`. */
-export async function harnessFixture(harness: Harness, extra: PlatformOptions = {}) {
+/** A session on a generated harness executable, plus a second project named `generated-other`. `fakeEnvironment` configures the stand-in. */
+export async function harnessFixture(harness: Harness, extra: PlatformOptions = {}, fakeEnvironment: Record<string, string> = {}) {
   const { kind, modelId, settings } = harnesses[harness], directory = await mkdtemp(join(tmpdir(), "moguri-generated-harness-"));
   const executable = join(directory, "harness"), log = join(directory, "harness.log"), fake = fileURLToPath(new URL(`./fake-${kind}.mjs`, import.meta.url));
-  await writeFile(executable, `#!/bin/sh\nFAKE_${kind.toUpperCase()}_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
+  await writeFile(executable, `#!/bin/sh\n${Object.entries(fakeEnvironment).map(([name, value]) => `${name}='${value}' `).join("")}FAKE_${kind.toUpperCase()}_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
   await chmod(executable, 0o755);
   const options = { executable, environment: { PATH: process.env.PATH, HOME: directory } };
   const platform: PlatformOptions = { ...extra, ...kind === "claude" ? { claudeAgent: options } : kind === "codex" ? { codexAgent: options } : { acpAgents: { "gemini-agent": options } } };

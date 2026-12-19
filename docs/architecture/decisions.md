@@ -3396,3 +3396,45 @@ next to it that a person can read, back up or copy to another computer.
   `MOGURI_AGENT_CONFIG_HOME` picks another home, and an empty value none.
 - **Reuse.** Git, the existing commands, `runProgram` and the clone URL check.
   No new library. Migration to 134 adds a marker and changes no events.
+
+## D104. Plan usage comes from each agent's own supported report
+
+**Decision, 2026-12-19.** Owner request and issue 31. Protocol 134.
+
+Moguri shows how much is left of the subscriptions a user signed in to. The
+numbers are the providers' own. They are kept in memory, never stored as
+events, and never mixed with Moguri's cost estimates or budgets.
+
+- **Claude.** The public `rate_limit_event` of a running turn: 5-hour, weekly,
+  and weekly limits for Opus, Sonnet and Fable. Claude Code often leaves out the
+  percentage while a limit is far away, and then it stays unknown. The plan name
+  is `subscriptionType` from `claude auth status`. The experimental `get_usage`
+  control and the internal `unifiedWindows` field are not used (D92).
+- **Codex.** `account/rateLimits/read` of the user's own Codex CLI, read once
+  when Codex Agent becomes ready and on request, plus the sparse
+  `account/rateLimits/updated` notification during a turn. No model call.
+- **Antigravity.** Antigravity CLI 1.5.31 and newer answer `/usage` over ACP
+  without a model call. Moguri sends it on request only, and only when the agent
+  advertises the command. The format is undocumented, so the text is shown as it
+  is and no percentage is read from it.
+- **Gemini CLI, GitHub Copilot, Sign in with ChatGPT.** They expose no plan
+  limits through a supported route Moguri uses. They are listed as unknown with
+  the reason.
+- **Not done.** Moguri reads no other tool's credential store and calls no
+  undocumented endpoint. An API key or cloud account has no plan and is not
+  listed.
+- **One number.** For each subscription, what is left is 100 minus its most used
+  limit on the whole plan. The circle is the average over subscriptions, each
+  with the same weight: all unused is 100%, and half of one of two is 75%. Plans
+  differ in size, so an average of several is labelled an estimate.
+- **Unknown.** A subscription without a known percentage is left out of the
+  average, so it looks neither free nor used, and the label says how many plans
+  are included. A limit whose reset time has passed is unknown until the next
+  report. With nothing known there is no number.
+- **Limits for one model** appear in the details and can warn, but do not move
+  the circle, because the rest of the plan still works.
+- **Warning.** `settings.interactions.planWarningPercent`, 80 unless set. The
+  provider's own warning counts too.
+- **Refresh.** `plan.usage.refresh` runs at most once a minute. Nothing polls.
+- **Left open.** Several accounts for one agent, and offering another account or
+  model at a limit.

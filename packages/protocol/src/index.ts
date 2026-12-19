@@ -102,6 +102,8 @@ import { ScheduledPromptCommandSchema, projectScheduledPrompt, type ScheduledPro
 export * from "./scheduled-prompts.ts";
 import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
+import { PlanUsageCommandSchema, type PlanSubscription } from "./plan-usage.ts";
+export * from "./plan-usage.ts";
 import { InterruptedSessionCommandSchema, projectInterruption, type HarnessPlanLimits, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
 export * from "./interrupted-sessions.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
@@ -204,6 +206,7 @@ export const CommandSchema = object({
     object({ type: Type.Literal("provider.cancel") }),
     object({ type: Type.Literal("provider.logout") }),
     object({ type: Type.Literal("provider.refresh") }),
+    PlanUsageCommandSchema,
     object({ type: Type.Literal("policy.set"), allowedEnvs: Type.Array(Type.Union([Type.Literal("Local"), Type.Literal("Sandbox"), Type.Literal("Remote")]), { minItems: 1, uniqueItems: true }) }),
     PlatformCommandSchema,
   ]),
@@ -438,6 +441,8 @@ export interface Snapshot extends PlatformSnapshot {
   capabilities: { env: Controls["env"]; ready: boolean; reason: string }[];
   /** Protocol 131: subscription usage windows harnesses reported since the service started (D92). Show them instead of an unlimited Budget. */
   harnessPlanLimits?: HarnessPlanLimits[];
+  /** Protocol 134: the plan limits of every signed-in subscription, as its own provider reported them (D104). */
+  planUsage?: PlanSubscription[];
 }
 export interface Connection {
   protocolVersion: number;

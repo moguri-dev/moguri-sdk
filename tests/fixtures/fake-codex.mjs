@@ -80,6 +80,10 @@ async function scenario(request) {
     resetsAt = Number(request.slice(22));
     notify("error", { error: { message: "generated usage limit", codexErrorInfo: "usageLimitExceeded" }, willRetry: false });
     return "failed";
+  } else if (request === "generated codex plan") {
+    // Sparse: only the 5-hour window changed.
+    write({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", primary: { usedPercent: 60, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: null, planType: null } } });
+    await message("msg_9", "Generated Codex plan reported.");
   } else if (request === "generated codex fail") {
     notify("error", { error: { message: "generated upstream failure" }, willRetry: false });
     return "failed";
@@ -117,7 +121,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     const status = await scenario(request);
     notify("turn/completed", { turn: { id: turnId, status, ...(status === "failed" ? { error: { message: "generated upstream failure" } } : {}) } });
   } else if (method === "account/rateLimits/read" && value.params === undefined) {
-    write({ id, result: { ordinaryUsageAllowed: false, rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 },
+    record({ method });
+    if (resetsAt === null) write({ id, result: { ordinaryUsageAllowed: true, rateLimits: { limitId: "codex", limitName: null, planType: "plus", primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1_900_500_000 } },
+      rateLimitsByLimitId: { codex: { limitId: "codex", primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1_900_000_000 } },
+        generated_mini: { limitId: "generated_mini", limitName: "GPT Generated Mini", primary: { usedPercent: 95, windowDurationMins: 10080, resetsAt: 1_900_500_000 }, secondary: null } } } });
+    else write({ id, result: { ordinaryUsageAllowed: false, rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 },
       spendControlReached: null, rateLimitReachedType: "rate_limit_reached" } } });
   } else if (method === "turn/interrupt") {
     write({ id, result: {} });

@@ -17,7 +17,9 @@ export interface ClaudeAgentOptions {
   environment?: NodeJS.ProcessEnv;
   probeTimeoutMs?: number;
 }
-export interface ClaudeAgentReadiness { executable: string; version: string; authMethod: AgentAuthMethod }
+export interface ClaudeAgentReadiness { executable: string; version: string; authMethod: AgentAuthMethod;
+  /** The subscription Claude Code names in its status, for example "max"; null for an API key or cloud account. */
+  plan: string | null }
 export const MINIMUM_CLAUDE_CODE_VERSION = [2, 1, 0] as const;
 const authMethods = new Set<AgentAuthMethod>(["none", "claude.ai", "oauth_token", "api_key", "api_key_helper", "third_party"]);
 const passthrough = /^(?:ANTHROPIC_|CLAUDE_|AWS_|CLOUD_ML_|GOOGLE_|VERTEX_|AZURE_|BEDROCK_|DISABLE_|MAX_THINKING_TOKENS$|NODE_EXTRA_CA_CERTS$|SSL_CERT_FILE$|HTTPS?_PROXY$|NO_PROXY$|https?_proxy$|no_proxy$)/;
@@ -102,12 +104,19 @@ export function supportedClaudeVersion(version: string): boolean {
   }
   return true;
 }
-/** Reads only the documented authMethod; account email, organization and tokens are never retained. */
+/** Reads only authMethod; account email, organization and tokens are never retained. */
 export function parseAuthStatus(code: number | null, stdout: string): AgentAuthMethod {
   let value: unknown;
   try { value = JSON.parse(stdout); } catch { return code === 0 ? "unknown" : "none"; }
   const method = isRecord(value) && typeof value.authMethod === "string" && authMethods.has(value.authMethod as AgentAuthMethod) ? value.authMethod as AgentAuthMethod : code === 0 ? "unknown" : "none";
   return code === 0 ? method : "none";
+}
+/** The plan name in `claude auth status`, kept only for the plan usage view (D104). */
+export function parseAuthPlan(stdout: string): string | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    return isRecord(value) && typeof value.subscriptionType === "string" && /^[\w -]{1,64}$/.test(value.subscriptionType) ? value.subscriptionType : null;
+  } catch { return null; }
 }
 
 export class ClaudeAgentProvider {
@@ -173,7 +182,7 @@ export class ClaudeAgentProvider {
     const authMethod = parseAuthStatus(status.code, status.stdout);
     if (authMethod === "none") return { readiness: null, status: "disconnected",
       diagnostic: `Claude Code ${version} is installed but not signed in. Run \`claude auth login\` in your own terminal (Anthropic's sign-in flow), then refresh. Moguri never collects Claude credentials.` };
-    return { readiness: { executable, version, authMethod }, status: "connected", diagnostic: null };
+    return { readiness: { executable, version, authMethod, plan: parseAuthPlan(status.stdout) }, status: "connected", diagnostic: null };
   }
   /** The exact readiness captured for a launch; refresh must have completed against current settings. */
   ready(): ClaudeAgentReadiness & { environment: Record<string, string>; settings: ClaudeAgentSettings } {

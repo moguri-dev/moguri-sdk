@@ -168,7 +168,7 @@ export class ClaudeStreamNormalizer {
       // A later window that is still allowed must not hide the one that stopped the turn.
       if (claudeLimit(raw.rate_limit_info) || !claudeLimit(this.rateLimit)) this.rateLimit = raw.rate_limit_info;
       const window = claudePlanWindow(raw.rate_limit_info);
-      if (window) this.emit({ kind: "agent.plan_window", ...window });
+      if (window) this.emit({ kind: "agent.plan_usage", plan: null, windows: [window] });
       return;
     }
     if (raw.type === "result") {

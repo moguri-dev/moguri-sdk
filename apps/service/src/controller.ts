@@ -6,7 +6,7 @@ import { CHAT_TITLE_PROMPT, chatTitlePrompt, type ChatTitleRecord } from "../../
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
 import { commandFollowUpFacts, followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
-import { ACP_AGENT_SPECS, ACP_HARNESSES, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
@@ -17,7 +17,8 @@ import { agentWorkerMessage, type AgentParentMessage, type AgentWorkerMessage } 
 import { MOGURI_CLAUDE_INSTRUCTIONS } from "./claude-agent-stream.ts";
 import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harnessSessionCallName, harnessSessionTool } from "./harness-session-tools.ts";
 import { harnessLimit, type HarnessLimitReport } from "./harness-limits.ts";
-import { describeHarnessLimit, type HarnessPlanWindow } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { describeHarnessLimit } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { PlanUsage } from "./plan-usage.ts";
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
@@ -367,8 +368,7 @@ export class ControlPlane extends EventEmitter {
   private readonly pendingHostedOptions: HostedProviderOptions = {};
   private readonly agentWorkerPaths: Record<AgentHarness, string>;
   private limitsReady = false;
-  /** D92: the latest subscription windows each harness reported, kept in memory only. */
-  private readonly planLimits = new Map<AgentHarness, Map<HarnessPlanWindow["window"], HarnessPlanWindow>>();
+  private readonly planUsage: PlanUsage;
   private readonly limitAttempts = new Set<string>();
   readonly remote: RemoteRuntime;
   readonly sandbox: SandboxRuntime;
@@ -453,6 +453,8 @@ export class ControlPlane extends EventEmitter {
         return environments;
       },
     });
+    this.planUsage = new PlanUsage({ providers: () => this.provider.state.catalogue?.providers ?? [], claude: this.claudeAgent, codex: this.codexAgent, acp: this.acpAgents,
+      now: () => this.intake.clock.now(), changed: () => { if (!this.shuttingDown) this.emit("change", []); } });
     this.coordination = new SessionCoordination({
       profileId: this.profileId, snapshot: () => this.snapshot(), events: () => this.events(0),
       scope: (session) => this.coordinationScope(session), legacyScope: (session) => this.coordinationScope(session, true), binding: (session) => this.coordinationBinding(session),
@@ -861,6 +863,7 @@ export class ControlPlane extends EventEmitter {
     this.on("change", () => this.decisions.invalidate());
     this.provider.onChange = () => {
       this.providerEpoch++;
+      this.planUsage.providerChanged();
       const metadata = { status: this.provider.state.status, diagnostic: this.provider.state.diagnostic };
       const signature = JSON.stringify(metadata);
       if (signature !== this.providerMetadata) {
@@ -997,7 +1000,7 @@ export class ControlPlane extends EventEmitter {
     queueMicrotask(() => this.pumpAll());
   }
   snapshot(): Snapshot {
-    const routing = this.routingAvailability();
+    const routing = this.routingAvailability(), planUsage = this.planUsage.snapshot(), limits = harnessPlanLimits(planUsage);
     const snapshot: Snapshot = {
       protocolVersion: PROTOCOL_VERSION, seq: this.history.at(-1)?.seq ?? 0, profileId: this.profileId, sessionTelemetry: {},
       ...this.projection, provider: { ...this.provider.state, models: [...this.provider.state.models, routing.model] }, routingDiagnostics: routing.diagnostics, routingCapabilities: routing.capabilities,
@@ -1007,7 +1010,7 @@ export class ControlPlane extends EventEmitter {
         { env: "Sandbox", ready: this.sandbox.readiness.ready, reason: this.sandbox.readiness.diagnostic },
         { env: "Remote", ready: this.remote.readiness.ready && this.remote.readiness.configDigest === frameDigest(this.projection.settings.values.remote), reason: this.remote.readiness.diagnostic },
       ],
-      ...this.planLimits.size ? { harnessPlanLimits: [...this.planLimits].map(([harness, windows]) => ({ harness, windows: [...windows.values()] })) } : {},
+      ...(limits.length ? { harnessPlanLimits: limits } : {}), ...(planUsage.length ? { planUsage } : {}),
     };
     return { ...snapshot, sessionTelemetry: this.retainedTelemetry.snapshot(snapshot, this.history, this.profileHooks?.globalBudget()) };
   }
@@ -5012,6 +5015,7 @@ export class ControlPlane extends EventEmitter {
         await this.provider.logout();
         return finish([]);
       case "provider.refresh": await this.provider.refresh(); return finish([]);
+      case "plan.usage.refresh": await this.planUsage.refresh(); return finish([]);
       case "policy.set": {
         const policy = { revision: this.projection.policy.revision + 1, allowedEnvs: command.allowedEnvs };
         const finishingTurnIds = command.allowedEnvs.includes("Local") ? [] : this.projection.sessions.filter((session) => session.turnId && session.controls.env === "Local").map((session) => session.turnId!);
@@ -6743,14 +6747,7 @@ export class ControlPlane extends EventEmitter {
         this.commit([this.event(session, "agent.compacted", { harness: agent.harness, nativeSessionId: agent.binding!.nativeSessionId, trigger: message.trigger, preTokens: message.preTokens })]);
         return;
       case "agent.limit": agent.limit = { resetsAt: message.resetsAt, resumable: message.resumable }; return;
-      case "agent.plan_window": {
-        const windows = this.planLimits.get(agent.harness) ?? new Map<HarnessPlanWindow["window"], HarnessPlanWindow>();
-        windows.set(message.window, { window: message.window, status: message.status, utilization: message.utilization,
-          resetsAt: message.resetsAt === null ? null : new Date(message.resetsAt).toISOString(), observedAt: new Date(this.intake.clock.now()).toISOString() });
-        this.planLimits.set(agent.harness, windows);
-        this.emit("change", []);
-        return;
-      }
+      case "agent.plan_usage": this.planUsage.record(agent.harness, message); return;
       case "finished":
         if (agent.pid) this.commit([this.event(session, "process.ended", { callId: agent.processStepId, pid: agent.pid, outcome: message.outcome === "partial" ? "partial" : "completed" }, agent.processStepId)]);
         this.finishRun(run, agent.unapproved ? "partial" : message.outcome, agent.unapproved ?
@@ -9235,7 +9232,7 @@ export class ControlPlane extends EventEmitter {
     const preparations = this.sandboxWorkspaces.close();
     const setup = this.sandboxSetup.close();
     const native = this.sandbox.close();
-    const local = await Promise.allSettled([commands, candidateCleanup, preparations, setup, ...admissions.map((admission) => admission.done), this.recoveryRoundWork, this.historyAudit, this.provider.close(), this.providerStartup, this.platform.close(options)]);
+    const local = await Promise.allSettled([commands, candidateCleanup, preparations, setup, ...admissions.map((admission) => admission.done), this.recoveryRoundWork, this.historyAudit, this.planUsage.close(), this.provider.close(), this.providerStartup, this.platform.close(options)]);
     const deadline = Date.now() + 6000;
     while ((this.runs.size || this.externalEffects.size || this.projection.sessions.some((session) => this.decisions.owns(session.id))) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     const stopped = await Promise.allSettled([this.remote.close(), native]);

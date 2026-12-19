@@ -227,6 +227,8 @@ export const SettingsSchema = object({
     continueInterrupted: Type.Optional(ContinueInterruptedSchema),
     /** Protocol 131: continue a chat by itself once the harness usage limit that stopped it resets (D92). Absent means on. */
     continueAfterLimit: Type.Optional(Type.Boolean()),
+    /** Protocol 134: warn once a subscription limit is this much used (D104). Absent means 80. */
+    planWarningPercent: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
     /** Protocol 117: when a turn completes, start the top prompt you held in its queue (D53). Absent means on; false keeps held prompts waiting. */
     autoSendQueue: Type.Optional(Type.Boolean()) }),
   systemPrompt: Type.String({ minLength: 1, maxLength: 64 * 1024 }),

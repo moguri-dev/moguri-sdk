@@ -26,6 +26,7 @@ import { checkpointSlash } from "./checkpoint-slash.ts";
 import { SkillAdmissionCommandSchema } from "../../protocol/src/skill-admission.ts";
 import { personaMentionBoundary } from "../../protocol/src/personas.ts";
 
+import { executeUsageCommand } from "./plan-usage.ts";
 export type { SessionPanel, ArtifactEditorRequest, PlanEditorRequest, SlashResult } from "../../protocol/src/queued-commands.ts";
 export { slashCommands };
 export { builtinSlashClash, builtinClashNotice, tuiSlashCommands } from "../../protocol/src/slash-commands.ts";
@@ -74,6 +75,7 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       if (command.argument) throw new ClientError("about_input", "Use /about without arguments.");
       // The client adds its own build (desktop or TUI) in front of this text; the SDK only knows itself and the protocol.
       return { kind: "client-view", name: "about", argument: "", text: aboutText([SDK_BUILD], PROTOCOL_VERSION) };
+    case "usage": return { kind: "text", text: await executeUsageCommand(sdk, command.argument) };
     case "session": case "sessions": case "work-items": case "code-requests": case "sidebar": case "quit": {
       if (command.name === "sidebar" ? command.argument && !["open", "close"].includes(command.argument) : command.argument) throw new ClientError("navigation_input", "Navigation takes no arguments; use /sidebar [open|close].");
       if (command.name === "quit" && client !== "tui") throw new ClientError("command_client", "This quit action belongs to a compatible TUI; no desktop or service process was closed.");
