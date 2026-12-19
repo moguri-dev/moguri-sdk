@@ -160,8 +160,7 @@ export class GroupPullRequests {
     for (const entry of open) {
       const { repository, account, accountId } = entry.context!, scope = this.scope(entry, sessionId), number = entry.pullRequest!.number;
       try {
-        const { item } = await this.host.github.projectItem(scope, { repository, account, accountId, kind: "pull", number }, signal);
-        const current = item.body ?? "", body = withRelatedPullRequests(current, open.filter((other) => other !== entry).map((other) => other.pullRequest!));
+        const current = await this.host.github.pullRequestBody(scope, { repository, account, accountId, number }, signal), body = withRelatedPullRequests(current, open.filter((other) => other !== entry).map((other) => other.pullRequest!));
         if (body !== current) await this.act(scope, { kind: "github.pr.update", repository, account, number, body }, [intentId, entry.projectId, "related"], signal, agent);
       } catch (error) {
         console.error(`Linking the related pull requests of ${entry.name} failed:`, error instanceof MoguriError ? error.code : error);

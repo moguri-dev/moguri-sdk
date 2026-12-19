@@ -145,7 +145,7 @@ export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
 export const NETWORK_QUERY_TIMEOUT_MS = 90_000;
-const networkQueryPrefixes = ["github.", "linear.", "kanban.", "marketplace."];
+const networkQueryPrefixes = ["github.", "linear.", "kanban.", "marketplace.", "session.group_prs"];
 /** The service deadline for one query, by its `type`. Clients add QUERY_REPLY_GRACE_MS for delivery. */
 export const queryTimeoutMs = (type: unknown): number =>
   typeof type === "string" && networkQueryPrefixes.some((prefix) => type.startsWith(prefix)) ? NETWORK_QUERY_TIMEOUT_MS : QUERY_TIMEOUT_MS;

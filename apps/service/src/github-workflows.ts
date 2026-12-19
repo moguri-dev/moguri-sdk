@@ -684,6 +684,18 @@ export class GitHubWorkflows {
       defaultBranch: string(data.default_branch), branch: git.branch, url: metadata.url, binding: this.sourceBinding(scope, context.root), warning,
       remote: { name: remote, fetchUrl, pushUrls } };
   }
+  /** A pull request's stored body, with the Markdown comments every other view hides, so an edit of one part keeps the rest. */
+  async pullRequestBody(scope: GithubScope, source: Pick<GithubWorkSource, "repository" | "account" | "accountId" | "number">, requested?: AbortSignal): Promise<string> {
+    const project = await this.projectContext(scope, source, undefined, undefined, requested);
+    if (project.repository.toLowerCase() !== source.repository.toLowerCase()) throw new MoguriError("github_source", "This pull request belongs to another repository. Nothing was read.", 409);
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(this.options.readTimeoutMs ?? 30_000), ...(requested ? [requested] : [])]);
+    const context = await this.context(scope, undefined, signal), data = record((await this.api(context.root.root, `repos/${project.repository}/pulls/${source.number}`, signal)).data);
+    if (data.number !== source.number || string(data.html_url).toLowerCase() !== `https://github.com/${project.repository}/pull/${source.number}`.toLowerCase()) {
+      throw new MoguriError("github_source", "GitHub returned another pull request. Nothing was changed.", 409);
+    }
+    context.current();
+    return string(data.body);
+  }
   async projectItem(scope: GithubScope, source: GithubWorkSource, requested?: AbortSignal, includeMerged = false, expectedBinding?: GithubSourceBinding, observation = false): Promise<{ item: GithubItem; accountId: string; binding: GithubSourceBinding }> {
     const project = await this.projectContext(scope, source, undefined, expectedBinding, requested, observation);
     if (project.repository.toLowerCase() !== source.repository.toLowerCase() || project.account.toLowerCase() !== source.account.toLowerCase() ||
@@ -2054,11 +2066,12 @@ export class GitHubWorkflows {
     }
     const conditional = path === resource.path && method === "PATCH" && resource.etag?.startsWith('"') ? resource.etag : null;
     const response = await this.api(root, path, signal, method, fields, conditional);
-    const result = item(response.data, kind);
+    const result = item(response.data, kind), written = record(response.data);
     this.acknowledge(id, document, result);
+    // Compared as GitHub stores them: the view above hides Markdown comments, which a reviewed body may contain.
     if (!result.id || kind === "release" && (result.tag !== fields.tag_name || result.draft !== fields.draft) ||
-      "state" in fields && result.state !== fields.state || "body" in fields && result.body !== fields.body ||
-      "title" in fields && result.title !== fields.title) throw new MoguriError("github_partial", "GitHub response does not acknowledge the exact reviewed fields/resource. The write may exist; inspect it before a new explicit review.", 409);
+      "state" in fields && result.state !== fields.state || "body" in fields && string(written.body) !== fields.body ||
+      "title" in fields && string(written.title) !== fields.title) throw new MoguriError("github_partial", "GitHub response does not acknowledge the exact reviewed fields/resource. The write may exist; inspect it before a new explicit review.", 409);
     if (action.kind === "github.repo.settings" && (Object.entries(action.settings).some(([key, value]) => record(response.data)[key] !== value) ||
       string(record(response.data).full_name).toLowerCase() !== action.repository.toLowerCase())) throw new MoguriError("github_partial", "GitHub did not acknowledge every reviewed repository setting. Some may have changed; inspect the repository before a new explicit review.", 409);
     if ("releaseId" in action && result.id !== action.releaseId || action.kind === "github.comment.update" && result.id !== action.commentId ||
