@@ -34,7 +34,7 @@ test("the main instructions follow a Git file and the last copy keeps working of
     let status = await settled(sdk);
     assert.equal(status.diagnostic, null); assert.equal(status.state, "current"); assert.equal(status.lastSync?.commit, first); assert.equal(status.edited, false);
     assert.equal(await readFile(path, "utf8"), "Generated rule one.\n");
-    const backups = async () => (await readdir(join(fixture.configHome, ".moguri"))).filter((name) => /^AGENTS\.backup-\d{14}\.md$/.test(name));
+    const backups = async () => (await readdir(join(fixture.configHome, ".moguri"))).filter((name) => /^AGENTS\.backup-\d{17}\.md$/.test(name));
     assert.equal((await backups()).length, 1);
     assert.equal(await readFile(join(fixture.configHome, ".moguri", (await backups())[0]!), "utf8"), "My own earlier rules.\n");
 
@@ -64,6 +64,7 @@ test("the main instructions follow a Git file and the last copy keeps working of
     assert.equal((await sdk.application.instructions.status()).instructions.edited, true);
     remote.online(true); await sdk.application.instructions.sync();
     assert.equal(await readFile(path, "utf8"), "Generated rule two.\n"); assert.equal((await backups()).length, 2);
+    assert.equal(await readFile(join(fixture.configHome, ".moguri", (await backups()).sort().at(-1)!), "utf8"), "Edited on a plane.\n");
 
     await configure(null);
     assert.equal((await sdk.application.instructions.status()).instructions.state, "off");
