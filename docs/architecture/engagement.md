@@ -88,7 +88,7 @@ shell arguments, events or the model.
 
 ## Suggestions and metachat
 
-Protocol 59's `/suggestions` and desktop Suggestions page default to a global
+The TUI's `/suggestions` and the desktop's Ask Moguri page default to a global
 profile preview of deterministic usage gaps and bounded prior user prompts.
 Opening it creates no hidden session, downloads no source and makes no model
 call. Selecting a source chat, or `/suggestions session`, narrows the scope;
@@ -106,7 +106,7 @@ and the selected model/environment; changed settings or sources require review
 again. Gap checks inspect only this profile's actual saved configuration and
 accounting, never claim a quality score, and do not enable optional features.
 
-The desktop **ask Moguri** action, `/meta` and `/metachat` create a settings-focused conversation for the chosen
+`/meta` and `/metachat` create a settings-focused conversation for the chosen
 scope. It always opens a new top-level chat in the current project (or project-free), never a child of the chat
 that was open. Its tools read non-secret configuration or create exact reviewed
 proposals. They cannot edit files, execute commands, authenticate MCPs or
@@ -122,6 +122,22 @@ An instruction file written before a storage/removal failure is explicitly
 reported partial, with inspection/fresh-proposal guidance, not called success.
 Credentials and connection secrets are neither readable nor editable by the
 model. Advisory text and detected prompt patterns never become user approval.
+
+## Ask Moguri
+
+An Ask Moguri chat (D89, D108) works read-only in a copy of the docs and source
+of the installed version. Two extra tools exist only there:
+
+- `moguri_diagnostics` reads facts about this installation. Sections:
+  `versions`, `service`, `store`, `failures`, `sessions`, `providers`, `setup`.
+- `moguri_report` drafts a GitHub issue. The client shows the draft, the user
+  edits it and opens GitHub's new-issue page with a click.
+
+`apps/service/src/ask-moguri.ts` owns both. When you add a fact, return a number,
+a switch, a version or an identifier that Moguri's code defines. Never return
+text that a user, a repository or a provider wrote, not even shortened; use
+`failureReason` to turn it into a category. `tests/ask-moguri-diagnostics.test.ts`
+plants invented private data in every source and fails when any of it comes out.
 
 ## Attention and notifications
 

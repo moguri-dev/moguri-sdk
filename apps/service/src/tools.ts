@@ -1,7 +1,7 @@
 import { Type, type Tool } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import { resolve } from "node:path";
-import { MAX_TEXT, MoguriError, isPasteFilePath, isDocumentTool, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, ConfigurationSpecSchema, AskUserSchema, AskUserCallSchema, TaskProgressToolSchema, AgentTerminalReadSchema, SessionHomeRootSchema, type SessionHomeRoot, type ToolCall, type UserSettings, type SessionMode, type Controls } from "../../../packages/protocol/src/index.ts";
+import { MAX_TEXT, MoguriError, isAskMoguriTool, MoguriDiagnosticsInputSchema, MoguriReportInputSchema, isPasteFilePath, isDocumentTool, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, ConfigurationSpecSchema, AskUserSchema, AskUserCallSchema, TaskProgressToolSchema, AgentTerminalReadSchema, SessionHomeRootSchema, type SessionHomeRoot, type ToolCall, type UserSettings, type SessionMode, type Controls } from "../../../packages/protocol/src/index.ts";
 import { listProjectFiles, writeProjectFile } from "./files.ts";
 import { runCommand } from "./supervisor.ts";
 import { agentPushEnvironment, pushProblem } from "./push-method.ts";
@@ -9,6 +9,7 @@ import type { GitPushMethod } from "../../../packages/protocol/src/index.ts";
 import { assertFolderAccess, matchesFolder, readTools, fileTools, fileWriteTools, workspaceTools, type FolderPolicy } from "./project-policy.ts";
 import { fetchNativePage, fetchNativeSource, fetchPageContent, pageView } from "./web-page.ts";
 import { leanTools } from "./lean-tools.ts";
+import { ASK_MOGURI_DESCRIPTIONS } from "./harness-session-tools.ts";
 import { discoveryTool, discoverTools } from "./tool-catalog.ts";
 import { boundedProgram, programSucceeded, editProjectFile, findProjectFiles, searchProjectFiles, queryProjectData, readFileSelection } from "./lean-files.ts";
 import { isRecord, parse } from "../../../packages/protocol/src/core.ts";
@@ -55,6 +56,8 @@ const toolDefinitions: Tool[] = [
     section: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
     proposal: Type.Optional(ConfigurationSpecSchema),
   }, { additionalProperties: false }) },
+  { name: "moguri_diagnostics", description: ASK_MOGURI_DESCRIPTIONS.moguri_diagnostics, parameters: MoguriDiagnosticsInputSchema },
+  { name: "moguri_report", description: ASK_MOGURI_DESCRIPTIONS.moguri_report, parameters: MoguriReportInputSchema },
   { name: "list_files", description: "List one directory relative to this session's approved workspace, or Home in a project-free Local chat. Protected paths and symlinks are excluded.", parameters: Type.Object({ path }, { additionalProperties: false }) },
   { name: "read_file", description: "Read the current permitted UTF-8 workspace file up to 1 MiB, with a structural preview for large files. Project-free Local paths are relative to captured Home. search is literal, not regex; no match is a successful empty result. offset/limit/search select at most 16 KiB even with mode full; only an unpaged full read is capped at 128 KiB. Use search_files for regex or larger sources. A stale optional expectedDigest refreshes explicitly and restarts byte continuation; sourceVersion reports it. requireExactVersion deliberately pins a digest. Copy fresh sourceRef.expectedDigest for write_file/edit_file; stale writes still fail. Nested instructions are complete. Immutable moguri-attachment/ID.txt snapshots use bounded byte paging/search through their controller broker, not host paths.", parameters: Type.Object({ path,
     offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1024 * 1024 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 * 1024 })),
@@ -92,7 +95,7 @@ function repositoryParameters(parameters: Tool["parameters"]): Tool["parameters"
   return { ...parameters, properties: { ...parameters.properties, repository: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })) } };
 }
 export const tools: Tool[] = toolDefinitions.map((tool) => repositoryTools.has(tool.name) ? { ...tool, parameters: repositoryParameters(tool.parameters) } : tool);
-export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: SessionMode = "agent", folders?: FolderPolicy, scope: { project: boolean; workspace?: boolean; multiRepository?: boolean; restrictedRepositories?: boolean; metachat?: boolean; env?: Controls["env"]; pasteFiles?: boolean; documents?: boolean; coordinator?: boolean } = { project: true }): Tool[] {
+export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: SessionMode = "agent", folders?: FolderPolicy, scope: { project: boolean; workspace?: boolean; multiRepository?: boolean; restrictedRepositories?: boolean; metachat?: boolean; env?: Controls["env"]; pasteFiles?: boolean; documents?: boolean; coordinator?: boolean; askMoguri?: boolean } = { project: true }): Tool[] {
   if (readOnly) return [];
   return tools.filter((tool) => tool.name !== "memory_search" || settings.memory.enabled)
     .filter((tool) => !scope.multiRepository || (!workspaceTools.has(tool.name) || repositoryTools.has(tool.name)) && !["mcp_gateway", "run_subagent", "session_control", "wait_session"].includes(tool.name))
@@ -107,6 +110,7 @@ export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: 
     .filter((tool) => tool.name !== "diff_files" || scope.env !== "Sandbox")
     .filter((tool) => !isDocumentTool(tool.name) || scope.documents)
     .filter((tool) => tool.name !== "moguri_config" || scope.metachat)
+    .filter((tool) => !isAskMoguriTool(tool.name) || scope.askMoguri)
     .filter((tool) => scope.project || scope.workspace && !projectOnlyTools.has(tool.name) || scope.pasteFiles && tool.name === "read_file" || !workspaceTools.has(tool.name))
     .filter((tool) => !scope.metachat || tool.name === "moguri_config" || tool.name === "ask_user")
     .filter((tool) => scope.env !== "Sandbox" || ["discover_tools", "read_tool_result", "clock", "web_search", "web_fetch", "fetch_page", "ask_user", "task_progress", "list_documents", "read_document", "search_document", ...fileTools, "run_command", "read_agent_terminal"].includes(tool.name))

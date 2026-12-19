@@ -91,6 +91,7 @@ import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk
 import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
 import { InstructionsQuerySchema, type InstructionsResponse } from "./instructions-source.ts";
+import { AskMoguriQuerySchema, type AskMoguriResponse } from "./ask-moguri.ts";
 import { SettingsFileQuerySchema, type SettingsFileResponse } from "./settings-file.ts";
 export * from "./application.ts";
 import { RemoteTargetSchema, ExecutionCommandSchema, ExecutionQuerySchema, type ExecutionResponse, type RemoteExecution } from "./execution.ts";
@@ -546,6 +547,7 @@ export const QuerySchema = Type.Union([
   SettingsFileQuerySchema,
   NotificationSoundQuerySchema,
   object({ type: Type.Literal("runtime.status") }),
+  AskMoguriQuerySchema,
   object({ type: Type.Literal("integrations.sql.status") }),
   ProgressQuerySchema,
   GithubQuerySchema,
@@ -760,6 +762,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | InstructionsResponse
   | SettingsFileResponse
   | NotificationSoundResponse
+  | AskMoguriResponse
   | { type: "runtime.status"; runtime: { directory: string; power: PowerStatus } }
   | { type: "integrations.sql.status"; connection: SqlConnection }
   | GithubResponse

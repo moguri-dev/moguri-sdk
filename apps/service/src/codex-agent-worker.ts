@@ -61,7 +61,7 @@ async function run(start: CodexWorkerStart): Promise<void> {
   const normalizer = new CodexItemNormalizer(start.model, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null, initialized = false, totals: CodexTokenTotals | null = null, turnError: string | null = null, errorInfo: unknown = null;
   const began = Date.now(), completed = Promise.withResolvers<string>();
-  const tools = await HarnessSessionServer.openReviewed(start.readOnly, normalizer, approve);
+  const tools = await HarnessSessionServer.openReviewed(start, normalizer, approve);
   try {
     const live = server = new CodexAppServer(codex.spawn(start.executable, ["app-server"], start.root, start.environment));
     live.onRequest = (owned) => { void answer(normalizer, start.root, owned); };

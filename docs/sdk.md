@@ -1711,8 +1711,8 @@ in the session's Local root first and keeps the session with `cleanup_failed`
 (409, output tail in the message) if it fails; pass `{ skipCleanup: true }` in
 the options to remove it without cleanup.
 
-Protocol 130 also adds `sessions.askMoguri(title?)`, a project-free chat over
-the bundled Moguri docs and code (any harness), and
+Protocol 130 also adds `sessions.askMoguri(title?)`, a project-free, read-only
+chat over the bundled Moguri docs and code (any harness), and
 `sessions.startInProject(sessionId, projectId, prompt, title?)`, which starts a
 linked child session in another project that the source session orchestrates
 (group-level when both projects share a group). Agents in Moguri's own loop
@@ -1862,6 +1862,18 @@ values while filling new nested defaults. `settings.update/reset` includes
 typed `guidance`, named/custom `appearance`, default `permissions.defaultDecision`,
 optional session `verbosity`, `lifecycle` and existing-daemon integration settings.
 Global/project guidance is recorded in actual future prompt snapshots.
+`git.pushMethod` (`ssh`, `https` or `gh`) picks how agents push; a project's
+`repo.pushMethod` overrides it, and `gitPushMethod(settings, projectValues)`
+returns the one in effect. A push review carries `remote.transport` with the
+method and the exact address ([D108](architecture/decisions.md#d108-ask-moguri-can-look-at-moguri-and-agents-push-over-ssh-by-default)).
+
+`moguri.diagnostics(sections?)` returns redacted facts about this installation
+and `moguri.report({ repository, title, happened, expected, steps? })` drafts a
+bug report. Both only read. `moguriIssueUrl(draft)` builds the link to GitHub's
+new-issue page, or null when the text is too long for a link.
+`moguriReportDraft(toolName, result)` finds the draft in an Ask Moguri chat's
+tool result, and `isAskMoguriSession(session)` recognises such a chat.
+
 `runtime.status()` reports the encrypted directory and real owned idle-sleep
 state; `runtime.retryPower()` retries only that original helper, never a model.
 

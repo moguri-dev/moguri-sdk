@@ -54,6 +54,15 @@ async function scenario(request) {
     if (started.isError) await message("msg_8", `Generated linked session refused: ${started.text}`);
     else await message("msg_8", `Generated linked result: ${JSON.parse((await run("wait_session", { targetSessionId: JSON.parse(started.text).sessionId, timeoutMs: 60_000 })).text).latestReply}`);
     await tools.close();
+  } else if (request === "generated codex ask-moguri") {
+    const tools = await sessionTools(servers["mcp_servers.moguri_session"]), input = { sections: ["versions"] };
+    const item = { type: "mcpToolCall", id: "mcp_ask", server: "moguri_session", tool: "moguri_diagnostics", arguments: input };
+    notify("item/started", { item: { ...item, status: "inProgress" } });
+    await ask("mcpServer/elicitation/request", { threadId, turnId, serverName: "moguri_session", mode: "form", message: "Allow?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } });
+    const output = await tools.call("moguri_diagnostics", input);
+    notify("item/completed", { item: { ...item, status: "completed", result: { content: [{ type: "text", text: output.text }] } } });
+    await message("msg_9", `Generated diagnostics: ${(await tools.names()).join(",")} ${output.text}`);
+    await tools.close();
   } else if (request === "generated codex command") {
     const reply = await ask("item/commandExecution/requestApproval", { itemId: "cmd_1", threadId, turnId, command: "npm test", cwd, startedAtMs: Date.now() });
     if (reply?.decision === "accept") {

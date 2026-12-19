@@ -3,6 +3,7 @@ import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSes
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
+import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
 import { kupoProfileDraft, lineageDraft } from "./compound.ts";
 import { executeSlash, type SlashResult } from "./slash.ts";
 import { runInTerminal } from "./terminal-run.ts";
@@ -1141,6 +1142,11 @@ export class MoguriSdk extends TransportClient {
       this.command({ type: "settings.update", settings, expectedRevision, acknowledgePromptRisk }),
     reset: (section: SettingsSection | "all", expectedRevision: number) =>
       this.command({ type: "settings.reset", section, expectedRevision }),
+  };
+  /** D108. Redacted facts about this installation, and a bug report draft. Neither sends anything or changes state. */
+  readonly moguri = {
+    diagnostics: (sections?: DiagnosticsSection[]) => this.query({ type: "moguri.diagnostics", ...(sections ? { sections } : {}) }),
+    report: (report: MoguriReportInput) => this.query({ type: "moguri.report", report }),
   };
   readonly runtime = {
     status: () => this.query({ type: "runtime.status" }),

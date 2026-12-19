@@ -120,6 +120,7 @@ export * from "./language-tools.ts";
 export * from "./chat-outputs.ts";
 export * from "./playwright-tools.ts";
 export * from "./chat-titles.ts";
+export * from "./ask-moguri.ts";
 import { projectChatTitle, type ChatTitleRecord } from "./chat-titles.ts";
 import { projectRepositoryImport, type RepositoryImportBatch } from "./repository-imports.ts";
 import { projectWorkspaceFolder, workspaceFolderEventTypes, type WorkspaceFolder, type WorkspaceFolderEventPayloads } from "./workspace-folders.ts";

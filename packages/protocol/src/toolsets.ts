@@ -23,7 +23,7 @@ export const TOOLSETS = [
   { id: "sessions", name: "Planning and sessions", description: "Plan work, ask you questions, coordinate child sessions and reread earlier tool results.",
     tools: ["task_progress", "ask_user", "session_context", "session_message", "session_control", "wait_session", "run_subagent", "read_tool_result", "discover_tools"] },
   { id: "extensions", name: "Skills, MCP and proposals", description: "Load enabled skills, call configured MCP servers and approved scripts, and propose improvements for your review.",
-    tools: ["use_skill", "mcp_gateway", "moguri_config", "propose_skill", "propose_script", "propose_memory", "propose_hook"] },
+    tools: ["use_skill", "mcp_gateway", "moguri_config", "moguri_diagnostics", "moguri_report", "propose_skill", "propose_script", "propose_memory", "propose_hook"] },
 ] as const;
 export interface ToolsetTool { name: string; summary: string }
 export interface Toolset { id: string; name: string; description: string; tools: ToolsetTool[] }
