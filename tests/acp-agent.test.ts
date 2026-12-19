@@ -133,7 +133,7 @@ test("Gemini CLI Agent runs approved ACP turns, loads its native session, select
       ["session/new", "session/new", "session/load", "session/set_model"]);
     assert.deepEqual((entries.find((entry) => entry.method === "session/set_model")!.params as Record<string, unknown>).modelId, "generated/flash");
     const prompts = entries.filter((entry) => entry.method === "session/prompt").map((entry) => ((entry.params as { prompt: { text: string }[] }).prompt[0]!.text));
-    assert.match(prompts[0]!, /^<moguri-instructions>\nYou are running inside Moguri/); assert.equal(prompts[1], "generated acp read");
+    assert.match(prompts[0]!, /^<moguri-instructions>\nYou are running inside Moguri/); assert.match(prompts[1]!, /^\[\w{3} \d{1,2} \w{3} \d{4} [^\]]+\]\ngenerated acp read$/);
     assert.deepEqual(entries.flatMap((entry) => entry.permission ? [entry.permission] : []), [{ outcome: { outcome: "selected", optionId: "yes-once" } }]);
   } finally { await fixture.close(); }
 });

@@ -4,6 +4,7 @@ import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
 import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeMcpServers, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { ClaudeTurnInput } from "./claude-turn-input.ts";
 import { HarnessSessionServer, runSessionTool, stopSessionTools, type SessionToolCommand } from "./harness-session-server.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 
@@ -47,6 +48,7 @@ async function runStreamJson(start: ClaudeWorkerStart, normalizer: ClaudeStreamN
   });
   interrupt = async () => { await control({ subtype: "interrupt" }); };
   const finished = Promise.withResolvers<void>();
+  const input = new ClaudeTurnInput(finished.resolve);
   const exit = new Promise<void>((resolve) => proc.once("exit", () => resolve()));
   proc.once("error", (error) => finished.reject(error));
   const answer = async (message: Json) => {
@@ -78,19 +80,19 @@ async function runStreamJson(start: ClaudeWorkerStart, normalizer: ClaudeStreamN
     if (message.type === "control_request") { void answer(message); return; }
     if (message.type === "control_cancel_request" || message.type === "keep_alive") return;
     try { normalizer.handle(message); } catch (error) { finished.reject(error); return; }
-    if (message.type === "result") finished.resolve();
+    input.handle(message);
   });
   await Promise.race([control({ subtype: "initialize", hooks: { PreToolUse: [{ matcher: null, hookCallbackIds: [CLAUDE_HOOK_ID] }] } }),
     exit.then(() => { throw new Error("Claude Code exited during initialization."); })]);
   write(claudeUserMessage(start));
-  await Promise.race([finished.promise, exit]);
+  try { await Promise.race([finished.promise, exit]); } finally { input.clear(); }
   proc.stdin?.end();
   for (const waiter of controls.values()) waiter.reject(new Error("Claude Code stream ended."));
 }
 
 async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormalizer, tools: SessionToolCommand | null): Promise<void> {
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const input = Promise.withResolvers<void>();
+  const input = Promise.withResolvers<void>(), turn = new ClaudeTurnInput(input.resolve);
   async function* prompt() { yield claudeUserMessage(start) as never; await input.promise; }
   const session = query({ prompt: prompt(), options: {
     pathToClaudeCodeExecutable: start.executable, cwd: start.root, env: start.environment, model: start.model,
@@ -107,9 +109,9 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
   try {
     for await (const message of session) {
       normalizer.handle(message);
-      if (message.type === "result") input.resolve();
+      turn.handle(message);
     }
-  } finally { input.resolve(); }
+  } finally { turn.clear(); input.resolve(); }
 }
 
 let titleProcess: ChildProcess | undefined;

@@ -32,11 +32,14 @@ export const ScheduledPromptCommandSchema = Type.Union([
 ]);
 export type ScheduledPromptCommand = Static<typeof ScheduledPromptCommandSchema>;
 
+/** A formatter costs far more than a format, and every message of a chat shows its time. */
+let lastZone: { zone: string; format: Intl.DateTimeFormat } | null = null;
 export function scheduleLocalTime(at: number, zone: string): { localTime: string; offsetMinutes: number } {
   let parts: Intl.DateTimeFormatPart[];
   try {
-    parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
+    if (lastZone?.zone !== zone) lastZone = { zone, format: new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) };
+    parts = lastZone.format.formatToParts(new Date(at));
   } catch {
     throw new MoguriError("schedule_time", "Choose a valid local timezone and date. No replacement timezone or time was inferred.");
   }

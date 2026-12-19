@@ -36,7 +36,7 @@ for (const harness of Object.keys(harnesses) as Harness[]) {
       assert.equal(task.text, "Generated linked task."); assert.equal(task.origin.actor, "model");
       assert.deepEqual(parent.messages.filter((message) => message.role === "tool" && message.toolCalls?.[0]?.name.startsWith("mcp__moguri_session__")).map((message) => message.outcome), ["completed", "completed"]);
       if (fixture.kind === "claude") assert.deepEqual((await fixture.log()).find((entry) => entry.tools),
-        { tools: ["start_project_session", "wait_session", "session_context", "session_control"], unapproved: { text: "Moguri did not approve this exact call. Nothing was run.", isError: true } });
+        { tools: ["start_project_session", "wait_session", "session_context", "session_watch", "session_control"], unapproved: { text: "Moguri did not approve this exact call. Nothing was run.", isError: true } });
       if (fixture.kind === "codex") assert.equal((await fixture.log()).find((entry) => entry.foreign)?.foreign, "decline");
     } finally { await fixture.close(); }
   });

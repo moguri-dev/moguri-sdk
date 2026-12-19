@@ -12,7 +12,7 @@ export const MOGURI_HARNESS_WORK_RULES = [
   "Stay inside this session's working directory and never edit another repository or folder from here. If work belongs to another repository, do not hand it to the user: start a linked session there yourself with the start_project_session tool of the moguri_session MCP server, follow it with wait_session and use its result. Ask the user to import or create the project in Moguri only when that tool says the project is not in Moguri, or when you do not have the tool.",
   EXTRA_WORKTREE_RULE,
   PUSH_RULE,
-  "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
+  "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": run the command you depend on in the foreground and then do X. For CI, a release or a later time, register it with the session_watch tool of the moguri_session MCP server instead of polling or leaving a watcher running, then end the turn: Moguri resumes this session with the actual results. Never report a result you have not read.",
 ].join(" ");
 /** What one message may carry to a harness; the start frame's 1 MiB prompt also holds labels and up to 64 KiB of earlier transcript. */
 export const HARNESS_INPUT_BYTES = 900 * 1024;

@@ -31,7 +31,7 @@ const sessionId = option("--resume") ?? option("--session-id") ?? "00000000-0000
 const model = option("--model") ?? "sonnet";
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const pending = new Map();
-let counter = 0, hookIds = [], interrupted = false, cost = 0;
+let counter = 0, hookIds = [], interrupted = false, closed = false, watching = false, cost = 0;
 const control = (request) => new Promise((resolve) => { const id = `fake_${++counter}`; pending.set(id, resolve); write({ type: "control_request", request_id: id, request }); });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function tool(name, input, id, during) {
@@ -130,6 +130,22 @@ async function turn(full) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");
     result();
+  } else if (prompt.includes("generated claude watcher")) {
+    // A background shell outlives the first result. Claude Code then wakes itself and needs permission to read what happened.
+    const base = { type: "system", session_id: sessionId, uuid: randomUUID() }, task = { task_id: "generated-watch", task_type: "local_bash", description: "Watch checks" };
+    watching = true;
+    await tool("Bash", { command: "./generated-watch-checks.sh", run_in_background: true }, `toolu_${randomUUID()}`);
+    write({ ...base, subtype: "background_tasks_changed", tasks: [task] });
+    text(`msg_wait_${Date.now()}`, "Waiting on CI.");
+    result();
+    await delay(300);
+    write({ ...base, subtype: "background_tasks_changed", tasks: [] });
+    write({ ...base, subtype: "init", model, cwd: process.cwd(), tools: ["Bash"], permissionMode: "default" });
+    const read = closed ? false : await tool("Bash", { command: "./generated-read-checks.sh" }, `toolu_${randomUUID()}`);
+    text(`msg_done_${Date.now()}`, read ? "Generated checks were read." : "Generated stream closed before the checks were read.");
+    result();
+    if (closed) process.exit(0);
+    watching = false;
   } else if (prompt.includes("generated claude install")) {
     const allowed = await tool("Bash", { command: "brew install generated-tool" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated install approved." : "Generated install denied.");
@@ -188,5 +204,5 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       process.stderr.write(`${error instanceof Error ? error.message : "fake failure"}\n`); process.exit(3);
     });
   }
-}).on("close", () => setTimeout(() => process.exit(0), 20));
+}).on("close", () => { closed = true; if (!watching) setTimeout(() => process.exit(0), 20); });
 }

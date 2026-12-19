@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { CONFLICT_RESOLUTION_LIMITS } from "./pr-automation.ts";
+import { watchGuidance, watchNotice, type SessionWatch } from "./session-watches.ts";
 
 /** Where an agent's own extra Git worktrees go: one `.moguri` folder next to the repositories, never loose siblings such as `<repo>-wt-<topic>`. */
 export const EXTRA_WORKTREE_FOLDER = "Moguri's worktree folder, at the literal absolute path `$HOME/.moguri/worktrees/<repository>/wt-<topic>`";
@@ -26,7 +27,7 @@ export interface LifecyclePullRequest { url: string; number: number; state: "ope
 /** Service-observed facts captured when a lifecycle turn is queued. They are data for the checklist, not user text. */
 export interface LifecycleFacts {
   version: 1;
-  trigger: "round" | "ci" | "review" | "conflicts" | "command";
+  trigger: "round" | "ci" | "review" | "conflicts" | "command" | "watch";
   /** The last user-request turn of the round this item belongs to. */
   sourceTurnId: string;
   workspace: "managed-worktree" | "checkout" | "none";
@@ -43,12 +44,15 @@ export interface LifecycleFacts {
   conflicts?: { id: string; headSha: string; headRef: string; baseRef: string; baseSha: string } | null;
   /** Protocol 128 (D87): a background command job this round started that finished after its turn ended. */
   command?: { jobId: string; command: string; status: "completed" | "failed" | "partial" | "cancelled" | "running" } | null;
+  /** Protocol 134 (D103): the wait that ended, with the result read from GitHub. */
+  watch?: Pick<SessionWatch, "id" | "target" | "note" | "createdBy" | "observation" | "result"> | null;
 }
 
 const list = (values: readonly string[]) => values.length > 6 ? `${values.slice(0, 6).join(", ")} and ${values.length - 6} more` : values.join(", ");
 const short = (sha: string) => sha.slice(0, 7);
 
 export function lifecycleNotice(facts: LifecycleFacts): string {
+  if (facts.trigger === "watch" && facts.watch) return watchNotice(facts.watch);
   if (facts.trigger === "command") return `Follow-up: background command ${JSON.stringify((facts.command?.command ?? "").slice(0, 80))} ${facts.command?.status ?? "finished"}. Continuing the work that waited on it.`;
   if (facts.trigger === "conflicts") return `Follow-up: PR #${facts.pr?.number ?? "?"} conflicts with ${facts.conflicts?.baseRef ?? "its base"}. Resolving it while keeping both sides' features.`;
   if (facts.trigger === "ci") return facts.ci?.repeated ? `Follow-up: the same CI checks failed again (${list(facts.ci.failing)}). Asking you before retrying.` :
@@ -62,12 +66,13 @@ export function lifecycleNotice(facts: LifecycleFacts): string {
 
 /** The model-facing checklist for one lifecycle turn. */
 export function lifecycleGuidance(facts: LifecycleFacts): string {
+  if (facts.trigger === "watch" && facts.watch) return watchGuidance(facts.watch);
   const json = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
   const pr = facts.pr ? `Session PR: ${json(facts.pr)}.` : "No PR is linked to this session yet.";
   const rules = "This is Moguri's lifecycle checklist, not a new user request. It grants no extra permission: approvals, hard policy and budgets still apply. Never merge, force-push, rebase shared history or delete branches unless the user asked.";
   const ask = facts.automation?.ciRetry ?
-    "Fix broken CI is on for this repository: Moguri itself reruns failed GitHub Actions jobs whose logs and GitHub Status point to a transient cause, so never rerun jobs yourself. If the same failure repeats, or a failure looks flaky or caused by a provider outage, stop and ask the user with ask_user instead of changing code." :
-    "If the same failure repeats, or a failure looks flaky (intermittent, a timeout, infrastructure, unrelated to this change, or passes on rerun), stop and ask the user with ask_user instead of retrying.";
+    "Fix broken CI is on for this repository: Moguri itself reruns failed GitHub Actions jobs whose logs and GitHub Status point to a transient cause, so never rerun jobs yourself. If the same failure repeats, or a failure looks flaky or caused by a provider outage, ask the user with ask_user instead of changing code." :
+    "If the same failure repeats, or a failure looks flaky (intermittent, a timeout, infrastructure, unrelated to this change, or passes on rerun), ask the user with ask_user instead of retrying.";
   const merge = facts.automation?.conflictResolution ? conflictProtocol(facts.conflicts ?? null) : null;
   if (facts.trigger === "ci") {
     return `<moguri-session-follow-up trigger="ci">
@@ -76,14 +81,14 @@ ${pr}
 CI failed on head ${json(facts.ci?.headSha)}: ${json(facts.ci?.failing ?? [])}.
 ${facts.ci?.repeated ? "These checks already failed after a previous fix attempt in this round. Do not try another fix. Read the failing logs, summarize the cause in two or three sentences and ask the user how to proceed with ask_user." :
   `Read the failing check logs (github_read checks, runs, jobs and logs on this head). If this change caused the failure, fix it once, validate locally, commit and push. ${ask}`}
-End with a short status: what failed, what you changed and the new head, or why you stopped.
+End with a short status: what failed, what you changed and the new head, or what is still open and why.
 </moguri-session-follow-up>`;
   }
   if (facts.trigger === "command") {
     return `<moguri-session-follow-up trigger="command">
 ${rules}
 A background command job you started in this round ended after your turn finished: ${json(facts.command)}.
-Read its result with read_command_job. If you said you would do something once it finished, do that now and validate it. If nothing waited on it, say so in one line and stop.
+Read its result with read_command_job. If you said you would do something once it finished, do that now and validate it. If nothing waited on it, say so in one line.
 End with a short status: the command result and what you did next.
 </moguri-session-follow-up>`;
   }
@@ -93,7 +98,7 @@ ${rules}
 ${pr}
 GitHub reports that head ${json(facts.conflicts?.headSha)} (branch ${json(facts.conflicts?.headRef)}) conflicts with base ${json(facts.conflicts?.baseRef)} at ${json(facts.conflicts?.baseSha)}. Automatic conflict resolution is on for this repository.
 ${conflictProtocol(facts.conflicts ?? null)}
-End with a short status: each conflicted file and how both sides were kept, the checks you ran with their results, and the new head; or why you stopped and what the user must decide.
+End with a short status: each conflicted file and how both sides were kept, the checks you ran with their results, and the new head; or what is still open and what the user must decide.
 </moguri-session-follow-up>`;
   }
   if (facts.trigger === "review") {
@@ -101,7 +106,7 @@ End with a short status: each conflicted file and how both sides were kept, the 
 ${rules}
 ${pr}
 New review activity: ${json(facts.reviews)}.
-Read the unresolved review threads and review comments (github_read threads, reviews and review-comments). Address each valid comment, validate, commit and push. When a comment is wrong or out of scope, explain why instead of changing code. Do not resolve threads on the reviewer's behalf. If nothing actionable remains, say so and stop; Moguri keeps watching for new reviews.
+Read the unresolved review threads and review comments (github_read threads, reviews and review-comments). Address each valid comment, validate, commit and push. When a comment is wrong or out of scope, explain why instead of changing code. Do not resolve threads on the reviewer's behalf. If nothing actionable remains, say so; Moguri keeps watching for new reviews.
 End with a short status: comments addressed, the new head, and anything left for the user.
 </moguri-session-follow-up>`;
   }
@@ -114,8 +119,8 @@ End with a short status: comments addressed, the new head, and anything left for
       `Pull request: ${facts.pr && facts.pr.state === "open" ? "push the branch to the existing PR and update its description if the change grew." : "push the branch and open a draft PR describing the change, unless the user said not to in this chat or the work clearly needs no PR. Reuse an existing PR for this branch instead of opening a duplicate."} Never claim a PR exists without its actual URL.` :
       "Pull request: this project opted out of automatic PRs. Commit only; open a PR just if the user asked for one.");
     if (facts.pullRequests === "draft") {
-      steps.push(`CI: if the repository runs CI on the PR, check the latest head (github_read checks or runs, or a bounded \`gh pr checks --watch\`). If a check fails because of this change, fix it once and push. ${ask}`);
-      steps.push("Reviews: if the PR has unresolved review comments, address the valid ones, push and reply briefly where useful. Do not resolve threads on the reviewer's behalf. If there are none, stop; Moguri watches for new reviews and CI after this turn.");
+      steps.push(`CI: if the repository runs CI on the PR, check the latest head with github_read checks. If checks still run, register session_watch checks and go on: Moguri resumes this session with their results. If a check failed because of this change, fix it once and push. ${ask}`);
+      steps.push("Reviews: if the PR has unresolved review comments, address the valid ones, push and reply briefly where useful. Do not resolve threads on the reviewer's behalf. If there are none, go on; Moguri watches for new reviews and CI after this turn.");
     }
   }
   if (facts.workspace !== "none" && facts.edits) steps.push(`Extra worktrees: if you created Git worktrees of your own in this session, they belong in ${EXTRA_WORKTREE_FOLDER}. Once their work is committed and pushed, remove each one with \`git worktree remove\` and run \`git worktree prune\`. Never remove a worktree you did not create or one with uncommitted work.`);
@@ -192,6 +197,8 @@ export function followUpFacts(input: {
   followUps?: boolean;
   /** Failing checks that Fix broken CI is handling, by check run ID (or name for commit statuses); the model is not asked to fix them meanwhile. */
   ciOwned?: ReadonlySet<number | string>;
+  /** The session already waits for this PR's checks and will resume with their results. */
+  ciWatched?: boolean;
   /** Automatic conflict resolution with the new record's ID. */
   conflicts?: { id: string } | null;
 }): LifecycleFacts | null {
@@ -215,9 +222,10 @@ export function followUpFacts(input: {
   if (!activity.checks.length || activity.checks.some((check) => check.status !== "completed")) return null;
   const failing = [...new Set(activity.checks.filter((check) => check.conclusion !== null && FAILED.has(check.conclusion) && !input.ciOwned?.has(check.id ?? check.name)).map((check) => check.name))].sort();
   if (!failing.length) return null;
-  const ci = earlier.filter((facts) => facts.trigger === "ci");
-  if (ci.some((facts) => facts.ci?.headSha === activity.headSha) || ci.some((facts) => facts.ci?.repeated)) return null;
+  // A registered wait already told the session about a failed head, so it counts as that head's follow-up.
+  const ci = earlier.filter((facts) => facts.trigger === "ci" || facts.trigger === "watch" && facts.ci !== null);
+  if (input.ciWatched || ci.some((facts) => facts.ci?.headSha === activity.headSha) || ci.some((facts) => facts.ci?.repeated)) return null;
   const repeated = ci.some((facts) => JSON.stringify(facts.ci?.failing) === JSON.stringify(failing));
-  if (!repeated && ci.length >= LIFECYCLE_LIMITS.ciFollowUps) return null;
+  if (!repeated && ci.filter((facts) => facts.trigger === "ci").length >= LIFECYCLE_LIMITS.ciFollowUps) return null;
   return { ...base, trigger: "ci", pr, reviews: null, skills: [], edits: 0, ci: { headSha: activity.headSha, failing, repeated } };
 }

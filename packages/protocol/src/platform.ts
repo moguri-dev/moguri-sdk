@@ -41,6 +41,7 @@ import { SkillSourceSchema, SkillSwitchSchema, SkillSwitchCommandSchema, SkillGa
 import { DashboardQuerySchema, type DashboardResponse } from "./dashboard.ts";
 import { AnalyticsQuerySchema, type AnalyticsResponse } from "./analytics.ts";
 import { SessionLifecycleSettingsSchema } from "./session-lifecycle.ts";
+import { ClockHoursSchema } from "./local-clock.ts";
 import { PrAutomationCommandSchema, PrAutomationSettingsSchema, type PrAutomationRecord } from "./pr-automation.ts";
 export * from "./skill-gateway.ts";
 export * from "./skill-list.ts";
@@ -232,7 +233,9 @@ export const SettingsSchema = object({
     /** Protocol 134: warn once a subscription limit is this much used (D104). Absent means 80. */
     planWarningPercent: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
     /** Protocol 117: when a turn completes, start the top prompt you held in its queue (D53). Absent means on; false keeps held prompts waiting. */
-    autoSendQueue: Type.Optional(Type.Boolean()) }),
+    autoSendQueue: Type.Optional(Type.Boolean()),
+    /** Protocol 134: 12-hour or 24-hour times in prompts and every client (D103). Absent means "12h". */
+    clock: Type.Optional(ClockHoursSchema) }),
   systemPrompt: Type.String({ minLength: 1, maxLength: 64 * 1024 }),
   instructions: Type.String({ maxLength: 64 * 1024 }),
   guidance: Type.Optional(GuidanceSchema),
@@ -659,6 +662,8 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   /** Protocol 113 CI retry and conflict resolution records for existing sessions. */
   prAutomation?: PrAutomationRecord[];
   scheduledPrompts: import("./scheduled-prompts.ts").ScheduledPrompt[];
+  /** Protocol 134 (D103): what sessions wait for (CI, runs, releases, timers), running ones first, then the latest ended ones. */
+  watches?: import("./session-watches.ts").SessionWatch[];
   /** Protocol 115: recurring schedules and declarative workflows; deleted definitions are omitted. */
   automations: import("./automations.ts").Automation[];
   /** Recent runs per automation (every active run included); full history stays in the event log. */

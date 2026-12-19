@@ -60,6 +60,9 @@ export const slashCommands = [
   { name: "my-work", description: "Configured cross-repository GitHub inbox; explicit read-only refresh, exact follow-up review", argument: "[query FILTERS_JSON|status|refresh [SOURCE_IDS]|source|configure SHA confirm-read-only|read REFRESH [SOURCE]|stop REFRESH|navigate ITEM SOURCE|followup ITEM SOURCE|start ITEM SOURCE SHA confirm-idle-session]" },
   { name: "roundups", description: "Dependency update roundup over configured My Work sources; read-only, no model call", argument: "[show [FILTERS_JSON]|status|refresh|stop RUN_ID|configure SOURCE_IDS [BOTS]|schedule on|off]" },
   { name: "personas", description: "List, add, enable, pause or stop custom agents (personas); tag one with @handle in a message", argument: "[list|runs|presets|add PRESET|enable @HANDLE|pause @HANDLE|delete @HANDLE [stop-running]|stop RUN_ID]" },
+  { name: "waits", description: "Wait for this chat's CI, a workflow run or a release, then resume with the result; list or cancel waits", argument: "[list|checks [PR|SHA|URL] [NOTE]|run ID|URL [NOTE]|release [TAG|URL] [NOTE]|cancel ID]" },
+  { name: "timer", description: "Resume this chat at a later time with a note", argument: "2h|90m|tomorrow 9:00|fri 18:30|2026-12-20 09:00 [NOTE]" },
+  { name: "clock", description: "Read the local time, or use the 12-hour or 24-hour clock in prompts and every client", argument: "[12h|24h]" },
   { name: "sidebar", description: "Open, close or focus this client's session sidebar", argument: "[open|close]" },
   { name: "usage", description: "Show what is left of your Claude, Codex and other plan limits and when they reset", argument: "[warn PERCENT]" },
   { name: "about", description: "Show the installed Moguri versions and commits: this client, the SDK and the protocol" },
@@ -222,7 +225,7 @@ export const tuiSlashCommands = [] = [
   { name: "exit", description: "Save drafts and leave this TUI; the shared service keeps running" },
   { name: "otlp", description: "Review profile-owned metadata export; never sends model data", argument: "status|review INPUT_JSON|apply REVIEW_JSON confirm-reviewed|credential set|remove ENDPOINT NAME" },
   { name: "stainless", description: "Stainless browser status, compatibility check, or open this session's Local preview", argument: "status|check|open [URL]" },
-  { name: "automations", description: "List automations and runs, or enable, pause, run, stop or delete one", argument: "[list|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
+  { name: "automations", description: "List waits, automations and runs, or enable, pause, run, stop or delete one", argument: "[list|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
   { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask]" },
 ] as const satisfies readonly { name: string; description: string; argument?: string }[];
 const builtinSlashNames: ReadonlyMap<string, string> = new Map([...tuiSlashCommands, ...slashCommands].flatMap((command) =>

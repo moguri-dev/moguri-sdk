@@ -10,7 +10,9 @@ import type { WorkspaceFinish } from "./session-workspace.ts";
 import { digest } from "./store.ts";
 
 export interface AutomationScriptStart {
-  sessionId: string; call: ToolCall; identity: { id: string; digest: string }; text: string; item: AutomationItem;
+  sessionId: string; call: ToolCall; identity: { id: string; digest: string }; text: string;
+  /** Absent for a timer's script, which belongs to its session and no automation run. */
+  item?: AutomationItem;
   /** Throws when the run no longer owns this step, so no intent is committed. */
   guard(): void;
 }
@@ -24,7 +26,7 @@ interface Host {
   validate(controls: Controls, projectId: string | null): void;
   /** A null project creates an ordinary project-free chat with the captured Home binding, never an inherited or synthetic project (D58). */
   createSession(command: { type: "session.create"; projectId: string | null; title: string; overrides: Controls }, finish: WorkspaceFinish): Promise<CommandResult>;
-  startScript(start: AutomationScriptStart): Promise<void>;
+  startScript(start: AutomationScriptStart): Promise<string>;
   stop(sessionId: string): void;
   /** False while the chat's worktree is still being created or another owner holds it. */
   startable(sessionId: string): boolean;

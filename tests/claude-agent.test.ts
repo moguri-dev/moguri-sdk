@@ -6,6 +6,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
+import { ClaudeTurnInput } from "../apps/service/src/claude-turn-input.ts";
 import { ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
 import { claudeAgentEnvironment, claudeOwnOutputDirectories, claudeOwnOutputRead, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
@@ -198,6 +199,41 @@ for (const allowNetwork of [true, false]) {
   });
 }
 
+test("Claude's input closes at the first result unless background work or its follow-up is still due", async () => {
+  const tasks = (...values: object[]) => ({ type: "system", subtype: "background_tasks_changed", tasks: values });
+  let closed = 0;
+  const plain = new ClaudeTurnInput(() => closed++);
+  plain.handle({ type: "assistant" }); assert.equal(closed, 0);
+  plain.handle({ type: "result" }); assert.equal(closed, 1);
+  const ambient = new ClaudeTurnInput(() => closed++);
+  ambient.handle(tasks({ task_id: "a", ambient: true })); ambient.handle({ type: "result" }); assert.equal(closed, 2);
+  const watched = new ClaudeTurnInput(() => closed++, 20, 60_000);
+  watched.handle(tasks({ task_id: "a" })); watched.handle({ type: "result" });
+  watched.handle(tasks()); watched.handle({ type: "system", subtype: "init" });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(closed, 2, "the follow-up turn still needs its permission answers");
+  watched.handle({ type: "result" });
+  await waitFor(() => closed === 3, 5_000);
+  const server = new ClaudeTurnInput(() => closed++, 60_000, 20);
+  server.handle(tasks({ task_id: "dev-server" })); server.handle({ type: "result" });
+  await waitFor(() => closed === 4, 5_000);
+});
+for (const transport of ["stream-json", "sdk"] as const) {
+  test(`Claude Agent (${transport}) can still ask for permission after a background watcher ends`, { timeout: ciTime(60_000) }, async () => {
+    const fixture = await claudeFixture(transport);
+    try {
+      await waitFor(() => fixture.service.controller.snapshot().provider.models.some((model) => model.id === modelId), 15_000);
+      await fixture.service.controller.dispatch(envelope({ type: "session.configure", sessionId: fixture.sessionId, expectedRevision: fixture.session().revision,
+        controls: { ...fixture.session().controls, modelId } }));
+      await fixture.send("generated claude watcher");
+      await fixture.approve(true);
+      await waitFor(() => fixture.session().messages.some((message) => message.text === "Waiting on CI."), 20_000);
+      await fixture.approve(true);
+      const done = await fixture.terminal();
+      assert.equal(done.messages.filter((message) => message.role === "assistant").at(-1)?.text, "Generated checks were read.");
+    } finally { await fixture.close(); }
+  });
+}
 test("Claude Agent names a new chat before it starts on the request and never keeps Moguri model options", { timeout: ciTime(60_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
   try {
