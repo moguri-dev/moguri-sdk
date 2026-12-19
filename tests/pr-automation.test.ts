@@ -317,6 +317,18 @@ test("cancellation stops pending and in-flight retries; turning the flag off can
   assert.equal(off.records()[0]?.status, "cancelled"); assert.equal(off.records()[0]?.cancellation?.actor, "settings");
 });
 
+test("detaching a PR ends its waiting retry without touching another PR's", async () => {
+  const h = harness();
+  h.clock.now = DONE + 30_000; h.jobs.set(831, job(831)); h.logs.set(831, FLAKY);
+  await h.ci(pr([check(831)]));
+  const scheduled = h.records()[0]!; assert.equal(scheduled.status, "scheduled");
+  h.session.prDetached = [{ url: "https://github.com/generated-owner/generated-other/pull/1", at: at(DONE), actor: "user", mergedAt: null }];
+  await h.runtime.settleConflicts(); assert.equal(h.records()[0]?.status, "scheduled");
+  h.session.prDetached.push({ url: scheduled.binding.url, at: at(DONE), actor: "user", mergedAt: null });
+  await h.runtime.settleConflicts();
+  assert.equal(h.records()[0]?.status, "superseded"); assert.match(h.records()[0]?.diagnostic ?? "", /detached/); assert.deepEqual(h.reruns, []);
+});
+
 test("a restart during a rerun request reports it unconfirmed and never replays it", async () => {
   const h = harness();
   h.hold.rerun = true; h.jobs.set(901, job(901)); h.logs.set(901, FLAKY);

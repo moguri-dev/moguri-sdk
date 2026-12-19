@@ -4,6 +4,7 @@ import { insideLocalRoot, projectIdentifier, SessionHomeRootSchema, type Session
 import { Value } from "typebox/value";
 import { CHAT_TITLE_PROMPT, chatTitlePrompt, type ChatTitleRecord } from "../../../packages/protocol/src/chat-titles.ts";
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
+import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
 import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
@@ -1291,7 +1292,7 @@ export class ControlPlane extends EventEmitter {
       const automationRuns = this.automations?.derived(next, primary) ?? [];
       const roundupRuns = this.roundups?.derived(next, primary) ?? [];
       const personaRuns = this.personas?.derived(next, primary) ?? [];
-      return [...answers, ...accounting, ...titles, ...advance, ...lifecycle, ...roleSequences, ...winddowns, ...this.recoveryDerived(next, primary), ...this.liveDeliveryDerived(next, primary), ...this.scheduledDerived(next, primary), ...automationRuns, ...roundupRuns, ...personaRuns, ...this.invalidatedModels(next), ...this.coordination.derived(next, primary), ...this.platform.telemetry.derived(next, primary), ...checkpoints, ...proposals, ...candidateOwners, ...turnCheckpoints, ...attentionEvents(next, primary, automationRuns)];
+      return [...answers, ...accounting, ...titles, ...advance, ...lifecycle, ...roleSequences, ...winddowns, ...this.recoveryDerived(next, primary), ...this.liveDeliveryDerived(next, primary), ...this.scheduledDerived(next, primary), ...automationRuns, ...roundupRuns, ...personaRuns, ...this.invalidatedModels(next), ...this.coordination.derived(next, primary), ...this.platform.telemetry.derived(next, primary), ...checkpoints, ...proposals, ...candidateOwners, ...mergedPrDetachments(this.snapshot(), next, primary), ...turnCheckpoints, ...attentionEvents(next, primary, automationRuns)];
     });
     if (context) context.recorded = true;
     if (forget) {

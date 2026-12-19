@@ -1086,7 +1086,10 @@ counts, check start times, app and Actions run IDs) and the `github.pr.draft`
 [GitHub workflows](architecture/github-workflows.md). D65 adds the user-only
 `github.review.comment` action for one inline review comment on the reviewed
 PR head. Once a session has `prAssociations`, `sessions.organize` refuses any
-`prUrl` change with `session_pr_locked`; each association's `pullRequest`
+`prUrl` change with `session_pr_locked`;
+`sessions.detachPr(sessionId, url)` takes one PR off the session ([D110](architecture/decisions.md#d110-a-pull-request-can-be-detached-from-its-chat-by-hand-or-once-it-merges)), and
+`settings.interactions.detachMergedPrs` (absent means `false`) does so when a
+linked PR merges. `Session.prDetached` lists them, and each association's `pullRequest`
 holds that PR's latest observed state. Protocol 120 (D71) adds the user-only
 `github.branch.delete {number, branch}`, for a merged PR's head branch still at
 the merged SHA, and `github.pr.revert {number, draft}`, which opens GitHub's

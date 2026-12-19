@@ -234,6 +234,8 @@ export const SettingsSchema = object({
     planWarningPercent: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
     /** Protocol 117: when a turn completes, start the top prompt you held in its queue (D53). Absent means on; false keeps held prompts waiting. */
     autoSendQueue: Type.Optional(Type.Boolean()),
+    /** Protocol 134: take a pull request off its chat once it is seen merged (D110). Absent means off. */
+    detachMergedPrs: Type.Optional(Type.Boolean()),
     /** Protocol 134: 12-hour or 24-hour times in prompts and every client (D103). Absent means "12h". */
     clock: Type.Optional(ClockHoursSchema) }),
   systemPrompt: Type.String({ minLength: 1, maxLength: 64 * 1024 }),

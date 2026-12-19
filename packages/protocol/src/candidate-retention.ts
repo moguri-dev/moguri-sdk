@@ -65,7 +65,7 @@ export function projectCandidateCleanup(previous: CandidateCleanup | undefined, 
 // Replay original links, not today's selected session or its last application.
 export function projectCandidateOwners(events: readonly StoredEvent[], profileId: string): CandidateOwner[] {
   type Source = { owner: CandidateOwner; source: CandidateRoot; generationId?: string };
-  type Link = Pick<Session, "id" | "projectId" | "workspaceId" | "workItemId" | "prUrl">;
+  type Link = Pick<Session, "id" | "projectId" | "workspaceId" | "workItemId" | "prUrl" | "prDetached">;
   const sources = new Map<string, Source>(), sessions = new Map<string, Link>();
   const issues = new Map<string, LocalIssue>(), workspaces = new Map<string, ManagedWorkspace>(), changes = new Map<string, ChangeSet>();
   const bind = () => {
@@ -92,6 +92,10 @@ export function projectCandidateOwners(events: readonly StoredEvent[], profileId
     if (event.event_type === "session.pr_detected" && event.session_id) {
       const session = sessions.get(event.session_id);
       if (session && !session.prUrl) session.prUrl = event.payload.detection.scope.url;
+    }
+    if (event.event_type === "session.pr_detached" && event.session_id) {
+      const session = sessions.get(event.session_id), { url, actor, mergedAt } = event.payload;
+      if (session) { if (session.prUrl === url) session.prUrl = null; session.prDetached = [...session.prDetached ?? [], { url, at: event.timestamp, actor, mergedAt }]; }
     }
     if (event.event_type === "session.workspace_bound" && event.session_id) {
       const session = sessions.get(event.session_id); if (session) session.workspaceId = event.payload.workspaceId;

@@ -380,6 +380,9 @@ export class MoguriSdk extends TransportClient {
       this.command({ type: "sessions.bulk", input: preview.input, expectedDigest: preview.digest, confirm, ...(options.confirmRunning ? { confirmRunning: true as const } : {}) }),
     associatePr: (sessionId: string, source: import("../../protocol/src/github-workflows.ts").GithubSessionSource, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.pr.associate", sessionId, source, expectedRevision }),
+    /** Takes one linked PR off this chat (D110). The pull request, its branch and the worktree stay as they are; link it again any time. */
+    detachPr: (sessionId: string, url: string, expectedRevision = this.sessionRevision(sessionId)) =>
+      this.command({ type: "session.pr.detach", sessionId, url, expectedRevision }),
     kupoMode: (sessionId: string, kupoMode: import("../../protocol/src/kupo-modes.ts").KupoMode, expectedRevision = this.sessionRevision(sessionId)) => {
       const session = this.getState().snapshot?.sessions.find((session) => session.id === sessionId);
       if (!session || session.controls.modelId !== "kupo" || this.settings.get()?.values.kupo.workflow !== "auto") throw new ClientError("routing_mode", "Choose automatic Kupo in this actual session before selecting its mode. Fixed-model effort and legacy policies are unchanged.");

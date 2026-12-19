@@ -114,7 +114,8 @@ export function reportedPrUrl(session: Session, round: LifecycleRound): string |
   for (const message of [...session.messages].reverse()) {
     if (message.role !== "assistant" || !round.lifecycleTurnIds.has(message.turnId)) continue;
     const found = message.text.match(PR_URL);
-    if (found?.length) return found.at(-1)!;
+    const linked = found?.filter((url) => !session.prDetached?.some((entry) => entry.url === pullRequestLink(url).url));
+    if (linked?.length) return linked.at(-1)!;
   }
   return null;
 }
@@ -189,7 +190,7 @@ export class LifecycleFollowUps {
     const [branch, activity] = await Promise.all([(this.host.branch ?? currentBranch)(root, signal), this.host.activity(pullRequestLink(url), access, root, signal)]);
     if (activity.headRef !== branch) throw new MoguriError("lifecycle_pr_branch", "The reported PR does not track this session's worktree branch. No follow-up was queued.", 409);
     const current = this.host.snapshot().sessions.find((value) => value.id === sessionId);
-    if (this.closed || !current || !lifecycleIdle(current)) return;
+    if (this.closed || !current || !lifecycleIdle(current) || current.prDetached?.some((entry) => entry.url === pullRequestLink(url).url)) return;
     const latest = this.host.snapshot(), automation = this.host.automation ? sessionAutomation(latest, current) : null;
     let ciOwned = new Set<number | string>();
     if (this.host.automation && (automation?.ciRetry.value || (latest.prAutomation ?? []).some((value) => value.sessionId === sessionId && value.kind === "ci-retry" && !CI_RETRY_TERMINAL.has(value.status)))) {

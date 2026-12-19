@@ -341,7 +341,8 @@ Requested by the project owner
   the form as an inline annotation with editable line and side.
 - **Associations are fixed.** When a session has at least one entry in
   `prAssociations`, `session.organize` refuses any `prUrl` change, including
-  clearing it, with `session_pr_locked`, and changes nothing. Sessions without
+  clearing it, with `session_pr_locked`, and changes nothing. Only
+  `session.pr.detach` takes a PR off (below). Sessions without
   associations keep their editable plain link. `session.pr.associate` only
   appends, so a session can hold several PRs.
 - **Every PR is observed.** `SessionPrObserver` refreshes the primary PR and
@@ -357,6 +358,13 @@ Requested by the project owner
   it matches that association's current scope. The association keeps its
   `source`. Any other URL or scope is rejected. Each URL dedupes against its
   own previous state, so unchanged polls append nothing.
+- **Detaching (protocol 134,
+  [D110](decisions.md#d110-a-pull-request-can-be-detached-from-its-chat-by-hand-or-once-it-merges)).**
+  `session.pr.detach` removes one PR and records it in `prDetached`, so branch
+  detection, the card and the change set do not bring it back. When the primary
+  PR goes, the oldest remaining association becomes the primary one. With
+  `interactions.detachMergedPrs`, the commit that first sees a linked PR merged
+  also detaches it.
 
 `tests/session-pr-associations.test.ts` covers observing several PRs, per-URL
 dedupe, the merged stop, restart replay, rejected foreign URLs and the locked

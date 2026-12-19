@@ -31,13 +31,23 @@ export const SessionPrDetectionSchema = Type.Object({ ...SessionPrObservationSch
   branch: Type.String({ minLength: 1, maxLength: 255 }), headSha: Type.String({ pattern: "^[a-f0-9]{40}(?:[a-f0-9]{24})?$" }),
 }, { additionalProperties: false });
 export type SessionPrDetection = Static<typeof SessionPrDetectionSchema>;
+/**
+ * Protocol 134 (D110). A pull request the user, or the detach-after-merge setting, took off this session. It stays off until it is linked
+ * again: neither its worktree branch, its card nor its change set brings it back. `mergedAt` keeps when Moguri first saw it merged.
+ */
+export const SessionPrDetachedSchema = Type.Object({ url: Type.String({ minLength: 1, maxLength: 2048 }), at: Type.String({ minLength: 1, maxLength: 64 }),
+  actor: Type.Union([Type.Literal("user"), Type.Literal("service")]), mergedAt: Type.Union([Type.String({ minLength: 1, maxLength: 64 }), Type.Null()]),
+}, { additionalProperties: false });
+export type SessionPrDetached = Static<typeof SessionPrDetachedSchema>;
+export const SESSION_PR_DETACHED_LIMIT = 100;
 type PrSources = Pick<Snapshot, "issues" | "managedWorkspaces" | "changeSets" | "projects" | "projectConfigurations">;
-type PrOwner = Pick<Session, "projectId" | "workspaceId" | "workItemId" | "prUrl">;
+type PrOwner = Pick<Session, "projectId" | "workspaceId" | "workItemId" | "prUrl" | "prDetached">;
 export function sessionPullRequestUrl(session: PrOwner, snapshot: Pick<PrSources, "issues" | "managedWorkspaces" | "changeSets">): string | null {
   const workspace = snapshot.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId && workspace.projectId === session.projectId && workspace.status !== "removed");
-  return session.prUrl ??
-    snapshot.issues.find((issue) => issue.id === session.workItemId && issue.projectId === session.projectId)?.pullRequest?.url ??
-    (workspace ? snapshot.changeSets.find((change) => change.id === workspace.changeSetId && change.workspaceId === workspace.id && change.projectId === session.projectId)?.prUrl : null) ?? null;
+  if (session.prUrl) return session.prUrl;
+  return [snapshot.issues.find((issue) => issue.id === session.workItemId && issue.projectId === session.projectId)?.pullRequest?.url,
+    workspace && snapshot.changeSets.find((change) => change.id === workspace.changeSetId && change.workspaceId === workspace.id && change.projectId === session.projectId)?.prUrl]
+    .find((url) => url && !session.prDetached?.some((entry) => entry.url === url)) ?? null;
 }
 export function sessionPrScope(session: PrOwner, snapshot: PrSources): SessionPrScope | null {
   const url = sessionPullRequestUrl(session, snapshot);
@@ -68,6 +78,10 @@ export function sessionPullRequest(session: Session, snapshot: PrSources & Pick<
 export function sessionPullRequestUrls(session: Session, snapshot: PrSources): string[] {
   const primary = sessionPullRequestUrl(session, snapshot);
   return [...new Set([...(primary ? [primary] : []), ...(session.prAssociations ?? []).map((association) => association.scope.url)])];
+}
+/** When Moguri first saw a pull request of this session merged, if it has none left; its merge stays known after it was detached. */
+export function detachedMergeAt(session: Session, snapshot: PrSources): string | null {
+  return sessionPullRequestUrls(session, snapshot).length ? null : session.prDetached?.findLast((entry) => entry.mergedAt)?.mergedAt ?? null;
 }
 export function sessionPriority(session: Session, snapshot: Snapshot): number {
   if (session.pendingQuestionId || session.pendingApproval || session.status === "waiting_input") return 0;

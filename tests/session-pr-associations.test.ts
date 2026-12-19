@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import {
-  MoguriSdk, projectEvents, sessionPrScope, type EventInput, type PullRequestLink, type Session, type SessionPrAssociation, type Snapshot, type StoredEvent,
+  MoguriSdk, projectEvents, sessionPrScope, sessionPullRequestUrls, type EventInput, type PullRequestLink, type Session, type SessionPrAssociation, type Snapshot, type StoredEvent,
 } from "../packages/sdk/src/index.ts";
 import { ProjectIntegrations, type IntegrationOptions } from "../apps/service/src/project-integrations.ts";
+import { dashboardInsights } from "../apps/service/src/dashboard-insights.ts";
 import { SessionPrObserver } from "../apps/service/src/session-prs.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -149,6 +150,86 @@ test("once a session has an associated PR its link can't be replaced or cleared,
     await sdk.sessions.organize(fixture.sessionId, { prUrl: url(7), title: "Generated locked link" });
     assert.equal(fixture.session().title, "Generated locked link"); assert.equal(fixture.session().prUrl, url(7));
     assert.deepEqual(fixture.session().prAssociations?.map((entry) => entry.scope.url), [url(8)]);
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("detaching takes one PR off the chat, keeps it off, and linking it again brings it back", async () => {
+  const fixture = await setupFixture({ platform: { integrations: { fetch: async (input) => Response.json(response(Number(String(input).split("/").at(-1)))) } } });
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  let restarted: Awaited<ReturnType<typeof startService>> | undefined;
+  try {
+    await sdk.sessions.organize(fixture.sessionId, { prUrl: url(7) });
+    await waitFor(() => fixture.session().prObservation);
+    const snapshot = fixture.service.controller.snapshot();
+    fixture.service.store.commit([associated(association(fixture.session(), snapshot, 8)), associated(association(fixture.session(), snapshot, 9))]);
+    fixture.service.controller.refreshProfile(); await sdk.refresh();
+    const detach = (number: number) => sdk.sessions.detachPr(fixture.sessionId, url(number), fixture.session().revision);
+    const urls = () => sessionPullRequestUrls(fixture.session(), fixture.service.controller.snapshot());
+    await assert.rejects(() => detach(10), (error: Error & { code?: string }) => error.code === "session_pr_missing");
+    await assert.rejects(() => sdk.sessions.detachPr(fixture.sessionId, url(7), fixture.session().revision - 1));
+    assert.deepEqual(urls(), [url(7), url(8), url(9)]);
+    await detach(7);
+    assert.deepEqual(urls(), [url(8), url(9)]); assert.equal(fixture.session().prUrl, url(8)); assert.equal(fixture.session().prObservation?.pullRequest.number, 8);
+    await detach(9); await detach(8);
+    assert.deepEqual(urls(), []); assert.equal(fixture.session().prUrl, null); assert.equal(fixture.session().prObservation, null);
+    assert.deepEqual(fixture.session().prDetached?.map((entry) => [entry.url, entry.actor, entry.mergedAt]), [[url(7), "user", null], [url(9), "user", null], [url(8), "user", null]]);
+    await sdk.sessions.organize(fixture.sessionId, { prUrl: url(9) }, fixture.session().revision);
+    assert.deepEqual(urls(), [url(9)]); assert.deepEqual(fixture.session().prDetached?.map((entry) => entry.url), [url(7), url(8)]);
+
+    const history = fixture.service.store.events(), base = history.findLast((event) => event.event_type === "session.pr_detached")!;
+    for (const payload of [{ url: url(10), actor: "user", mergedAt: null }, { url: url(9), actor: "service", mergedAt: null }]) {
+      const event = { ...base, id: "generated-foreign-detach", seq: history.length + 1, payload } as StoredEvent;
+      assert.throws(() => projectEvents([...history, event], snapshot.profileId), /was not linked/);
+    }
+    const before = fixture.session();
+    sdk.disconnect(); await fixture.service.close();
+    restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
+    const replayed = restarted.controller.snapshot().sessions.find((entry) => entry.id === before.id)!;
+    assert.deepEqual([replayed.prUrl, replayed.prDetached], [before.prUrl, before.prDetached]);
+  } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
+});
+
+test("a detached PR stays off even when the chat's card still links it", async () => {
+  const fixture = await setupFixture();
+  try {
+    const snapshot = structuredClone(fixture.service.controller.snapshot()), session = snapshot.sessions.find((value) => value.id === fixture.sessionId)!;
+    session.workItemId = "generated-card";
+    snapshot.issues = [{ id: "generated-card", projectId: session.projectId, pullRequest: link(7, { state: "open", draft: false }) } as unknown as Snapshot["issues"][number]];
+    assert.deepEqual(sessionPullRequestUrls(session, snapshot), [url(7)]);
+    session.prDetached = [{ url: url(7), at: "2026-01-02T00:00:00.000Z", actor: "user", mergedAt: null }];
+    assert.deepEqual(sessionPullRequestUrls(session, snapshot), []); assert.equal(sessionPrScope(session, snapshot), null);
+  } finally { await fixture.close(); }
+});
+
+test("with the setting on, a PR seen merging leaves its chat by itself; off by default, and an already merged PR stays", async () => {
+  const fixture = await setupFixture({ platform: { integrations: { fetch: async (input) => {
+    const number = Number(String(input).split("/").at(-1)); return Response.json(response(number, false, number === 9));
+  } } } });
+  const sdk = await new MoguriSdk(fixture.service.connection).ready(), mergedAt = "2026-01-02T00:00:00.000Z";
+  const open = async (number: number) => {
+    await sdk.sessions.organize(fixture.sessionId, { prUrl: url(number) }, fixture.session().revision);
+    await waitFor(() => fixture.session().prObservation?.scope.url === url(number));
+  };
+  const merge = () => {
+    const observation = structuredClone(fixture.session().prObservation!);
+    observation.pullRequest = { ...observation.pullRequest, state: "merged", checkedAt: mergedAt };
+    (fixture.service.controller as unknown as { commit(events: EventInput[]): void }).commit([{ event_type: "session.pr_observed", profile_id: observation.profileId, project_id: observation.scope.projectId, session_id: fixture.sessionId, payload: { observation } }]);
+  };
+  try {
+    await open(7); merge();
+    assert.equal(fixture.session().prUrl, url(7), "nothing is detached unless the user asks for it");
+    const settings = sdk.settings.get()!;
+    await sdk.settings.update({ ...settings.values, interactions: { ...settings.values.interactions, detachMergedPrs: true } }, settings.revision);
+    assert.equal(fixture.session().prUrl, url(7), "turning the setting on keeps PRs that had already merged");
+    await open(8); merge();
+    assert.equal(fixture.session().prUrl, null);
+    const entry = fixture.session().prDetached!.at(-1)!;
+    assert.deepEqual([entry.url, entry.actor, entry.mergedAt], [url(8), "service", mergedAt]);
+    const { outcomes } = dashboardInsights(fixture.service.controller.snapshot(), [], [], [fixture.sessionId], () => true);
+    assert.deepEqual([outcomes.merged, outcomes.withoutPullRequest], [1, 0], "the dashboard still counts the merge");
+    await open(9); assert.equal(fixture.session().prObservation?.pullRequest.state, "merged");
+    assert.equal(fixture.session().prUrl, url(9), "a PR that was merged when it was linked stays");
+    assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 

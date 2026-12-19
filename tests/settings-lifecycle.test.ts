@@ -61,7 +61,7 @@ test("merged sessions archive after the configured age from when Moguri saw the 
       number: 7, state: "merged" as const, checkedAt: new Date(merged).toISOString(), diagnostic: null };
     session.prObservation = { version: 1, profileId: "default", sessionId: session.id, pullRequest,
       scope: { url: pullRequest.url, projectId: null, workspaceId: null, root: null, workspaceRevision: null, access: "public", configurationRevision: null } };
-    assert.equal(sessionMergedAt(session), merged);
+    assert.equal(sessionMergedAt(session, snapshot), merged);
     assert.equal(canAutoArchive(snapshot, session, merged + 30 * day), false, "off by default");
     snapshot.settings.values.retention.archiveMerged = true;
     assert.equal(canAutoArchive(snapshot, session, merged + 7 * day - 1), false);
@@ -73,5 +73,10 @@ test("merged sessions archive after the configured age from when Moguri saw the 
     assert.equal(canAutoArchive(snapshot, session, merged + 90 * day), false);
     session.draft.text = ""; session.prObservation.pullRequest = { ...pullRequest, state: "open" };
     assert.equal(canAutoArchive(snapshot, session, merged + 90 * day), false);
+    session.prObservation = null; session.prDetached = [{ url: pullRequest.url, at: new Date(merged + day).toISOString(), actor: "service", mergedAt: pullRequest.checkedAt }];
+    assert.equal(canAutoArchive(snapshot, session, merged + 29 * day), false);
+    assert.equal(canAutoArchive(snapshot, session, merged + 30 * day), true, "a detached merge still counts from when it was seen");
+    session.prDetached[0]!.mergedAt = null;
+    assert.equal(canAutoArchive(snapshot, session, merged + 90 * day), false, "an unmerged PR that was detached never archives its chat");
   } finally { store.close(); }
 });

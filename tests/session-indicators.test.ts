@@ -394,6 +394,10 @@ test("a recent worktree session links the one open PR on its own branch, once, a
     assert.equal(detected.payload.detection.scope.workspaceId, "generated-worktree");
     observer.changed([{ event_type: "turn.finished", session_id: session.id } as StoredEvent]); await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(events.filter((event) => event.event_type === "session.pr_detected").length, 1, "a linked session keeps its PR");
+    session.prUrl = null; session.prObservation = null; session.prDetached = [{ url: url(), at: new Date().toISOString(), actor: "user", mergedAt: null }];
+    const probed = probes; observer.changed([{ event_type: "turn.finished", session_id: session.id } as StoredEvent]);
+    await waitFor(() => probes > probed); await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(events.filter((event) => event.event_type === "session.pr_detected").length, 1, "a PR the user detached is not linked again by itself");
   } finally { observer.close(); await fixture.close(); }
 });
 

@@ -1,5 +1,5 @@
 import {
-  defaultBoard, MoguriError, sameSessionPrScope, sessionPrScope, type EventInput, type PullRequestLink, type Session,
+  defaultBoard, MoguriError, sameSessionPrScope, sessionPrScope, sessionPullRequestStates, type EventInput, type PullRequestLink, type Session,
   type SessionPrObservation, type SessionPrScope, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { samePullRequestContent } from "./observation-content.ts";
@@ -14,8 +14,28 @@ interface Host {
   /** The session's own managed-worktree checkout: GitHub repository (owner/name), current branch and head, or null when detached or unreadable. */
   branch?(session: Session, signal: AbortSignal): Promise<{ repository: string; branch: string; head: string } | null>;
 }
-const relevant = new Set(["session.created", "session.organized", "session.pr_associated", "session.pr_detected", "turn.finished", "session.workspace_bound", "session.deleted", "session.archived",
+const relevant = new Set(["session.created", "session.organized", "session.pr_associated", "session.pr_detected", "session.pr_detached", "turn.finished", "session.workspace_bound", "session.deleted", "session.archived",
   "session.restored", "workspace.saved", "change_set.saved", "project.configured", "project.relocated", "project.removed", "board.saved", "issue.saved"]);
+export const verifiedMergeAt = (link: PullRequestLink | null | undefined): string | null => link?.state === "merged" && !link.diagnostic ? link.checkedAt : null;
+/**
+ * With `interactions.detachMergedPrs` on, the events that take a PR off every session that had it linked before this commit saw it merged (D110).
+ * A PR that was already merged when it was linked, or when the setting was turned on, stays.
+ */
+export function mergedPrDetachments(previous: Snapshot, next: Snapshot, primary: readonly StoredEvent[]): EventInput[] {
+  if (!next.settings.values.interactions.detachMergedPrs || !primary.some((event) => event.event_type === "session.pr_observed" || event.event_type === "issue.saved")) return [];
+  const before = new Map(previous.sessions.map((session) => [session.id, session]));
+  return next.sessions.flatMap((session) => {
+    const old = before.get(session.id);
+    if (!old || session.status === "archived") return [];
+    const issue = previous.issues.find((value) => value.id === old.workItemId && value.projectId === old.projectId)?.pullRequest;
+    const known = [old.prObservation?.pullRequest, ...(old.prAssociations ?? []).map((value) => value.pullRequest), issue];
+    return sessionPullRequestStates(session, next).flatMap((link): EventInput[] => {
+      const mergedAt = verifiedMergeAt(link), seen = known.filter((value) => value?.url === link.url);
+      return !mergedAt || !seen.length || seen.some((value) => value?.state === "merged") ? [] :
+        [{ event_type: "session.pr_detached", profile_id: next.profileId, project_id: session.projectId, session_id: session.id, payload: { url: link.url, actor: "service", mergedAt } }];
+    });
+  });
+}
 interface Target { scope: SessionPrScope; primary: boolean; previous?: { scope: SessionPrScope; pullRequest: PullRequestLink } }
 /** The primary PR and, since protocol 118 (D65), every associated PR, each bound to its own current scope. */
 function targets(session: Session, snapshot: Snapshot): Target[] {
@@ -139,6 +159,9 @@ export class SessionPrObserver {
       if (signal.aborted || !fallback || fallback === probe.access) throw error;
       pulls = await this.integrations.branchPullRequests(checkout.repository, checkout.branch, fallback, probe.root, signal);
     }
+    // A PR that was detached from this chat is not linked again by itself.
+    const detached = (value: Session, pull: PullRequestLink) => value.prDetached?.some((entry) => entry.url === pullRequestLink(pull.url).url) ?? false;
+    pulls = pulls.filter((pull) => !detached(session, pull));
     if (pulls.length !== 1) return;
     const [pull] = pulls;
     const current = this.host.snapshot(), latest = current.sessions.find((value) => value.id === session.id);
@@ -148,7 +171,7 @@ export class SessionPrObserver {
     const scope = sessionPrScope({ ...latest, prUrl: pull!.url }, this.host.snapshot());
     if (!scope || cancelled.aborted || this.closed) return;
     const fresh = this.host.snapshot(), owner = fresh.sessions.find((value) => value.id === session.id);
-    if (!owner || !this.detectable(owner, fresh, Date.now())) return;
+    if (!owner || detached(owner, pull!) || !this.detectable(owner, fresh, Date.now())) return;
     this.host.commit([{ event_type: "session.pr_detected", profile_id: fresh.profileId, project_id: scope.projectId, session_id: session.id,
       payload: { actor: "service", detection: { version: 1, profileId: fresh.profileId, sessionId: session.id, scope, pullRequest: { ...pull!, url: scope.url },
         branch: checkout.branch, headSha: pull!.headSha ?? checkout.head } } }]);

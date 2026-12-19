@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 import {
-  DASHBOARD_INSIGHT_LIMITS, sessionIndicator, type BudgetEntry, type BudgetTotals, type DashboardInsights, type DashboardLanguage, type DashboardSkill,
+  DASHBOARD_INSIGHT_LIMITS, detachedMergeAt, sessionIndicator, type BudgetEntry, type BudgetTotals, type DashboardInsights, type DashboardLanguage, type DashboardSkill,
   type DashboardWorkspace, type ManagedWorkspace, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { budgetTotals } from "./budgets.ts";
@@ -97,7 +97,7 @@ export function dashboardInsights(snapshot: Snapshot, events: readonly StoredEve
     if (!session) continue;
     outcomes.sessions++;
     const indicator = sessionIndicator(session, snapshot);
-    if (!indicator.prCount) outcomes.withoutPullRequest++; else outcomes[indicator.prState]++;
+    if (!indicator.prCount) outcomes[detachedMergeAt(session, snapshot) ? "merged" : "withoutPullRequest"]++; else outcomes[indicator.prState]++;
   }
   return { sessions: sessionRows, workspaces: workspaceRows, languages: languageRows, skills: skillRows, outcomes };
 }

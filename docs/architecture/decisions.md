@@ -2100,8 +2100,8 @@ because existing rows stay valid.
   unchanged lines take no comments because GitHub only accepts comments on
   lines in the diff. Posted comments show under **Reviews**, not inline in the
   diff.
-- **Associations are fixed.** Once a session has an associated PR,
-  `session.organize` refuses to change or clear its PR link. Associations only
+- **Associations are fixed** (D110 adds detaching). Once a session has an
+  associated PR, `session.organize` refuses to change or clear its PR link. Associations only
   grow: Code change offers **Open another pull request** (create only) instead
   of linking a different existing PR. Every associated PR stays listed as a
   tab the user can switch between.
@@ -3708,3 +3708,30 @@ it. Both are in `~/.moguri/settings.json`.
   gateway needed no change, and no computer learns about another.
 - **Reuse.** Attention entries, the Web Push sender, the GitHub workflow service
   and the existing query path. No new library.
+
+## D110. A pull request can be detached from its chat, by hand or once it merges
+
+**Decision, 2026-12-19.** Owner request. Protocol 134. Changes D65, where a
+linked pull request could never leave its chat.
+
+- **One explicit command.** `session.pr.detach { sessionId, url,
+  expectedRevision }` takes one linked PR off the chat. Only Moguri's link
+  goes: GitHub, Git, the branch and the worktree stay as they are.
+  `session.organize` still refuses to replace or clear a link while there are
+  associations, so no other change drops one by accident.
+- **It stays off.** The chat remembers detached PRs in `prDetached` (the last
+  100). Branch detection, the chat's card and its change set would otherwise
+  link the same PR again at once. Linking it again by hand works as before and
+  forgets that it was detached. A new PR from the same branch links normally.
+- **After a merge, if you want.** `interactions.detachMergedPrs` is off by
+  default. When on, the commit that records a linked PR as merged also detaches
+  it. A PR that had already merged when it was linked, or when the setting was
+  turned on, stays: otherwise linking a merged PR on purpose would not work,
+  and one switch would change many old chats.
+- **The merge is not forgotten.** `mergedAt` keeps when Moguri saw it, so
+  archiving merged chats and the dashboard's merged count work as before.
+- **Nothing keeps working on a detached PR.** Its follow-ups stop, and a waiting
+  automatic CI rerun ends as superseded. A rerun GitHub already started
+  continues.
+- **Not on phones yet.** The phone gateway refuses the command. Phones show the
+  result.
