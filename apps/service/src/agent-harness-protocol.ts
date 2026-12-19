@@ -12,6 +12,8 @@ export const MOGURI_HARNESS_WORK_RULES = [
   EXTRA_WORKTREE_RULE,
   "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
 ].join(" ");
+/** What one message may carry to a harness; the start frame's 1 MiB prompt also holds labels and up to 64 KiB of earlier transcript. */
+export const HARNESS_INPUT_BYTES = 900 * 1024;
 const id = Type.String({ minLength: 1, maxLength: 256 });
 const text = Type.String({ maxLength: 512 * 1024 });
 const call = Type.Object({ id, name: Type.String({ minLength: 1, maxLength: 256 }), arguments: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false });
@@ -23,7 +25,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   executable: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
   environment: Type.Record(Type.String(), Type.String()),
   root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
-  prompt: Type.String({ minLength: 1, maxLength: 1024 * 1024 }),
+  /** Empty only when the user sent images without text. */
+  prompt: Type.String({ maxLength: 1024 * 1024 }),
   model: Type.String({ minLength: 1, maxLength: 64 }),
   nativeSessionId: Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }),
   resume: Type.Boolean(),

@@ -34,7 +34,7 @@ export function claudeStreamArgs(start: ClaudeWorkerStart, tools: SessionToolCom
 export const claudeUserMessage = (start: ClaudeWorkerStart) => ({
   type: "user", message: { role: "user", content: start.images?.length ? [
     ...start.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } })),
-    { type: "text", text: start.prompt },
+    ...(start.prompt ? [{ type: "text", text: start.prompt }] : []),
   ] : start.prompt }, parent_tool_use_id: null, session_id: start.nativeSessionId,
 });
 function toolResultText(content: unknown): string {

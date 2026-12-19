@@ -21,7 +21,7 @@ import type { ProjectIntegrations } from "./project-integrations.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { MAX_CONTEXT_TEXT_BYTES, MAX_CONTEXT_FOLDER_FILES } from "./input-limits.ts";
 import { DocumentParsers, type DocumentParserOptions } from "./documents.ts";
-import { documentPage, documentSearch } from "./document-reads.ts";
+import { documentLines, documentPage, documentSearch } from "./document-reads.ts";
 import { assertFolderAccess, folderPolicy } from "./project-policy.ts";
 import { ToolDeliveriesSchema, type ToolDelivery } from "../../../packages/protocol/src/chat-outputs.ts";
 
@@ -146,6 +146,8 @@ export class ContextInputs {
     if (!Value.Check(DocumentDataSchema, document) || document.format !== attachment.format || JSON.stringify(document.summary) !== JSON.stringify(attachment.summary)) throw new MoguriError("attachment_integrity", "Retained document provenance/format differs from its descriptor.", 409);
     return document;
   }
+  /** A document's complete extraction as one JSON line per located unit, the format read_document pages through. */
+  documentText(attachment: DocumentAttachment): string { return documentLines(this.documentData(attachment).units); }
   private listDocuments(sessionId: string, options: DocumentListOptions, admitted = false): DocumentList {
     const attachments = admitted ? this.admittedDocuments(sessionId) : [...new Map(this.retainedAttachments(sessionId)
       .filter((attachment): attachment is DocumentAttachment => attachment.kind === "document").map((attachment) => [attachment.id, attachment])).values()];
