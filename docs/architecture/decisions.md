@@ -3518,3 +3518,78 @@ slow down the state refresh.
 - **Rejected.** A result cache by revision: streaming changes the revision all
   the time, so it would rarely help. A worker thread: the query is short once it
   stops scanning everything.
+
+## D108. Ask Moguri can look at Moguri, and agents push over SSH by default
+
+**Decision, 2026-12-19.** Owner request. Protocol 134. Extends D89.
+
+**What Ask Moguri reads.**
+
+- **Bundled reference.** The docs and the code of the exact installed version
+  ship with the app. The SDK package now carries its own source in
+  `dist/source`: about 8 MB unpacked and 2 MB compressed, next to a service
+  bundle that already holds the same code. Reading pinned files from public
+  GitHub was the other option. It would fail offline, send a request to GitHub
+  for each question, and miss local builds. All of it is Moguri's own MIT code,
+  so shipping it adds no licence duty. The chat reads and searches it with the
+  ordinary read and search tools of its model or harness.
+- **Diagnostics.** `moguri_diagnostics` returns versions, service, store,
+  failures of the last seven days, session and queue states, providers and
+  harnesses, and setup. It reads the projection, the event log and the last 256
+  KiB of `service.log`, stays under 16 KiB and changes nothing. There is no SQL
+  and no free query.
+- **Redacted at the source.** A result holds only numbers, switches, versions
+  and identifiers. An error code, job kind or log code is reported only when
+  Moguri's own code defines that exact text; anything else counts as `other`.
+  Error text becomes one of twelve fixed reasons (`rate_limit`, `sign_in`,
+  `network`, ...). Model endpoints the user named become `local-1`, `remote-1`.
+  Sessions appear by the first eight characters of their random ID.
+- **Only there.** The two tools exist only in Ask Moguri chats, in Moguri's own
+  loop and in every harness, so no other chat's prompt grows. They run without
+  an approval because they cannot change or send anything. New Ask Moguri
+  chats start in read-only mode.
+
+**Bug reports.** `moguri_report` drafts an issue for `moguri`, `moguri-sdk` or
+`moguri-tui`. The service writes the facts (versions, OS, error codes, counts).
+The model writes what happened, what should happen and the steps. The service
+then replaces secrets, links, email addresses, paths, IP addresses and every
+name it knows (projects, repositories, accounts, hosts, session titles). A
+private word that only the user typed cannot be recognised, which is why the
+user reads and edits the exact text. Moguri never creates the issue: the client
+opens GitHub's new-issue page with the text filled in after a click, and the
+user submits it there. `moguriIssueUrl` returns null when the text is too long
+for a link; the client then offers to copy it.
+
+**Suggestions page.** The desktop page is gone. Its parts live in Ask Moguri
+(setup gaps, reading past prompts after a review), Capabilities (proposed
+skills, scripts, hooks and memory, repeated tasks) and settings chats
+(configuration reviews). `suggestions.preview`, `suggestions.generate`, the
+`/suggestions` command and all stored events stay, because the TUI and the CLI
+use them and old logs must replay.
+
+**How agents push.** `git.pushMethod` in the global settings is `ssh` (the
+default), `https` or `gh`. `repo.pushMethod` in a project's settings overrides
+it. Both are in `~/.moguri/settings.json`.
+
+- **Where it applies.** Reviewed pushes and publication, branch and tag pushes,
+  default-file publication, `run_command` and background commands, and all
+  harness processes, on Local and Remote hosts. Worktree set-up, checkpoints
+  and wind-down commits never push. Cloning uses the address the user chose.
+  Sandbox has no Git credentials and still cannot push.
+- **No change to the repository.** The method is applied per command through
+  Git's own `pushInsteadOf` and `insteadOf` rules in the environment. Remotes
+  in `.git/config` are not rewritten, and fetches keep their address. One
+  exception: for a remote with an explicit `pushurl` equal to its fetch
+  address Git offers no push-only rule, so it also fetches with the method.
+- **No fallback.** A failed push names the method and what is missing: no SSH
+  key, an unknown host key, no HTTPS credential helper, or `gh` missing or
+  signed out. Moguri never tries another method.
+- **Credentials** stay with the SSH agent, Git's credential helper or `gh`.
+  Agent shells and harnesses now get `SSH_AUTH_SOCK`, which they need for SSH.
+- **Existing installations.** The update to 134 notes which projects existed.
+  On the first start, each of those whose push address is HTTPS gets
+  `repo.pushMethod: https`, so a setup that works today keeps working. All
+  other projects, new projects and new installations use SSH. A project whose
+  folder cannot be read at that moment is checked again on the next start. The
+  value is visible in the project's settings and can be cleared there. Chats
+  without a project have no project setting, so they use the global method.

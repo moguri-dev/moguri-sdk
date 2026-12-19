@@ -133,7 +133,11 @@ test("Codex Agent runs the installed app-server with Moguri approvals, resumes i
     assert.deepEqual(threads.map((entry) => entry.method), ["thread/start", "thread/resume"]);
     assert.equal(threads[1]!.params.threadId, binding.nativeSessionId);
     for (const { params } of threads) {
-      const { "mcp_servers.moguri_session": server, ...config } = params.config as Record<string, unknown>;
+      const { "mcp_servers.moguri_session": server, ...all } = params.config as Record<string, unknown>;
+      const git = Object.entries(all).filter(([key]) => key.startsWith("shell_environment_policy.set.GIT_CONFIG_")), config = Object.fromEntries(Object.entries(all).filter(([key]) => !git.some(([name]) => name === key)));
+      // Codex's shells get every Git setting of the push method (D108), so none is lost to its own variable filter.
+      assert.equal(git.length, 1 + 2 * Number(all["shell_environment_policy.set.GIT_CONFIG_COUNT"]));
+      assert.ok(git.some(([, value]) => value === "url.git@github.com:.pushInsteadOf"));
       assert.deepEqual([params.approvalPolicy, params.approvalsReviewer, params.sandbox, config], ["untrusted", "user", "workspace-write", { web_search: "disabled" }]);
       // Only Moguri's own session server is added; the user's other Codex MCP servers stay as configured.
       assert.equal((server as { tool_timeout_sec: number }).tool_timeout_sec, 3600);

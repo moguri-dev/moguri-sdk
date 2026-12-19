@@ -18,7 +18,7 @@ export function localWorker(path: string, turnId: string): WorkerConnection {
   const child = fork(path, [], {
     execPath: process.execPath, execArgv: path.endsWith(".ts") ? ["--import", "tsx"] : [],
     stdio: ["ignore", "ignore", "pipe", "ipc"],
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, MOGURI_TURN_ID: turnId },
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}), MOGURI_TURN_ID: turnId },
   });
   const events = new EventEmitter<WorkerConnectionEvents>();
   child.on("message", (value: unknown) => events.emit("message", value));

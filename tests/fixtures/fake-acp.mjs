@@ -54,6 +54,12 @@ async function prompt(text) {
     await tools.close();
     return { stopReason: "end_turn" };
   }
+  if (text.includes("generated acp ask-moguri")) {
+    const tools = await sessionTools(servers.find((server) => server.name === "moguri_session")), output = await tools.call("moguri_diagnostics", { sections: ["versions"] });
+    say(`Generated diagnostics: ${(await tools.names()).join(",")} ${output.text}`);
+    await tools.close();
+    return { stopReason: "end_turn" };
+  }
   if (text.includes("generated acp read")) {
     update({ sessionUpdate: "tool_call", toolCallId: "r1", title: "Read fixture.txt", kind: "read", status: "completed", locations: [{ path: join(cwd, "fixture.txt") }],
       content: [{ type: "content", content: { type: "text", text: "fixture contents" } }] });

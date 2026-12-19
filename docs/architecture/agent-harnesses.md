@@ -156,7 +156,9 @@ socket in a private temporary folder and hands the harness a stdio bridge
 through the single config key `mcp_servers.moguri_session`, ACP agents through
 `mcpServers` in `session/new`. Its tools are `start_project_session`,
 `wait_session` (up to 5 minutes per call), `session_context` and
-`session_control` (`dispatch` or `stop`).
+`session_control` (`dispatch` or `stop`). An Ask Moguri chat also gets
+`moguri_diagnostics` and `moguri_report`, even when it is read-only; no other
+chat lists them (D108).
 
 A call runs only after Moguri approved that exact call through the harness's
 normal permission request. The policy subject is the same as for Moguri's own

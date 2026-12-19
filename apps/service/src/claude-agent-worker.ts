@@ -146,7 +146,7 @@ async function run(start: ClaudeWorkerStart): Promise<void> {
   await Promise.race([naming, new Promise((resolve) => { waited = setTimeout(resolve, TITLE_FIRST_WAIT_MS); })]);
   clearTimeout(waited);
   // Claude Code asks for approval itself before it calls the tool, so each call consumes that exact grant.
-  const tools = await HarnessSessionServer.open(start.readOnly, (tool, input) => runSessionTool(tool, input));
+  const tools = await HarnessSessionServer.open(start, (tool, input) => runSessionTool(tool, input));
   try {
     if (stopRequested) throw new Error("Stopped before Claude Code started.");
     if (start.transport === "sdk") await runSdk(start, normalizer, tools?.command ?? null);

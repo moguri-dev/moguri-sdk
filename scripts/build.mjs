@@ -21,6 +21,8 @@ const commit = (() => {
 if (commit && !/^[a-f0-9]{40}$/.test(commit)) throw new Error("MOGURI_BUILD_COMMIT must be a full 40-character Git commit.");
 const define = { __MOGURI_BUILD_VERSION__: JSON.stringify(version), __MOGURI_BUILD_COMMIT__: JSON.stringify(commit) };
 await buildCache();
+// D108: clients that bundle the Ask Moguri reference copy this exact source, so it needs no network and always matches the running code.
+await Promise.all(["apps/service/src", ...["client", "protocol", "sdk"].map((name) => `packages/${name}/src`)].map((path) => cp(path, `dist/source/${path}`, { recursive: true })));
 await mkdir("dist/worker-image", { recursive: true });
 for (const manifest of ["package.json", "package-lock.json"]) await cp(manifest, `dist/worker-image/${manifest}`);
 const nodeSdkImports = {

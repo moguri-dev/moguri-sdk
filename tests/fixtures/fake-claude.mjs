@@ -91,6 +91,13 @@ async function turn(full) {
     }
     await tools.close();
     result();
+  } else if (prompt.includes("generated claude ask-moguri")) {
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { sections: ["versions"] };
+    let output;
+    await tool("mcp__moguri_session__moguri_diagnostics", input, `toolu_${randomUUID()}`, async () => { output = await tools.call("moguri_diagnostics", input); return output; });
+    text(`msg_done_${Date.now()}`, `Generated diagnostics: ${(await tools.names()).join(",")} ${output?.text}`);
+    await tools.close();
+    result();
   } else if (prompt.includes("generated claude limit")) {
     // "generated claude limit SECONDS [TYPE]": the subscription limit notice arrives as a synthetic reply and an error result.
     const [seconds, type = "five_hour"] = prompt.slice(prompt.indexOf("claude limit ") + 13).split("\n")[0].split(" ");

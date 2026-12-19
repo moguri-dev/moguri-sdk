@@ -3,7 +3,7 @@ import { appliedInstructions, discoverConfig } from "./config-discovery.ts";
 import { isAbsolute, join, normalize, relative, resolve, dirname } from "node:path";
 import { realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { isPasteFilePath, MoguriError, type ProjectSettings, type Session, type ToolCall } from "../../../packages/protocol/src/index.ts";
+import { ASK_MOGURI_TOOLS, isPasteFilePath, MoguriError, type ProjectSettings, type Session, type ToolCall } from "../../../packages/protocol/src/index.ts";
 import { readProjectFile, scopedPath } from "./files.ts";
 
 export interface FolderPolicy { denied: string[]; readOnly: string[] }
@@ -29,7 +29,7 @@ export async function assertFolderAccess(root: string, input: string, write: boo
   const name = relative(root, path) || ".";
   assertFolderName(name, write, policy);
 }
-export const readTools = new Set(["github_read", "render_html", "wait", "take_screenshot", "goto_definition", "find_references", "find_in_array", "order_asc", "order_desc", "find_bigger", "find_smaller", "git_read", "project_work", "query_state", "read_command_job", "session_context", "session_message", "wait_session", "discover_tools", "read_tool_result", "find_files", "search_files", "diff_files", "query_data", "clock", "sqlite_query", "inspect_document", "web_search", "web_fetch", "use_skill", "fetch_page", "list_files", "read_file", "review_script", "list_documents", "read_document", "search_document", "read_agent_terminal", "memory_search", "ask_user", "task_progress"]);
+export const readTools = new Set([...ASK_MOGURI_TOOLS, "github_read", "render_html", "wait", "take_screenshot", "goto_definition", "find_references", "find_in_array", "order_asc", "order_desc", "find_bigger", "find_smaller", "git_read", "project_work", "query_state", "read_command_job", "session_context", "session_message", "wait_session", "discover_tools", "read_tool_result", "find_files", "search_files", "diff_files", "query_data", "clock", "sqlite_query", "inspect_document", "web_search", "web_fetch", "use_skill", "fetch_page", "list_files", "read_file", "review_script", "list_documents", "read_document", "search_document", "read_agent_terminal", "memory_search", "ask_user", "task_progress"]);
 export const fileWriteTools = new Set(["write_file", "edit_file", "run_script", "sqlite_transaction", "write_document", "edit_document"]);
 export const fileTools = new Set(["goto_definition", "find_references", "list_files", "read_file", "review_script", "run_script", "write_file", "edit_file", "find_files", "search_files", "diff_files", "query_data", "sqlite_query", "sqlite_transaction", "inspect_document", "write_document", "edit_document"]);
 export const workspaceTools = new Set(["playwright", ...fileTools, "github_read", "git_read", "git_write", "github_write", "create_issue", "project_work", "debug", "command_job", "run_command", "read_agent_terminal", "memory_search", "propose_skill", "propose_script", "propose_memory", "propose_hook"]);

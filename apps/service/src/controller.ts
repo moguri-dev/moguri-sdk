@@ -6,7 +6,7 @@ import { CHAT_TITLE_PROMPT, chatTitlePrompt, type ChatTitleRecord } from "../../
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
 import { commandFollowUpFacts, followUpAllowed, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
-import { ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
@@ -43,7 +43,7 @@ import { localRootsOverlap } from "./project-clone.ts";
 import { planProfileImport, previewProfileImport, type ProfileImportSource } from "./profile-imports.ts";
 import { nativeCandidateRootGrant } from "./native-candidate-identity.ts";
 import { captureRemoteCheckpoint, inspectRemoteCheckpointRewind, runRemoteCheckpointRewind, type RemoteCheckpointScope } from "./remote-checkpoint-workspace.ts";
-import { defaultProjectSettings, folderRelativePath, readOnlySource, type CheckpointRestorePlan, type CheckpointRestoreResult, type CheckpointWorkspace, type ProjectSettings, type RewindFileDecision, type RewindRecord } from "../../../packages/protocol/src/index.ts";
+import { defaultProjectSettings, gitPushMethod, type GitPushMethod, folderRelativePath, readOnlySource, type CheckpointRestorePlan, type CheckpointRestoreResult, type CheckpointWorkspace, type ProjectSettings, type RewindFileDecision, type RewindRecord } from "../../../packages/protocol/src/index.ts";
 import type { CheckpointTransportCallbacks } from "./turn-checkpoints.ts";
 import { assertChatHome, homeChat, homeDirectoryTool, homeWorkspace, homeWriteTool } from "./chat-workspace.ts";
 import type { Message } from "@earendil-works/pi-ai";
@@ -116,6 +116,7 @@ import { PlatformRuntime, type PlatformOptions } from "./platform.ts";
 import { approvedWebAccess, authorizeTool, rememberToolApproval, toolWebTarget, validateSettings, type Authorization } from "./permissions.ts";
 import type { WebAccess } from "../../../packages/protocol/src/web-policy.ts";
 import { assistantMessage, contextMessages, toolCalls, WorkerRequestSchema, isOwnedModelRequest, type OwnedModelRequest, type BoundaryReply, type ParentMessage, type WorkerRequest, type UserPlanOperation, type UserMcpOperation, type UserScriptOperation } from "./worker-protocol.ts";
+import { agentPushEnvironment, pushesOverHttps } from "./push-method.ts";
 import { assertSessionTool, assertFolderName, folderPolicy, repositoryContext as readRepositoryContext, readTools } from "./project-policy.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { CONTEXT_HEADROOM, contextHasImages, estimateModelContext, modelRequest, validateKupoThinking, validateModelOptions, validateContextSize } from "./model-controls.ts";
@@ -639,6 +640,7 @@ export class ControlPlane extends EventEmitter {
       profileImportPreview: async (sourceProfileId, signal) => previewProfileImport(this.importTarget(), await this.importSource(sourceProfileId), signal),
       profileImport: (command, finish) => this.profileImport(command, finish),
       remoteStatus: () => this.remote.readiness,
+      harnessVersion: (harness) => (harness === "claude-agent" ? this.claudeAgent : harness === "codex-agent" ? this.codexAgent : this.acpAgents[harness]).readiness?.version ?? null,
       remoteCommand: (command, finish) => this.remoteCommand(command, finish),
       sandboxStatus: () => ({ ...this.sandbox.readiness, configured: Boolean(this.projection.settings.values.sandbox.qualification) }),
       sandboxQuery: (query) => this.sandboxQuery(query),
@@ -911,6 +913,7 @@ export class ControlPlane extends EventEmitter {
     if (interruptedHome.length) this.commit(interruptedHome.map((writer) => this.chatWriterEvent({ ...writer, revision: writer.revision + 1,
       status: "unconfirmed", updatedAt: new Date().toISOString(), diagnostic: "The original Home writer lost its control-plane owner. Inspect its actual processes and files; no command, cleanup or replacement was replayed." })));
     await this.platform.recover();
+    await this.migratePushMethod();
     const interruptedRoundups = this.roundups.recover();
     if (interruptedRoundups.length) this.commit(interruptedRoundups);
     const interruptedPersonas = this.personas.recover();
@@ -2151,6 +2154,7 @@ export class ControlPlane extends EventEmitter {
     const create = (workspaceId: string | null, workspaceOrigin?: SessionWorkspaceOrigin): EventInput => ({ event_type: "session.created", profile_id: this.profileId, project_id: projectId, session_id: id, payload: { title: command.title ?? (command.reference ? "ask Moguri" : "New session"), ...(command.title === undefined && !command.reference ? { titleSource: "factory" as const } : {}), ...startup,
       ...(repositories ? { repositories, projectFolderId: command.projectFolderId, ...(groupRoot ? { groupRoot } : {}) } : {}), workspaceId,
       ...(workspaceOrigin ? { workspaceOrigin } : {}),
+      ...(reference ? { mode: "read-only" as const } : {}),
       ...(!projectId && !repositories && startup.controls.env === "Local" ? { homeRoot: reference ?? this.platform.sessions.homeRoot() } : {}),
       ...(parent ? { parentSessionId: parent.id, coordinationParentId: parent.id } : {}),
       workItemId: changeSet?.issueId ?? null, prUrl: changeSet?.prUrl ?? null } });
@@ -3594,7 +3598,7 @@ export class ControlPlane extends EventEmitter {
     const draft = this.platform.inputs.normalizePaste(session.draft.text, session.draft.attachments, false);
     if (draft.text || draft.attachments.length) messages.push(this.contextItem(draft));
     const settings = this.platform.sessions.projects.values(project?.id);
-    const tools = effectiveTools(this.projection.settings.values, session.kind === "subagent", session.pendingMode === "read-only" ? "read-only" : session.mode, folderPolicy(settings), { project: Boolean(project || session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", env: session.controls.env, pasteFiles: draft.attachments.some((item) => item.kind === "paste_file") || this.hasPasteFiles(session), documents: draft.attachments.some((item) => item.kind === "document") || this.hasDocuments(session) });
+    const tools = effectiveTools(this.projection.settings.values, session.kind === "subagent", session.pendingMode === "read-only" ? "read-only" : session.mode, folderPolicy(settings), { project: Boolean(project || session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), env: session.controls.env, pasteFiles: draft.attachments.some((item) => item.kind === "paste_file") || this.hasPasteFiles(session), documents: draft.attachments.some((item) => item.kind === "document") || this.hasDocuments(session) });
     const systemPrompt = await this.platform.effectivePrompt(session);
     const pooled = model?.synthetic && this.projection.settings.values.kupo.workflow !== "compound" ? this.poolOptions(session.id) : null;
     const windows = pooled?.available ? pooled.windows : model && !model.synthetic ? modelContextWindows(model) : null;
@@ -3864,7 +3868,7 @@ export class ControlPlane extends EventEmitter {
   private nativeCatalog(session: Session) {
     const configuration = this.platform.sessions.projects.values(session.projectId);
     return effectiveTools(this.projection.settings.values, session.kind === "subagent", this.toolMode(session),
-      folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", env: session.controls.env,
+      folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), env: session.controls.env,
         pasteFiles: this.hasPasteFiles(session), documents: this.hasDocuments(session) });
   }
   private toolingQuery(query: ToolingQuery): ToolingResponse | Promise<ToolingResponse> {
@@ -5258,7 +5262,7 @@ export class ControlPlane extends EventEmitter {
         const mode = run.yieldedTo ? "read-only" : this.toolMode(session);
         const hook = run.hooks?.calls.get(approval.call.id);
         if (command.allow && hook) this.platform.extensions.assertHook(session, hook);
-        if (command.allow && !effectiveTools(this.projection.settings.values, session.kind === "subagent", mode, folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", env: session.controls.env, pasteFiles: this.hasPasteFiles(session), documents: this.hasDocuments(session), coordinator: Boolean(run.yieldedTo && session.mode === "agent" && session.pendingMode !== "read-only") }).some((tool) => tool.name === approval.call.name)) throw new MoguriError("read_only", "This capability is no longer permitted by session/project policy.", 403);
+        if (command.allow && !effectiveTools(this.projection.settings.values, session.kind === "subagent", mode, folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), env: session.controls.env, pasteFiles: this.hasPasteFiles(session), documents: this.hasDocuments(session), coordinator: Boolean(run.yieldedTo && session.mode === "agent" && session.pendingMode !== "read-only") }).some((tool) => tool.name === approval.call.name)) throw new MoguriError("read_only", "This capability is no longer permitted by session/project policy.", 403);
         run.approvalResponse = approval.id;
         try {
           let scriptExecution: ScriptExecution | undefined, stainless: { stainlessExecutable?: string; stainlessDefault?: boolean } = {};
@@ -5279,7 +5283,7 @@ export class ControlPlane extends EventEmitter {
           finish(events);
           run.approval = undefined;
           if (command.allow) this.grantTool(run, approval.call.id, webAccess);
-          this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow: command.allow, mode, folders: folderPolicy(configuration), root: scope.root,
+          this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow: command.allow, mode, folders: folderPolicy(configuration), root: scope.root, ...this.commandPush(session, approval.call, configuration),
             homeRoot: command.allow && homeWorkspace(session) && homeDirectoryTool(approval.call) ? session.homeRoot : undefined,
             webAccess: command.allow ? this.grantedWebAccess(session, approval.call) : undefined, scriptExecution, ...stainless } });
           return {};
@@ -6586,6 +6590,43 @@ export class ControlPlane extends EventEmitter {
     return events.filter((event) => event.seq > first.seq).every((event) => !(event.event_type === "turn.started" && !owned.has(event.turn_id)) &&
       !["session.rewound", "context.changed", "turn.control_started", "steer.applied", "coordination.delivered"].includes(event.event_type));
   }
+  /**
+   * D108. SSH became the default push method in protocol 134. A project that already pushed over HTTPS before the update keeps HTTPS as its own
+   * visible setting, so its next push works as before. Projects whose folder can't be read now are checked again at the next start.
+   */
+  private async migratePushMethod(): Promise<void> {
+    const pending = this.store.pendingPushMethods(this.profileId);
+    if (!pending.length) return;
+    const remaining: string[] = [], events: EventInput[] = [];
+    await Promise.all(pending.map(async (projectId) => {
+      const project = this.projection.projects.find((entry) => entry.id === projectId);
+      if (!project || this.platform.sessions.projects.values(projectId).repo.pushMethod) return;
+      try {
+        if (!await pushesOverHttps(project.path)) return;
+        const configuration = structuredClone(this.platform.sessions.projects.configuration(projectId));
+        configuration.revision++; configuration.values.repo.pushMethod = "https";
+        events.push({ event_type: "project.configured", profile_id: this.profileId, project_id: projectId, payload: { configuration } });
+      } catch (error) {
+        console.error("A project's push remote could not be read; its push method is checked again at the next start:", error instanceof MoguriError ? error.code : "push_method");
+        remaining.push(projectId);
+      }
+    }));
+    if (events.length) this.commit(events);
+    this.store.settlePushMethods(this.profileId, remaining);
+  }
+  private pushMethod(projectId: string | null): GitPushMethod {
+    return gitPushMethod(this.projection.settings.values, projectId ? this.platform.sessions.projects.values(projectId) : null);
+  }
+  /** The push method a Local or Remote command gets. Sandbox commands never hold push credentials. */
+  private commandPush(session: Session, call: ToolCall, settings: ProjectSettings): { pushMethod?: GitPushMethod } {
+    return call.name === "run_command" && session.controls.env !== "Sandbox" ? { pushMethod: gitPushMethod(this.projection.settings.values, settings) } : {};
+  }
+  /** How pushes from this run's own shells leave the machine (D108). A group chat's repositories keep their own project's method. */
+  private harnessPushEnvironment(session: Session, root: string): Record<string, string> {
+    const method = this.pushMethod(session.projectId);
+    return agentPushEnvironment(method, session.groupRoot && session.repositories ?
+      session.repositories.map((binding) => ({ root: binding.root.root, method: this.pushMethod(binding.projectId) })) : [{ root, method }]);
+  }
   private launchAgentRun(current: Session, turnId: string, harness: AgentHarness): void {
     let owned: Run | undefined;
     const name = agentHarnessName(harness);
@@ -6604,13 +6645,14 @@ export class ControlPlane extends EventEmitter {
       const configuration = foreign.length ? ` Also read and follow these instruction files before working, strongest first; AGENTS.md wins over tool-specific files: ${foreign.join(", ")}.` : "";
       const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${configuration}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
+      const push = this.harnessPushEnvironment(current, root), askMoguri = isAskMoguriSession(current) ? { askMoguri: true as const } : {};
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
         template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
-        start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: readiness.environment, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
+        start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: { ...readiness.environment, ...push }, root,
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...askMoguri, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
@@ -6618,17 +6660,17 @@ export class ControlPlane extends EventEmitter {
         const resumable = prior && readiness.loadSession ? prior : undefined;
         template = { harness, modelId: current.controls.modelId!, transport: "acp", executable: { path: readiness.executable, version: readiness.version }, authMethod: "unknown", root };
         expected = resumable ? { nativeSessionId: resumable.nativeSessionId, resumed: true } : null;
-        start = { kind: "acp.start", harness, executable: readiness.executable, args: [...ACP_AGENT_SPECS[harness].args], environment: readiness.environment, root,
-          prompt: this.agentPrompt(current, turnId, Boolean(resumable), harness), model, sessionId: resumable?.nativeSessionId ?? null, readOnly, clientVersion: ACP_CLIENT_VERSION,
+        start = { kind: "acp.start", harness, executable: readiness.executable, args: [...ACP_AGENT_SPECS[harness].args], environment: { ...readiness.environment, ...push }, root,
+          prompt: this.agentPrompt(current, turnId, Boolean(resumable), harness), model, sessionId: resumable?.nativeSessionId ?? null, readOnly, ...askMoguri, clientVersion: ACP_CLIENT_VERSION,
           instructions: `${MOGURI_ACP_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
       } else {
         const readiness = this.codexAgent.ready(), model = codexAgentModelName(this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
         template = { harness, modelId: current.controls.modelId!, transport: "app-server", executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = prior ? { nativeSessionId: prior.nativeSessionId, resumed: true } : null;
         const writableRoots = readOnly ? [] : this.gitWritableRoots(current);
-        start = { kind: "codex.start", executable: readiness.executable, environment: readiness.environment, root, prompt: this.agentPrompt(current, turnId, Boolean(prior), harness),
+        start = { kind: "codex.start", executable: readiness.executable, environment: { ...readiness.environment, ...push }, root, prompt: this.agentPrompt(current, turnId, Boolean(prior), harness),
           ...(writableRoots.length ? { writableRoots } : {}),
-          model, threadId: prior?.nativeSessionId ?? null, readOnly, clientVersion: CODEX_CLIENT_VERSION,
+          model, threadId: prior?.nativeSessionId ?? null, readOnly, ...askMoguri, clientVersion: CODEX_CLIENT_VERSION,
           developerInstructions: `${MOGURI_CODEX_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
       }
       const child = localWorker(this.agentWorkerPaths[harness], turnId);
@@ -6792,12 +6834,14 @@ export class ControlPlane extends EventEmitter {
     const harness = call.harness!, policy = this.agentPolicy(harness), name = agentHarnessName(harness);
     const automatic = automaticApprovalsEnabled(session.controls) && this.projection.settings.values.permissions.defaultDecision !== "deny";
     const autonomy: Authorization = { decision: "allow", ruleId: `autonomy:${session.id}`, reason: "Automatic approvals explicitly enabled by the user for this session." };
+    const hostTool = harnessSessionTool(call.name);
+    if (hostTool && isAskMoguriTool(hostTool)) return isAskMoguriSession(session) ? { decision: "allow", actor: "policy", reason: "Reads redacted facts about Moguri itself." } :
+      { decision: "deny", actor: "policy", reason: "Only an Ask Moguri chat can use this tool." };
     if (readOnly && !policy.readOnly(call.name)) return { decision: "deny", actor: "policy", reason: `This Moguri session is read-only. ${name} may only read, search and plan.` };
     if (harness === "claude-agent" && nativeSessionId && claudeOwnOutputRead(call, this.claudeAgent.ownOutputDirectories(nativeSessionId, root))) {
       return { decision: "allow", actor: "policy", ruleId: `harness-output:${nativeSessionId}`, reason: `${name} may read its own task output and tool results for this session.` };
     }
     if (harness === "claude-agent" && call.name === "ExitPlanMode") return { decision: "ask", reason: "Review Claude's plan before it continues." };
-    const hostTool = harnessSessionTool(call.name);
     if (hostTool) return this.authorization(session, { id: call.id, name: hostTool, arguments: call.arguments }, root);
     const permissions = this.projection.settings.values.permissions, command = policy.command(call), guard = command ? unreviewedScriptCommand(command) : null;
     const subjects = policy.calls(call, root).flatMap((subject) => this.groupSubjects(session, subject, root));
@@ -6874,6 +6918,10 @@ export class ControlPlane extends EventEmitter {
       hosted.add(call.id);
       const session = this.session(run.sessionId);
       if (run.done || run.abort.signal.aborted) throw new MoguriError("tool_stopping", "The Moguri turn is stopping. Nothing was run.", 409);
+      if (isAskMoguriTool(request.tool)) {
+        if (!isAskMoguriSession(session)) throw new MoguriError("ask_moguri_scope", "Only an Ask Moguri chat can use this tool.", 403);
+        reply(await this.platform.askMoguri.run(request.tool, call.arguments), false); return;
+      }
       if (agent.readOnly || this.toolMode(session) === "read-only") throw new MoguriError("read_only", "This session is read-only. Nothing was run.", 403);
       const authorization = this.authorization(session, { id: call.id, name: request.tool, arguments: call.arguments }, agent.root);
       if (authorization.decision === "deny") throw new MoguriError("tool_denied", authorization.reason, 403);
@@ -7355,7 +7403,7 @@ export class ControlPlane extends EventEmitter {
       ...(allow ? [this.event(current, "tool.started", { call }, source.parentStepId)] : [])]);
     run.approval = undefined;
     if (allow) this.grantTool(run, call.id, webAccess);
-    this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow, mode, folders: folderPolicy(scope.settings), root: scope.root,
+    this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow, mode, folders: folderPolicy(scope.settings), root: scope.root, ...this.commandPush(session, approval.call, scope.settings),
       homeRoot: allow && homeWorkspace(current) && homeDirectoryTool(call) ? current.homeRoot : undefined,
       webAccess: allow ? this.grantedWebAccess(current, call) : undefined, scriptExecution, ...stainless } });
   }
@@ -8068,7 +8116,7 @@ export class ControlPlane extends EventEmitter {
         const project = this.projection.projects.find((project) => project.id === current.projectId);
         const projectSettings = this.platform.sessions.projects.values(project?.id);
         const effectiveMode = run.yieldedTo ? "read-only" : this.toolMode(current);
-        const nativeTools = effectiveTools(this.projection.settings.values, current.kind === "subagent", effectiveMode, folderPolicy(projectSettings), { project: Boolean(project || current.repositories), workspace: homeWorkspace(current), multiRepository: Boolean(current.repositories), restrictedRepositories: this.restrictedRepositories(current), metachat: current.kind === "metachat", env: current.controls.env, pasteFiles: this.hasPasteFiles(current), documents: this.hasDocuments(current), coordinator: Boolean(run.yieldedTo && current.mode === "agent" && current.pendingMode !== "read-only") });
+        const nativeTools = effectiveTools(this.projection.settings.values, current.kind === "subagent", effectiveMode, folderPolicy(projectSettings), { project: Boolean(project || current.repositories), workspace: homeWorkspace(current), multiRepository: Boolean(current.repositories), restrictedRepositories: this.restrictedRepositories(current), metachat: current.kind === "metachat", askMoguri: isAskMoguriSession(current), env: current.controls.env, pasteFiles: this.hasPasteFiles(current), documents: this.hasDocuments(current), coordinator: Boolean(run.yieldedTo && current.mode === "agent" && current.pendingMode !== "read-only") });
         const directTools = nativeTools.some((tool) => tool.name === "mcp_gateway") ? (run.directMcpTools ?? []).filter((tool) => {
           const call: ToolCall = { id: "captured-direct-binding", name: "mcp_gateway", arguments: { action: "call", serverId: tool.binding.serverId, tool: tool.binding.tool, schemaDigest: tool.binding.schemaDigest } };
           try { return this.directMcpBindingMatches(current, call, tool.binding.bindingDigest); }
@@ -8737,7 +8785,7 @@ export class ControlPlane extends EventEmitter {
           }
           this.grantTool(run, request.call.id, this.prepareWebAccess(current, request.call));
           this.commit([this.event(session, "tool.requested", { approval }, request.stepId), this.event(session, "tool.decided", { approvalId: approval.id, allow: true, actor: authorization.actor === "policy" || ["ask_user", "task_progress", "discover_tools", "clock"].includes(request.call.name) || session.kind === "metachat" && request.call.name === "moguri_config" ? "policy" : authorization.ruleId === `autonomy:${session.id}` ? "autonomy" : "delegation", ruleId: authorization.ruleId }, request.stepId), this.event(session, "tool.started", { call: request.call }, request.stepId)]);
-          this.reply(run, { kind: "reply", requestId: request.requestId, value: { allow: true, mode: session.mode, folders: folderPolicy(scope.settings), root: scope.root,
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { allow: true, mode: session.mode, folders: folderPolicy(scope.settings), root: scope.root, ...this.commandPush(session, request.call, scope.settings),
             homeRoot: homeWorkspace(session) && homeDirectoryTool(request.call) ? session.homeRoot : undefined, webAccess: this.grantedWebAccess(session, request.call), scriptExecution, ...stainless } });
           return;
         }

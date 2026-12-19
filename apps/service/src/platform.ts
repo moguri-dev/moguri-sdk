@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import {
-  defaultSettings, defaultModelPreferences, guidanceText, userNameText, toolPreferenceGuidance, verbosityGuidance, validateSpeechWav, validateNotificationWav, isRecord, MoguriError, SYSTEM_PROMPT_WARNING, projectWorkflowDefaults, type ProjectSettings,
+  isAskMoguriQuery, isAskMoguriSession, isAskMoguriTool, defaultSettings, defaultModelPreferences, guidanceText, userNameText, toolPreferenceGuidance, verbosityGuidance, validateSpeechWav, validateNotificationWav, isRecord, MoguriError, SYSTEM_PROMPT_WARNING, projectWorkflowDefaults, type ProjectSettings,
   isWorkspaceCommand, isWorkspaceQuery,
   isSessionWorkspaceCommand, isSessionWorkspaceQuery,
   isExecutionCommand, isExecutionQuery, type ExecutionCommand, type RemoteReadiness,
@@ -49,10 +49,12 @@ import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts"
 import { pullRequestLink } from "./project-integrations.ts";
 import { SessionPrObserver } from "./session-prs.ts";
 import type { OAuthOptions } from "./mcp-oauth.ts";
+import { AskMoguri } from "./ask-moguri.ts";
 import { Engagement, isEngagementCommand, isEngagementQuery } from "./engagement.ts";
 import type { ModelRegistryOptions } from "./model-registry.ts";
 import { ContextInputs, isInputCommand, isInputQuery } from "./context-inputs.ts";
-import { automaticApprovalsEnabled, isSandboxCommand, isSandboxQuery, type SandboxCommand, type SandboxQuery, type SandboxResponse, type SandboxReadiness } from "../../../packages/protocol/src/index.ts";
+import { agentPushEnvironment } from "./push-method.ts";
+import { automaticApprovalsEnabled, gitPushMethod, isSandboxCommand, isSandboxQuery, type SandboxCommand, type SandboxQuery, type SandboxResponse, type SandboxReadiness } from "../../../packages/protocol/src/index.ts";
 import type { RemoteOptions } from "./remote.ts";
 import type { SandboxOptions } from "./sandbox-runtime.ts";
 import { ManagedWorkspaces } from "./managed-workspaces.ts";
@@ -260,6 +262,7 @@ export interface PlatformHost {
   profileImportPreview(sourceProfileId: string, signal: AbortSignal): Promise<import("../../../packages/protocol/src/index.ts").ProfileImportResponse>;
   profileImport(command: import("../../../packages/protocol/src/index.ts").ProfileImportCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   remoteStatus(): RemoteReadiness;
+  harnessVersion(harness: import("../../../packages/protocol/src/index.ts").AgentHarness): string | null;
   remoteCommand(command: ExecutionCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   sandboxStatus(): SandboxReadiness;
   sandboxQuery(query: SandboxQuery): Promise<SandboxResponse>;
@@ -320,6 +323,7 @@ export class PlatformRuntime {
   readonly myWork: MyWorkRuntime;
   readonly gitTools: GitTools;
   readonly linear: LinearWorkflows;
+  readonly askMoguri: AskMoguri;
   readonly engagement: Engagement;
   readonly toolSuggestions: ToolSuggestionAutomation;
   readonly inputs: ContextInputs;
@@ -673,6 +677,8 @@ export class PlatformRuntime {
       commit: (events) => this.host.commit(events),
       job: (session, execute, settled) => this.job("repository.refresh", session.projectId, session.id, (signal, _progress, id) => execute(signal, id), settled),
     }, this.workspace.integrations);
+    this.askMoguri = new AskMoguri({ store, stateDir, reference: options.reference, snapshot: () => this.snapshot(), events: () => this.host.events(),
+      projectValues: (id) => this.sessions.projects.values(id), harnessVersion: (harness) => this.host.harnessVersion(harness) });
     this.engagement = new Engagement(store, this.sessions.projects, {
       snapshot: () => this.snapshot(), commit: (events) => this.host.commit(events),
       invalidate: () => this.host.invalidateApprovals(), wake: () => this.host.wake(),
@@ -1153,6 +1159,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isExecutionQuery(query)) return { type: query.type, remote: this.host.remoteStatus() };
     if (isInputQuery(query)) return this.inputs.query(query);
     if (query.type === "session.progress") return { type: query.type, progress: await this.progress.read(query.sessionId) };
+    if (isAskMoguriQuery(query)) return this.askMoguri.query(query);
     if (isEngagementQuery(query)) return this.engagement.query(query);
     if (isSessionWorkspaceQuery(query)) return this.sessions.query(query);
     if (isWorkspaceQuery(query)) return this.workspace.query(query);
@@ -1274,6 +1281,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       exitCode: result.exitCode, signal: result.signal, elapsedMs: result.elapsedMs, outputBytes: result.outputBytes,
       cleanup: result.cleanup === "known-group-stopped" ? "known-group-stopped" : "unconfirmed", inspectionDigest };
   }
+  private pushEnvironment(root: string, projectId: string | null): Record<string, string> {
+    const method = gitPushMethod(this.snapshot().settings.values, projectId ? this.sessions.projects.values(projectId) : null);
+    return agentPushEnvironment(method, [{ root, method }]);
+  }
   private commandJob(session: Session, call: ToolCall, signal: AbortSignal) {
     const input = parse(CommandJobSchema, call.arguments);
     signal.throwIfAborted();
@@ -1298,7 +1309,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       const tail = { text: "", bytes: 0, startedAt: performance.now(), pid: null as number | null };
       this.commandTails.set(id, tail);
       return runCommand(root, command, timeout, jobSignal, (text) => { tail.bytes += Buffer.byteLength(text); tail.text = commandTail(tail.text + text); },
-        (pid) => { tail.pid = pid; });
+        (pid) => { tail.pid = pid; }, this.pushEnvironment(root, current.projectId));
     }, () => { this.commandTails.delete(id); this.host.wake(); }, (job) => {
       job.commandJob = { root, command, timeoutMs: timeout, callId: call.id, env: "Local" };
       this.host.commit([{ event_type: "job.started", profile_id: this.snapshot().profileId, project_id: session.projectId, session_id: session.id, payload: { job } }]);
@@ -2090,6 +2101,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     }
     if (call.name === "use_skill") {
       throw new MoguriError("skill_transport", "Skills load in Local and Remote sessions. Sandbox skill transport is not qualified; no registry or controller fallback was used.", 403);
+    }
+    if (isAskMoguriTool(call.name)) {
+      if (!isAskMoguriSession(session)) throw new MoguriError("ask_moguri_scope", "Only an Ask Moguri chat can use this tool.", 403);
+      return { text: await this.askMoguri.run(call.name, call.arguments), isError: false, outcome: "completed" };
     }
     if (call.name === "moguri_config") {
       const value = call.arguments.action === "read" ? await this.engagement.read(session, String(call.arguments.target), String(call.arguments.section)) :

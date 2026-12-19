@@ -123,6 +123,7 @@ The exact review includes:
 - worktree/index/status digests and bounded actual status;
 - actual in-progress rebase metadata and original/onto commits;
 - expanded push URL, exact remote ref and SHA or exact absence;
+- the push method in effect (SSH, HTTPS or `gh`, D108) and the address it uses;
 - exact target object, authenticated GitHub login/numeric identity;
 - original credential-free remote-resource content/digest and ETag when supplied;
 - risk-specific confirmations for main/protected pushes, force leases,
