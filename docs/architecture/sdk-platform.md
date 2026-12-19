@@ -96,7 +96,10 @@ The service appends a bounded `moguri-product-context` block to the effective
 prompt before snapshotting/sizing/admission. It identifies the host application,
 canonical sources and setup guide, the published release, Homebrew and GitHub
 Packages install channels, executable source-install/entrypoint commands, input
-controls and current macOS arm64 prerelease limits. It does not infer that a
+controls, current macOS arm64 prerelease limits and how to hand the user a
+command: a fenced bash block, which the desktop's **Run in terminal** types into
+the chat's user console at that console's folder, so a command for another
+folder starts with `cd <dir> &&` and says so. It does not infer that a
 session has only one UI, confuse execution Env with a client, inspect installed
 versions/accounts, invent another registry/formula/release or grant permission
 to install. Known first-party setup does not depend on workspace access,
