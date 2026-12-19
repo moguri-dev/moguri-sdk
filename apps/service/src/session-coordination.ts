@@ -3,6 +3,7 @@ import { terminalCommandExecution } from "../../../packages/protocol/src/queued-
 import { MoguriError, type Session, type Snapshot, type StoredEvent, type EventInput, type CommandResult, type PublicMessage, type QueueItem } from "../../../packages/protocol/src/index.ts";
 import type { CoordinationBinding, CoordinationCommand, CoordinationLink, CoordinationMessage, CoordinationMetadata, CoordinationOrigin, CoordinationQuery, CoordinationRead, CoordinationResponse, CoordinationTaskOrigin, SessionContextInput, SessionControlInput } from "../../../packages/protocol/src/coordination.ts";
 import { textFilePage } from "./files.ts";
+import { orchestrates, sessionProjectFolder, type GroupWorkCommand } from "../../../packages/protocol/src/group-work.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import type { TaskPlan } from "../../../packages/protocol/src/progress.ts";
 import { sessionWaiting, type SessionWait, type SessionWaitPreview, type SessionControlsCommand } from "../../../packages/protocol/src/session-controls.ts";
@@ -28,6 +29,9 @@ interface Host {
   resumeQueue(sessionId: string): void;
   parentSnapshot(sessionId: string): string;
   orchestrating?(session: Session): boolean;
+  /** Protocol 135 (D111): how a steer reaches the target's running turn now, or null when none runs and the task simply starts one. */
+  steer(session: Session, text: string): Pick<QueueItem, "text" | "delivery" | "targetTurnId" | "clock"> | null;
+  steered(session: Session, delivery: QueueItem["delivery"]): void;
 }
 export class SessionCoordination {
   constructor(private readonly host: Host) {}
@@ -77,7 +81,7 @@ export class SessionCoordination {
   access(sourceId: string, targetId: string, control = false) {
     return this.authorize(sourceId, targetId, control).target;
   }
-  private authorize(sourceId: string, targetId: string, control = false) {
+  private authorize(sourceId: string, targetId: string, control = false): { source: Session; target: Session; links: CoordinationLink[]; orchestrator?: string } {
     const source = this.session(sourceId), target = this.session(targetId), links: CoordinationLink[] = [];
     if (source.id === target.id && !control) return { source, target, links };
     if (!control) {
@@ -99,11 +103,13 @@ export class SessionCoordination {
       const link = this.link(target, source);
       if (link) { this.check(link); return { source, target, links: [link] }; }
     }
+    const snapshot = this.host.snapshot(), orchestrator = orchestrates(source, target, snapshot) ? source : !control && orchestrates(target, source, snapshot) ? target : null;
+    if (orchestrator) return { source, target, links, orchestrator: orchestrator.id };
     throw new MoguriError("coordination_denied", "This session has no actual coordination grant for that target. Reparenting or knowing its ID is not authority.", 403);
   }
   private bindingDigest(sourceId: string, targetId: string, legacy = false) {
-    const { source, target, links } = this.authorize(sourceId, targetId), scope = (session: Session) => legacy && this.host.legacyScope ? this.host.legacyScope(session) : this.host.scope(session);
-    return hash([source.id, target.id, scope(source), scope(target), links]);
+    const { source, target, links, orchestrator } = this.authorize(sourceId, targetId), scope = (session: Session) => legacy && this.host.legacyScope ? this.host.legacyScope(session) : this.host.scope(session);
+    return hash([source.id, target.id, scope(source), scope(target), links, ...(orchestrator ? [{ orchestrator, projectFolderId: this.session(orchestrator).orchestrator!.projectFolderId }] : [])]);
   }
   /** Messages retained before protocol 116 hold scopes with boot-scoped device numbers. */
   private bindingDigestMatches(sourceId: string, targetId: string, stored: string | undefined): boolean {
@@ -147,7 +153,8 @@ export class SessionCoordination {
       return { action: "list", links: links.slice(offset, offset + 20).map((link) => {
         try { const pair = this.check(link); return { ...link, parent: this.metadata(pair.parent), child: this.metadata(pair.child) }; }
         catch (error) { if (!(error instanceof MoguriError)) throw error; return { ...link, unavailable: error.code }; }
-      }), nextOffset: offset + 20 < links.length ? offset + 20 : null, authority: "Explicit coordination grants, not navigation parent pointers." };
+      }), nextOffset: offset + 20 < links.length ? offset + 20 : null, authority: "Explicit coordination grants, not navigation parent pointers.",
+        ...this.group(source, snapshot) };
     }
     if (input.action === "inbox") {
       const messages = snapshot.coordinationMessages.filter((message) => message.toSessionId === source.id), offset = input.offset ?? 0;
@@ -165,6 +172,12 @@ export class SessionCoordination {
       authority: "Observed state and model-authored plan, not acceptance or permission. Actual user questions/approvals must use their original owning APIs." };
     const messages = target.messages.map(({ id, turnId, role, text, timestamp, outcome }: PublicMessage) => ({ id, turnId, role, text, timestamp, ...(outcome ? { outcome } : {}) }));
     return { action: "transcript", ...this.page(JSON.stringify({ sessionId: target.id, messages }), target.id, input) };
+  }
+  private group(source: Session, snapshot: Snapshot): Pick<Extract<CoordinationRead, { action: "list" }>, "group"> {
+    const folder = snapshot.projectFolders.find((value) => value.id === source.orchestrator?.projectFolderId);
+    if (!folder || sessionProjectFolder(source, snapshot) !== folder.id) return {};
+    const sessions = snapshot.sessions.filter((target) => orchestrates(source, target, snapshot)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { group: { projectFolderId: folder.id, name: folder.name, sessions: sessions.slice(0, 100).map((session) => this.metadata(session)) } };
   }
   private page(body: string, sourceSessionId: string, input: SessionContextInput) {
     if (Buffer.byteLength(body) > 16 * 1024 * 1024) throw new MoguriError("coordination_limit", "This transcript exceeds its 16 MiB inspection bound. Use retained source activity instead of an unbounded expansion.");
@@ -187,6 +200,21 @@ export class SessionCoordination {
       hash({ ...previous, deliveredTo: null }) === hash({ ...message, bindingDigest: previous.bindingDigest }))) throw new MoguriError("coordination_reused", "This message identity belongs to different original data. No replacement or second delivery was created.", 409);
     if (!previous && this.host.snapshot().coordinationMessages.filter((message) => message.toSessionId === target.id && !message.deliveredTo).length >= 100) throw new MoguriError("coordination_limit", "The target has 100 undelivered messages. Inspect/coalesce them before adding more.");
     return { id, message: previous ?? message, events: previous ? [] : [{ event_type: "coordination.message", profile_id: this.host.profileId, project_id: target.projectId, session_id: target.id, payload: { message } }] };
+  }
+  /** Protocol 135 (D111), user only. One chat per project group follows the group's other chats and sends them work. */
+  setOrchestrator(command: Extract<GroupWorkCommand, { type: "session.orchestrator" }>, finish: WorkspaceFinish): CommandResult {
+    const session = this.session(command.sessionId), snapshot = this.host.snapshot(), folder = sessionProjectFolder(session, snapshot);
+    if (session.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "This chat changed. Reload it before changing its role.", 409);
+    if (command.enabled) {
+      if (!folder) throw new MoguriError("orchestrator_group", "Only a chat in a project group can orchestrate. Add its project to a group first.", 409);
+      if (session.kind !== "agent" || session.mode !== "agent" || session.readOnly || session.controls.env !== "Local" || session.status === "archived") {
+        throw new MoguriError("orchestrator_session", "Use an open, writable Local agent chat as the orchestrator.", 409);
+      }
+      const other = snapshot.sessions.find((value) => value.id !== session.id && value.status !== "archived" && value.orchestrator?.projectFolderId === folder);
+      if (other) throw new MoguriError("orchestrator_exists", `${other.title} already orchestrates this group. Turn that off first.`, 409);
+    }
+    return finish([{ event_type: "session.orchestrator_set", profile_id: this.host.profileId, project_id: session.projectId, session_id: session.id,
+      payload: { projectFolderId: command.enabled ? folder : null, actor: "user" } }], { id: session.id });
   }
   execute(command: CoordinationCommand, finish: WorkspaceFinish): CommandResult {
     if (!finish.intent) throw new MoguriError("coordination_intent", "Coordination needs the original command or owning model-tool identity.");
@@ -298,12 +326,14 @@ export class SessionCoordination {
       return this.host.spawn(source, input.kind ?? "side", input.title, origin, finish);
     }
     if (!input.targetSessionId) throw new MoguriError("coordination_target", "Select an exact owned child.");
-    const target = this.access(sourceId, input.targetSessionId, true);
+    const { target, orchestrator } = this.authorize(sourceId, input.targetSessionId, true);
+    if (orchestrator && input.action !== "dispatch") throw new MoguriError("coordination_orchestrator", "An orchestrator reads this group's chats and sends them work. Stopping, holding or resuming a chat it didn't start stays with the user.", 403);
+    if (input.delivery === "steer" && input.action !== "dispatch") throw new MoguriError("coordination_delivery", "Only a dispatch can be steered into a running turn.");
     if (input.action === "stop" || input.action === "hold") {
       if (input.expectedTurnId === undefined || input.expectedTurnId !== target.turnId) throw new MoguriError("coordination_turn", "Stop binds the exact observed child turn, including null before admission. No newer work was stopped.", 409);
       const result = finish([], { id: target.id }); this.host.stop(target.id); return result;
     }
-    if (source.kind !== "agent" || source.mode !== "agent" || source.pendingMode === "read-only" || target.coordinationParentId !== source.id) throw new MoguriError("coordination_authority", "Only the actual writable coordinator can dispatch its funded child. Read-only/legacy contexts cannot acquire execution authority.", 403);
+    if (source.kind !== "agent" || source.mode !== "agent" || source.pendingMode === "read-only" || !orchestrator && target.coordinationParentId !== source.id) throw new MoguriError("coordination_authority", "Only the actual writable coordinator can dispatch its funded child. Read-only/legacy contexts cannot acquire execution authority.", 403);
     if (this.host.blocked(target)) throw new MoguriError("coordination_blocked", "The child's original workspace needs actual inspection/resume. A parent model cannot acknowledge cleanup or clear quarantine.");
     if (input.action === "resume") {
       const items = target.queue.filter((item) => item.held && item.origin?.fromSessionId === source.id);
@@ -317,10 +347,12 @@ export class SessionCoordination {
     const sent = this.send(sourceId, target.id, input.text, origin, intentId, "task");
     const itemId = hash([sent.id, "task"]);
     const known = this.host.events().some((event) => (event.event_type === "turn.started" || event.event_type === "queue.enqueued") && event.payload.item.id === itemId);
-    const result = finish([...sent.events, ...(!known ? [{ event_type: "queue.enqueued" as const, profile_id: this.host.profileId, project_id: target.projectId, session_id: target.id,
-      payload: { item: { id: itemId, text: input.text, attachments: [], delivery: "queue" as const, origin: {
+    const steer = input.delivery === "steer" ? this.host.steer(target, input.text) : null, on = { profile_id: this.host.profileId, project_id: target.projectId, session_id: target.id };
+    const result = finish([...sent.events, ...(!known ? [{ event_type: "queue.enqueued" as const, ...on,
+      payload: { item: { id: itemId, text: input.text, attachments: [], delivery: "queue" as const, ...steer, origin: {
         messageId: sent.id, fromSessionId: source.id, fromTurnId: source.turnId, origin,
-      } } } }] : [])], { id: itemId });
+      } } } }, ...(steer?.delivery === "interrupt" ? [{ event_type: "queue.reordered" as const, ...on, payload: { messageIds: [itemId, ...target.queue.map((item) => item.id)] } }] : [])] : [])], { id: itemId });
+    if (steer && !known) this.host.steered(target, steer.delivery);
     this.host.wake(); return result;
   }
   derived(snapshot: Snapshot, primary: StoredEvent[]): EventInput[] {

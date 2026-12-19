@@ -378,8 +378,17 @@ export class MoguriSdk extends TransportClient {
     prStatus: (sessionId: string, url: string) => this.query({ type: "session.pr_status", sessionId, url }),
     bulk: (preview: import("../../protocol/src/session-controls.ts").BulkSessionPreview, confirm: true, options: { confirmRunning?: true } = {}) =>
       this.command({ type: "sessions.bulk", input: preview.input, expectedDigest: preview.digest, confirm, ...(options.confirmRunning ? { confirmRunning: true as const } : {}) }),
-    associatePr: (sessionId: string, source: import("../../protocol/src/github-workflows.ts").GithubSessionSource, expectedRevision = this.sessionRevision(sessionId)) =>
-      this.command({ type: "session.pr.associate", sessionId, source, expectedRevision }),
+    /** In a group chat, `repository` is the project ID of the member the pull request belongs to. */
+    associatePr: (sessionId: string, source: import("../../protocol/src/github-workflows.ts").GithubSessionSource, expectedRevision = this.sessionRevision(sessionId), repository?: string) =>
+      this.command({ type: "session.pr.associate", sessionId, source, expectedRevision, ...(repository ? { repository } : {}) }),
+    /** Protocol 135 (D111). Which repositories of a Local group chat have commits, uncommitted changes or a pull request. Reads only. */
+    groupPrs: async (sessionId: string, signal?: AbortSignal) => (await this.query({ type: "session.group_prs", sessionId }, signal)).repositories,
+    /** Pushes every changed repository of a group chat and opens one draft pull request for each, linked to each other. One result per repository. */
+    openGroupPrs: async (sessionId: string, input: import("../../protocol/src/group-work.ts").OpenPullRequestsInput, confirm: true, expectedRevision = this.sessionRevision(sessionId)) =>
+      (await this.command({ type: "session.group_prs.open", sessionId, input, confirm, expectedRevision })).groupPrs ?? [],
+    /** Makes this chat the orchestrator of its project group, or an ordinary chat again. One per group. */
+    orchestrate: (sessionId: string, enabled: boolean, expectedRevision = this.sessionRevision(sessionId)) =>
+      this.command({ type: "session.orchestrator", sessionId, enabled, expectedRevision }),
     /** Takes one linked PR off this chat (D110). The pull request, its branch and the worktree stay as they are; link it again any time. */
     detachPr: (sessionId: string, url: string, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.pr.detach", sessionId, url, expectedRevision }),

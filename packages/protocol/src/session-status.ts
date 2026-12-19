@@ -41,7 +41,16 @@ export const SessionPrDetachedSchema = Type.Object({ url: Type.String({ minLengt
 export type SessionPrDetached = Static<typeof SessionPrDetachedSchema>;
 export const SESSION_PR_DETACHED_LIMIT = 100;
 type PrSources = Pick<Snapshot, "issues" | "managedWorkspaces" | "changeSets" | "projects" | "projectConfigurations">;
-type PrOwner = Pick<Session, "projectId" | "workspaceId" | "workItemId" | "prUrl" | "prDetached">;
+type PrOwner = Pick<Session, "projectId" | "workspaceId" | "workItemId" | "prUrl" | "prDetached" | "repositories" | "prAssociations">;
+/**
+ * Protocol 135 (D111): a group chat's pull request belongs to one of its repositories: `projectId` for a new link, otherwise the one its
+ * association recorded. Any other chat is its own owner.
+ */
+function prRoot(session: PrOwner, url: string, projectId?: string): Pick<Session, "projectId" | "workspaceId"> {
+  const member = projectId ?? session.prAssociations?.find((association) => association.scope.url === url)?.scope.projectId;
+  const binding = member ? session.repositories?.find((repository) => repository.projectId === member) : undefined;
+  return binding ? { projectId: binding.projectId, workspaceId: binding.workspaceId ?? null } : session;
+}
 export function sessionPullRequestUrl(session: PrOwner, snapshot: Pick<PrSources, "issues" | "managedWorkspaces" | "changeSets">): string | null {
   const workspace = snapshot.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId && workspace.projectId === session.projectId && workspace.status !== "removed");
   if (session.prUrl) return session.prUrl;
@@ -49,19 +58,26 @@ export function sessionPullRequestUrl(session: PrOwner, snapshot: Pick<PrSources
     workspace && snapshot.changeSets.find((change) => change.id === workspace.changeSetId && change.workspaceId === workspace.id && change.projectId === session.projectId)?.prUrl]
     .find((url) => url && !session.prDetached?.some((entry) => entry.url === url)) ?? null;
 }
-export function sessionPrScope(session: PrOwner, snapshot: PrSources): SessionPrScope | null {
+export function sessionPrScope(session: PrOwner, snapshot: PrSources, repository?: string): SessionPrScope | null {
   const url = sessionPullRequestUrl(session, snapshot);
   if (!url) return null;
-  if (session.projectId === null) return session.workspaceId === null ?
+  const { projectId, workspaceId } = prRoot(session, url, repository);
+  if (projectId === null) return workspaceId === null ?
     { url, projectId: null, workspaceId: null, root: null, workspaceRevision: null, access: "public", configurationRevision: null } : null;
-  const project = snapshot.projects.find((project) => project.id === session.projectId);
-  const workspace = session.workspaceId === null ? null :
-    snapshot.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId && workspace.projectId === session.projectId && workspace.status !== "removed");
-  if (!project || session.workspaceId !== null && !workspace) return null;
+  const project = snapshot.projects.find((project) => project.id === projectId);
+  const workspace = workspaceId === null ? null :
+    snapshot.managedWorkspaces.find((workspace) => workspace.id === workspaceId && workspace.projectId === projectId && workspace.status !== "removed");
+  if (!project || workspaceId !== null && !workspace) return null;
   const configuration = snapshot.projectConfigurations.find((value) => value.projectId === project.id) ?? defaultProjectConfiguration(project.id);
-  return { url, projectId: project.id, workspaceId: session.workspaceId, root: workspace?.path ?? project.path, workspaceRevision: workspace?.revision ?? null,
+  return { url, projectId: project.id, workspaceId, root: workspace?.path ?? project.path, workspaceRevision: workspace?.revision ?? null,
     access: configuration.values.repo.githubAccess, configurationRevision: configuration.revision };
 }
+/** A group chat's pull requests of one repository, newest link last. */
+export const repositoryPullRequests = (session: Pick<Session, "prAssociations">, projectId: string): PullRequestLink[] =>
+  (session.prAssociations ?? []).filter((association) => association.scope.projectId === projectId).map((association) => association.pullRequest);
+/** Whether a repository of a group chat has no unfinished pull request, so a newly opened one is linked by itself. */
+export const repositoryPrSettled = (session: Pick<Session, "prAssociations">, projectId: string): boolean =>
+  repositoryPullRequests(session, projectId).every((link) => !link.diagnostic && (link.state === "merged" || link.state === "closed"));
 export const sameSessionPrScope = (left: SessionPrScope, right: SessionPrScope): boolean =>
   left.url === right.url && left.projectId === right.projectId && left.workspaceId === right.workspaceId &&
   left.root === right.root && left.workspaceRevision === right.workspaceRevision && left.access === right.access && left.configurationRevision === right.configurationRevision;

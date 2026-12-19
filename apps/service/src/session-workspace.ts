@@ -372,19 +372,20 @@ export class SessionWorkspace {
       }
       case "session.pr.associate": {
         const session = this.session(command.sessionId); this.revision(session.revision, command.expectedRevision);
-        if (session.controls.env !== "Local" || !session.projectId || session.repositories || command.source.kind !== "pull" || !this.host.githubItem) {
-          throw new MoguriError("session_pr_boundary", "Associate an exact reviewed PR in this Local repository session. No SSH account, first repository or alternate Env was substituted.", 409);
+        const owner = session.repositories ? session.repositories.find((repository) => repository.projectId === command.repository) : command.repository ? undefined : session;
+        if (session.controls.env !== "Local" || !owner?.projectId || command.source.kind !== "pull" || !this.host.githubItem) {
+          throw new MoguriError("session_pr_boundary", "Associate an exact reviewed PR in this Local repository session; in a group chat, name its repository. No SSH account, first repository or alternate Env was substituted.", 409);
         }
         if ((session.prAssociations?.length ?? 0) >= 100 && !session.prAssociations?.some((association) =>
           association.source?.source.repository === command.source.repository && association.source.source.number === command.source.number)) {
           throw new MoguriError("session_pr_limit", "A session may retain at most 100 distinct PR associations. No association was dropped.");
         }
         const { expectedDigest, ...source } = command.source;
-        const reviewed = await this.host.githubItem(session.projectId, session.workspaceId ?? undefined, source);
+        const reviewed = await this.host.githubItem(owner.projectId, owner.workspaceId ?? undefined, source);
         const identity = githubItemIdentity(reviewed.item.url ?? "");
         this.revision(this.session(session.id).revision, command.expectedRevision);
         if (reviewed.digest !== expectedDigest || identity.kind !== "pull") throw new MoguriError("session_pr_stale", "The reviewed PR or exact account changed. Reload that source before associating it.", 409);
-        const scope = sessionPrScope({ ...session, prUrl: identity.url }, this.snapshot());
+        const scope = sessionPrScope({ ...session, prUrl: identity.url }, this.snapshot(), owner.projectId);
         if (!scope || reviewed.binding.root.root !== scope.root || reviewed.binding.configurationRevision !== scope.configurationRevision) {
           throw new MoguriError("session_pr_stale", "The reviewed PR's original root/configuration changed. No association was added.", 409);
         }

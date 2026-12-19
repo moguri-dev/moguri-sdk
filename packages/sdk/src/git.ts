@@ -2,8 +2,11 @@ import { ClientError } from "../../client/src/index.ts";
 import { GitActionSchema, parse, type GitAction, type GitRead, type GithubPreview, type GithubScope } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
-export function gitSessionScope(sdk: MoguriSdk, sessionId: string): GithubScope {
+/** `repository` is the project ID of a group chat's member; every other chat has one repository and needs none. */
+export function gitSessionScope(sdk: MoguriSdk, sessionId: string, repository?: string): GithubScope {
   const session = sdk.getState().snapshot?.sessions.find((session) => session.id === sessionId);
+  const member = repository ? session?.repositories?.find((value) => value.projectId === repository) : undefined;
+  if (session?.controls.env === "Local" && member) return { env: "Local", projectId: member.projectId, sessionId, ...(member.workspaceId ? { workspaceId: member.workspaceId } : {}) };
   if (!session?.projectId || session.controls.env !== "Local" || session.repositories) throw new ClientError("git_scope", "Built-in reviewed Git requires this exact Local project/worktree. Remote host, Sandbox, captured groups and Home cannot borrow a controller checkout.");
   return { env: "Local", projectId: session.projectId, sessionId, ...(session.workspaceId ? { workspaceId: session.workspaceId } : {}) };
 }

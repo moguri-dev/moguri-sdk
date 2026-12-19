@@ -1,5 +1,5 @@
 import {
-  defaultBoard, MoguriError, sameSessionPrScope, sessionPrScope, sessionPullRequestStates, type EventInput, type PullRequestLink, type Session,
+  defaultBoard, MoguriError, repositoryPrSettled, sameSessionPrScope, sessionPrScope, sessionPullRequestStates, type EventInput, type PullRequestLink, type Session,
   type SessionPrObservation, type SessionPrScope, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { samePullRequestContent } from "./observation-content.ts";
@@ -8,12 +8,15 @@ import { ProjectIntegrations, pullRequestLink } from "./project-integrations.ts"
 interface Host {
   snapshot(): Snapshot;
   commit(events: EventInput[]): void;
-  assertRoot(session: Session, signal: AbortSignal): Promise<void>;
+  assertRoot(root: Pick<SessionPrScope, "projectId" | "workspaceId">, signal: AbortSignal): Promise<void>;
   /** The GitHub read access for this scope: the PR view's CLI account unless hard policy excludes it, else the project's own setting. */
   access?(scope: SessionPrScope): SessionPrScope["access"];
-  /** The session's own managed-worktree checkout: GitHub repository (owner/name), current branch and head, or null when detached or unreadable. */
-  branch?(session: Session, signal: AbortSignal): Promise<{ repository: string; branch: string; head: string } | null>;
+  /** A session's own managed-worktree checkout: GitHub repository (owner/name), current branch and head, or null when detached or unreadable. */
+  branch?(root: Root, signal: AbortSignal): Promise<{ repository: string; branch: string; head: string } | null>;
 }
+/** A managed worktree a session owns: its own, or one per repository of a group chat (D111). */
+interface Root { projectId: string; workspaceId: string }
+const roots = (session: Session): Root[] => (session.repositories ?? [session]).flatMap(({ projectId, workspaceId }) => projectId && workspaceId ? [{ projectId, workspaceId }] : []);
 const relevant = new Set(["session.created", "session.organized", "session.pr_associated", "session.pr_detected", "session.pr_detached", "turn.finished", "session.workspace_bound", "session.deleted", "session.archived",
   "session.restored", "workspace.saved", "change_set.saved", "project.configured", "project.relocated", "project.removed", "board.saved", "issue.saved"]);
 export const verifiedMergeAt = (link: PullRequestLink | null | undefined): string | null => link?.state === "merged" && !link.diagnostic ? link.checkedAt : null;
@@ -54,7 +57,7 @@ export class SessionPrObserver {
   private readonly detecting = new Map<string, AbortController>();
   /** PRs whose project-setting read failed and whose PR-view account read worked. */
   private readonly authenticated = new Set<string>();
-  /** Session id to the last detection attempt; a finished turn clears it so a PR the agent just opened links at once. */
+  /** Worktree id to the last detection attempt; a finished turn clears its session's, so a PR the agent just opened links at once. */
   private readonly detected = new Map<string, number>();
   private readonly attempted = new Map<string, { sessionId: string; scope: SessionPrScope; at: number; failures: number }>();
   private timer?: ReturnType<typeof setInterval>;
@@ -76,8 +79,11 @@ export class SessionPrObserver {
   }
   changed(events?: StoredEvent[]): void {
     if (this.closed || !this.started || events && !events.some((event) => relevant.has(event.event_type))) return;
-    for (const event of events ?? []) if (event.event_type === "turn.finished" && event.session_id) this.detected.delete(event.session_id);
     const snapshot = this.host.snapshot();
+    for (const event of events ?? []) if (event.event_type === "turn.finished") {
+      const session = snapshot.sessions.find((value) => value.id === event.session_id);
+      for (const root of session ? roots(session) : []) this.detected.delete(root.workspaceId);
+    }
     for (const [id, attempt] of this.attempted) {
       if (!this.target(snapshot, attempt.sessionId, attempt.scope)) this.attempted.delete(id);
     }
@@ -123,34 +129,36 @@ export class SessionPrObserver {
   }
   /**
    * Links the one open PR whose head is a recently active session's own managed-worktree branch. Shared project checkouts are never
-   * matched (several chats share their branch), and a session that already has a PR keeps it.
+   * matched (several chats share their branch), and a session that already has a PR keeps it. A group chat gets one per repository.
    */
   private detect(snapshot: Snapshot): void {
     if (!this.host.branch) return;
     const now = Date.now();
-    for (const session of snapshot.sessions) {
+    for (const session of snapshot.sessions) for (const root of roots(session)) {
       if (this.detecting.size >= 2) return;
-      if (!this.detectable(session, snapshot, now) || this.detecting.has(session.id) || now - (this.detected.get(session.id) ?? 0) < 120_000) continue;
+      const key = root.workspaceId;
+      if (!this.detectable(session, root, snapshot, now) || this.detecting.has(key) || now - (this.detected.get(key) ?? 0) < 120_000) continue;
       const abort = new AbortController();
-      this.detecting.set(session.id, abort); this.detected.set(session.id, now);
-      void this.detectOne(session, snapshot, abort.signal).catch((error: unknown) => {
+      this.detecting.set(key, abort); this.detected.set(key, now);
+      void this.detectOne(session, root, snapshot, abort.signal).catch((error: unknown) => {
         if (!abort.signal.aborted && !this.closed) console.error(`Session PR detection failed for ${session.id}:`, error instanceof MoguriError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : "session_pr_detect");
       }).finally(() => {
-        if (this.detecting.get(session.id) === abort) this.detecting.delete(session.id);
+        if (this.detecting.get(key) === abort) this.detecting.delete(key);
         if (!this.closed) this.changed();
       });
     }
   }
-  private detectable(session: Session, snapshot: Snapshot, now: number): boolean {
-    return session.status !== "archived" && session.controls.env === "Local" && session.projectId !== null && session.workspaceId !== null && !session.repositories &&
-      session.prUrl === null && sessionPrScope(session, snapshot) === null && now - Date.parse(session.updatedAt) < 6 * 3_600_000 &&
-      snapshot.managedWorkspaces.some((workspace) => workspace.id === session.workspaceId && workspace.status === "ready");
+  private detectable(session: Session, root: Root, snapshot: Snapshot, now: number): boolean {
+    return session.status !== "archived" && session.controls.env === "Local" && now - Date.parse(session.updatedAt) < 6 * 3_600_000 &&
+      (session.repositories ? repositoryPrSettled(session, root.projectId) : session.prUrl === null && sessionPrScope(session, snapshot) === null) &&
+      roots(session).some((value) => value.workspaceId === root.workspaceId) &&
+      snapshot.managedWorkspaces.some((workspace) => workspace.id === root.workspaceId && workspace.status === "ready");
   }
-  private async detectOne(session: Session, snapshot: Snapshot, cancelled: AbortSignal): Promise<void> {
+  private async detectOne(session: Session, root: Root, snapshot: Snapshot, cancelled: AbortSignal): Promise<void> {
     const signal = AbortSignal.any([cancelled, AbortSignal.timeout(30_000)]);
-    const checkout = await this.host.branch!(session, signal);
+    const checkout = await this.host.branch!(root, signal);
     if (!checkout) return;
-    const probe = sessionPrScope({ ...session, prUrl: `https://github.com/${checkout.repository}/pull/1` }, snapshot);
+    const probe = sessionPrScope({ ...session, prUrl: `https://github.com/${checkout.repository}/pull/1` }, snapshot, root.projectId);
     if (!probe?.root) return;
     const fallback = this.host.access?.(probe);
     let pulls: PullRequestLink[];
@@ -159,20 +167,20 @@ export class SessionPrObserver {
       if (signal.aborted || !fallback || fallback === probe.access) throw error;
       pulls = await this.integrations.branchPullRequests(checkout.repository, checkout.branch, fallback, probe.root, signal);
     }
-    // A PR that was detached from this chat is not linked again by itself.
-    const detached = (value: Session, pull: PullRequestLink) => value.prDetached?.some((entry) => entry.url === pullRequestLink(pull.url).url) ?? false;
-    pulls = pulls.filter((pull) => !detached(session, pull));
+    // A PR that was detached from this chat is not linked again by itself, and a group chat may already have this one.
+    const known = (value: Session, pull: PullRequestLink) => [...value.prDetached?.map((entry) => entry.url) ?? [], ...value.prAssociations?.map((entry) => entry.scope.url) ?? []].includes(pullRequestLink(pull.url).url);
+    pulls = pulls.filter((pull) => !known(session, pull));
     if (pulls.length !== 1) return;
     const [pull] = pulls;
     const current = this.host.snapshot(), latest = current.sessions.find((value) => value.id === session.id);
-    if (cancelled.aborted || this.closed || !latest || !this.detectable(latest, current, Date.now()) || latest.workspaceId !== session.workspaceId) return;
-    const after = await this.host.branch!(latest, signal);
+    if (cancelled.aborted || this.closed || !latest || !this.detectable(latest, root, current, Date.now())) return;
+    const after = await this.host.branch!(root, signal);
     if (!after || after.branch !== checkout.branch || after.repository !== checkout.repository) return;
-    const scope = sessionPrScope({ ...latest, prUrl: pull!.url }, this.host.snapshot());
+    const scope = sessionPrScope({ ...latest, prUrl: pull!.url }, this.host.snapshot(), root.projectId);
     if (!scope || cancelled.aborted || this.closed) return;
     const fresh = this.host.snapshot(), owner = fresh.sessions.find((value) => value.id === session.id);
-    if (!owner || detached(owner, pull!) || !this.detectable(owner, fresh, Date.now())) return;
-    this.host.commit([{ event_type: "session.pr_detected", profile_id: fresh.profileId, project_id: scope.projectId, session_id: session.id,
+    if (!owner || known(owner, pull!) || !this.detectable(owner, root, fresh, Date.now())) return;
+    this.host.commit([{ event_type: "session.pr_detected", profile_id: fresh.profileId, project_id: owner.projectId, session_id: session.id,
       payload: { actor: "service", detection: { version: 1, profileId: fresh.profileId, sessionId: session.id, scope, pullRequest: { ...pull!, url: scope.url },
         branch: checkout.branch, headSha: pull!.headSha ?? checkout.head } } }]);
   }
@@ -201,11 +209,11 @@ export class SessionPrObserver {
       for (const [index, candidate] of order.entries()) {
         access = candidate;
         try {
-          if (access === "gh-cli") await this.host.assertRoot(session, signal);
+          if (access === "gh-cli") await this.host.assertRoot(scope, signal);
           signal.throwIfAborted();
           if (!this.current(session.id, scope)) return true;
           link = await this.integrations.pullRequest(link, { githubAccess: access }, scope.root, signal, { checks: true });
-          if (access === "gh-cli") await this.host.assertRoot(session, signal);
+          if (access === "gh-cli") await this.host.assertRoot(scope, signal);
           if (access !== scope.access) this.authenticated.add(id); else this.authenticated.delete(id);
           break;
         } catch (error) {
@@ -225,7 +233,7 @@ export class SessionPrObserver {
     // Polling cadence lives in `attempted`; only changed or ready-to-merge evidence becomes durable history.
     if (previous && sameSessionPrScope(previous.scope, scope) && link.readyToMerge !== true && samePullRequestContent(previous.pullRequest, link)) return ok;
     const observation: SessionPrObservation = { version: 1, profileId: this.host.snapshot().profileId, sessionId: session.id, scope, pullRequest: link };
-    this.host.commit([{ event_type: "session.pr_observed", profile_id: observation.profileId, project_id: scope.projectId,
+    this.host.commit([{ event_type: "session.pr_observed", profile_id: observation.profileId, project_id: session.projectId,
       session_id: session.id, payload: { observation } }]);
     return ok;
   }

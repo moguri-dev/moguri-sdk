@@ -1,10 +1,14 @@
 import { detachedMergeAt, unsettledWinddownCommit, type Session, type Snapshot } from "../../../packages/protocol/src/index.ts";
 
 const DAY = 86_400_000;
-/** When Moguri first saw this session's pull request merged; observations persist only on change, so checkedAt marks that moment. */
+/**
+ * When Moguri first saw this session's work merged; observations persist only on change, so checkedAt marks that moment. With several pull
+ * requests linked, such as one per repository of a group chat, it is the last merge, and null while any of them is still open.
+ */
 export function sessionMergedAt(session: Session, snapshot: Snapshot): number | null {
-  const pullRequest = session.prObservation?.pullRequest;
-  const seen = pullRequest?.state === "merged" ? pullRequest.checkedAt : detachedMergeAt(session, snapshot);
+  const primary = session.prObservation?.pullRequest, links = [...(primary ? [primary] : []), ...(session.prAssociations ?? []).map((value) => value.pullRequest)];
+  if (links.length > 1 && links.some((link) => link.state !== "merged" && link.state !== "closed")) return null;
+  const seen = links.flatMap((link) => link.state === "merged" && link.checkedAt ? [link.checkedAt] : []).sort().at(-1) ?? detachedMergeAt(session, snapshot);
   if (!seen) return null;
   const at = Date.parse(seen);
   return Number.isFinite(at) ? at : null;

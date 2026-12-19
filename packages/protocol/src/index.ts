@@ -75,6 +75,7 @@ import { projectMyWorkSource, projectMyWorkRefresh, type MyWorkSource, type MyWo
 import { projectLinearOperation, type LinearEventPayloads, type LinearOperation } from "./linear-workflows.ts";
 import type { DependencyRegistry, WorkspaceEventPayloads } from "./workspace.ts";
 import type { TaskPlan, TaskProgressReport } from "./progress.ts";
+import { GroupWorkCommandSchema, sessionProjectFolder } from "./group-work.ts";
 import { SessionPrObservationSchema, SessionPrAssociationSchema, SessionPrDetectionSchema, SessionPrDetachedSchema, SESSION_PR_DETACHED_LIMIT, sessionPullRequestUrls, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrDetached, type SessionPrAssociation, type SessionPrDetection } from "./session-status.ts";
 import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLink, type CoordinationMessage, type CoordinationTaskOrigin } from "./coordination.ts";
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
@@ -82,6 +83,7 @@ import type { WorkflowKind } from "./workflows.ts";
 import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type KanbanEventPayloads, type ProjectWorkRun } from "./kanban.ts";
 import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, type AgentContext, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
 export * from "./group-readiness.ts";
+export * from "./group-work.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -137,7 +139,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). Protocol 133: the `projects.group_readiness` check, the `session.repository.add` command and `session.repositories_changed` for group chats (D101). */
 /** Protocol 132 (D99): optional `workspace`, `savedFilters` and `video` settings. */
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
-export const PROTOCOL_VERSION = 134;
+/** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
+export const PROTOCOL_VERSION = 135;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -186,6 +189,7 @@ export const CommandSchema = object({
     ScheduledPromptCommandSchema,
     AutomationCommandSchema,
     WatchCommandSchema,
+    GroupWorkCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
@@ -224,7 +228,9 @@ export type CommandResult = { id?: string; revision?: number; commandClaim?: imp
   /** A non-blocking advisory for the actual user, for example a skill name that a built-in command shadows. */
   notice?: string;
   /** Protocol 127 (D86): a one-time phone pairing code. The code is only in the live reply; a receipt replay carries null. */
-  phonePairing?: { code: string | null; expiresAt: string } };
+  phonePairing?: { code: string | null; expiresAt: string };
+  /** Protocol 135 (D111): what opening a group chat's pull requests did in each repository. */
+  groupPrs?: import("./group-work.ts").GroupPrOutcome[] };
 
 export interface Project {
   id: string; name: string; path: string;
@@ -385,6 +391,8 @@ export interface Session {
   repositories?: SessionRepository[];
   /** Protocol 131 (D97): the Moguri-owned folder holding this group chat's member worktrees; agent harnesses run with it as root. */
   groupRoot?: SessionGroupRoot;
+  /** Protocol 135 (D111): the user made this chat the orchestrator of its project group. */
+  orchestrator?: import("./group-work.ts").SessionOrchestrator;
   homeRoot?: SessionHomeRoot;
   repositoryProposal?: SessionRepositoryProposal;
   pinned: boolean;
@@ -492,6 +500,8 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
    * recreated on restore (`restored`). Every earlier member keeps its project, name and worktree; only a restored member's directory identity moves.
    */
   "session.repositories_changed": { repositories: SessionRepository[]; reason: "added" | "restored" };
+  /** Protocol 135 (D111): the user made this chat its project group's orchestrator, or ended that. */
+  "session.orchestrator_set": { projectFolderId: string | null; actor: "user" };
   "session.pr_associated": { association: SessionPrAssociation; actor: "user" };
   /** Protocol 134 (D110): `service` only after the linked PR was seen merged with `interactions.detachMergedPrs` on. */
   "session.pr_detached": { url: string; actor: "user" | "service"; mergedAt: string | null };
@@ -688,7 +698,7 @@ export const eventTypes: readonly EventType[] = [
   "prompt.schedule_recorded",
   "model.request_bound", "model.authorization_changed", "model.failure_recorded", "recovery.cycle_recorded", "turn.retry_started",
   "coordination.linked", "coordination.message", "coordination.delivered", "session.wait_recorded", "command.inspected", "process.ended",
-  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.repositories_changed", "session.pr_associated", "session.pr_detached", "session.archived", "session.restored", "session.resumed", "session.blocked",
+  "project.added", "session.created", "session.orchestrator_set", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.repositories_changed", "session.pr_associated", "session.pr_detached", "session.archived", "session.restored", "session.resumed", "session.blocked",
   "draft.saved", "skill.used", "skill.loaded", "skill.admission_recorded", "skill.publisher_saved", "skill.trust_blocked", "skill.consumed", "checkpoint.recorded", "checkpoint.capture_recorded", "checkpoint.capture_forgotten", "checkpoint.forgotten", "rewind.recorded", "session.rewound", "queue.enqueued", "queue.edited", "queue.removed", "queue.reordered", "queue.delivery_changed", "turn.started",
   "steer.applied", "steering.applied", "model.started", "assistant.delta", "model.completed", "tool.requested", "tool.decided",
   "tool.started", "tool.output", "process.started", "tool.completed", "tool.background_completed", "turn.recovery_entered", "turn.stop_requested", "turn.stop_acknowledged",
@@ -2145,30 +2155,50 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       session.revision++;
       continue;
     }
+    if (event.event_type === "session.orchestrator_set") {
+      const folder = event.payload.projectFolderId, current = { projectConfigurations: [...projectConfigurations.values()] };
+      if (event.payload.actor !== "user" || event.project_id !== session.projectId || session.kind !== "agent" ||
+        (folder === null ? !session.orchestrator : !projectFolders.has(folder) || sessionProjectFolder(session, current) !== folder)) {
+        throw new MoguriError("session_orchestrator_corrupt", "An orchestrator change lost its exact user, chat or project group. State was preserved.", 409);
+      }
+      if (folder === null) delete session.orchestrator; else session.orchestrator = { projectFolderId: folder, at: event.timestamp };
+      session.revision++;
+      continue;
+    }
     if (event.event_type === "session.pr_detected") {
-      const detection = event.payload.detection;
+      const detection = event.payload.detection, member = session.repositories?.find((repository) => repository.projectId === detection.scope.projectId);
       const scope = sessionPrScope({ ...session, prUrl: detection.scope.url }, { issues: [...issues.values()], managedWorkspaces: [...managedWorkspaces.values()],
-        changeSets: [...changeSets.values()], projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] });
+        changeSets: [...changeSets.values()], projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] }, member?.projectId);
+      const free = session.repositories ? Boolean(member?.workspaceId) && !session.prAssociations?.some((value) => value.scope.url === detection.scope.url) :
+        session.workspaceId !== null && session.prUrl === null;
       if (!Value.Check(SessionPrDetectionSchema, detection) || event.payload.actor !== "service" || detection.profileId !== profileId || detection.sessionId !== session.id ||
-        event.project_id !== session.projectId || session.workspaceId === null || session.prUrl !== null || !scope || !sameSessionPrScope(scope, detection.scope) ||
+        event.project_id !== session.projectId || !free || !scope || !sameSessionPrScope(scope, detection.scope) ||
         detection.pullRequest.url !== scope.url) {
         throw new MoguriError("session_pr_scope", "An automatic PR link lost its exact session, worktree or root binding, or the session already had a PR. State was preserved.", 409);
       }
-      session.prUrl = detection.scope.url; relinked(session, session.prUrl);
       const { branch, headSha, ...observation } = structuredClone(detection);
-      session.prObservation = observation;
-      session.prDetected = { branch, headSha, at: event.timestamp };
+      if (member) {
+        // A group chat keeps one association per pull request, each bound to its own repository (D111).
+        session.prAssociations = [...session.prAssociations ?? [], observation];
+        if (!session.prUrl) { session.prUrl = scope.url; session.prObservation = structuredClone(observation); }
+      } else {
+        session.prUrl = detection.scope.url;
+        session.prObservation = observation;
+        session.prDetected = { branch, headSha, at: event.timestamp };
+      }
+      relinked(session, scope.url);
       session.revision++;
       continue;
     }
     if (event.event_type === "session.pr_associated") {
       const association = event.payload.association, source = association.source;
+      const member = session.repositories?.find((repository) => repository.projectId === association.scope.projectId);
       const scope = sessionPrScope({ ...session, prUrl: association.scope.url }, { issues: [...issues.values()], managedWorkspaces: [...managedWorkspaces.values()],
-        changeSets: [...changeSets.values()], projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] });
+        changeSets: [...changeSets.values()], projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] }, member?.projectId);
       if (!Value.Check(SessionPrAssociationSchema, association) || event.payload.actor !== "user" || association.profileId !== profileId ||
         association.sessionId !== session.id || !source || source.source.kind !== "pull" || source.source.repository !== association.pullRequest.repo ||
-        source.source.number !== association.pullRequest.number || source.binding.profileId !== profileId || source.binding.projectId !== session.projectId ||
-        source.binding.workspaceId !== session.workspaceId || event.project_id !== session.projectId || !scope ||
+        source.source.number !== association.pullRequest.number || source.binding.profileId !== profileId || source.binding.projectId !== (member ?? session).projectId ||
+        source.binding.workspaceId !== ((member ?? session).workspaceId ?? null) || Boolean(session.repositories) && !member || event.project_id !== session.projectId || !scope ||
         !sameSessionPrScope(scope, association.scope) || source.binding.root.root !== scope.root || association.pullRequest.url !== scope.url) {
         throw new MoguriError("session_pr_scope", "A PR association lost its exact account, item, session or root binding. Original associations were preserved.", 409);
       }

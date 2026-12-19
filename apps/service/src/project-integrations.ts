@@ -346,19 +346,19 @@ export class ProjectIntegrations {
     return { ...current, state, draft: result.draft, checkedAt: new Date().toISOString(), diagnostic: null,
       ...(readiness !== undefined && head ? { readyToMerge: readiness, headSha: head } : {}), ...(checks ? { checks } : {}), ...(moved ? { movedTo: moved } : {}) };
   }
-  /** Open PRs whose head is exactly this same-repository branch, as verified links with their head SHA. */
-  async branchPullRequests(repository: string, branch: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<PullRequestLink[]> {
+  /** PRs (only the open ones by default) whose head is exactly this same-repository branch, as verified links with their head SHA. */
+  async branchPullRequests(repository: string, branch: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal, state: "open" | "all" = "open"): Promise<PullRequestLink[]> {
     const match = repository.match(/^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/);
     if (!match || [".", ".."].includes(match[2]!) || !branch || branch.length > 255) throw new MoguriError("github_endpoint", "Choose an exact repository and branch.");
-    const values = await this.githubRequest(`repos/${repository}/pulls?state=open&per_page=5&head=${encodeURIComponent(`${match[1]}:${branch}`)}`, access, root, signal);
+    const values = await this.githubRequest(`repos/${repository}/pulls?state=${state}&per_page=${state === "open" ? 5 : 30}&head=${encodeURIComponent(`${match[1]}:${branch}`)}`, access, root, signal);
     if (!Array.isArray(values)) throw new MoguriError("issue_pr_response", "GitHub returned an invalid pull request list. Nothing was linked.");
     return values.flatMap((value) => {
       if (!isRecord(value) || !isRecord(value.head) || value.head.ref !== branch || typeof value.head.sha !== "string" || !/^[a-f0-9]{40}$/.test(value.head.sha) ||
         !isRecord(value.head.repo) || typeof value.head.repo.full_name !== "string" || value.head.repo.full_name.toLowerCase() !== repository.toLowerCase() ||
-        value.state !== "open" || typeof value.draft !== "boolean" || typeof value.html_url !== "string") return [];
+        value.state !== "open" && (state === "open" || value.state !== "closed") || typeof value.draft !== "boolean" || typeof value.html_url !== "string") return [];
       try {
         const link = pullRequestLink(value.html_url);
-        return link.number === value.number ? [{ ...link, state: "open" as const, draft: value.draft, headSha: value.head.sha, checkedAt: new Date().toISOString() }] : [];
+        return link.number === value.number ? [{ ...link, state: value.state === "open" ? "open" as const : typeof value.merged_at === "string" ? "merged" as const : "closed" as const, draft: value.draft, headSha: value.head.sha, checkedAt: new Date().toISOString() }] : [];
       } catch { return []; }
     });
   }

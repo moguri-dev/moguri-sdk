@@ -99,7 +99,8 @@ export const tools: Tool[] = toolDefinitions.map((tool) => repositoryTools.has(t
 export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: SessionMode = "agent", folders?: FolderPolicy, scope: { project: boolean; workspace?: boolean; multiRepository?: boolean; restrictedRepositories?: boolean; metachat?: boolean; env?: Controls["env"]; pasteFiles?: boolean; documents?: boolean; coordinator?: boolean; askMoguri?: boolean } = { project: true }): Tool[] {
   if (readOnly) return [];
   return tools.filter((tool) => tool.name !== "memory_search" || settings.memory.enabled)
-    .filter((tool) => !scope.multiRepository || (!workspaceTools.has(tool.name) || repositoryTools.has(tool.name)) && !["mcp_gateway", "run_subagent", "session_control", "wait_session"].includes(tool.name))
+    .filter((tool) => !scope.multiRepository || (!workspaceTools.has(tool.name) || repositoryTools.has(tool.name)) && !["mcp_gateway", "run_subagent"].includes(tool.name))
+    .filter((tool) => tool.name !== "open_pull_requests" || scope.multiRepository && scope.env === "Local" && !scope.restrictedRepositories)
     .filter((tool) => !scope.restrictedRepositories || !["run_command", "run_script"].includes(tool.name))
     .filter((tool) => !["review_script", "run_script"].includes(tool.name) || scope.env === "Local" || scope.env === "Sandbox")
     .filter((tool) => tool.name !== "fetch_page" || scope.env === "Sandbox")
