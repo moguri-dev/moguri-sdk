@@ -7,7 +7,7 @@ import { Value } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CommandSchema, defaultPhoneGatewaySettings, GithubProjectResponseSchema, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QuerySchema, TerminalInputSchema,
+  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
   type PhoneNotification, type PlatformQuery, type GithubScope, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -23,7 +23,7 @@ export interface PhoneGatewayHost {
   execute(envelope: CommandEnvelope): Promise<CommandResult>;
   receipt(envelope: CommandEnvelope): Promise<{ status: "committed"; result: CommandResult } | { status: "pending" | "unknown" }>;
   /** D99, D109: a read on behalf of a paired phone; the gateway admits only what `phoneQueryViolation` allows. */
-  query?(profileId: string, query: PlatformQuery): Promise<unknown>;
+  query?(profileId: string, query: PlatformQuery, signal?: AbortSignal): Promise<unknown>;
   /** D99: keystrokes or a resize for a terminal of the phone's profile. */
   terminalInput?(profileId: string, input: TerminalInput): Promise<void>;
 }
@@ -41,7 +41,7 @@ const PushSubscriptionSchema = Type.Object({ endpoint: Type.String({ minLength: 
 const SubscribeSchema = Type.Object({ subscription: PushSubscriptionSchema }, { additionalProperties: false });
 type Finish = (events: EventInput[], result?: CommandResult) => CommandResult;
 
-const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10, REPOSITORY_TTL_MS = 5 * 60_000;
+const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10, REPOSITORY_TTL_MS = 5 * 60_000, MAX_READS = 64;
 /** Events that can add or withdraw a notification; every other event skips the snapshot read. */
 const NOTICE_EVENTS = new Set<string>(["attention.raised", "attention.cleared", "attention.acknowledged", "attention.deleted", "turn.started", "turn.finished"]);
 const PairSchema = Type.Object({
@@ -60,6 +60,7 @@ const placeholder = `<!doctype html><meta name="viewport" content="width=device-
 const normalizeCode = (code: string) => code.toUpperCase().replace(/[\s-]/g, "");
 const login = (request: IncomingMessage) => { const value = request.headers["tailscale-user-login"]; return typeof value === "string" ? value : null; };
 const bearer = (request: IncomingMessage) => /^Bearer ([A-Za-z0-9_-]{16,256})$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
+export const queryCancelled = () => new MoguriError("query_cancelled", "The client cancelled this query. No result was published.", 409);
 const publicDevice = ({ tokenDigest: _digest, ...device }: PhoneDeviceRecord): PhoneDevice => device;
 
 export class PhoneGateway {
@@ -80,6 +81,8 @@ export class PhoneGateway {
   /** The phone that stopped a session does not need to be told that it stopped. */
   private readonly stoppedBy = new Map<string, string>();
   private readonly repositories = new Map<string, { repository: string; remote: string; expiresAt: number }>();
+  /** Reads in progress by device and request ID, so that a phone that moved on does not keep its computer reading. */
+  private readonly reads = new Map<string, AbortController>();
   private websockets: WebSocketServer | null = null;
   private listening: { host: "127.0.0.1"; port: number } | null = null;
   private diagnostic: string | null = null;
@@ -355,7 +358,19 @@ export class PhoneGateway {
         if (!this.host.terminalInput || !snapshot.terminals.some((terminal) => terminal.id === input.terminalId)) throw new MoguriError("terminal_missing", "Terminal is outside this profile.", 404);
         await this.host.terminalInput(device.profileId, input); json(200, { accepted: true }); return;
       }
-      if (request.method === "POST" && path === "/phone/v1/query") { json(200, await this.read(device, await this.body(request))); return; }
+      if (request.method === "POST" && path === "/phone/v1/query") {
+        const body = await this.body(request), requestId = request.headers["x-moguri-query-id"], key = `${device.id}:${typeof requestId === "string" ? requestId : randomUUID()}`, abort = new AbortController();
+        if (this.reads.size >= MAX_READS || this.reads.has(key)) throw new MoguriError("query_capacity", "Too many reads are in progress. Try again in a moment.", 429);
+        const closed = () => { if (!response.writableEnded) abort.abort(queryCancelled()); };
+        this.reads.set(key, abort); response.once("close", closed);
+        try { json(200, await this.read(device, body, abort.signal)); }
+        finally { response.off("close", closed); this.reads.delete(key); }
+        return;
+      }
+      if (request.method === "POST" && path === "/phone/v1/query-cancel") {
+        this.reads.get(`${device.id}:${parse(QueryCancellationSchema, await this.body(request)).requestId}`)?.abort(queryCancelled());
+        json(200, { requested: true }); return;
+      }
       if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
       const body = await this.body(request);
       // Scope comes before schema validation, so an out-of-scope command never gets shape feedback.
@@ -401,7 +416,7 @@ export class PhoneGateway {
   }
 
   /** One allowlisted read of the phone's profile. Scope comes before schema validation, so an out-of-scope read never gets shape feedback. */
-  private async read(device: PhoneDeviceRecord, body: unknown): Promise<unknown> {
+  private async read(device: PhoneDeviceRecord, body: unknown, signal: AbortSignal): Promise<unknown> {
     const requested = typeof body === "object" && body !== null ? body as Record<string, unknown> : {}, violation = phoneQueryViolation(requested);
     if (violation || !this.host.query) throw new MoguriError("phone_scope", violation ?? "A paired phone cannot read that. Use Moguri on your computer.", 403);
     if ((PHONE_TERMINAL_QUERY_TYPES as readonly unknown[]).includes(requested.type)) this.requireTerminals();
@@ -411,7 +426,8 @@ export class PhoneGateway {
       if (!operation || !phoneGithubOperation(operation.kind)) throw new MoguriError("phone_scope", "A paired phone can read only the GitHub changes a phone may make.", 403);
     }
     if (query.type === "github.browse" || query.type === "github.preview") await this.ownTarget(device, query.scope, requested);
-    return this.host.query(device.profileId, query);
+    signal.throwIfAborted();
+    return this.host.query(device.profileId, query, signal);
   }
 
   /** The computer's GitHub account reaches more than one repository; a phone reads and changes only the session project's own, through its own remote. */

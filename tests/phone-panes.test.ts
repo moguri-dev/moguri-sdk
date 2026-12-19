@@ -56,6 +56,10 @@ test("a paired phone reviews a pull request with the desktop's confirmations, in
     const query = (body: unknown) => post("/phone/v1/query", body, session);
     const command = (value: unknown) => post("/phone/v1/commands", { id: crypto.randomUUID(), profileId: "default", command: value }, session);
 
+    // A phone that leaves a pane cancels its read by ID; an ID that is already done or belongs to nobody is not an error.
+    assert.deepEqual((await post("/phone/v1/query-cancel", { requestId: crypto.randomUUID() }, session)).body, { requested: true });
+    assert.equal((await post("/phone/v1/query-cancel", { requestId: "not-an-id" }, session)).status, 400);
+
     // Workspace reads need no terminal switch, but stay in the session's own root.
     await writeFile(join(f.root, "fixture.txt"), "generated change\n");
     const changes = await query({ type: "session.git", sessionId: f.sessionId, diff: true });

@@ -43,6 +43,7 @@ they also need `Authorization: Bearer <device token>` and
 | `POST /phone/v1/command-receipt` | The exact receipt of a phone-scope command |
 | `POST /phone/v1/device/revoke` | The phone unpairs itself |
 | `POST /phone/v1/query` | One allowlisted read (`PHONE_QUERY_TYPES`, below); anything else is refused with `phone_scope` before schema validation |
+| `POST /phone/v1/query-cancel` | `{ requestId }` of a read this phone sent with `X-Moguri-Query-Id`; a closed connection cancels it too |
 | `POST /phone/v1/terminal` | Keystrokes or a resize for a terminal of the paired profile |
 | `WS /phone/v1/notifications` | Notifications for a native app, with catch-up after a reconnect |
 | `WS /phone/v1/events` | `authenticate` frame, then replayed events, `ready`, `event` and `invalidate` frames |
