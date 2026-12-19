@@ -42,14 +42,17 @@ class FailingSnapshotClient extends MoguriClient {
   setStatus(status: "connected" | "disconnected") { (this as unknown as { update(change: object): void }).update({ status }); }
 }
 
-test("a failed snapshot refresh on an open event connection stays connected, and commands wait briefly for a reconnect", async () => {
+test("a failed snapshot refresh on an open event connection stays connected and quiet until updates keep failing, and commands wait briefly for a reconnect", async () => {
   const f = await setupFixture(), client = new FailingSnapshotClient(f.service.connection);
   try {
     await client.connect(); await waitFor(() => client.getState().status === "connected");
     client.fail = true;
     await client.refresh();
     assert.equal(client.getState().status, "connected");
-    assert.match(client.getState().error ?? "", /Refreshing Moguri state failed.*Retrying/);
+    assert.equal(client.getState().error, null, "one missed update is retried without a message");
+    await waitFor(() => client.getState().error);
+    assert.match(client.getState().error!, /^Moguri can't update right now\. What you see is from .+\. It keeps trying\.$/);
+    assert.equal(client.getState().status, "connected"); assert.ok(client.getState().snapshot);
     client.fail = false;
     await waitFor(() => client.getState().error === null);
     await client.command({ type: "draft.save", sessionId: f.sessionId, expectedRevision: 0, text: "Generated draft before a drop.", attachments: [] });
@@ -63,4 +66,24 @@ test("a failed snapshot refresh on an open event connection stays connected, and
     await assert.rejects(client.command({ type: "draft.save", sessionId: f.sessionId, expectedRevision: 2, text: "Generated unsent draft.", attachments: [] }), { code: "disconnected" });
     assert.equal(f.session().draft.text, "Generated draft after a reconnect.");
   } finally { client.disconnect(); await f.close(); }
+});
+
+test("a read its caller stops rejects with the caller's reason, even when the service can't confirm the stop", async () => {
+  const f = await setupFixture(), client = new MoguriClient(f.service.connection), fetched = globalThis.fetch;
+  class Reader extends MoguriClient { read(signal: AbortSignal) { return this.request("/v1/query", { type: "dashboard.overview" }, signal); } }
+  const reader = new Reader(f.service.connection), started = Promise.withResolvers<void>();
+  try {
+    await reader.connect();
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (path.endsWith("/v1/query-cancel")) throw new Error("Generated lost cancellation.");
+      if (!path.endsWith("/v1/query")) return fetched(input, init);
+      started.resolve();
+      return new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true }));
+    };
+    const abort = new AbortController(), pending = reader.read(abort.signal);
+    await started.promise; abort.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.equal(reader.getState().error, null);
+  } finally { globalThis.fetch = fetched; client.disconnect(); reader.disconnect(); await f.close(); }
 });

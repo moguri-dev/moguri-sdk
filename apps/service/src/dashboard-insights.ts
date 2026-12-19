@@ -6,7 +6,7 @@ import {
 import { budgetTotals } from "./budgets.ts";
 
 /** Tools that write a file at `arguments.path`. Harness edits (Claude Code, Codex) are recorded as `write_file`. */
-const FILE_WRITE_TOOLS = new Set(["write_file", "edit_file", "write_document", "edit_document"]);
+export const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file", "write_document", "edit_document"]);
 const LANGUAGES: Record<string, string> = {
   ".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript", ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
   ".py": "Python", ".rs": "Rust", ".go": "Go", ".java": "Java", ".kt": "Kotlin", ".kts": "Kotlin", ".swift": "Swift", ".rb": "Ruby", ".php": "PHP", ".cs": "C#",
