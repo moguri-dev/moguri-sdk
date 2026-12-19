@@ -397,7 +397,7 @@ test("Claude Agent runs a group chat from its Moguri folder and each write is au
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "-c", "commit.gpgsign=false", ...args]);
   try {
     const secondPath = join(fixture.directory, "generated-group-second");
-    await mkdir(secondPath); await writeFile(join(secondPath, "second.txt"), "Generated second source.");
+    await mkdir(secondPath); await writeFile(join(secondPath, "second.txt"), "Generated second source."); await writeFile(join(secondPath, "AGENTS.md"), "Generated second rules.");
     for (const path of [fixture.project, secondPath]) { git(path, "init", "-q", "-b", "main"); git(path, "add", "."); git(path, "commit", "-q", "-m", "Generated base"); }
     const first = fixture.session().projectId!, second = (await sdk.projects.add(secondPath)).id!;
     const revision = (id: string) => fixture.service.controller.snapshot().projectConfigurations.find((value) => value.projectId === id)?.revision ?? 0;
@@ -420,6 +420,9 @@ test("Claude Agent runs a group chat from its Moguri folder and each write is au
     assert.equal(existsSync(join(done.groupRoot!.root, "generated-outside.txt")), false);
     const args = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args?: string[] }).findLast((entry) => entry.args)!.args!;
     assert.match(argument(args, "--append-system-prompt") ?? "", /This is a group chat[\s\S]*authorizes work in every listed repository/);
+    const secondRoot = done.repositories!.find((binding) => binding.projectId === second)!.root.root;
+    assert.ok(argument(args, "--append-system-prompt")!.includes(`Instructions: ${join(secondRoot, "AGENTS.md")}`), "each member's own instruction files are named");
+    assert.match(argument(args, "--append-system-prompt")!, /call open_pull_requests of the moguri_session MCP server once/);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 

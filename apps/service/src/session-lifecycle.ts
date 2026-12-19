@@ -6,7 +6,8 @@ const DAY = 86_400_000;
  * requests linked, such as one per repository of a group chat, it is the last merge, and null while any of them is still open.
  */
 export function sessionMergedAt(session: Session, snapshot: Snapshot): number | null {
-  const primary = session.prObservation?.pullRequest, links = [...(primary ? [primary] : []), ...(session.prAssociations ?? []).map((value) => value.pullRequest)];
+  const primary = session.prObservation?.pullRequest, associated = (session.prAssociations ?? []).map((value) => value.pullRequest);
+  const links = [...(primary && !associated.some((link) => link.url === primary.url) ? [primary] : []), ...associated];
   if (links.length > 1 && links.some((link) => link.state !== "merged" && link.state !== "closed")) return null;
   const seen = links.flatMap((link) => link.state === "merged" && link.checkedAt ? [link.checkedAt] : []).sort().at(-1) ?? detachedMergeAt(session, snapshot);
   if (!seen) return null;
