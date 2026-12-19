@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   ACP_AGENT_SPECS, acpAgentModelInfo, defaultAcpAgentSettings, MoguriError, PROTOCOL_VERSION,
   type AcpAgentModel, type AcpAgentSettings, type AcpHarness, type ModelOffering, type ModelProvider, type ToolCall,
@@ -86,12 +87,8 @@ export function stopServer(server: CodexAppServer, label: string): Promise<void>
     void server.exit.then(() => { clearTimeout(term); clearTimeout(hard); kill("SIGTERM"); done(); });
   });
 }
-/**
- * One bounded ACP session in an empty temporary directory: initialize, then session/new to learn the sign-in state and offered models.
- * It sends no prompt, calls no `authenticate` and starts no sign-in.
- */
-export async function probeAcp(harness: AcpHarness, executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 30_000):
-  Promise<{ version: string | null; loadSession: boolean; signedIn: boolean; models: AcpAgentModel[] }> {
+/** One bounded ACP process in an empty temporary directory. It serves the agent no files, terminals or permissions and starts no sign-in. */
+async function withAcp<T>(harness: AcpHarness, executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs: number, run: (server: CodexAppServer, cwd: string) => Promise<T>): Promise<T> {
   signal.throwIfAborted();
   const spec = ACP_AGENT_SPECS[harness], cwd = await mkdtemp(join(tmpdir(), "moguri-acp-probe-"));
   const server = new CodexAppServer(CodexAppServer.spawnWith(executable, [...spec.args], cwd, environment), { label: spec.product, jsonrpc: true });
@@ -100,7 +97,21 @@ export async function probeAcp(harness: AcpHarness, executable: string, environm
   const timer = setTimeout(() => { timedOut = true; void stopServer(server, spec.product); }, timeoutMs);
   const abort = () => { void stopServer(server, spec.product); };
   signal.addEventListener("abort", abort, { once: true });
-  try {
+  try { return await run(server, cwd); }
+  catch (error) {
+    if (timedOut || signal.aborted) throw new MoguriError(signal.aborted ? "acp_agent_cancelled" : "acp_agent_timeout", `The ${spec.product} status probe was stopped before it answered.`, 409);
+    if (error instanceof MoguriError) throw error;
+    throw new MoguriError("acp_agent_probe", `\`${spec.command} ${spec.args.join(" ")}\` did not complete its status probe${error instanceof Error ? `: ${error.message.slice(0, 300)}` : ""}. Run \`${spec.command}\` in a terminal to check it.`, 503);
+  } finally {
+    clearTimeout(timer); signal.removeEventListener("abort", abort);
+    await stopServer(server, spec.product);
+    await rm(cwd, { recursive: true, force: true }).catch(() => console.error(`${spec.product} probe directory cleanup failed.`));
+  }
+}
+/** Initialize, then session/new to learn the sign-in state and offered models. It sends no prompt and calls no `authenticate`. */
+export function probeAcp(harness: AcpHarness, executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 30_000):
+  Promise<{ version: string | null; loadSession: boolean; signedIn: boolean; models: AcpAgentModel[] }> {
+  return withAcp(harness, executable, environment, signal, timeoutMs, async (server, cwd) => {
     const initialized = await acpInitialize(server, ACP_CLIENT_VERSION);
     let session: unknown;
     try { session = await server.request("session/new", { cwd, mcpServers: [] }); }
@@ -110,14 +121,33 @@ export async function probeAcp(harness: AcpHarness, executable: string, environm
     }
     const offered = acpModels(session);
     return { ...initialized, signedIn: true, models: offered.models.length ? offered.models : [{ model: "", displayName: "Default model" }] };
-  } catch (error) {
-    if (timedOut || signal.aborted) throw new MoguriError(signal.aborted ? "acp_agent_cancelled" : "acp_agent_timeout", `The ${spec.product} status probe was stopped before it answered. No prompt was sent.`, 409);
-    throw new MoguriError("acp_agent_probe", `\`${spec.command} ${spec.args.join(" ")}\` did not complete its status probe${error instanceof Error ? `: ${error.message.slice(0, 300)}` : ""}. Run \`${spec.command}\` in a terminal to check it.`, 503);
-  } finally {
-    clearTimeout(timer); signal.removeEventListener("abort", abort);
-    await stopServer(server, spec.product);
-    await rm(cwd, { recursive: true, force: true }).catch(() => console.error(`${spec.product} probe directory cleanup failed.`));
-  }
+  });
+}
+/**
+ * D104: the agent's own `/usage` report, which Antigravity CLI 1.5.31 and newer answer over ACP without a model call. The command is sent only
+ * when the agent advertises it, because any other text would be a prompt. The report is free text, so nothing is parsed from it.
+ */
+export function readAcpUsage(harness: AcpHarness, executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 30_000): Promise<string> {
+  return withAcp(harness, executable, environment, signal, timeoutMs, async (server, cwd) => {
+    const advertised = Promise.withResolvers<boolean>();
+    let text = "";
+    server.onNotification = (method, params) => {
+      const update = method === "session/update" && isJson(params.update) ? params.update : {};
+      if (update.sessionUpdate === "available_commands_update" && Array.isArray(update.availableCommands)) {
+        advertised.resolve(update.availableCommands.some((command) => isJson(command) && (command.name === "usage" || command.name === "/usage")));
+      } else if (update.sessionUpdate === "agent_message_chunk" && isJson(update.content) && typeof update.content.text === "string" && text.length < 16 * 1024) text += update.content.text;
+    };
+    await acpInitialize(server, ACP_CLIENT_VERSION);
+    const session = await server.request("session/new", { cwd, mcpServers: [] }), sessionId = isJson(session) ? session.sessionId : null;
+    const wait = setTimeout(() => advertised.resolve(false), 3000);
+    const offered = await advertised.promise.finally(() => clearTimeout(wait));
+    if (typeof sessionId !== "string" || !offered) throw new MoguriError("acp_agent_usage", `This ${ACP_AGENT_SPECS[harness].product} doesn't offer its usage report to other apps. Update it, then refresh.`, 409);
+    await server.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/usage" }] });
+    // Plain text only, without terminal codes or the account's address.
+    const report = stripVTControlCharacters(text).replace(/[^\S\n]*\r?\n/g, "\n").replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[account]").trim().slice(0, 8 * 1024);
+    if (!report) throw new MoguriError("acp_agent_usage", `${ACP_AGENT_SPECS[harness].product} returned an empty usage report.`, 502);
+    return report;
+  });
 }
 
 export class AcpAgentProvider {
@@ -190,6 +220,10 @@ export class AcpAgentProvider {
       throw new MoguriError("acp_agent_unavailable", this.diagnostic ?? `Refresh ${this.spec.name} before starting a turn. No other model was substituted.`, 409);
     }
     return { ...this.readiness, environment: acpAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable) };
+  }
+  planReport(signal: AbortSignal): Promise<string> {
+    const { executable, environment } = this.ready();
+    return readAcpUsage(this.id, executable, environment, signal, this.options.probeTimeoutMs);
   }
   async close(): Promise<void> { this.closed = true; this.abort.abort(); await this.task?.catch(() => {}); }
 }

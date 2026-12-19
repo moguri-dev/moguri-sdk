@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type CodexWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, pause, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { codexLimit } from "./harness-limits.ts";
+import { codexLimit, codexPlanReport } from "./harness-limits.ts";
 import { CODEX_TOOLS } from "./codex-agent.ts";
 import { CodexItemNormalizer, codexTokenTotals, type CodexTokenTotals } from "./codex-agent-stream.ts";
 import { HarnessSessionServer, stopSessionTools } from "./harness-session-server.ts";
@@ -61,12 +61,14 @@ async function run(start: CodexWorkerStart): Promise<void> {
   const normalizer = new CodexItemNormalizer(start.model, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null, initialized = false, totals: CodexTokenTotals | null = null, turnError: string | null = null, errorInfo: unknown = null;
   const began = Date.now(), completed = Promise.withResolvers<string>();
+  const reportPlan = (value: unknown) => { const report = codexPlanReport(value); if (report.windows.length) send({ kind: "agent.plan_usage", ...report }); };
   const tools = await HarnessSessionServer.openReviewed(start.readOnly, normalizer, approve);
   try {
     const live = server = new CodexAppServer(codex.spawn(start.executable, ["app-server"], start.root, start.environment));
     live.onRequest = (owned) => { void answer(normalizer, start.root, owned); };
     live.onNotification = (method, params) => {
       if (typeof params.threadId === "string" && params.threadId !== threadId) return;
+      if (method === "account/rateLimits/updated") { reportPlan(params); return; }
       if (method === "thread/tokenUsage/updated") { totals = codexTokenTotals(params) ?? totals; return; }
       const failed = (error: unknown) => {
         if (!isJson(error)) return;
@@ -108,6 +110,7 @@ async function run(start: CodexWorkerStart): Promise<void> {
       const limits = await Promise.race([live.request("account/rateLimits/read"), live.exit, pause(10_000)]).catch((error: unknown) => {
         console.error(`Codex did not report when its usage limit resets: ${error instanceof Error ? error.message : "unknown error"}`);
       });
+      reportPlan(limits);
       const limit = codexLimit(errorInfo, limits);
       if (limit) send({ kind: "agent.limit", ...limit });
     }

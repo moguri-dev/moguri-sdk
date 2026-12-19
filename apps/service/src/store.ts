@@ -1304,9 +1304,10 @@ export class EventStore {
       if (version < 134 && marker(settingsFileSchemaMarker) !== undefined) throw new Error("Premature settings file schema marker. Original state was preserved.");
       if (version >= 134) require(settingsFileSchemaMarker, "settings file");
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
-        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.configured' ORDER BY seq").iterate(), true, version < 10)
-          .some((event) => event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined))) {
-        throw new Error("Actual instructions sources or settings restorations cannot become a pre-134 lineage. Original state was preserved.");
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated') ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined ||
+            event.event_type === "settings.updated" && event.payload.settings.interactions?.planWarningPercent !== undefined))) {
+        throw new Error("Actual instructions sources, settings restorations or plan warnings cannot become a pre-134 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");

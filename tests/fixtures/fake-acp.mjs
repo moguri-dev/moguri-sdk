@@ -21,6 +21,10 @@ const models = { configOptions: [{ id: "model", name: "Model", category: "model"
   options: [{ value: "gemini-generated-pro", name: "Generated Pro" }, { group: "more", name: "More", options: [{ value: "generated/flash", name: "Generated Flash" }] }] }] };
 
 async function prompt(text) {
+  if (text === "/usage") {
+    say("\u001b[1mGenerated models\u001b[0m  weekly  62% left  resets in 3 days\n"); say("Account generated@example.invalid");
+    return { stopReason: "end_turn" };
+  }
   if (text.includes("generated acp write")) {
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Generated plan." } });
     const path = join(cwd, "acp-output.txt");
@@ -93,6 +97,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       if (process.env.FAKE_ACP_AUTH === "none") return fail(-32000, "Authentication required");
       servers = message.params.mcpServers ?? [];
       cwd = message.params.cwd; session = `generated-acp-${Date.now().toString(36)}`;
+      if (process.env.FAKE_ACP_USAGE !== "none") update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "usage", description: "Generated usage" }] });
       return reply({ sessionId: session, ...models });
     case "session/load":
       cwd = message.params.cwd; session = message.params.sessionId;

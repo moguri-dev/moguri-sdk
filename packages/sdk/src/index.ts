@@ -41,6 +41,7 @@ export { automationsSummary, executeAutomationsCommand } from "./automations.ts"
 export { roundupSummary, roundupsSlash } from "./roundups.ts";
 export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from "./personas.ts";
 export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
+export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
@@ -527,6 +528,8 @@ export class MoguriSdk extends TransportClient {
       return result;
     },
     refresh: () => this.command({ type: "provider.refresh" }),
+    /** D104: asks the agents that can answer without a model call for their plan limits; the snapshot's `planUsage` then updates. At most one read a minute. */
+    refreshPlanUsage: () => this.command({ type: "plan.usage.refresh" }),
     evidence: (modelId: string) => this.query({ type: "model.evidence", modelId }),
     setToken: (endpointId: string, token: string) => this.command({ type: "models.token.set", endpointId, token }),
     clearToken: (endpointId: string) => this.command({ type: "models.token.clear", endpointId }),

@@ -62,8 +62,9 @@ user's consent to run their installed executable. Discovery then:
 1. Resolves an explicit absolute `executablePath`, otherwise `claude` on `PATH`,
    then `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`.
 2. Runs `claude --version` and requires at least 2.1.0.
-3. Runs `claude auth status` and keeps only `authMethod`. Email and organization
-   are discarded. Exit 1 or `none` means not signed in.
+3. Runs `claude auth status` and keeps only `authMethod` and the plan name
+   (`subscriptionType`). Email and organization are discarded. Exit 1 or `none`
+   means not signed in.
 
 Probes start no session, MCP server, hook or model call. They have a 10-second
 deadline and kill their own process group on timeout. Sonnet, Opus, Fable and
@@ -184,11 +185,23 @@ service records a `limit` interruption that continues the chat after the reset
 ([interrupted chats](interrupted-sessions.md#usage-limits-protocol-131-d92)).
 ACP agents report no structured limit, so their chats wait for the user.
 
-Claude Code also reports its 5-hour and weekly windows while still allowed.
-The worker forwards each as `agent.plan_window` (utilization as a percent; a
-0 to 1 fraction is scaled) and the service keeps the latest of each in
-`Snapshot.harnessPlanLimits` for the Budget label. Model-specific weekly
-windows and overage are not shown.
+### Plan usage (protocol 134, D104)
+
+Workers forward the limits a harness reports while it works as
+`agent.plan_usage`, and `apps/service/src/plan-usage.ts` keeps the latest of
+each in memory for `Snapshot.planUsage`. Its 5-hour and weekly account windows
+also fill `Snapshot.harnessPlanLimits` for the Budget label.
+
+| Subscription | Source | Read when |
+| --- | --- | --- |
+| Claude | `rate_limit_event`: 5-hour, weekly, and weekly Opus, Sonnet and Fable (`seven_day_overage_included`) limits. A 0 to 1 fraction is scaled to a percent. Paid overage is ignored. Plan name from `claude auth status`. | During Claude Agent turns |
+| Codex | `account/rateLimits/read` and `account/rateLimits/updated`. Limits other than `codex` are for one model. | When Codex Agent becomes ready, during turns, on refresh |
+| Antigravity | The text answer to `/usage`, sent only when `available_commands_update` lists it. The account address is removed. | On refresh |
+| Gemini CLI, GitHub Copilot, Sign in with ChatGPT | None | Never, shown as unknown |
+
+A refresh uses a separate bounded process, starts no thread and makes no model
+call. A failed read keeps the earlier values and records the reason
+([D104](decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
 ### Steering
 
@@ -278,8 +291,8 @@ an explicit absolute `executablePath`, otherwise `codex` on `PATH`, then
 session (15 seconds, own process group) runs `initialize`, `account/read` and
 paginated `model/list`; it starts no thread and makes no model call. The version
 comes from the initialize user agent. Only the login kind is kept (`chatgpt`,
-`api_key` or `third_party` for a configured custom provider); the account email and
-plan are discarded. No account means not signed in. Every listed, non-hidden model
+`api_key` or `third_party` for a configured custom provider); the account email is
+discarded. No account means not signed in. Every listed, non-hidden model
 becomes `codex-agent.<model>`.
 
 Codex Agent is blocked when the profile's default tool decision is deny, because

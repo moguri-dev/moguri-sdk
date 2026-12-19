@@ -413,11 +413,34 @@ ask`); `continueAllInterrupted` skips chats whose limit has not reset yet.
 give the shared wording. `Snapshot.harnessPlanLimits` holds the subscription
 windows a harness last reported (Claude Agent's 5-hour and weekly limits:
 `window`, `status`, `utilization` percent, `resetsAt`, `observedAt`). It lives
-in the service's memory and refreshes on each Claude Agent turn.
+in the service's memory and refreshes with each report.
 `sessionPlanLimits(session, snapshot.harnessPlanLimits)` returns a Budget label
 such as `5h 42% · week 18%` for a harness chat with an unlimited budget, or null
 to show the budget as before; `describePlanLimits` formats one harness
 ([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
+
+### Plan usage (D104, protocol 134)
+
+`Snapshot.planUsage` lists every signed-in subscription (Claude, Codex,
+Antigravity, Gemini CLI, GitHub Copilot, ChatGPT) with its `plan` name,
+`windows`, `source`, `refreshable` and the last read `error`. A window has its
+`model` (null for the whole plan), `minutes`, `status`, `usedPercent`,
+`resetsAt` and `observedAt`. Null means the provider did not report it: show it
+as unknown, never as unused. Antigravity has a text `report` instead of windows.
+The field is absent without a subscription and on an older service.
+
+```ts
+await sdk.models.refreshPlanUsage(); // no model call, at most one read a minute
+const plans = sdk.getState().snapshot?.planUsage ?? [];
+const summary = planUsageSummary(plans, Date.now(), settings.interactions.planWarningPercent);
+describePlanSummary(summary); // "About 75% left (estimate), 2 of 3 plans reported"
+```
+
+`planWindowLabel`, `describePlanWindow` and `planWarnings` give the shared
+wording for details. `planWarningPercent` (1 to 100, default 80) is the warning
+threshold. `/usage` refreshes and prints the report in the TUI and desktop;
+`/usage warn PERCENT` sets the threshold
+([D104](architecture/decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
 ### Automations (protocol 115)
 
