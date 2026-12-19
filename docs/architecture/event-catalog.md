@@ -15,7 +15,7 @@ Unused scope fields are null in checkpoint 1.
 | `session.created`, `session.configured` | Title/controls, optional resolved startup values/source revisions and explicit configuration changes. Running turns cannot be rewritten. Protocol 131 (D97): a group chat's `repositories[]` may carry `workspaceId` (its ready member worktree, whose path and inode must match), with `groupRoot` naming the folder that holds them. |
 | `session.archived`, `session.restored` | Non-destructive lifecycle changes after settling owned work and holding prompts. PR merge does not prevent restoration. |
 | `session.blocked`, `session.resumed` | Admission diagnostic or explicit user resumption. Resumption does not prove prior cleanup. |
-| `draft.saved` | Text and authorized snapshots; increments the draft revision. Protocol 43 atomically grants both original and extracted document digests, without persisting plaintext document bodies in events. |
+| `draft.saved` | Text and authorized snapshots; increments the draft revision. Protocol 43 atomically grants both original and extracted document digests, without persisting plaintext document bodies in events. Captures staged for the composer (D105) stay in memory and add no event until the save that lists them. |
 | `queue.enqueued`, `queue.edited`, `queue.removed`, `queue.reordered` | Exact unclaimed message mutation, each with a queue revision. |
 | `queue.delivery_changed` | Explicit conversion of an unclaimed steer into a new queued turn. |
 | `turn.started` | Admitted item, controls, allowed-env revision and optional committed prompt digest; claims the item once. |

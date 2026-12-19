@@ -30,6 +30,7 @@ import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/plat
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
 import { PersonaRuntime, type PersonaLaunch } from "./personas.ts";
+import { DRAFT_STAGE } from "./context-inputs.ts";
 import { completedChatTitle, newChatTitle, refreshChatTitle, titleContext, titleModel, TITLE_OUTPUT_LIMIT } from "./chat-titles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { browserUrl, isBrowserTool } from "../../../packages/protocol/src/browser.ts";
@@ -4630,28 +4631,27 @@ export class ControlPlane extends EventEmitter {
     const retained = new Set(this.platform.inputs.retainedAttachments(session.id).map((item) => JSON.stringify(item)));
     for (const attachment of attachments) {
       const known = retained.has(JSON.stringify(attachment));
-      if (!known || attachmentDigests(attachment).some((hash) => digest(this.store.blob(hash)) !== hash)) throw new MoguriError("attachment_denied", "Attachment snapshot is not authorized for this session.", 403);
+      if (!known || attachmentDigests(attachment).some((hash) => digest(this.store.blob(hash)) !== hash)) throw new MoguriError("attachment_denied", "Attachment snapshot is not authorized for this session. Remove it and attach it again.", 403);
     }
     const maximum = attachments.every((attachment) => attachment.kind === "project_file") ? 512 * 1024 : 12 * 1024 * 1024;
     if (attachments.reduce((bytes, attachment) => bytes + attachmentBytes(attachment), 0) > maximum) throw new MoguriError("attachment_limit", `Captured context exceeds its ${maximum / 1024} KiB limit.`);
   }
-  /** A queued item's replacement attachments: ones it or the session already retains, plus captures staged for this item's edit. */
-  private queuedAttachments(session: Session, itemId: string, attachments: Session["draft"]["attachments"]): Session["draft"]["attachments"] {
-    this.platform.inputs.assertQueueEditReady(session.id, itemId);
-    if (new Set(attachments.map((attachment) => attachment.id)).size !== attachments.length) throw new MoguriError("attachment_duplicate", "Each attachment can appear once. The queued prompt was preserved.");
-    const staged = new Map(this.platform.inputs.staged(session.id, itemId).map((attachment) => [attachment.id, JSON.stringify(attachment)]));
+  /** The attachments a queued item's edit or a draft save may keep: ones the session already retains, plus captures staged for that item or the composer. */
+  private stagedAttachments(session: Session, owner: string, attachments: Session["draft"]["attachments"]): Session["draft"]["attachments"] {
+    if (new Set(attachments.map((attachment) => attachment.id)).size !== attachments.length) throw new MoguriError("attachment_duplicate", "Each attachment can appear once. Your message was preserved.");
+    const staged = new Map(this.platform.inputs.staged(session.id, owner).map((attachment) => [attachment.id, JSON.stringify(attachment)]));
     const fresh = attachments.filter((attachment) => staged.get(attachment.id) === JSON.stringify(attachment));
     if (!session.projectId && fresh.some((attachment) => attachment.kind === "project_file")) throw new MoguriError("project_required", "Project-free chats cannot reuse workspace attachments.");
     this.attachments(session, attachments.filter((attachment) => !fresh.includes(attachment)));
     const maximum = attachments.every((attachment) => attachment.kind === "project_file") ? 512 * 1024 : 12 * 1024 * 1024;
-    if (attachments.reduce((bytes, attachment) => bytes + attachmentBytes(attachment), 0) > maximum) throw new MoguriError("attachment_limit", `Captured context exceeds its ${maximum / 1024} KiB limit. The queued prompt was preserved.`);
+    if (attachments.reduce((bytes, attachment) => bytes + attachmentBytes(attachment), 0) > maximum) throw new MoguriError("attachment_limit", `Captured context exceeds its ${maximum / 1024} KiB limit. Your message was preserved.`);
     return attachments;
   }
-  /** Staged content returns to the store only for the edit that saves it, right before its commit. */
-  private commitStagedAttachments(session: Session, itemId: string, attachments: Session["draft"]["attachments"]): void {
-    const staged = new Set(this.platform.inputs.staged(session.id, itemId).map((attachment) => JSON.stringify(attachment)));
+  /** Staged content returns to the store only for the edit or draft save that keeps it, right before its commit. */
+  private commitStagedAttachments(session: Session, owner: string, attachments: Session["draft"]["attachments"]): void {
+    const staged = new Set(this.platform.inputs.staged(session.id, owner).map((attachment) => JSON.stringify(attachment)));
     const retained = new Set(this.platform.inputs.retainedAttachments(session.id).map((attachment) => JSON.stringify(attachment)));
-    for (const attachment of attachments) if (!retained.has(JSON.stringify(attachment)) && staged.has(JSON.stringify(attachment))) this.platform.inputs.commitStaged(session.id, itemId, attachment.id);
+    for (const attachment of attachments) if (!retained.has(JSON.stringify(attachment)) && staged.has(JSON.stringify(attachment))) this.platform.inputs.commitStaged(session.id, owner, attachment.id);
   }
   private imageModel(session: Session, attachments: Session["draft"]["attachments"], context = this.context(session.id)): void {
     const model = this.snapshot().provider.models.find((model) => model.id === session.controls.modelId);
@@ -5111,10 +5111,14 @@ export class ControlPlane extends EventEmitter {
         finish([...session.queue.filter((item) => item.held && item.delivery !== "steer").map((item) => this.event(session, "queue.released", { messageId: item.id })), this.event(session, "session.resumed", {})]);
         this.pumpAll();
         return {};
-      case "draft.save":
+      case "draft.save": {
         this.revision(session.draft.revision, command.expectedRevision);
-        this.attachments(session, command.attachments);
-        return finish([this.event(session, "draft.saved", { text: command.text, attachments: command.attachments })], { revision: session.draft.revision + 1 });
+        this.stagedAttachments(session, DRAFT_STAGE, command.attachments);
+        this.commitStagedAttachments(session, DRAFT_STAGE, command.attachments);
+        const saved = finish([this.event(session, "draft.saved", { text: command.text, attachments: command.attachments })], { revision: session.draft.revision + 1 });
+        this.platform.inputs.releaseDraftStage(session.id, command.attachments);
+        return saved;
+      }
       case "draft.paste": {
         this.revision(session.draft.revision, command.expectedRevision);
         this.attachments(session, command.attachments);
@@ -5126,7 +5130,9 @@ export class ControlPlane extends EventEmitter {
         return finish([this.event(session, "draft.saved", { text, attachments: captured.attachments })], { revision: session.draft.revision + 1 });
       }
       case "attachment.add": {
-        this.revision(session.draft.revision, command.expectedRevision);
+        const attached = session.draft.attachments.find((attachment) => attachment.kind === "project_file" && attachment.path === command.path);
+        if (!command.stage && attached && session.draft.revision !== command.expectedRevision) return finish([], { id: attached.id, revision: session.draft.revision });
+        if (!command.stage) this.revision(session.draft.revision, command.expectedRevision);
         let snapshot: Awaited<ReturnType<typeof readProjectFile>>;
         if (session.controls.env === "Sandbox") {
           const native = await this.nativeRead(session, { type: "session.file", path: command.path });
@@ -5135,6 +5141,9 @@ export class ControlPlane extends EventEmitter {
         } else snapshot = await readProjectFile(this.platform.managed.project(session).path, command.path);
         const current = this.session(session.id);
         if (current.controls.env !== session.controls.env || current.workspaceId !== session.workspaceId || current.sandboxWorkspaceId !== session.sandboxWorkspaceId) throw new MoguriError("attachment_scope", "Attachment source binding changed. No snapshot or draft was replaced.", 409);
+        if (command.stage) {
+          return this.platform.inputs.attach(current.id, command.expectedRevision, [{ id: randomUUID(), kind: "project_file", path: snapshot.path, digest: this.store.putBlob(snapshot.text), bytes: snapshot.bytes }], finish, DRAFT_STAGE);
+        }
         this.revision(current.draft.revision, command.expectedRevision);
         const attachments = current.draft.attachments.filter((attachment) => attachment.path !== snapshot.path);
         const maximum = attachments.every((attachment) => attachment.kind === "project_file") ? 512 * 1024 : 12 * 1024 * 1024;
@@ -5211,7 +5220,7 @@ export class ControlPlane extends EventEmitter {
           if (item.scheduledPromptId) throw new MoguriError("schedule_input", "Cancel and reschedule this exact input to change it. A queue edit cannot rewrite a scheduled source.", 409);
           if (item.automation) throw new MoguriError("automation_input", "Edit the automation instead. A queue edit cannot rewrite a step of a run that already started.", 409);
           if (item.lifecycle) throw new MoguriError("queue_edit_source", "Moguri follow-up prompts can't be edited. Remove it instead.", 409);
-          const attachments = command.attachments ? this.queuedAttachments(session, item.id, command.attachments) : item.attachments;
+          const attachments = command.attachments ? this.stagedAttachments(session, item.id, command.attachments) : item.attachments;
           if (!command.text.trim() && !attachments.length) throw new MoguriError("empty_message", "Queued messages cannot be empty.");
           // A steer enters the running turn without another admission check, so it must fit the model now.
           if (command.attachments && item.delivery === "steer") { this.fileModel(session, attachments, command.text); this.imageModel(session, attachments); }

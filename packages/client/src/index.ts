@@ -1,4 +1,4 @@
-import { GLOBAL_PROFILE_ID, isRecord, PROFILE_ID, PROTOCOL_VERSION, COMMAND_RECEIPT_WAIT_MS, COMMAND_TIMEOUT_MS, queryTimeoutMs, QUERY_REPLY_GRACE_MS, type Command, type CommandEnvelope, type CommandResult, type Connection, type Snapshot, type StoredEvent, type VirtualDiskStatus } from "../../protocol/src/index.ts";
+import { GLOBAL_PROFILE_ID, isRecord, PROFILE_ID, PROTOCOL_VERSION, COMMAND_RECEIPT_WAIT_MS, COMMAND_TIMEOUT_MS, queryTimeoutMs, QUERY_REPLY_GRACE_MS, parse, QuerySchema, type Command, type CommandEnvelope, type CommandResult, type PlatformQuery, type PlatformResponse, type Connection, type Snapshot, type StoredEvent, type VirtualDiskStatus } from "../../protocol/src/index.ts";
 import { responseTiming, type ResponseTiming } from "./request-timing.ts";
 
 export interface ClientState {
@@ -149,6 +149,12 @@ export class MoguriClient {
         else if (this.disposed) { clearTimeout(timer); unsubscribe(); refuse(); }
       });
     });
+  }
+  async query<Q extends PlatformQuery>(query: Q, signal?: AbortSignal): Promise<Extract<PlatformResponse, { type: Q["type"] }>> {
+    parse(QuerySchema, query);
+    const result = await this.request("/v1/query", query, signal);
+    if (!isRecord(result) || result.type !== query.type) throw new ClientError("invalid_response", "The service returned an incompatible capability response.");
+    return result as Extract<PlatformResponse, { type: Q["type"] }>;
   }
   async command(command: Command, id: string = crypto.randomUUID()): Promise<CommandResult> {
     await this.awaitConnected(this.commandReconnectWaitMs);

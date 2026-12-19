@@ -3396,3 +3396,49 @@ next to it that a person can read, back up or copy to another computer.
   `MOGURI_AGENT_CONFIG_HOME` picks another home, and an empty value none.
 - **Reuse.** Git, the existing commands, `runProgram` and the clone URL check.
   No new library. Migration to 134 adds a marker and changes no events.
+
+## D105. Attachments are captured in the background and never block a message
+
+**Decision, 2026-12-19.** Owner request. Protocol 134.
+
+Two problems had the same shape: a message stayed queued forever because its
+attachment could never be sent, and a second click on an attachment was
+answered with a draft conflict.
+
+- **Cause of the stuck queue.** Agent chats (Claude, Codex, ACP) accepted every
+  attachment at send but refused all except pasted text when the turn started.
+  The prompt then waited with nothing the user could do, and "Send now" hit the
+  same refusal. They now receive every text kind through the renderer Moguri's
+  own models use.
+- **Refused at the click.** What the chosen model can never take (an image it
+  can't read, a prompt that is too large) is refused when it is sent or sent
+  from the queue, with the reason. The message stays in the composer.
+- **Where attach time went.** With 30,000 events and 61 chats, reading a
+  session took 5 ms. Each save took about 100 ms because it rebuilds the
+  projection, and one click did up to two saves and two snapshot reads before
+  anything changed on screen. The second click then carried an old revision.
+- **Staged captures.** Capture commands accept `stage: "draft"`. The service
+  keeps the content in memory, as it already does for queued prompt edits, and
+  the draft stays as it is. `attachment.staged` with `captureId` returns what a
+  capture made. The next `draft.save` that lists it keeps it. Only that save
+  checks the draft revision, so an edit in another window is still a conflict
+  and typing during a capture is not.
+- **Clients.** `DraftEditor.attach` lists the attachment in
+  `pendingAttachments` before it returns. Asking for the same source while it
+  is pending joins it. A message sent meanwhile waits for its attachments and
+  comes back with the reason if one fails. `AttachmentCaptures` does the same
+  for a queued prompt's edit.
+- **The same thing twice.** Content already in the message is left alone. A
+  newer capture of the same source takes the old one's place. Commands without
+  `stage` follow the same rule, so older flows also stop conflicting.
+- **Replacing an image.** A marked-up image is a new capture saved in the place
+  of the old one, through the normal image checks. A sent message has no draft
+  entry to replace, so its image can't change.
+- **Review stays.** Folders and GitHub references still need an approved
+  preview, and the service still compares the digest. A session attached
+  without a review is read again, up to three more times, if it changed in
+  between.
+- **Budgets.** 100 ms until the attachment is visible, 500 ms until it is
+  attached and 1,500 ms for documents, which are read in a separate process.
+  Network time, videos and the time a person spends on a review are not part of
+  them. `tests/attachment-captures.test.ts` enforces them for every form.

@@ -1558,6 +1558,36 @@ regular files from folders without granting model filesystem access. Capture a
 file with `attachments.file`; folders retain preview/digest/confirmation.
 Protected paths, stale managed roots and project denials are not bypassed.
 
+To attach from a composer, use `DraftEditor.attach` (D105). It returns at once,
+lists the attachment in `getState().pendingAttachments` and captures it in the
+background. The message, another window's edit and a repeated click are safe
+meanwhile:
+
+```ts
+const editor = new DraftEditor(sdk, session.id, session.draft);
+await editor.attach({ kind: "file", path: "/explicit/notes.txt" });
+await editor.attach({ kind: "session", sourceSessionId }); // no review
+await editor.attach({ kind: "github", url: "#137", access: "auto" }, {
+  review: async (preview) => confirmWithUser(preview), // required for folders and GitHub
+});
+const [image] = await editor.attach({ kind: "image", data: pngBase64, name: "Screenshot" });
+await editor.attach({ kind: "image", data: markedBase64, name: "Screenshot" }, { replace: image!.id });
+```
+
+The other kinds are `folder`, `project_file` (relative path) and `paste`.
+`cancelAttachment(id)` drops a pending one, `ready()` waits until all of them
+are saved in the draft, and `send` waits for them on its own. `AttachmentCaptures`
+gives a queued prompt's editor the same behavior: `start(source, options)`
+returns the capture, whose `captured` promise holds the attachments to pass to
+`addCapture` and `prompts.edit`.
+
+At protocol level, the capture commands (`attachment.file.add`,
+`attachment.image.add`, `attachment.paste.add`, `attachment.folder.add`,
+`attachment.github.add`, `attachment.session.add` and `attachment.add`) accept
+`stage: "draft"`. The draft is then unchanged until a `draft.save` lists what
+`attachment.staged` returned for that `captureId`. Staged content is kept in
+memory only: it is gone after a service restart.
+
 `githubPreview` / `github` additionally accept `#137`, `owner/repo#137` and
 `&owner/repo/path` (the older `@owner/repo/path` form is still accepted). The first needs the current project's GitHub upstream.
 `access: "auto"` selects the Local controller's CLI or disclosed public-only
@@ -2137,8 +2167,8 @@ working-window settings. Unsupported legacy windows remain visible and block
 inference until explicitly corrected. `modelContextWindows(model)` and
 `sessions.context(id).context.windows` share maximum/half or genuine declared
 choices. `attachments.paste(id,text,selection?,draftRevision?)` atomically
-captures exact pasted text into the current draft; `DraftEditor.paste` also
-preserves unsent/conflicting local edits. The existing authenticated worker
+captures exact pasted text into the current draft; `DraftEditor.paste` does it
+in the background and puts the text back if the capture fails. The existing authenticated worker
 `read_file` broker exposes bounded pages/search without injecting the whole
 file into model context. These are source capabilities, not a claim that any
 earlier immutable SDK/app archive was rebuilt or that issue 17 is complete.

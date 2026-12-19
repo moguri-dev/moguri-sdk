@@ -8,7 +8,7 @@ import { sampleVideo, sheetName, videoAudioPcm, VIDEO_EXTENSIONS } from "./video
 import { DEFAULT_VIDEO_FPS, DEFAULT_VIDEO_MAX_FRAMES } from "../../../packages/protocol/src/platform.ts";
 import { Value } from "typebox/value";
 import { attachmentDigests,
-  attachmentBytes, documentDescriptor, DocumentDataSchema, DOCUMENT_LIMITS, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, parse,
+  ATTACHMENT_LIMITS, attachmentBytes, mergeAttachments, documentDescriptor, DocumentDataSchema, DOCUMENT_LIMITS, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, parse,
   InputCommandSchema, InputQuerySchema, isRecord, MoguriError, pasteFilePath, pasteLineCount, type Attachment, type ContextPreview, type InputCommand, type InputQuery, type InputResponse, type Session, type Snapshot, type StoredEvent,
   type CommandResult, type DocumentAttachment, type DocumentReadOptions, type DocumentSearchOptions, type DocumentListOptions, type DocumentList, type ToolCall, type AttachmentAccess, type Project,
 } from "../../../packages/protocol/src/index.ts";
@@ -35,48 +35,66 @@ interface Host {
   transcribe?(pcm: Buffer, signal: AbortSignal): Promise<string | null>;
 }
 interface Capture { preview: Omit<ContextPreview, "destination">; text: string }
+interface StagedCapture { attachment: Attachment; blobs: Map<string, string>; captureId: string }
+/** The staging owner of composer captures; queued items own theirs by their non-empty ID. */
+export const DRAFT_STAGE = "";
+const MAX_STAGED_BYTES = 48 * 1024 * 1024;
+const attachedFrom = (attachment: Attachment, command: Exclude<InputCommand, { type: "attachment.document.cancel" }>, path: string): boolean => {
+  if (!("source" in attachment)) return false;
+  const { kind, location } = attachment.source;
+  switch (command.type) {
+    case "attachment.session.add": return kind === "session" && location === command.sourceSessionId;
+    case "attachment.github.add": return kind.startsWith("github-") && location === command.url;
+    case "attachment.folder.add": return attachment.kind === "folder" && location === path;
+    case "attachment.file.add": return kind.startsWith("client-") && attachment.kind !== "folder" && location === path;
+    default: return false;
+  }
+};
 export class ContextInputs {
   private stateRoot?: string;
   private readonly parsers: DocumentParsers;
-  private captures = new Map<string, { sessionId: string; queueItemId?: string; abort: AbortController; done: Promise<CommandResult> }>();
+  private captures = new Map<string, { sessionId: string; owner?: string; abort: AbortController; done: Promise<CommandResult> }>();
   /**
-   * Attachments captured while a queued prompt is being edited, with their content. They stay out of the store's
-   * commit-scoped pending map until that item's edit saves them, so discarded captures free their memory.
+   * Attachments captured for a queued prompt's edit or for the composer (owner DRAFT_STAGE), with their content. They stay out of
+   * the store's commit-scoped pending map until that edit or draft save commits them, so discarded captures free their memory.
    */
-  private readonly staging = new Map<string, Map<string, { attachment: Attachment; blobs: Map<string, string> }>>();
+  private readonly staging = new Map<string, Map<string, StagedCapture>>();
   private closing = false;
   constructor(private readonly store: EventStore, private readonly projects: ProjectService, private readonly integrations: ProjectIntegrations, private readonly host: Host, private readonly stateDir: string, documentOptions: DocumentParserOptions = {}) { this.parsers = new DocumentParsers(documentOptions); }
   assertDraftReady(sessionId: string): void {
-    if ([...this.captures.values()].some((capture) => capture.sessionId === sessionId && !capture.queueItemId)) throw new MoguriError("document_pending", "Document extraction is still active for this draft. Wait for completion or cancel that capture before sending/holding the complete prompt. The draft and queue were preserved.", 409);
+    if ([...this.captures.values()].some((capture) => capture.sessionId === sessionId && capture.owner === undefined)) throw new MoguriError("document_pending", "Document extraction is still active for this draft. Wait for completion or cancel that capture before sending/holding the complete prompt. The draft and queue were preserved.", 409);
   }
   assertQueueEditReady(sessionId: string, queueItemId: string): void {
-    if ([...this.captures.values()].some((capture) => capture.sessionId === sessionId && capture.queueItemId === queueItemId)) throw new MoguriError("document_pending", "A document for this queued prompt is still being captured. Wait for it or cancel it before saving. The queued prompt was preserved.", 409);
+    if ([...this.captures.values()].some((capture) => capture.sessionId === sessionId && capture.owner === queueItemId)) throw new MoguriError("document_pending", "A document for this queued prompt is still being captured. Wait for it or cancel it before saving. The queued prompt was preserved.", 409);
   }
-  /** Attachments staged for one queued item's edit. */
-  staged(sessionId: string, queueItemId: string): Attachment[] {
-    return [...this.staging.get(`${sessionId}\0${queueItemId}`)?.values() ?? []].map((entry) => entry.attachment);
+  /** Attachments staged for one queued item's edit or the composer, optionally only what one capture made. */
+  staged(sessionId: string, owner: string, captureId?: string): Attachment[] {
+    return [...this.staging.get(`${sessionId}\0${owner}`)?.values() ?? []].flatMap((entry) => captureId === undefined || entry.captureId === captureId ? [entry.attachment] : []);
   }
-  /** Return a staged attachment's content to the store right before the edit that saves it commits. */
-  commitStaged(sessionId: string, queueItemId: string, attachmentId: string): void {
-    const entry = this.staging.get(`${sessionId}\0${queueItemId}`)?.get(attachmentId);
-    if (!entry) throw new MoguriError("attachment_denied", "This capture is no longer staged for the queued prompt. Attach it again; the prompt was preserved.", 409);
+  /** Return a staged attachment's content to the store right before the edit or draft save that keeps it commits. */
+  commitStaged(sessionId: string, owner: string, attachmentId: string): void {
+    const entry = this.staging.get(`${sessionId}\0${owner}`)?.get(attachmentId);
+    if (!entry) throw new MoguriError("attachment_denied", "This capture is no longer staged. Attach it again; your message was preserved.", 409);
     for (const [hash, content] of entry.blobs) if (this.store.putBlob(content) !== hash) throw new MoguriError("attachment_denied", "A staged attachment's content changed. Attach it again; the queued prompt was preserved.", 409);
   }
-  unstage(sessionId: string, queueItemId?: string): void {
-    for (const key of this.staging.keys()) if (queueItemId ? key === `${sessionId}\0${queueItemId}` : key.startsWith(`${sessionId}\0`)) this.staging.delete(key);
+  unstage(sessionId: string, queueItemId: string): void { this.staging.delete(`${sessionId}\0${queueItemId}`); }
+  /** The composer saved these captures; the store holds them now. */
+  releaseDraftStage(sessionId: string, attachments: readonly Attachment[]): void {
+    const staged = this.staging.get(`${sessionId}\0${DRAFT_STAGE}`);
+    for (const attachment of attachments) staged?.delete(attachment.id);
   }
-  /** Drop staging for prompts that left their session's queue (sent, removed or deleted). */
+  /** Drop staging for prompts that left their session's queue (sent, removed or deleted) and for composers of deleted or archived sessions. */
   prune(sessions: readonly Session[]): void {
     for (const key of this.staging.keys()) {
       const [owner, item] = key.split("\0");
-      if (!sessions.some((session) => session.id === owner && session.queue.some((queued) => queued.id === item))) this.staging.delete(key);
+      if (!sessions.some((session) => session.id === owner && (item === DRAFT_STAGE ? session.status !== "archived" : session.queue.some((queued) => queued.id === item)))) this.staging.delete(key);
     }
   }
   private stagedContent(hash: string): string | undefined {
     for (const staged of this.staging.values()) for (const entry of staged.values()) { const content = entry.blobs.get(hash); if (content !== undefined) return content; }
     return undefined;
   }
-  private stage(session: Session, queueItemId: string, attachment: Attachment): void {
+  private stage(session: Session, owner: string, attachment: Attachment, captureId: string): void {
     this.prune(this.host.snapshot().sessions);
     const blobs = new Map<string, string>();
     for (const hash of attachmentDigests(attachment)) {
@@ -84,11 +102,16 @@ export class ContextInputs {
       blobs.set(hash, content);
     }
     const bytes = (entries: Iterable<{ blobs: Map<string, string> }>) => [...entries].reduce((total, entry) => total + [...entry.blobs.values()].reduce((sum, text) => sum + Buffer.byteLength(text), 0), 0);
-    const held = [...this.staging.values()].reduce((total, staged) => total + bytes(staged.values()), 0);
-    if (held + bytes([{ blobs }]) > 48 * 1024 * 1024) throw new MoguriError("attachment_limit", "Unsaved queued-prompt attachments are limited to 48 MiB. Save or cancel other edits first; nothing was attached.");
-    const key = `${session.id}\0${queueItemId}`, staged = this.staging.get(key) ?? new Map<string, { attachment: Attachment; blobs: Map<string, string> }>();
+    const held = () => [...this.staging.values()].reduce((total, staged) => total + bytes(staged.values()), 0), added = bytes([{ blobs }]);
+    // Composer captures nobody saved, such as ones a closed window left behind, make room first.
+    for (const [key, staged] of this.staging) if (key.endsWith(`\0${DRAFT_STAGE}`)) for (const [id, entry] of staged) {
+      if (held() + added <= MAX_STAGED_BYTES) break;
+      if (entry.captureId !== captureId) staged.delete(id);
+    }
+    if (held() + added > MAX_STAGED_BYTES) throw new MoguriError("attachment_limit", "Unsaved attachments are limited to 48 MiB. Save or cancel other edits first; nothing was attached.");
+    const key = `${session.id}\0${owner}`, staged = this.staging.get(key) ?? new Map<string, StagedCapture>();
     if (staged.size >= 32) staged.delete(staged.keys().next().value!);
-    staged.set(attachment.id, { attachment, blobs }); this.staging.set(key, staged);
+    staged.set(attachment.id, { attachment, blobs, captureId }); this.staging.set(key, staged);
   }
   private editableQueueItem(session: Session, queueItemId: string): void {
     const item = session.queue.find((queued) => queued.id === queueItemId);
@@ -364,7 +387,7 @@ export class ContextInputs {
     if (query.type === "attachment.folder.preview") return { type: query.type, preview: this.reviewed(query.sessionId, await this.folder(query.path)) };
     if (query.type === "attachment.github.preview") return { type: query.type, preview: this.reviewed(query.sessionId, await this.github(this.session(query.sessionId), query.url, query.access)) };
     if (query.type === "attachment.session.preview") return { type: query.type, preview: this.reviewed(query.sessionId, this.sessionCapture(query.sourceSessionId)) };
-    if (query.type === "attachment.staged") return { type: query.type, attachments: this.staged(query.sessionId, query.queueItemId) };
+    if (query.type === "attachment.staged") return { type: query.type, attachments: this.staged(query.sessionId, query.queueItemId ?? DRAFT_STAGE, query.captureId) };
     const staged = [...this.staging.entries()].flatMap(([key, entries]) => key.startsWith(`${query.sessionId}\0`) ? [...entries.values()] : []).find((entry) => entry.attachment.id === query.attachmentId);
     const attachment = this.retainedAttachments(query.sessionId).find((attachment) => attachment.id === query.attachmentId) ?? staged?.attachment;
     if (!attachment) throw new MoguriError("attachment_scope", "This attachment has no content grant in the selected session.");
@@ -430,20 +453,30 @@ export class ContextInputs {
       capture.abort.abort();
       return finish([], { id: command.captureId });
     }
-    const session = this.session(command.sessionId), queueItemId = command.queueItemId;
-    if (queueItemId) {
+    const session = this.session(command.sessionId), owner = command.queueItemId ?? (command.stage ? DRAFT_STAGE : undefined);
+    if (command.queueItemId) {
       if (session.queueRevision !== command.expectedRevision) throw new MoguriError("revision_conflict", "The queue changed. Your selection is preserved; try attaching again.", 409);
-      this.editableQueueItem(session, queueItemId);
-    } else if (session.draft.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "The destination draft changed. Your selection is preserved; review the current draft.", 409);
-    if (command.type === "attachment.file.add" && command.mode !== "image" && (command.mode === "document" || [".pdf", ".docx", ".xlsx"].includes(extname(command.path).toLowerCase()))) return this.captureDocument(command, finish);
+      this.editableQueueItem(session, command.queueItemId);
+    } else if (owner === undefined && session.draft.revision !== command.expectedRevision) {
+      // A repeated click or tap on something the draft already holds changes nothing, so it is not a conflict (D105).
+      const path = command.type === "attachment.file.add" || command.type === "attachment.folder.add" ? await this.clientPath(command.path, command.type === "attachment.folder.add") : "";
+      const attached = session.draft.attachments.find((attachment) => attachedFrom(attachment, command, path));
+      if (attached) return finish([], { id: attached.id, revision: session.draft.revision });
+      throw new MoguriError("revision_conflict", "The destination draft changed. Your selection is preserved; review the current draft.", 409);
+    }
+    if (command.type === "attachment.file.add" && command.mode !== "image" && (command.mode === "document" || [".pdf", ".docx", ".xlsx"].includes(extname(command.path).toLowerCase()))) return this.captureDocument(command, finish, owner);
     if (command.type === "attachment.file.add" && (command.mode === "video" || command.mode === "auto" && VIDEO_EXTENSIONS.test(command.path))) {
-      return this.attachMany(session.id, command.expectedRevision, await this.video(await this.clientPath(command.path)), finish, queueItemId);
+      return this.attach(session.id, command.expectedRevision, await this.video(await this.clientPath(command.path)), finish, owner);
     }
     let attachment: Attachment;
     if (command.type === "attachment.image.add") {
       const data = Buffer.from(command.data, "base64");
       if (data.toString("base64") !== command.data) throw new MoguriError("attachment_image", "Image data must be canonical base64.");
       attachment = await this.image(data, command.name, { kind: "clipboard", location: "explicit clipboard image" });
+    } else if (command.type === "attachment.paste.add") {
+      const pasted = this.normalizePaste(command.text, []).attachments[0];
+      if (!pasted) throw new MoguriError("attachment_text", "Text of 50 lines or fewer stays inline. Add it to the message instead.");
+      attachment = pasted;
     } else if (command.type === "attachment.file.add") {
       const path = await this.clientPath(command.path);
       if (command.mode === "image" || command.mode === "auto" && /\.(png|jpe?g|webp)$/i.test(path)) attachment = await this.image(await readRegularFile(path, MAX_IMAGE_BYTES), basename(path), { kind: "client-file", location: path });
@@ -456,7 +489,7 @@ export class ContextInputs {
       if (this.reviewed(session.id, captured).digest !== command.expectedDigest) throw new MoguriError("attachment_stale", "The source or destination changed after preview. Review its exact current snapshot and transfer scope before attaching.", 409);
       attachment = { id: randomUUID(), kind: captured.preview.kind, path: captured.preview.label, digest: this.store.putBlob(captured.text), bytes: captured.preview.bytes, source: captured.preview.source };
     }
-    return this.attach(session.id, command.expectedRevision, attachment, finish, queueItemId);
+    return this.attach(session.id, command.expectedRevision, [attachment], finish, owner);
   }
   /**
    * D99: a video reaches any model as contact sheets of frames sampled at the user's rate (5 FPS unless changed, lowered for long
@@ -477,35 +510,26 @@ export class ContextInputs {
     }
     return attachments;
   }
-  private attachMany(sessionId: string, expectedRevision: number, added: Attachment[], finish: WorkspaceFinish, queueItemId?: string) {
-    const current = this.session(sessionId);
-    if (queueItemId) {
-      this.editableQueueItem(current, queueItemId);
-      if (added.reduce((total, attachment) => total + attachmentBytes(attachment), 0) > 12 * 1024 * 1024) throw new MoguriError("attachment_limit", "Use at most 12 MiB of original plus extracted content. The queued prompt was preserved.");
-      for (const attachment of added) this.stage(current, queueItemId, attachment);
-      return finish([], { id: added[0]!.id });
-    }
-    if (current.draft.revision !== expectedRevision) throw new MoguriError("revision_conflict", "The draft changed during capture. No attachment was silently substituted.", 409);
-    const attachments = [...current.draft.attachments, ...added];
-    if (attachments.length > 16 || attachments.reduce((total, attachment) => total + attachmentBytes(attachment), 0) > 12 * 1024 * 1024) throw new MoguriError("attachment_limit", "This video's frames do not fit beside the draft's other attachments (16 attachments, 12 MiB). Lower the frame rate or frame cap in Settings, or trim the video. The draft was preserved.");
-    return finish([{ event_type: "draft.saved", profile_id: this.host.snapshot().profileId, project_id: current.projectId, session_id: current.id, payload: { text: current.draft.text, attachments } }], { id: added[0]!.id, revision: current.draft.revision + 1 });
-  }
-  private attach(sessionId: string, expectedRevision: number, attachment: Attachment, finish: WorkspaceFinish, queueItemId?: string) {
-    const current = this.session(sessionId);
-    if (queueItemId) {
+  /** Adds one capture, which may hold several attachments, to the draft, or stages it for `owner`. */
+  attach(sessionId: string, expectedRevision: number, added: Attachment[], finish: WorkspaceFinish, owner?: string) {
+    const current = this.session(sessionId), id = added[0]!.id, size = (attachments: Attachment[]) => attachments.reduce((total, attachment) => total + attachmentBytes(attachment), 0);
+    if (owner !== undefined) {
       // The queue may move while a capture runs; only the target item must still be editable.
-      this.editableQueueItem(current, queueItemId);
-      if (attachmentBytes(attachment) > 12 * 1024 * 1024) throw new MoguriError("attachment_limit", "Use at most 12 MiB of original plus extracted content. The queued prompt was preserved.");
-      this.stage(current, queueItemId, attachment);
-      // The receipt keeps only the ID; clients read the staged descriptor with attachment.staged.
-      return finish([], { id: attachment.id });
+      if (owner !== DRAFT_STAGE) this.editableQueueItem(current, owner);
+      if (added.length > ATTACHMENT_LIMITS.count || size(added) > ATTACHMENT_LIMITS.bytes) throw new MoguriError("attachment_limit", "Use at most 16 attachments and 12 MiB of original plus extracted content. Your message was preserved.");
+      for (const attachment of added) this.stage(current, owner, attachment, id);
+      // The receipt keeps only the ID; clients read the staged descriptors with attachment.staged.
+      return finish([], { id });
     }
     if (current.draft.revision !== expectedRevision) throw new MoguriError("revision_conflict", "The draft changed during capture. No attachment was silently substituted.", 409);
-    const attachments = [...current.draft.attachments, attachment];
-    if (attachments.length > 16 || attachments.reduce((total, attachment) => total + attachmentBytes(attachment), 0) > 12 * 1024 * 1024) throw new MoguriError("attachment_limit", "Use at most 16 attachments and 12 MiB of original plus extracted content. The draft was preserved.");
-    return finish([{ event_type: "draft.saved", profile_id: this.host.snapshot().profileId, project_id: current.projectId, session_id: current.id, payload: { text: current.draft.text, attachments } }], { id: attachment.id, revision: current.draft.revision + 1 });
+    const attachments = mergeAttachments(current.draft.attachments, added);
+    if (attachments === current.draft.attachments) return finish([], { id: attachments.find((attachment) => attachment.digest === added[0]!.digest)!.id, revision: expectedRevision });
+    if (attachments.length > ATTACHMENT_LIMITS.count || size(attachments) > ATTACHMENT_LIMITS.bytes) throw new MoguriError("attachment_limit", added.length > 1 ?
+      "This video's frames do not fit beside the draft's other attachments (16 attachments, 12 MiB). Lower the frame rate or frame cap in Settings, or trim the video. The draft was preserved." :
+      "Use at most 16 attachments and 12 MiB of original plus extracted content. The draft was preserved.");
+    return finish([{ event_type: "draft.saved", profile_id: this.host.snapshot().profileId, project_id: current.projectId, session_id: current.id, payload: { text: current.draft.text, attachments } }], { id, revision: current.draft.revision + 1 });
   }
-  private captureDocument(command: Extract<InputCommand, { type: "attachment.file.add" }>, finish: WorkspaceFinish): Promise<CommandResult> {
+  private captureDocument(command: Extract<InputCommand, { type: "attachment.file.add" }>, finish: WorkspaceFinish, owner?: string): Promise<CommandResult> {
     const format = extname(command.path).slice(1).toLowerCase();
     if (format !== "pdf" && format !== "docx" && format !== "xlsx") throw new MoguriError("document_format", "Select a .pdf, .docx or .xlsx document; content validation is also required.");
     const key = `${command.sessionId}\0${command.captureId ?? randomUUID()}`, abort = new AbortController();
@@ -528,17 +552,17 @@ export class ContextInputs {
       const { path, bytes } = source;
       this.sourcePolicy(path);
       const current = this.session(command.sessionId), extraction = JSON.stringify(document), original = bytes.toString("base64");
-      if (!command.queueItemId && current.draft.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "The draft changed during document extraction. No attachment or text was substituted.", 409);
+      if (owner === undefined && current.draft.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "The draft changed during document extraction. No attachment or text was substituted.", 409);
       const attachment: DocumentAttachment = { id: randomUUID(), path: basename(path), kind: "document", format, bytes: bytes.length, extractedBytes: Buffer.byteLength(extraction),
         digest: digest(extraction), originalDigest: digest(original), summary: document.summary, source: { kind: "client-file", location: path, revision: digest(original) } };
-      if (!command.queueItemId && (current.draft.attachments.length >= 16 || current.draft.attachments.reduce((total, item) => total + attachmentBytes(item), attachmentBytes(attachment)) > 12 * 1024 * 1024)) throw new MoguriError("attachment_limit", "Use at most 16 attachments and 12 MiB of originals plus extraction. The draft was preserved.");
+      if (owner === undefined && (current.draft.attachments.length >= 16 || current.draft.attachments.reduce((total, item) => total + attachmentBytes(item), attachmentBytes(attachment)) > 12 * 1024 * 1024)) throw new MoguriError("attachment_limit", "Use at most 16 attachments and 12 MiB of originals plus extraction. The draft was preserved.");
       this.store.putBlob(extraction); this.store.putBlob(original);
-      return this.attach(command.sessionId, command.expectedRevision, attachment, finish, command.queueItemId);
+      return this.attach(command.sessionId, command.expectedRevision, [attachment], finish, owner);
     }).catch((error: unknown) => {
       if (abort.signal.aborted) throw new MoguriError("document_cancelled", "Document capture was cancelled. The complete draft was preserved.", 409);
       throw error;
     }).finally(() => this.captures.delete(key));
-    this.captures.set(key, { sessionId: command.sessionId, ...(command.queueItemId ? { queueItemId: command.queueItemId } : {}), abort, done });
+    this.captures.set(key, { sessionId: command.sessionId, ...(owner === undefined ? {} : { owner }), abort, done });
     return done;
   }
   stopSession(id: string): void { for (const capture of this.captures.values()) if (capture.sessionId === id) capture.abort.abort(); }
