@@ -15,7 +15,7 @@ export const PHONE_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 /** Protocol 134 (D109): the session panes' commands, with the per-field limits of `phonePaneCommandViolation`. */
 export const PHONE_PANE_COMMAND_TYPES = [
-  "workflow.start", "session.organize", "session.pr.associate", "session.side", "session.side.prompt", "session.from-work", "github.execute", "job.cancel",
+  "workflow.start", "session.organize", "session.pr.associate", "session.side", "session.from-work", "github.execute", "job.cancel",
 ] as const;
 
 /**

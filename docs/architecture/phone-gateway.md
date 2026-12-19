@@ -133,7 +133,6 @@ deadlines.
 | `workflow.start` | Only `address-review`, `fix-conflicts`, `fix-ci` and the read-only `pr-tour`, without `consumeDraft` |
 | `session.organize` | Only `workItemUrl` and `workItemId` |
 | `session.pr.associate`, `session.side` | As on the computer |
-| `session.side.prompt` | Without `expectedDraftRevision` |
 | `session.from-work` | Only a reviewed issue or pull request of the project's own repository |
 | `job.cancel` | Only the job of a Git or GitHub operation whose action is listed above |
 

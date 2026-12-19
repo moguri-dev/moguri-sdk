@@ -69,8 +69,6 @@ export function phonePaneCommandViolation(command: Fields): string | null {
       return keys.length > 0 && keys.every((key) => key === "workItemUrl" || key === "workItemId") && command.confirmDetach === undefined ? null :
         "A paired phone can link a session's work item, but cannot change how sessions are organized.";
     }
-    case "session.side.prompt":
-      return command.expectedDraftRevision === undefined ? null : "A paired phone asks a side chat with its own text only.";
     case "github.execute":
       return githubScopeViolation(command.scope) ?? githubActionViolation(command.action);
     default: return null;
