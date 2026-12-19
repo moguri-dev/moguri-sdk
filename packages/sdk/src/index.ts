@@ -54,6 +54,7 @@ export { ClientError };
 export { DraftEditor, pendingInputStatus } from "../../client/src/draft.ts";
 export type { DraftDictation, DraftPendingInput } from "../../client/src/draft.ts";
 export type { ClientState, ClientRequestTiming } from "../../client/src/index.ts";
+export { LiveQuery, type LiveQueryOptions, type LiveQueryState } from "../../client/src/live-query.ts";
 export const sessionTitle = (session: Session, limit = 64, fallback = "New session"): string =>
   session.titleSource === "factory" ? fallback.slice(0, limit) : session.title;
 export function sessionRepositoryProposal(session: Session | null | undefined, snapshot: Pick<Snapshot, "projects" | "settings"> | null | undefined):
@@ -636,7 +637,7 @@ export class MoguriSdk extends TransportClient {
       setCredential: (endpoint: string, name: string, value: string) => this.command({ type: "telemetry.export.credential.set", endpoint, name, value }),
       removeCredential: (endpoint: string, name: string) => this.command({ type: "telemetry.export.credential.remove", endpoint, name }),
     },
-    operations: (filters: Omit<Extract<TelemetryQuery, { type: "telemetry.operations" }>, "type"> = {}) => this.query({ type: "telemetry.operations", ...filters }),
+    operations: (filters: Omit<Extract<TelemetryQuery, { type: "telemetry.operations" }>, "type"> = {}, signal?: AbortSignal) => this.query({ type: "telemetry.operations", ...filters }, signal),
     storage: () => this.query({ type: "telemetry.storage" }),
   };
   readonly activity = {
@@ -667,7 +668,7 @@ export class MoguriSdk extends TransportClient {
     check: (sessionId: string, tool: string, args: Record<string, unknown> = {}) => this.query({ type: "permissions.check", sessionId, tool, arguments: args }),
   };
   readonly dashboard = {
-    overview: (filters: Omit<DashboardQuery, "type"> = {}) => this.query({ type: "dashboard.overview", ...filters }),
+    overview: (filters: Omit<DashboardQuery, "type"> = {}, signal?: AbortSignal) => this.query({ type: "dashboard.overview", ...filters }, signal),
   };
   /** Live, in-memory turn analytics for running and recent sessions; the service never stores or exports it. */
   readonly analytics = {

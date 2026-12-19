@@ -23,7 +23,12 @@ export function dashboardOverview(snapshot: Snapshot, events: StoredEvent[], bud
     date: date(time), totals: periods.get(date(time)) ?? budgetTotals([]), completedTurns: 0, failedTurns: 0, interruptedTurns: 0, interventions: 0, medianCompletionMs: null,
   });
   const byDay = new Map(days.map((day) => [day.date, day])), durations: number[] = [], dayDurations = new Map<string, number[]>();
-  const inRange = (timestamp: string) => { const time = Date.parse(timestamp); return time >= bounds.from! && time < bounds.to!; };
+  const from = new Date(bounds.from).toISOString(), to = new Date(bounds.to).toISOString();
+  // Recorded timestamps share one fixed UTC format, so they compare as text; anything else is parsed.
+  const inRange = (timestamp: string) => {
+    if (timestamp.length === from.length && timestamp.endsWith("Z")) return timestamp >= from && timestamp < to;
+    const time = Date.parse(timestamp); return time >= bounds.from! && time < bounds.to!;
+  };
   const scoped = events.filter((event) => event.profile_id === snapshot.profileId && (query.projectId === undefined || event.project_id === query.projectId));
   const external = externalOperationTurns(scoped, snapshot), kinds = new Map(snapshot.sessions.map((session) => [session.id, session.kind]));
   for (const event of scoped) if (event.event_type === "session.created" && event.session_id) kinds.set(event.session_id, event.payload.kind ?? "agent");

@@ -127,6 +127,7 @@ import { RepositoryTrust } from "./repository-trust.ts";
 import { SCRIPT_REVIEW_GUIDANCE } from "../../../packages/protocol/src/script-reviews.ts";
 import { isSkillGatewayQuery, isSkillSwitchCommand, skillRepositoryName, skillSourceTrustedByDefault, skillSwitchFor, type SkillSwitch, type SkillSwitchCommand } from "../../../packages/protocol/src/skill-gateway.ts";
 import { dashboardOverview } from "./dashboard.ts";
+import { DashboardHistory } from "./dashboard-history.ts";
 import { LiveAnalytics } from "./live-analytics.ts";
 import { currentBranch, LifecycleFollowUps } from "./session-wrap-up.ts";
 import { readBranchHead } from "./project-git.ts";
@@ -340,6 +341,7 @@ export class PlatformRuntime {
   readonly telemetry: OperationTelemetry;
   readonly telemetryExport: TelemetryExport;
   readonly analytics: LiveAnalytics;
+  private readonly dashboardHistory: DashboardHistory;
   readonly followUps: LifecycleFollowUps;
   readonly prAutomation: PrAutomationRuntime;
   readonly repositories: RepositoryTelemetry;
@@ -419,6 +421,7 @@ export class PlatformRuntime {
     this.telemetry = new OperationTelemetry({ snapshot: () => this.snapshot(), events: host.events }, store);
     this.telemetryExport = new TelemetryExport(store.profileId, () => this.snapshot().telemetryExport,
       options.telemetry?.vault ?? new McpKeychain(`dev.moguri.profile.${store.profileId}.telemetry`));
+    this.dashboardHistory = new DashboardHistory(() => host.events());
     this.analytics = new LiveAnalytics({ profileId: store.profileId, snapshot: () => this.snapshot(), events: () => host.events() });
     this.repositoryImports = new RepositoryImports(store, {
       snapshot: () => this.snapshot(), rootBusy: host.cloneRootBusy, commit: host.commit,
@@ -1101,7 +1104,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       if (!this.host.groupReadiness) throw new MoguriError("group_readiness_authority", "The authoritative group check is unavailable. No readiness was guessed.", 409);
       return this.host.groupReadiness(query);
     }
-    if (query.type === "dashboard.overview") return dashboardOverview(this.snapshot(), this.host.events(), this.budgets, query);
+    if (query.type === "dashboard.overview") return dashboardOverview(this.snapshot(), this.dashboardHistory.read(), this.budgets, query);
     if (isSkillGatewayQuery(query)) return this.skills.query(query, signal);
     if (isSkillAdmissionQuery(query)) return this.skillAdmissions.query(query, signal);
     if (isCheckpointQuery(query)) return this.checkpoints.query(query, signal);

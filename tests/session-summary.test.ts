@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SESSION_NAVIGATION_STATUSES, compareSessionPrompts, sessionLocalFolder, sessionNavigationStatus, sessionBackgroundWork, workspaceDiffSummary, type ActivityEntry, type CapabilityJob, type ManagedWorkspace, type Session, type SessionActivity } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, SESSION_NAVIGATION_STATUSES, compareSessionPrompts, matchesSessionStatuses, sessionLocalFolder, sessionNavigationStatus, sessionNavigationStatuses, sessionBackgroundWork, workspaceDiffSummary, type ActivityEntry, type CapabilityJob, type ManagedWorkspace, type Session, type SessionActivity } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 
 test("a session's local folder is its actual bound root and never falls back to the base checkout", async () => {
@@ -27,17 +27,17 @@ test("a session's local folder is its actual bound root and never falls back to 
   } finally { await f.close(); }
 });
 
-test("navigation filters distinguish actual completion, failures, attention and active work without relabeling held or stopped sessions", async () => {
+test("navigation filters distinguish completion, failures, attention, active, stopped, queued and idle sessions", async () => {
   const f = await setupFixture();
   try {
     const snapshot = structuredClone(f.service.controller.snapshot()), session = snapshot.sessions[0]!;
     assert.equal(sessionNavigationStatus(session, snapshot), "new", "a chat nobody used is new");
-    assert.equal(sessionNavigationStatus({ ...session, draft: { ...session.draft, text: "Generated unsent draft." } }, snapshot), null, "a typed draft is not empty");
+    assert.equal(sessionNavigationStatus({ ...session, draft: { ...session.draft, text: "Generated unsent draft." } }, snapshot), "idle", "a typed draft is not empty");
     assert.equal(sessionNavigationStatus({ ...session, status: "archived" }, snapshot), null);
-    assert.deepEqual(SESSION_NAVIGATION_STATUSES.map((status) => status.value), ["finished", "error", "attention", "progress", "new"]);
+    assert.deepEqual(SESSION_NAVIGATION_STATUSES.map((status) => status.value), ["finished", "error", "attention", "progress", "stopped", "queued", "idle", "draft", "new"]);
     session.messages = [{ id: "generated-message", role: "user", text: "Generated prompt.", timestamp: session.createdAt } as Session["messages"][number]];
     for (const status of ["idle", "queued", "stopped"] as const) {
-      session.status = status; assert.equal(sessionNavigationStatus(session, snapshot), null);
+      session.status = status; assert.equal(sessionNavigationStatus(session, snapshot), status);
     }
     session.status = "completed"; assert.equal(sessionNavigationStatus(session, snapshot), "finished");
     for (const status of ["failed", "partial"] as const) { session.status = status; assert.equal(sessionNavigationStatus(session, snapshot), "error"); }
@@ -47,6 +47,41 @@ test("navigation filters distinguish actual completion, failures, attention and 
     assert.equal(sessionNavigationStatus(session, snapshot), "attention");
     assert.equal(f.requests.length, 0);
   } finally { await f.close(); }
+});
+
+test("draft and queued filters also match sessions whose status is something else, and archived sessions match none", async () => {
+  const f = await setupFixture();
+  try {
+    const snapshot = structuredClone(f.service.controller.snapshot()), session = snapshot.sessions[0]!;
+    session.messages = [{ id: "generated-message", role: "user", text: "Generated prompt.", timestamp: session.createdAt } as Session["messages"][number]];
+    session.status = "completed";
+    assert.deepEqual(sessionNavigationStatuses(session, snapshot), ["finished"]);
+    const drafted = { ...session, draft: { ...session.draft, text: "Generated unsent text." } };
+    assert.deepEqual(sessionNavigationStatuses(drafted, snapshot), ["finished", "draft"]);
+    assert.deepEqual(sessionNavigationStatuses({ ...session, draft: { ...session.draft, text: " \n" } }, snapshot), ["finished"], "blank text is not a draft");
+    const attached = { ...session, draft: { ...session.draft, attachments: [{ id: "generated-attachment" }] } } as unknown as Session;
+    assert.deepEqual(sessionNavigationStatuses(attached, snapshot), ["finished", "draft"], "an attachment alone is a draft");
+    const waiting = { ...session, queue: [{ id: "generated-prompt", text: "Generated waiting prompt.", attachments: [], delivery: "queue" }] } as unknown as Session;
+    assert.ok(sessionNavigationStatuses(waiting, snapshot).includes("queued"));
+    assert.deepEqual(sessionNavigationStatuses({ ...drafted, status: "archived" }, snapshot), []);
+    assert.equal(matchesSessionStatuses(drafted, snapshot, []), true);
+    assert.equal(matchesSessionStatuses(drafted, snapshot, ["error", "draft"]), true);
+    assert.equal(matchesSessionStatuses(session, snapshot, ["error", "draft"]), false);
+  } finally { await f.close(); }
+});
+
+test("a draft typed in one client matches the draft filter in another client until it is cleared", async () => {
+  const f = await setupFixture(), writer = new MoguriSdk(f.service.connection), reader = new MoguriSdk(f.service.connection);
+  const drafts = () => { const snapshot = reader.getState().snapshot!; return snapshot.sessions.filter((session) => matchesSessionStatuses(session, snapshot, ["draft"])).map((session) => session.id); };
+  try {
+    await writer.ready(); await reader.ready();
+    assert.deepEqual(drafts(), []);
+    await writer.command({ type: "draft.save", sessionId: f.sessionId, expectedRevision: 0, text: "Generated unsent text.", attachments: [] });
+    await reader.refresh(); assert.deepEqual(drafts(), [f.sessionId]);
+    await writer.command({ type: "draft.save", sessionId: f.sessionId, expectedRevision: 1, text: "", attachments: [] });
+    await reader.refresh(); assert.deepEqual(drafts(), []);
+    assert.equal(f.requests.length, 0);
+  } finally { writer.disconnect(); reader.disconnect(); await f.close(); }
 });
 
 test("prompt ordering ignores assistant activity, edits and unsent drafts and uses actual creation time only for unsent sessions", async () => {

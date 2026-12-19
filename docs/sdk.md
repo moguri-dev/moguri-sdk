@@ -718,13 +718,19 @@ activity do not count as running. `complete` is false for missing/foreign/bounde
 activity; callers must disclose a lower bound rather than invent an exact zero.
 It reads only supplied observations and grants no child control or PID authority.
 
-`sessionNavigationStatus(session, snapshot)` uses the same canonical indicators
-for Finished/Error/Needs attention/In progress filtering. Idle, held and stopped
-states are not relabeled successful or active. `new` (New chat) marks an
-unarchived chat nobody used yet: no messages, nothing queued or running and an
-empty draft (`emptySession`), so stray empty chats are easy to find and remove.
-`SESSION_NAVIGATION_STATUSES` lists the filters with their labels in display
-order. `compareSessionPrompts(a, b,
+`sessionNavigationStatus(session, snapshot)` gives the one status that describes
+a session, from the same indicators as its icon: finished, error, attention,
+progress, stopped, queued, idle or new. `new` (New chat) marks a chat nobody used
+yet: no messages, nothing queued or running and an empty draft (`emptySession`),
+so stray empty chats are easy to find and remove. Archived sessions have none.
+For filtering, use `matchesSessionStatuses(session, snapshot, filters)`: several
+filters widen the list and an empty list keeps everything.
+`sessionNavigationStatuses(session, snapshot)` returns every filter a session
+matches. Besides its status that is `queued` while prompts wait in its queue, and
+`draft` while its composer holds unsent text or attachments (`sessionHasDraft`).
+Drafts come from the saved session, so the filter agrees across windows, clients
+and restarts. `SESSION_NAVIGATION_STATUSES` lists the filters with their labels
+in display order. `compareSessionPrompts(a, b,
 "newest" | "oldest")` compares each session's latest acknowledged user message,
 falling back to its real creation time only when unsent. These are pure view
 selectors: they do not rewrite stored order, group/pin ownership or lifecycle.
@@ -1304,6 +1310,10 @@ Unknown dated reports and cost estimates preserve existing provenance.
 `velocity.productivityIncrease` remains null: only retained normal agent-turn
 outcomes, valid timing and actual user approval/answer events are measured.
 Control/role turns and stopped/partial work cannot become successful tasks.
+The service keeps a short list of the events this query needs and extends it as
+history grows, so it does not scan the whole history for each read. Pass an
+`AbortSignal` as the second argument to stop a read that is no longer needed;
+`telemetry.operations` takes one too.
 
 Protocol 129 (moguri-sdk#43) adds `dashboard.insights`, computed by the
 service from the same dated ledger entries and event stream:
@@ -2215,7 +2225,7 @@ an unapproved install notice is not proof that its postinstall ran.
 | --- | --- |
 | `@moguri-dev/sdk` | Browser-safe `MoguriSdk`, typed protocol, defaults, `DraftEditor`, ASCII identity |
 | `@moguri-dev/sdk/node` | `connectMoguri`, `createRuntime`, private service discovery and explicit owned-service shutdown |
-| `@moguri-dev/sdk/react` | Renderer-independent `useMoguri` subscription hook |
+| `@moguri-dev/sdk/react` | Renderer-independent `useMoguri` subscription and `useLiveQuery` hooks |
 | `@moguri-dev/sdk/mcp` | The single outward native MCP server, bound to one session |
 
 `npm run verify:sdk` packs and installs into a separate temporary consumer,
@@ -2257,6 +2267,21 @@ send it to a model or pass it to plugins. Disconnecting a client does not stop
 the shared service or its owned work. SDK command IDs are idempotent; a lost
 response does not authorize an automatic resend.
 
+A read that its caller aborts rejects with the caller's own reason (an
+`AbortError`), never with a Moguri error. A missed deadline is a `ClientError`
+with `request_timeout` or `query_timeout`.
+
+`new LiveQuery(read, options?)` follows a changing source with one read. It never
+runs two reads at once, joins changes that arrive meanwhile into one follow-up,
+and rests between reads (at least 2 seconds, and four times as long as the last
+read took). `getState()` returns `{ value, loadedAt, loading, error }`: the last
+answer stays through later reads and failures, with the time it arrived. Failed
+reads retry by themselves with a growing pause; `retry()` reads at once and
+`stop()` cancels without an error. In React, `useLiveQuery(client, key, read,
+{ changed, enabled })` starts over for a new `key` and only refreshes for a new
+`changed` value. Give each part of a page its own query, so one slow or failed
+part does not hide the others.
+
 `getState().snapshot` follows the service through its event stream and short,
 debounced refreshes, so it can trail a change another client just committed.
 `await sdk.refresh()` resolves only after reading a snapshot requested after the
@@ -2264,8 +2289,10 @@ call, even while an older refresh is still in flight, so the state then reflects
 every change committed before it.
 
 A failed snapshot refresh while the authenticated event connection is open is
-transient: `status` stays `connected`, `error` says the refresh is retrying,
-and the next refresh clears it. Only a closed or unauthenticated event
+transient: `status` stays `connected`, the last snapshot stays, and the client
+reads again after 300 ms, doubling up to 5 seconds. `error` stays empty until
+three reads in a row failed; then it says when the shown state was read, and the
+next good read clears it. Only a closed or unauthenticated event
 connection, or an incompatible protocol, sets `disconnected`. `command()` waits
 up to `commandReconnectWaitMs` (5000 by default; 0 refuses at once) for a
 reconnect before refusing with `disconnected`; nothing is sent while it waits,

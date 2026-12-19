@@ -1,4 +1,4 @@
-export { useMoguri } from "../../client/src/react.ts";
+export { useLiveQuery, useMoguri } from "../../client/src/react.ts";
 import { useEffect, useRef, useState } from "react";
 import { TASK_PROGRESS_INTERVAL_MS, type ActivityCursor, type Connection, type Session, type SessionActivity, type Snapshot, type TaskProgress } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
