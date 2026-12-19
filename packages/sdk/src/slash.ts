@@ -14,7 +14,7 @@ import { MIN_WORKING_CONTEXT, modelContextWindows, supportsModelContextWindow } 
 import { themePalettes, type Appearance } from "../../protocol/src/preferences.ts";
 import { ToolPreferencesSchema, effectiveToolPreferences, toolMethods } from "../../protocol/src/tool-preferences.ts";
 import { parseSlashInput, type SlashResult } from "../../protocol/src/queued-commands.ts";
-import { sessionSlash } from "./session-slash.ts";
+import { groupRepository, sessionSlash } from "./session-slash.ts";
 import { slashCommands } from "../../protocol/src/slash-commands.ts";
 import { autonomyLabel } from "../../protocol/src/controls.ts";
 import { myWorkSlash } from "./my-work-slash.ts";
@@ -961,10 +961,15 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       if (action === "remove") { await sdk.workspaces.remove(workspace.id, workspace.revision, true); return { kind: "text", text: JSON.stringify(await sdk.workspaces.wait(workspace.id), null, 2) }; }
       throw new ClientError("workspace_action", "Use /workspace list/create/new/bind/inspect/remove/reconcile. Removal preserves branches and refuses bound/dirty roots.");
     }
-    case "files": return client === "desktop" && !command.argument ? { kind: "panel", panel: "Files" } : { kind: "text", text: JSON.stringify(await sdk.workspaces.files(session.id, command.argument || "."), null, 2) };
+    case "files": {
+      if (client === "desktop" && !command.argument) return { kind: "panel", panel: "Files" };
+      const member = groupRepository(session, command.argument, "/files REPOSITORY [PATH]");
+      return { kind: "text", text: JSON.stringify(await sdk.workspaces.files(session.id, (member ? member.rest : command.argument) || ".", member?.projectId), null, 2) };
+    }
     case "file": {
-      if (!command.argument) throw new ClientError("file_path", "Use /file PROJECT_RELATIVE_PATH.");
-      return { kind: "text", text: (await sdk.workspaces.file(session.id, command.argument)).text };
+      const member = groupRepository(session, command.argument, "/file REPOSITORY PATH"), path = member ? member.rest : command.argument;
+      if (!path) throw new ClientError("file_path", `Use /file ${member ? "REPOSITORY PATH" : "PROJECT_RELATIVE_PATH"}.`);
+      return { kind: "text", text: (await sdk.workspaces.file(session.id, path, member?.projectId)).text };
     }
     case "sandbox": {
       const [action = "", ...parts] = command.argument.split(/\s+/).filter(Boolean), [id, confirmation, extra] = parts;
@@ -1274,9 +1279,9 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     }
     case "diff": {
       if (session.controls.env === "Sandbox") throw new ClientError("diff_env", "Diff transport is not qualified for this env yet. No local checkout was read as a fallback.");
-      if (!session.projectId) throw new ClientError("project_required", "Select a project to inspect its bound changes.");
+      if (!session.projectId && !session.repositories) throw new ClientError("project_required", "Select a project to inspect its bound changes.");
       if (client === "desktop") return { kind: "panel", panel: "Changes" };
-      const result = await sdk.workspaces.git(session.id);
+      const result = await sdk.workspaces.git(session.id, true, groupRepository(session, command.argument, "/diff REPOSITORY")?.projectId);
       return { kind: "text", text: `${result.branch}\n${result.status}\n\n${result.diff || "No tracked diff. Untracked files are listed above."}` };
     }
     case "plan": {

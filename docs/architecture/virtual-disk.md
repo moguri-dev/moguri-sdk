@@ -74,6 +74,10 @@ after compaction while detached, which Moguri runs after every resize.
 - **Turn off.** `sizeGiB: null` needs no worktrees on the disk (removed or
   parked ones don't count). It records `removing`, detaches, deletes the image
   and records `off`.
+- **Disk in use.** Spotlight and similar services hold files for a moment, so
+  when `hdiutil` answers busy (exit 16) Moguri tries the detach again each
+  second, up to 30 times. After that the disk stays on at its old size and the
+  diagnostic says another app still has it open.
 - **Restart.** The disk stays mounted when the service stops, so user terminals
   in its worktrees survive. On start, Moguri mounts it if needed and checks the
   marker; failure records `unmounted` with the reason. An interrupted create,

@@ -194,7 +194,8 @@ export const SessionWorkspaceCommandSchema = Type.Union([
   object({ type: Type.Literal("session.repository.import"), sessionId: id, expectedRevision: revision, path, confirm: Type.Literal(true) }),
   object({ type: Type.Literal("session.repository.dismiss"), sessionId: id, expectedRevision: revision }),
   object({ type: Type.Literal("session.organize"), sessionId: id, expectedRevision: revision, changes: SessionChangesSchema, confirmDetach: Type.Optional(Type.Literal(true)) }),
-  object({ type: Type.Literal("session.pr.associate"), sessionId: id, expectedRevision: revision, source: GithubSessionSourceSchema }),
+  /** `repository` (protocol 135): the group chat repository, by project ID, this pull request belongs to. */
+  object({ type: Type.Literal("session.pr.associate"), sessionId: id, expectedRevision: revision, source: GithubSessionSourceSchema, repository: Type.Optional(id) }),
   /** Protocol 134 (D110). Only the link in Moguri goes; nothing on GitHub, in Git or in the worktree changes. */
   object({ type: Type.Literal("session.pr.detach"), sessionId: id, expectedRevision: revision, url: Type.String({ minLength: 1, maxLength: 2048 }) }),
   object({ type: Type.Literal("session.reorder"), sessions: Type.Array(object({ sessionId: id, revision }), { minItems: 1, maxItems: 1000 }) }),

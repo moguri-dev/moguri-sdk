@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
 
+export class ProgramFailure extends MoguriError {
+  constructor(readonly exitCode: number | null, message: string) { super("program_failed", message, 409); }
+}
 export async function runProgram(executable: string, args: string[], options: {
   cwd: string; signal: AbortSignal; env?: NodeJS.ProcessEnv; timeoutMs?: number; maxBytes?: number; label: string;
   /** Exit codes that still return stdout, for commands such as `git merge-tree` that report results through exit 1. */
@@ -64,7 +67,7 @@ export async function runProgram(executable: string, args: string[], options: {
       child.once("close", resolve);
     });
     if (stopped) throw new MoguriError("program_partial", `${options.label}: ${stopped}. Files or process cleanup may be partial; inspect before retrying.`, 409);
-    if (code !== 0 && !(code !== null && options.okCodes?.includes(code))) throw new MoguriError("program_failed", `${options.label} exited with ${code ?? "a signal"}. ${diagnostic.trim() || "Inspect the retained local diagnostic; nothing was reported successful."}`, 409);
+    if (code !== 0 && !(code !== null && options.okCodes?.includes(code))) throw new ProgramFailure(code, `${options.label} exited with ${code ?? "a signal"}. ${diagnostic.trim() || "Inspect the retained local diagnostic; nothing was reported successful."}`);
     return Buffer.concat(chunks).toString("utf8");
   } finally { clearTimeout(timer); clearTimeout(escalation); options.signal.removeEventListener("abort", cancel); }
 }

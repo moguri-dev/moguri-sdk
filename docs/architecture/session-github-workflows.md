@@ -365,10 +365,17 @@ Requested by the project owner
   PR goes, the oldest remaining association becomes the primary one. With
   `interactions.detachMergedPrs`, the commit that first sees a linked PR merged
   also detaches it.
+- **Group chats (protocol 135,
+  [D111](decisions.md#d111-a-group-chat-opens-a-draft-pull-request-per-repository-and-one-chat-can-orchestrate-the-group)).**
+  Each association belongs to one member repository, and so does its scope.
+  `session.pr.associate` takes `repository`, detection reads each member's own
+  worktree branch, and `GroupPullRequests` pushes and opens the drafts through
+  the GitHub workflow service, one member at a time.
 
 `tests/session-pr-associations.test.ts` covers observing several PRs, per-URL
 dedupe, the merged stop, restart replay, rejected foreign URLs and the locked
-link. `tests/github-pr-metadata.test.ts` covers the comment write, its checks
+link. `tests/group-pull-requests.test.ts` covers group chats.
+`tests/github-pr-metadata.test.ts` covers the comment write, its checks
 and a partial acknowledgement.
 
 ## Merge, branch deletion and revert (protocol 120)

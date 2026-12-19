@@ -32,7 +32,7 @@ export const ClaudeWorkerStartSchema = Type.Object({
   model: Type.String({ minLength: 1, maxLength: 64 }),
   nativeSessionId: Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }),
   resume: Type.Boolean(),
-  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)),
+  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)), group: Type.Optional(Type.Literal(true)),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
   /** D99: folders outside `root` the agent may also use, such as the session's temporary folder. */
   extraRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), { maxItems: 8 })),
@@ -51,7 +51,7 @@ export const CodexWorkerStartSchema = Type.Object({
   model: Type.String({ minLength: 1, maxLength: 256 }),
   /** A Codex thread to resume; null starts a new thread whose ID Codex assigns. */
   threadId: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]),
-  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)),
+  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)), group: Type.Optional(Type.Literal(true)),
   developerInstructions: Type.String({ maxLength: 16 * 1024 }),
   clientVersion: Type.String({ minLength: 1, maxLength: 64 }),
   /** D101: extra folders the workspace-write sandbox may write, such as the common Git folders of the chat's worktrees. */
@@ -71,7 +71,7 @@ export const AcpWorkerStartSchema = Type.Object({
   model: Type.String({ maxLength: 256 }),
   /** An ACP session to load; null starts a new session whose ID the agent assigns. */
   sessionId: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]),
-  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)),
+  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)), group: Type.Optional(Type.Literal(true)),
   instructions: Type.String({ maxLength: 16 * 1024 }),
   clientVersion: Type.String({ minLength: 1, maxLength: 64 }),
 }, { additionalProperties: false });

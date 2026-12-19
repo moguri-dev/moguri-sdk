@@ -46,6 +46,8 @@ export const SessionControlSchema = object({
   targetSessionId: Type.Optional(id), text: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
   expectedTurnId: Type.Optional(Type.Union([id, Type.Null()])),
   kind: Type.Optional(Type.Union([Type.Literal("side"), Type.Literal("agent")])), title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+  /** Protocol 135 (D111): how a dispatch arrives. `queue` (default) waits for the running turn; `steer` joins it, or starts a turn when none runs. */
+  delivery: Type.Optional(Type.Union([Type.Literal("queue"), Type.Literal("steer")])),
 });
 export const WaitSessionSchema = object({ targetSessionId: id, timeoutMs: Type.Optional(Type.Integer({ minimum: 0, maximum: 30000 })) });
 export const CoordinationQuerySchema = Type.Union([
@@ -69,7 +71,9 @@ export type CoordinationBinding = {
 } & ({ env: "Local"; root: string | null; fileIdentity: { device: string; inode: string } | null; repositories?: import("./sessions.ts").SessionRepository[] } |
   { env: "Remote"; root: string | null; host: string; port: number; user: string; hostKey: string; workerDigest: string });
 export type CoordinationRead =
-  | { action: "list"; links: (CoordinationLink & ({ parent: CoordinationMetadata; child: CoordinationMetadata } | { unavailable: string }))[]; nextOffset: number | null; authority: string }
+  | { action: "list"; links: (CoordinationLink & ({ parent: CoordinationMetadata; child: CoordinationMetadata } | { unavailable: string }))[]; nextOffset: number | null; authority: string;
+      /** Protocol 135 (D111): for an orchestrator, the other chats of its project group. */
+      group?: { projectFolderId: string; name: string; sessions: CoordinationMetadata[] } }
   | { action: "inbox"; messages: (CoordinationMessage & { deliveryDiagnostic?: string })[]; nextOffset: number | null; limit: number }
   | (CoordinationMetadata & { action: "inspect"; plan: TaskPlan | null; question: UserQuestion | null; approval: { id: string; name: string; argumentsDigest: string } | null; authority: string })
   | { action: "snapshot" | "transcript"; text: string; bytes: number; offset: number; nextOffset: number | null; eof: boolean; digest: string; sourceSessionId: string; authority: string };

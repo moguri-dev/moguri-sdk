@@ -88,6 +88,8 @@ export const workspacePreferencesSchemaMarker = WORKSPACE_PREFERENCES_SCHEMA;
 export const groupRepositoriesSchemaMarker = "group_repositories_schema";
 /** Protocol 134 marker: the settings file restorations and the Git source of the main instructions file (D102). */
 export const settingsFileSchemaMarker = "settings_file_schema";
+/** Protocol 135 marker: pull requests per group chat repository and the project group orchestrator (D111). */
+export const groupWorkSchemaMarker = "group_work_schema";
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -940,6 +942,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=134; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 135 only adds an event type and lets a group chat link pull requests (D111); no stored row changes.
+      if (version < 135) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(groupWorkSchemaMarker);
+          this.db.exec("PRAGMA user_version=135; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1306,6 +1316,12 @@ export class EventStore {
       if (version >= 133) require(groupRepositoriesSchemaMarker, "group repositories");
       if (version < 134 && marker(settingsFileSchemaMarker) !== undefined) throw new Error("Premature settings file schema marker. Original state was preserved.");
       if (version >= 134) require(settingsFileSchemaMarker, "settings file");
+      if (version < 135 && marker(groupWorkSchemaMarker) !== undefined) throw new Error("Premature group work schema marker. Original state was preserved.");
+      if (version >= 135) require(groupWorkSchemaMarker, "group work");
+      if (version >= 4 && version < 135 && this.db.prepare(`SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.orchestrator_set' OR
+        json_extract(data,'$.event_type') IN ('session.pr_detected','session.pr_associated') AND json_extract(data,'$.project_id') IS NULL LIMIT 1`).get()) {
+        throw new Error("Actual orchestrators or group chat pull requests cannot become a pre-135 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)
           .some((event) => event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined ||

@@ -29,6 +29,7 @@ import { LocalEndpointSchema, ModelPreferencesSchema, ModelPreferenceCommandSche
 import { InputCommandSchema, InputQuerySchema, type InputResponse } from "./inputs.ts";
 import { ProgressQuerySchema, type ProgressResponse } from "./progress.ts";
 import { GroupReadinessQuerySchema, type GroupReadinessResponse } from "./group-readiness.ts";
+import { GroupPrsQuerySchema, type GroupPrsResponse } from "./group-work.ts";
 import { PermissionCheckQuerySchema, RememberedApprovalSchema, type PermissionCheckResponse } from "./permissions.ts";
 import { WebAllowanceSchema } from "./web-policy.ts";
 export * from "./web-policy.ts";
@@ -537,6 +538,7 @@ export const QuerySchema = Type.Union([
   DashboardQuerySchema,
   PermissionCheckQuerySchema,
   GroupReadinessQuerySchema,
+  GroupPrsQuerySchema,
   AnalyticsQuerySchema,
   CoordinationQuerySchema,
   ToolingQuerySchema,
@@ -754,6 +756,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | DashboardResponse
   | PermissionCheckResponse
   | GroupReadinessResponse
+  | GroupPrsResponse
   | AnalyticsResponse
   | CoordinationResponse
   | SessionControlsResponse

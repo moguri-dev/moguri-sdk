@@ -27,9 +27,9 @@ function harness(fixture: Awaited<ReturnType<typeof setupFixture>>, options: Int
   const snapshot = structuredClone(fixture.service.controller.snapshot()), writes: EventInput[] = [], roots: string[] = [];
   const observer = new SessionPrObserver({
     snapshot: () => snapshot,
-    assertRoot: async (session, signal) => {
+    assertRoot: async (root, signal) => {
       signal.throwIfAborted();
-      const scope = sessionPrScope(session, snapshot); assert.ok(scope?.root); roots.push(scope.root);
+      const path = snapshot.managedWorkspaces.find((value) => value.id === root.workspaceId)?.path ?? snapshot.projects.find((value) => value.id === root.projectId)?.path; assert.ok(path); roots.push(path);
     },
     ...(access ? { access: () => access } : {}),
     commit: (events) => {
@@ -369,7 +369,7 @@ test("a recent worktree session links the one open PR on its own branch, once, a
     head: { ref: "generated-feature", sha: head, repo: { full_name: "generated/project" } } });
   const observer = new SessionPrObserver({
     snapshot: () => snapshot, assertRoot: async () => {}, access: () => "gh-cli",
-    branch: async (value) => { probes++; assert.equal(value.id, session.id, "a shared project checkout is never probed"); return { repository: "generated/project", branch: "generated-feature", head }; },
+    branch: async (value) => { probes++; assert.equal(value.workspaceId, session.workspaceId, "a shared project checkout is never probed"); return { repository: "generated/project", branch: "generated-feature", head }; },
     commit: (input) => {
       events.push(...input);
       for (const event of input) {

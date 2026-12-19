@@ -2,7 +2,6 @@ import { MAX_TEXT, MoguriError, parse, GitReadSchema, GitWriteToolSchema, Github
 import { GithubWriteToolSchema, type GithubAction } from "../../../packages/protocol/src/github-workflows.ts";
 import type { GitHubWorkflows, GitToolAuthority } from "./github-workflows.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
-import { setTimeout as delay } from "node:timers/promises";
 
 const scope = (session: Session) => {
   if (!session.projectId || session.controls.env !== "Local" || session.repositories || session.status === "archived") throw new MoguriError("git_scope", "Built-in Git requires the exact active Local project/worktree. No controller, Home, captured-group, Remote or Sandbox fallback.", 403);
@@ -66,22 +65,15 @@ export class GitTools {
     const admitted = await this.github.execute({ type: "github.execute", scope: bound, action: args.input, expectedDigest: args.expectedDigest,
       confirmations: args.confirmations, confirm: true }, finish, source, undefined, authority);
     if (!admitted.id) throw new MoguriError("git_intent", "The original Git intent was not acknowledged. No replacement was started.", 409);
-    const operationId = admitted.id, deadline = Date.now() + 180_000;
-    for (;;) {
-      const read = await this.github.query({ type: "github.read", operationId });
-      if (read.type !== "github.read") throw new MoguriError("git_result", "The original retained Git result changed response type.", 409);
-      if (read.operation.status !== "running") {
-        const rawText = JSON.stringify({ operationId, status: read.operation.status, result: read.result,
-          diagnostic: read.operation.diagnostic, actor: read.operation.actor });
-        return { text: rawText.length <= MAX_TEXT ? rawText : JSON.stringify({ operationId, status: read.operation.status,
-          diagnostic: read.operation.diagnostic, actor: read.operation.actor, viewComplete: false,
-          observation: "The complete original operation result is retained in this tool source. Page it before relying on omitted details." }),
-          ...(rawText.length > MAX_TEXT ? { rawText, rawComplete: true } : {}),
-          isError: read.operation.status !== "completed", outcome: read.operation.status === "cancelled" ? "stopped" : read.operation.status };
-      }
-      if (Date.now() >= deadline) return { text: JSON.stringify({ operationId, status: "running",
-        diagnostic: "The original Git job still needs observation. Inspect it; no retry or successful outcome was inferred." }), isError: true, outcome: "partial" };
-      await delay(25);
-    }
+    const operationId = admitted.id, read = await this.github.settled(operationId, 180_000);
+    if (!read) return { text: JSON.stringify({ operationId, status: "running",
+      diagnostic: "The original Git job still needs observation. Inspect it; no retry or successful outcome was inferred." }), isError: true, outcome: "partial" };
+    const rawText = JSON.stringify({ operationId, status: read.operation.status, result: read.result,
+      diagnostic: read.operation.diagnostic, actor: read.operation.actor });
+    return { text: rawText.length <= MAX_TEXT ? rawText : JSON.stringify({ operationId, status: read.operation.status,
+      diagnostic: read.operation.diagnostic, actor: read.operation.actor, viewComplete: false,
+      observation: "The complete original operation result is retained in this tool source. Page it before relying on omitted details." }),
+      ...(rawText.length > MAX_TEXT ? { rawText, rawComplete: true } : {}),
+      isError: read.operation.status !== "completed", outcome: read.operation.status === "cancelled" ? "stopped" : read.operation.status };
   }
 }

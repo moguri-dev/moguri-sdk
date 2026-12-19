@@ -100,7 +100,7 @@ export class InstructionsSync {
       const next: InstructionsSyncRecord = { source, commit: head, digest: textDigest(text), syncedAt: new Date().toISOString() };
       if (digest !== next.digest) {
         // Text the repository never supplied is the user's own, so it is kept beside the new version.
-        if (local?.trim() && digest !== this.last?.digest) await writeGlobalFile(path.replace(/\.md$/, `.backup-${next.syncedAt.replace(/\D/g, "").slice(0, 14)}.md`), local);
+        if (local?.trim() && digest !== this.last?.digest) await writeGlobalFile(path.replace(/\.md$/, `.backup-${next.syncedAt.replace(/\D/g, "")}.md`), local);
         signal.throwIfAborted();
         await writeGlobalFile(path, text);
       }

@@ -25,6 +25,8 @@ export interface PermissionContext {
   enforcedWebDomains?: string[];
   /** Protocol 112: absolute paths of verified files in skill packages this Remote session consumed; still subject to normal approval. */
   trustedScripts?: string[];
+  /** Protocol 135 (D111): the user's own text for this turn names the one project start_project_session targets. */
+  projectNamedByUser?: boolean;
   /** D99: the session's own temporary folder; file tools may use paths inside it as well as the workspace. */
   scratch?: string;
 }
@@ -187,8 +189,12 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   });
   const denial = matched.find((rule) => rule.decision === "deny");
   if (denial) return { decision: "deny", ruleId: denial.id, reason: "Denied by user tool policy." };
-  // D90: starting work in another project always asks, whatever the autonomy level, remembered approvals or allow rules.
-  if (call.name === "start_project_session") return { decision: "ask", reason: "Starting a session in another project always needs your approval." };
+  // D90, D111: starting work in another project asks, whatever the autonomy level, remembered approvals or allow rules, unless the user's own prompt names it.
+  if (call.name === "start_project_session") {
+    const ask = matched.find((rule) => rule.decision === "ask");
+    if (context?.projectNamedByUser && !ask && defaultDecision !== "deny") return { decision: "allow", actor: "policy", ruleId: "native:named-project", reason: "Your prompt names this project." };
+    return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}), reason: "Starting a session in a project your prompt doesn't name needs your approval." };
+  }
   const automatic: Authorization | undefined = context?.automaticApprovals === true && ["Autopilot", "Autopilot Max"].includes(context.autonomy) && defaultDecision !== "deny" ?
     { decision: "allow", ruleId: `autonomy:${context.sessionId}`, reason: "Automatic approvals explicitly enabled by the user for this session." } : undefined;
   if (call.name === "run_command" || call.name === "command_job" && call.arguments.action === "start") {

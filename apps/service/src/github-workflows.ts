@@ -307,7 +307,9 @@ export class GitHubWorkflows {
     if (this.shutdown.signal.aborted || this.host.closing(scope.projectId)) throw new MoguriError("github_closing", "The service or project is closing. No new Git/GitHub operation was admitted.", 409);
     if (scope.env !== "Local" || !snapshot.policy.allowedEnvs.includes("Local")) throw new MoguriError("github_env", "This operation requires explicitly allowed Local project execution. Remote/Sandbox policies never fall back to Local.", 403);
     const session = scope.sessionId ? snapshot.sessions.find((session) => session.id === scope.sessionId) : undefined;
-    if (scope.sessionId && (!session || session.projectId !== scope.projectId || session.workspaceId !== (scope.workspaceId ?? null) ||
+    // D111: a group chat owns each of its repositories' worktrees, always named explicitly.
+    const owned = (root: { projectId: string | null; workspaceId?: string | null }) => root.projectId === scope.projectId && (root.workspaceId ?? null) === (scope.workspaceId ?? null);
+    if (scope.sessionId && (!session || !(session.repositories ? session.repositories.some(owned) : owned(session)) ||
       session.controls.env !== "Local" || session.status === "archived")) throw new MoguriError("github_scope", "The exact active Local session/project/workspace binding changed. No previous or base root was substituted.", 409);
     if (action && mutation(action) && session && (session.kind !== "agent" || session.mode !== "agent" || session.pendingMode === "read-only")) throw new MoguriError("read_only", "Side/read-only sessions cannot perform Git or GitHub mutations.", 403);
     if (action && filesystemWriter(action) && !scope.workspaceId && readOnlySource(snapshot.projects.find((project) => project.id === scope.projectId))) {
@@ -681,6 +683,18 @@ export class GitHubWorkflows {
     return { type: "github.project", boundary: "controller-gh-account-not-ssh", ...identity, repository: metadata.fullName,
       defaultBranch: string(data.default_branch), branch: git.branch, url: metadata.url, binding: this.sourceBinding(scope, context.root), warning,
       remote: { name: remote, fetchUrl, pushUrls } };
+  }
+  /** A pull request's stored body, with the Markdown comments every other view hides, so an edit of one part keeps the rest. */
+  async pullRequestBody(scope: GithubScope, source: Pick<GithubWorkSource, "repository" | "account" | "accountId" | "number">, requested?: AbortSignal): Promise<string> {
+    const project = await this.projectContext(scope, source, undefined, undefined, requested);
+    if (project.repository.toLowerCase() !== source.repository.toLowerCase()) throw new MoguriError("github_source", "This pull request belongs to another repository. Nothing was read.", 409);
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(this.options.readTimeoutMs ?? 30_000), ...(requested ? [requested] : [])]);
+    const context = await this.context(scope, undefined, signal), data = record((await this.api(context.root.root, `repos/${project.repository}/pulls/${source.number}`, signal)).data);
+    if (data.number !== source.number || string(data.html_url).toLowerCase() !== `https://github.com/${project.repository}/pull/${source.number}`.toLowerCase()) {
+      throw new MoguriError("github_source", "GitHub returned another pull request. Nothing was changed.", 409);
+    }
+    context.current();
+    return string(data.body);
   }
   async projectItem(scope: GithubScope, source: GithubWorkSource, requested?: AbortSignal, includeMerged = false, expectedBinding?: GithubSourceBinding, observation = false): Promise<{ item: GithubItem; accountId: string; binding: GithubSourceBinding }> {
     const project = await this.projectContext(scope, source, undefined, expectedBinding, requested, observation);
@@ -1510,6 +1524,17 @@ export class GitHubWorkflows {
     }
     return session.id;
   }
+  /** The operation once it is no longer running, or null when it still runs after `waitMs`. */
+  async settled(operationId: string, waitMs: number, signal?: AbortSignal): Promise<Extract<GithubResponse, { type: "github.read" }> | null> {
+    for (const deadline = Date.now() + waitMs; ;) {
+      signal?.throwIfAborted();
+      const read = await this.query({ type: "github.read", operationId });
+      if (read.type !== "github.read") throw new MoguriError("git_result", "The original retained Git result changed response type.", 409);
+      if (read.operation.status !== "running") return read;
+      if (Date.now() >= deadline) return null;
+      await delay(25, undefined, signal ? { signal } : {});
+    }
+  }
   async workPreview(scope: GithubScope, action: GithubAction, projectWorkId: string): Promise<GithubPreview> {
     this.workAuthority(scope, action, projectWorkId);
     const run = this.host.snapshot().projectWorkRuns.find((run) => run.id === projectWorkId)!;
@@ -2041,11 +2066,12 @@ export class GitHubWorkflows {
     }
     const conditional = path === resource.path && method === "PATCH" && resource.etag?.startsWith('"') ? resource.etag : null;
     const response = await this.api(root, path, signal, method, fields, conditional);
-    const result = item(response.data, kind);
+    const result = item(response.data, kind), written = record(response.data);
     this.acknowledge(id, document, result);
+    // Compared as GitHub stores them: the view above hides Markdown comments, which a reviewed body may contain.
     if (!result.id || kind === "release" && (result.tag !== fields.tag_name || result.draft !== fields.draft) ||
-      "state" in fields && result.state !== fields.state || "body" in fields && result.body !== fields.body ||
-      "title" in fields && result.title !== fields.title) throw new MoguriError("github_partial", "GitHub response does not acknowledge the exact reviewed fields/resource. The write may exist; inspect it before a new explicit review.", 409);
+      "state" in fields && result.state !== fields.state || "body" in fields && string(written.body) !== fields.body ||
+      "title" in fields && string(written.title) !== fields.title) throw new MoguriError("github_partial", "GitHub response does not acknowledge the exact reviewed fields/resource. The write may exist; inspect it before a new explicit review.", 409);
     if (action.kind === "github.repo.settings" && (Object.entries(action.settings).some(([key, value]) => record(response.data)[key] !== value) ||
       string(record(response.data).full_name).toLowerCase() !== action.repository.toLowerCase())) throw new MoguriError("github_partial", "GitHub did not acknowledge every reviewed repository setting. Some may have changed; inspect the repository before a new explicit review.", 409);
     if ("releaseId" in action && result.id !== action.releaseId || action.kind === "github.comment.update" && result.id !== action.commentId ||

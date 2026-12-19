@@ -136,7 +136,7 @@ import { readBranchHead } from "./project-git.ts";
 import { githubCiTransport, PrAutomationRuntime, type CiRetryTransport } from "./pr-automation.ts";
 import { isPrAutomationCommand } from "../../../packages/protocol/src/pr-automation.ts";
 import { prStatus } from "../../../packages/protocol/src/pr-actions.ts";
-import { sessionPullRequestUrls } from "../../../packages/protocol/src/session-status.ts";
+import { sessionPrScope, sessionPullRequestUrls } from "../../../packages/protocol/src/session-status.ts";
 import { defaultProjectConfiguration } from "../../../packages/protocol/src/sessions.ts";
 import { homeChat, homeWorkspace } from "./chat-workspace.ts";
 import type { WebAccess } from "../../../packages/protocol/src/web-policy.ts";
@@ -240,6 +240,7 @@ export interface PlatformHost {
   /** Protocol 129 (moguri-sdk#43): read-only dry run of the actual tool authorization for one session. */
   permissionCheck?(query: import("../../../packages/protocol/src/permissions.ts").PermissionCheckQuery): import("../../../packages/protocol/src/permissions.ts").PermissionCheckResponse;
   /** Protocol 133 (D101): whether a group chat can start on a project group, and which member or setting blocks it. */
+  groupPrs?(query: import("../../../packages/protocol/src/group-work.ts").GroupPrsQuery, signal?: AbortSignal): Promise<import("../../../packages/protocol/src/group-work.ts").GroupPrsResponse>;
   groupReadiness?(query: import("../../../packages/protocol/src/group-readiness.ts").GroupReadinessQuery): import("../../../packages/protocol/src/group-readiness.ts").GroupReadinessResponse;
   generationCommand(command: CandidateGenerationCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleProposal(id: string): import("../../../packages/protocol/src/index.ts").CandidateRoleProposalRead;
@@ -526,18 +527,15 @@ export class PlatformRuntime {
     }, stateDir, { ...options, terminal: { ...options.terminal, vault: options.terminal?.vault ?? options.vault } });
     this.sessionPrs = new SessionPrObserver({
       snapshot: () => this.snapshot(), commit: (events) => this.host.commit(events),
-      assertRoot: async (session, signal) => {
+      assertRoot: async ({ projectId, workspaceId }, signal) => {
         signal.throwIfAborted();
-        if (session.projectId) await this.managed.assert({ projectId: session.projectId, workspaceId: session.workspaceId });
+        if (projectId) await this.managed.assert({ projectId, workspaceId });
         signal.throwIfAborted();
       },
       // The same account rule as the Code Change PR view (session.pr_status), so a private repository's CI is readable without a manual watch.
       access: (scope) => this.github.controllerAccountAllowed() ? "gh-cli" : scope.access,
-      branch: async (session, signal) => {
-        if (!session.projectId || !session.workspaceId) return null;
-        // Read-only: checks the worktree's identity without adopting a branch change, which only a turn or an explicit reconcile may do.
-        return readBranchHead(this.managed.project({ projectId: session.projectId, workspaceId: session.workspaceId, repositories: undefined }).path, signal);
-      },
+      // Read-only: checks the worktree's identity without adopting a branch change, which only a turn or an explicit reconcile may do.
+      branch: (root, signal) => readBranchHead(this.managed.project({ ...root, repositories: undefined }).path, signal),
     }, this.workspace.integrations, options.integrations?.prRefreshMs);
     this.prAutomation = new PrAutomationRuntime({
       snapshot: () => this.snapshot(), events: () => host.events(), commit: (events) => this.host.commit(events),
@@ -1044,14 +1042,16 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     const snapshot = this.snapshot(), session = snapshot.sessions.find((value) => value.id === sessionId);
     if (!session) throw new MoguriError("session_missing", "Choose an existing session.", 404);
     if (!sessionPullRequestUrls(session, snapshot).includes(url)) throw new MoguriError("pr_status_source", "Choose a pull request linked to this session. Nothing was read.", 409);
-    if (session.controls.env !== "Local" || !session.projectId || session.repositories) {
-      throw new MoguriError("pr_status_env", "Pull request status uses this session's Local checkout. Remote, Sandbox and grouped sessions keep their own GitHub boundary; nothing was read.", 409);
+    // D111: in a group chat the pull request's own repository decides the checkout and the account.
+    const scope = session.repositories ? sessionPrScope({ ...session, prUrl: url }, snapshot) : null, projectId = scope?.projectId ?? session.projectId;
+    if (session.controls.env !== "Local" || !projectId) {
+      throw new MoguriError("pr_status_env", "Pull request status uses this session's Local checkout. Remote and Sandbox sessions keep their own GitHub boundary; nothing was read.", 409);
     }
-    const root = this.managed.filesystem(session).root;
+    const root = scope ? this.managed.project({ projectId, workspaceId: scope.workspaceId, repositories: undefined }).path : this.managed.filesystem(session).root;
     // The PR view beside these follow-ups reads the same PR through this Mac's GitHub CLI account, so they use it too unless hard policy
     // excludes that account; only then does the project's own read access apply.
     const access = this.github.controllerAccountAllowed() ? "gh-cli" :
-      (snapshot.projectConfigurations.find((value) => value.projectId === session.projectId) ?? defaultProjectConfiguration(session.projectId)).values.repo.githubAccess;
+      (snapshot.projectConfigurations.find((value) => value.projectId === projectId) ?? defaultProjectConfiguration(projectId)).values.repo.githubAccess;
     const signal = AbortSignal.any([AbortSignal.timeout(45_000), ...(requested ? [requested] : [])]);
     const [branch, activity] = await Promise.all([
       currentBranch(root, signal).catch((error: unknown) => {
@@ -1128,6 +1128,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (query.type === "projects.group_readiness") {
       if (!this.host.groupReadiness) throw new MoguriError("group_readiness_authority", "The authoritative group check is unavailable. No readiness was guessed.", 409);
       return this.host.groupReadiness(query);
+    }
+    if (query.type === "session.group_prs") {
+      if (!this.host.groupPrs) throw new MoguriError("group_prs_authority", "This group's pull requests are unavailable here. Nothing was read.", 409);
+      return this.host.groupPrs(query, signal);
     }
     if (query.type === "dashboard.overview") return dashboardOverview(this.snapshot(), this.dashboardHistory.read(), this.budgets, query);
     if (isSkillGatewayQuery(query)) return this.skills.query(query, signal);
