@@ -35,11 +35,11 @@ test("every setting is mirrored to the global file and a clean install restores 
     const projects = fixture.sdk.getState().snapshot!.projects, project = (folder: string) => projects.find((entry) => entry.path.endsWith(folder.split("/").at(-1)!))!;
     for (const folder of [here, later]) {
       const { configuration } = await fixture.sdk.projects.configuration(project(folder).id);
-      await fixture.sdk.projects.configure(project(folder).id, { ...configuration.values, instructions: `Generated rules for ${folder.split("/").at(-1)}`,
+      await fixture.sdk.projects.configure(project(folder).id, { ...configuration.values, instructions: `Generated rules for ${folder.split("/").at(-1)}`, repo: { ...configuration.values.repo, pushMethod: "https" },
         mcpServers: [{ id: `p-${project(folder).id.slice(0, 8)}-docs`, name: "docs", enabled: false, projectIds: [project(folder).id], transport: { type: "stdio", command: "generated-mcp", args: [] } }] }, configuration.revision);
     }
     await change(fixture.sdk, (settings) => {
-      settings.instructions = "Generated guidance."; settings.systemPrompt = "Generated system prompt."; settings.retention.afterDays = 30;
+      settings.instructions = "Generated guidance."; settings.systemPrompt = "Generated system prompt."; settings.retention.afterDays = 30; settings.git = { pushMethod: "gh" };
       settings.workspace = { worktreesFolder: join(homedir(), "generated-worktrees") };
       settings.permissions.commands = [{ id: "generated", command: "~/generated --flag", decision: "deny" }];
       settings.permissions.webAllowlist = [{ id: "web", scope: { kind: "project", projectId: project(here).id }, site: "example.invalid" }];
@@ -70,6 +70,7 @@ test("every setting is mirrored to the global file and a clean install restores 
     service = await startService({ ...fixture.options, stateDir: join(fixture.directory, "new-state") }); sdk = await new MoguriSdk(service.connection).ready();
     const restored = sdk.settings.get()!.values;
     assert.equal(restored.instructions, "Generated guidance."); assert.equal(restored.systemPrompt, "Generated system prompt."); assert.equal(restored.retention.afterDays, 31);
+    assert.equal(restored.git?.pushMethod, "gh");
     assert.equal(restored.workspace?.worktreesFolder, join(homedir(), "generated-worktrees"));
     assert.equal(restored.permissions.commands[0]?.command, "~/generated --flag");
     assert.deepEqual(restored.permissions.webAllowlist, []);
@@ -88,7 +89,7 @@ test("every setting is mirrored to the global file and a clean install restores 
     await sdk.refresh();
     const adopted = sdk.getState().snapshot!.projects; assert.equal(adopted.length, 1);
     const { configuration } = await sdk.projects.configuration(adopted[0]!.id);
-    assert.equal(configuration.values.instructions, "Generated rules for repository-here");
+    assert.equal(configuration.values.instructions, "Generated rules for repository-here"); assert.equal(configuration.values.repo.pushMethod, "https");
     assert.deepEqual(configuration.values.mcpServers.map((server) => [server.id, server.projectIds]), [[`p-${adopted[0]!.id.slice(0, 8)}-docs`, [adopted[0]!.id]]]);
     assert.deepEqual(sdk.settings.get()!.values.mcpServers[0]!.projectIds, [adopted[0]!.id]);
 

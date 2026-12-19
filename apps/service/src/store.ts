@@ -88,6 +88,8 @@ export const workspacePreferencesSchemaMarker = WORKSPACE_PREFERENCES_SCHEMA;
 export const groupRepositoriesSchemaMarker = "group_repositories_schema";
 /** Protocol 134 marker: the settings file restorations and the Git source of the main instructions file (D102). */
 export const settingsFileSchemaMarker = "settings_file_schema";
+/** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
+const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -934,6 +936,7 @@ export class EventStore {
         this.db.exec("BEGIN IMMEDIATE");
         try {
           this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(settingsFileSchemaMarker);
+          this.db.prepare("INSERT INTO retention_metadata(id,value) SELECT ?,CAST(max(seq) AS TEXT) FROM events HAVING max(seq) IS NOT NULL").run(pushMethodUpgrade);
           this.db.exec("PRAGMA user_version=134; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
@@ -1304,9 +1307,11 @@ export class EventStore {
       if (version < 134 && marker(settingsFileSchemaMarker) !== undefined) throw new Error("Premature settings file schema marker. Original state was preserved.");
       if (version >= 134) require(settingsFileSchemaMarker, "settings file");
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
-        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.configured' ORDER BY seq").iterate(), true, version < 10)
-          .some((event) => event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined))) {
-        throw new Error("Actual instructions sources or settings restorations cannot become a pre-134 lineage. Original state was preserved.");
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined ||
+            event.event_type === "settings.updated" && event.payload.settings.git?.pushMethod !== undefined ||
+            event.event_type === "project.configured" && event.payload.configuration.values.repo.pushMethod !== undefined))) {
+        throw new Error("Actual instructions sources, push methods or settings restorations cannot become a pre-134 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
@@ -1830,6 +1835,17 @@ export class EventStore {
     return { deltas: redundant.length, ms: Date.now() - began };
   }
   /** Event counts by type and file size, read from the type index and page metadata without decrypting history. */
+  /** Projects that existed before the protocol 134 update and were not checked for an HTTPS push remote yet. */
+  pendingPushMethods(profileId: string): string[] {
+    const value = (id: string) => this.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(id)?.value;
+    const through = value(pushMethodUpgrade), remaining = value(`${pushMethodUpgrade}:${profileId}`);
+    if (typeof remaining === "string") return JSON.parse(remaining) as string[];
+    return typeof through !== "string" ? [] : this.eventsOfTypes(["project.added"]).flatMap((event) =>
+      event.seq <= Number(through) && event.profile_id === profileId && event.project_id ? [event.project_id] : []);
+  }
+  settlePushMethods(profileId: string, remaining: readonly string[]): void {
+    this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(`${pushMethodUpgrade}:${profileId}`, JSON.stringify(remaining));
+  }
   historyHealth(): { events: number; bytes: number; types: Array<{ type: string; count: number }> } {
     const types = this.db.prepare(`SELECT json_extract(data,'$.event_type') AS type,count(*) AS count FROM events INDEXED BY events_type_sequence
       GROUP BY json_extract(data,'$.event_type') ORDER BY count DESC`).all().map((row) => ({ type: String(row.type), count: Number(row.count) }));

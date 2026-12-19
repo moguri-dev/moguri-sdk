@@ -156,7 +156,7 @@ async function supervise(init: BridgeInit): Promise<void> {
           worker = fork(workerPath, [], {
             execPath: process.execPath, execArgv: workerPath.endsWith(".ts") ? process.execArgv : [],
             stdio: ["ignore", "ignore", "pipe", "ipc"],
-            env: { PATH: process.env.PATH, HOME: process.env.HOME, MOGURI_TURN_ID: id },
+            env: { PATH: process.env.PATH, HOME: process.env.HOME, ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}), MOGURI_TURN_ID: id },
           });
           status.workerPid = worker.pid ?? null; status.status = "running";
           worker.on("message", (request: unknown) => {

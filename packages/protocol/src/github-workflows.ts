@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { MoguriError } from "./core.ts";
 import { ModelAdviceSourceSchema } from "./questions.ts";
+import { GitPushMethodSchema } from "./git-push.ts";
 import type { WorkItemCommentFilter } from "./markdown.ts";
 import type { StoredEvent } from "./index.ts";
 
@@ -185,7 +186,9 @@ export const GithubReviewDocumentSchema = object({
   format: Type.Literal("moguri-github-review"), version: Type.Literal(1), profileId: id, scope: GithubScopeSchema,
   root: object({ root: Type.String({ minLength: 1, maxLength: 4096 }), device: Type.String({ pattern: "^[0-9]+$" }), inode: Type.String({ pattern: "^[0-9]+$" }) }),
   policyDigest: hash, action: GithubActionSchema, git: GithubGitStateSchema,
-  remote: Type.Union([object({ name: remote, url: Type.String({ minLength: 1, maxLength: 4096 }), ref, sha: maybeGit }), Type.Null()]),
+  remote: Type.Union([object({ name: remote, url: Type.String({ minLength: 1, maxLength: 4096 }), ref, sha: maybeGit,
+    /** Protocol 134 (D108): the push method and the exact address it uses. `url` stays the repository's own remote. Absent for local remotes. */
+    transport: Type.Optional(object({ method: GitPushMethodSchema, url: Type.String({ minLength: 1, maxLength: 4096 }) })) }), Type.Null()]),
   targetSha: maybeGit,
   resource: Type.Union([object({
     path: Type.String({ minLength: 1, maxLength: 2048 }), digest: hash,

@@ -84,7 +84,9 @@ async function run(start: CodexWorkerStart): Promise<void> {
     const common = { cwd: start.root, model: start.model, approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: start.readOnly ? "read-only" : "workspace-write",
       developerInstructions: start.developerInstructions,
       // A dotted key adds this one server; a nested table would replace the user's own MCP servers.
-      config: { web_search: "disabled", ...(tools ? { [`mcp_servers.${HARNESS_SESSION_SERVER}`]: { ...tools.command, tool_timeout_sec: HARNESS_TOOL_TIMEOUT_MS / 1000 } } : {}) } };
+      // Codex can drop variables with KEY in their name from its shells, which would leave Git's configuration count without its keys.
+      config: { web_search: "disabled", ...Object.fromEntries(Object.entries(start.environment).filter(([name]) => name.startsWith("GIT_CONFIG_"))
+        .map(([name, value]) => [`shell_environment_policy.set.${name}`, value])), ...(tools ? { [`mcp_servers.${HARNESS_SESSION_SERVER}`]: { ...tools.command, tool_timeout_sec: HARNESS_TOOL_TIMEOUT_MS / 1000 } } : {}) } };
     const opened = await race(start.threadId ? live.request("thread/resume", { ...common, threadId: start.threadId, excludeTurns: true }) :
       live.request("thread/start", { ...common, ephemeral: false }), live.exit, "thread start");
     const thread = isJson(opened) && isJson(opened.thread) && typeof opened.thread.id === "string" ? opened.thread.id : null;

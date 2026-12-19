@@ -6,6 +6,7 @@ import { McpServerSchema, SandboxSchema } from "./config.ts";
 import { ToolPreferencesSchema } from "./tool-preferences.ts";
 export * from "./tool-preferences.ts";
 import { SandboxManagementSchema, defaultSandboxManagement } from "./sandbox-management.ts";
+import { GitPushMethodSchema } from "./git-push.ts";
 import { BRANCH_PREFIX_PATTERN, SessionWorkspaceCommandSchema, SessionWorkspaceQuerySchema, type SessionWorkspaceResponse, type SessionWorkspaceSnapshot, type ProjectCloneIntent } from "./sessions.ts";
 import { OAuthCommandSchema, OAuthQuerySchema, type OAuthResponse, type McpAuthorization } from "./oauth.ts";
 import { EngagementCommandSchema, EngagementQuerySchema, type EngagementResponse, type ConfigurationProposal, type Attention } from "./engagement.ts";
@@ -307,8 +308,8 @@ export const SettingsSchema = object({
   hostedDeviceId: Type.Optional(HostedDeviceIdSchema),
   startup: object({ global: ControlDefaultsSchema, profile: ControlDefaultsSchema }),
   remote: Type.Union([RemoteTargetSchema, Type.Null()]),
-  /** Optional prefix for branch names Moguri generates, such as "yourname/". */
-  git: Type.Optional(object({ branchPrefix: Type.String({ maxLength: 60, pattern: BRANCH_PREFIX_PATTERN }) })),
+  /** `branchPrefix` goes in front of branch names Moguri generates, such as "yourname/". `pushMethod` (protocol 134, D108) is how agents push; absent means SSH. */
+  git: Type.Optional(object({ branchPrefix: Type.Optional(Type.String({ maxLength: 60, pattern: BRANCH_PREFIX_PATTERN })), pushMethod: Type.Optional(GitPushMethodSchema) })),
   wrapUp: Type.Optional(SessionLifecycleSettingsSchema),
   /** Protocol 113 pull request automation defaults. Absent means both flags are off. */
   prAutomation: Type.Optional(PrAutomationSettingsSchema),

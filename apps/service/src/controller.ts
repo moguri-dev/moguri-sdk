@@ -42,7 +42,7 @@ import { localRootsOverlap } from "./project-clone.ts";
 import { planProfileImport, previewProfileImport, type ProfileImportSource } from "./profile-imports.ts";
 import { nativeCandidateRootGrant } from "./native-candidate-identity.ts";
 import { captureRemoteCheckpoint, inspectRemoteCheckpointRewind, runRemoteCheckpointRewind, type RemoteCheckpointScope } from "./remote-checkpoint-workspace.ts";
-import { defaultProjectSettings, folderRelativePath, readOnlySource, type CheckpointRestorePlan, type CheckpointRestoreResult, type CheckpointWorkspace, type ProjectSettings, type RewindFileDecision, type RewindRecord } from "../../../packages/protocol/src/index.ts";
+import { defaultProjectSettings, gitPushMethod, type GitPushMethod, folderRelativePath, readOnlySource, type CheckpointRestorePlan, type CheckpointRestoreResult, type CheckpointWorkspace, type ProjectSettings, type RewindFileDecision, type RewindRecord } from "../../../packages/protocol/src/index.ts";
 import type { CheckpointTransportCallbacks } from "./turn-checkpoints.ts";
 import { assertChatHome, homeChat, homeDirectoryTool, homeWorkspace, homeWriteTool } from "./chat-workspace.ts";
 import type { Message } from "@earendil-works/pi-ai";
@@ -115,6 +115,7 @@ import { PlatformRuntime, type PlatformOptions } from "./platform.ts";
 import { approvedWebAccess, authorizeTool, rememberToolApproval, toolWebTarget, validateSettings, type Authorization } from "./permissions.ts";
 import type { WebAccess } from "../../../packages/protocol/src/web-policy.ts";
 import { assistantMessage, contextMessages, toolCalls, WorkerRequestSchema, isOwnedModelRequest, type OwnedModelRequest, type BoundaryReply, type ParentMessage, type WorkerRequest, type UserPlanOperation, type UserMcpOperation, type UserScriptOperation } from "./worker-protocol.ts";
+import { agentPushEnvironment, pushesOverHttps } from "./push-method.ts";
 import { assertSessionTool, assertFolderName, folderPolicy, repositoryContext as readRepositoryContext, readTools } from "./project-policy.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { CONTEXT_HEADROOM, contextHasImages, estimateModelContext, modelRequest, validateKupoThinking, validateModelOptions, validateContextSize } from "./model-controls.ts";
@@ -908,6 +909,7 @@ export class ControlPlane extends EventEmitter {
     if (interruptedHome.length) this.commit(interruptedHome.map((writer) => this.chatWriterEvent({ ...writer, revision: writer.revision + 1,
       status: "unconfirmed", updatedAt: new Date().toISOString(), diagnostic: "The original Home writer lost its control-plane owner. Inspect its actual processes and files; no command, cleanup or replacement was replayed." })));
     await this.platform.recover();
+    await this.migratePushMethod();
     const interruptedRoundups = this.roundups.recover();
     if (interruptedRoundups.length) this.commit(interruptedRoundups);
     const interruptedPersonas = this.personas.recover();
@@ -5275,7 +5277,7 @@ export class ControlPlane extends EventEmitter {
           finish(events);
           run.approval = undefined;
           if (command.allow) this.grantTool(run, approval.call.id, webAccess);
-          this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow: command.allow, mode, folders: folderPolicy(configuration), root: scope.root,
+          this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow: command.allow, mode, folders: folderPolicy(configuration), root: scope.root, ...this.commandPush(session, approval.call, configuration),
             homeRoot: command.allow && homeWorkspace(session) && homeDirectoryTool(approval.call) ? session.homeRoot : undefined,
             webAccess: command.allow ? this.grantedWebAccess(session, approval.call) : undefined, scriptExecution, ...stainless } });
           return {};
@@ -6582,6 +6584,43 @@ export class ControlPlane extends EventEmitter {
     return events.filter((event) => event.seq > first.seq).every((event) => !(event.event_type === "turn.started" && !owned.has(event.turn_id)) &&
       !["session.rewound", "context.changed", "turn.control_started", "steer.applied", "coordination.delivered"].includes(event.event_type));
   }
+  /**
+   * D108. SSH became the default push method in protocol 134. A project that already pushed over HTTPS before the update keeps HTTPS as its own
+   * visible setting, so its next push works as before. Projects whose folder can't be read now are checked again at the next start.
+   */
+  private async migratePushMethod(): Promise<void> {
+    const pending = this.store.pendingPushMethods(this.profileId);
+    if (!pending.length) return;
+    const remaining: string[] = [], events: EventInput[] = [];
+    await Promise.all(pending.map(async (projectId) => {
+      const project = this.projection.projects.find((entry) => entry.id === projectId);
+      if (!project || this.platform.sessions.projects.values(projectId).repo.pushMethod) return;
+      try {
+        if (!await pushesOverHttps(project.path)) return;
+        const configuration = structuredClone(this.platform.sessions.projects.configuration(projectId));
+        configuration.revision++; configuration.values.repo.pushMethod = "https";
+        events.push({ event_type: "project.configured", profile_id: this.profileId, project_id: projectId, payload: { configuration } });
+      } catch (error) {
+        console.error("A project's push remote could not be read; its push method is checked again at the next start:", error instanceof MoguriError ? error.code : "push_method");
+        remaining.push(projectId);
+      }
+    }));
+    if (events.length) this.commit(events);
+    this.store.settlePushMethods(this.profileId, remaining);
+  }
+  private pushMethod(projectId: string | null): GitPushMethod {
+    return gitPushMethod(this.projection.settings.values, projectId ? this.platform.sessions.projects.values(projectId) : null);
+  }
+  /** The push method a Local or Remote command gets. Sandbox commands never hold push credentials. */
+  private commandPush(session: Session, call: ToolCall, settings: ProjectSettings): { pushMethod?: GitPushMethod } {
+    return call.name === "run_command" && session.controls.env !== "Sandbox" ? { pushMethod: gitPushMethod(this.projection.settings.values, settings) } : {};
+  }
+  /** How pushes from this run's own shells leave the machine (D108). A group chat's repositories keep their own project's method. */
+  private harnessPushEnvironment(session: Session, root: string): Record<string, string> {
+    const method = this.pushMethod(session.projectId);
+    return agentPushEnvironment(method, session.groupRoot && session.repositories ?
+      session.repositories.map((binding) => ({ root: binding.root.root, method: this.pushMethod(binding.projectId) })) : [{ root, method }]);
+  }
   private launchAgentRun(current: Session, turnId: string, harness: AgentHarness): void {
     let owned: Run | undefined;
     const name = agentHarnessName(harness);
@@ -6600,12 +6639,13 @@ export class ControlPlane extends EventEmitter {
       const configuration = foreign.length ? ` Also read and follow these instruction files before working, strongest first; AGENTS.md wins over tool-specific files: ${foreign.join(", ")}.` : "";
       const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${configuration}${this.groupGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
+      const push = this.harnessPushEnvironment(current, root);
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
         template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
-        start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: readiness.environment, root,
+        start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: { ...readiness.environment, ...push }, root,
           prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
@@ -6614,7 +6654,7 @@ export class ControlPlane extends EventEmitter {
         const resumable = prior && readiness.loadSession ? prior : undefined;
         template = { harness, modelId: current.controls.modelId!, transport: "acp", executable: { path: readiness.executable, version: readiness.version }, authMethod: "unknown", root };
         expected = resumable ? { nativeSessionId: resumable.nativeSessionId, resumed: true } : null;
-        start = { kind: "acp.start", harness, executable: readiness.executable, args: [...ACP_AGENT_SPECS[harness].args], environment: readiness.environment, root,
+        start = { kind: "acp.start", harness, executable: readiness.executable, args: [...ACP_AGENT_SPECS[harness].args], environment: { ...readiness.environment, ...push }, root,
           prompt: this.agentPrompt(current, turnId, Boolean(resumable), harness), model, sessionId: resumable?.nativeSessionId ?? null, readOnly, clientVersion: ACP_CLIENT_VERSION,
           instructions: `${MOGURI_ACP_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
       } else {
@@ -6622,7 +6662,7 @@ export class ControlPlane extends EventEmitter {
         template = { harness, modelId: current.controls.modelId!, transport: "app-server", executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
         expected = prior ? { nativeSessionId: prior.nativeSessionId, resumed: true } : null;
         const writableRoots = readOnly ? [] : this.gitWritableRoots(current);
-        start = { kind: "codex.start", executable: readiness.executable, environment: readiness.environment, root, prompt: this.agentPrompt(current, turnId, Boolean(prior), harness),
+        start = { kind: "codex.start", executable: readiness.executable, environment: { ...readiness.environment, ...push }, root, prompt: this.agentPrompt(current, turnId, Boolean(prior), harness),
           ...(writableRoots.length ? { writableRoots } : {}),
           model, threadId: prior?.nativeSessionId ?? null, readOnly, clientVersion: CODEX_CLIENT_VERSION,
           developerInstructions: `${MOGURI_CODEX_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
@@ -7358,7 +7398,7 @@ export class ControlPlane extends EventEmitter {
       ...(allow ? [this.event(current, "tool.started", { call }, source.parentStepId)] : [])]);
     run.approval = undefined;
     if (allow) this.grantTool(run, call.id, webAccess);
-    this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow, mode, folders: folderPolicy(scope.settings), root: scope.root,
+    this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow, mode, folders: folderPolicy(scope.settings), root: scope.root, ...this.commandPush(session, approval.call, scope.settings),
       homeRoot: allow && homeWorkspace(current) && homeDirectoryTool(call) ? current.homeRoot : undefined,
       webAccess: allow ? this.grantedWebAccess(current, call) : undefined, scriptExecution, ...stainless } });
   }
@@ -8740,7 +8780,7 @@ export class ControlPlane extends EventEmitter {
           }
           this.grantTool(run, request.call.id, this.prepareWebAccess(current, request.call));
           this.commit([this.event(session, "tool.requested", { approval }, request.stepId), this.event(session, "tool.decided", { approvalId: approval.id, allow: true, actor: authorization.actor === "policy" || ["ask_user", "task_progress", "discover_tools", "clock"].includes(request.call.name) || session.kind === "metachat" && request.call.name === "moguri_config" ? "policy" : authorization.ruleId === `autonomy:${session.id}` ? "autonomy" : "delegation", ruleId: authorization.ruleId }, request.stepId), this.event(session, "tool.started", { call: request.call }, request.stepId)]);
-          this.reply(run, { kind: "reply", requestId: request.requestId, value: { allow: true, mode: session.mode, folders: folderPolicy(scope.settings), root: scope.root,
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { allow: true, mode: session.mode, folders: folderPolicy(scope.settings), root: scope.root, ...this.commandPush(session, request.call, scope.settings),
             homeRoot: homeWorkspace(session) && homeDirectoryTool(request.call) ? session.homeRoot : undefined, webAccess: this.grantedWebAccess(session, request.call), scriptExecution, ...stainless } });
           return;
         }

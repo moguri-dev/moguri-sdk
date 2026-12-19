@@ -31,12 +31,12 @@ export async function stopGroup(pid: number): Promise<boolean> {
   for (let i = 0; i < 20 && groupExists(pid); i++) await sleep(30);
   return !groupExists(pid);
 }
-export async function runCommand(root: string, command: string, timeoutMs: number, signal: AbortSignal, output: (text: string) => void, started: (pid: number) => void) {
+export async function runCommand(root: string, command: string, timeoutMs: number, signal: AbortSignal, output: (text: string) => void, started: (pid: number) => void, environment: Record<string, string> = {}) {
   signal.throwIfAborted();
   const beginning = performance.now();
   const terminal = pty.spawn("/bin/sh", ["-c", command], {
     cwd: root, cols: 120, rows: 30,
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1" },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1", ...environment },
   });
   started(terminal.pid);
   let text = "";

@@ -5,7 +5,7 @@ import { isUtf8 } from "node:buffer";
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { MoguriError, observedPrReadiness, isRecord, parse, kanbanIssueSignature, readOnlySource, type CommandResult, type EventInput } from "../../../packages/protocol/src/index.ts";
+import { MoguriError, gitPushMethod, type GitPushMethod, observedPrReadiness, isRecord, parse, kanbanIssueSignature, readOnlySource, type CommandResult, type EventInput } from "../../../packages/protocol/src/index.ts";
 import {
   GithubActionSchema, GithubBrowseSchema, GithubCiObservationSchema, GithubCommandSchema, GithubItemSchema, GithubOperationResultSchema, GithubQuerySchema, GithubRepositorySchema, GithubReviewDocumentSchema, githubCiOperationMatches, githubPrCiState, githubRootQuarantined, githubSourceOwner, durableSourceBinding, isGithubModelAction,
   type GithubAction, type GithubBrowse, type GithubGitState, type GithubItem, type GithubOperation,
@@ -13,6 +13,7 @@ import {
   type GithubCiObservation, type GithubCiState, type GithubReviewDocument, type GithubRepository, type GithubWorkSource, type GithubSourceBinding, type GitRead, type GitReadData,
 } from "../../../packages/protocol/src/github-workflows.ts";
 import type { WorkspaceInspection } from "../../../packages/protocol/src/worktrees.ts";
+import { exactPushEnvironment, pushProblem, pushUrl, remoteAddress } from "./push-method.ts";
 import { candidateGitState, gitUpstreamRemote, readGit, readGitBinding, readWorkspaceGit } from "./project-git.ts";
 import { isProtectedProjectPath, scopedPath } from "./files.ts";
 import { validateProjectPath } from "./project-policy.ts";
@@ -345,7 +346,7 @@ export class GitHubWorkflows {
     };
     current(); return { root, policyDigest, current, recoveryState };
   }
-  private async git(root: string, args: string[], signal: AbortSignal, write = false, environment: NodeJS.ProcessEnv = {}): Promise<string> {
+  private async git(root: string, args: string[], signal: AbortSignal, write = false, environment: NodeJS.ProcessEnv = {}, explain?: (error: unknown) => string | null): Promise<string> {
     const command = ["--no-pager", "-c", "core.fsmonitor=false", "--literal-pathspecs", ...args];
     if (write && this.host.snapshot().settings.values.permissions.commands.some((rule) => rule.decision === "deny" && rule.command === ["git", ...command].join(" "))) throw new MoguriError("github_denied", "The exact Git invocation is denied by user policy.", 403);
     try {
@@ -353,7 +354,19 @@ export class GitHubWorkflows {
         timeoutMs: write ? this.options.writeTimeoutMs ?? 120_000 : this.options.readTimeoutMs ?? 30_000, maxBytes: 512 * 1024,
         env: { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: write ? "1" : "0", GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true",
           ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}), ...environment } });
-    } catch (error) { throw new MoguriError(error instanceof MoguriError ? error.code : "github_program", diagnostic(error), error instanceof MoguriError ? error.status : 502); }
+    } catch (error) {
+      const problem = explain?.(error);
+      if (problem) throw new MoguriError("git_push_method", problem, 409);
+      throw new MoguriError(error instanceof MoguriError ? error.code : "github_program", diagnostic(error), error instanceof MoguriError ? error.status : 502);
+    }
+  }
+  /** Reads or writes the exact push address with the user's push method. A failure says what is missing; no other method or address is tried. */
+  private remoteGit(root: string, args: string[], target: { method: GitPushMethod; url: string }, signal: AbortSignal, write = false): Promise<string> {
+    return this.git(root, args, signal, write, exactPushEnvironment(target.url, target.method), (error) =>
+      error instanceof MoguriError && error.code === "program_failed" ? pushProblem(error.message, target.method, target.url) : null);
+  }
+  private pushMethod(projectId: string): GitPushMethod {
+    return gitPushMethod(this.host.snapshot().settings.values, this.host.configuration(projectId).values);
   }
   private async gitState(root: string, signal: AbortSignal): Promise<GithubGitState> {
     const binding = await readGitBinding(root, signal), [state, indexName, gitDirectory, config] = await Promise.all([
@@ -509,15 +522,16 @@ export class GitHubWorkflows {
     }
     context.current(); return { type: "git.read", root: context.root, git, data };
   }
-  private async remote(root: string, name: string, ref: string, signal: AbortSignal, expectedUrl?: string) {
+  private async remote(root: string, name: string, ref: string, method: GitPushMethod, signal: AbortSignal, expectedUrl?: string) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/.test(name)) throw new MoguriError("github_remote", "Select one configured safe Git remote name.");
     const urls = (await this.git(root, ["remote", "get-url", "--push", "--all", name], signal)).trim().split("\n");
     if (urls.length !== 1) throw new MoguriError("github_remote", "This workflow requires exactly one captured push URL; multiple destinations need separate reviews.", 409);
     const url = validateGithubRemoteUrl(urls[0]!);
     if (expectedUrl !== undefined && url !== expectedUrl) throw new MoguriError("github_remote", "The exact captured push URL changed. No ref was read or written at the replacement destination.", 409);
-    const output = await this.git(root, ["ls-remote", "--refs", "--", url, ref], signal), entries = output.trim() ? output.trim().split("\n") : [];
+    const address = validateGithubRemoteUrl(pushUrl(url, method));
+    const output = await this.remoteGit(root, ["ls-remote", "--refs", "--", address, ref], { method, url: address }, signal), entries = output.trim() ? output.trim().split("\n") : [];
     if (entries.length > 1 || entries.some((entry) => { const [value, target] = entry.split("\t"); return !sha.test(value ?? "") || target !== ref; })) throw new MoguriError("github_remote", "Git returned an ambiguous remote ref; nothing was selected implicitly.", 409);
-    return { name, url, ref, sha: entries.length ? entries[0]!.split("\t")[0]! : null };
+    return { name, url, ref, sha: entries.length ? entries[0]!.split("\t")[0]! : null, ...(remoteAddress(address) ? { transport: { method, url: address } } : {}) };
   }
   private async commitRef(root: string, value: string, signal: AbortSignal): Promise<string> {
     validateGithubRef(value);
@@ -1140,7 +1154,7 @@ export class GitHubWorkflows {
     if (action.kind === "git.push" || action.kind === "git.tag.push" || action.kind === "git.tag.delete" && action.location === "remote") {
       const destination = action.kind === "git.push" ? action.destination ?? action.branch : null;
       const ref = destination ? `refs/heads/${destination}` : `refs/tags/${"tag" in action ? action.tag : ""}`;
-      document.remote = await this.remote(root, action.remote, ref, signal,
+      document.remote = await this.remote(root, action.remote, ref, this.pushMethod(scope.projectId), signal,
         projectWorkId ? this.host.snapshot().projectWorkRuns.find((run) => run.id === projectWorkId)!.pushUrl : undefined);
       document.confirmations.push(`Write exactly ${document.remote.name} ${ref}.`);
       if (action.kind === "git.push" && (destination === main || ["main", "master"].includes(destination!))) document.confirmations.push(`I explicitly approve pushing protected/main branch ${destination}.`);
@@ -1815,7 +1829,8 @@ export class GitHubWorkflows {
       return this.localResult(id, document, signal);
     }
     if (action.kind === "git.push" || action.kind === "git.tag.push" || action.kind === "git.tag.delete" && action.location === "remote") {
-      const remote = document.remote!;
+      const remote = document.remote!, method = this.pushMethod(document.scope.projectId), address = pushUrl(remote.url, method);
+      if (remoteAddress(address) && (remote.transport?.url ?? remote.url) !== address) throw new MoguriError("github_stale", "The push method changed after this review. Nothing was pushed; review the push again.", 409);
       const flags = ["push", "--porcelain", "--no-mirror", "--no-follow-tags", "--recurse-submodules=no"];
       const source = action.kind === "git.push" ? document.git.head : action.kind === "git.tag.push" ? document.targetSha! : "";
       if (action.kind === "git.push" && !action.forceWithLease && remote.sha && remote.sha !== source) {
@@ -1827,9 +1842,9 @@ export class GitHubWorkflows {
       }
       if (action.kind === "git.push" || action.kind === "git.tag.push" || action.kind === "git.tag.delete") flags.push(`--force-with-lease=${remote.ref}:${remote.sha ?? ""}`);
       this.effectScope(document, signal);
-      await this.git(root, [...flags, "--", remote.url, `${source}:${remote.ref}`], signal, true);
+      await this.remoteGit(root, [...flags, "--", address, `${source}:${remote.ref}`], { method, url: address }, signal, true);
       this.acknowledge(id, document);
-      const after = await this.remote(root, remote.name, remote.ref, signal, remote.url), expected = source || null;
+      const after = await this.remote(root, remote.name, remote.ref, method, signal, remote.url), expected = source || null;
       this.acknowledge(id, document, null, after.sha);
       if (after.url !== remote.url || after.sha !== expected) throw new MoguriError("github_partial", "Git push acknowledgement and the observed exact destination differ. Inspect the remote; no successful publication or retry was invented.", 409);
       const result = await this.localResult(id, document, signal, "completed", after.sha);

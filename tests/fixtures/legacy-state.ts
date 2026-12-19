@@ -406,10 +406,12 @@ export function removeGroupRepositoriesFixtureMarker(db: DatabaseSync, events: r
 /** Genuine 134 history (settings restorations, the instructions repository) cannot be relabelled. */
 export function removeSettingsFileFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
   if (events.some((event) => event.event_type === "application.settings_restored" || event.event_type === "application.instructions_synced" ||
-    event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined)) {
-    throw new Error("Generate genuine pre-134 history; actual settings restorations or an instructions repository cannot be relabelled.");
+    event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined ||
+    event.event_type === "settings.updated" && event.payload.settings.git?.pushMethod !== undefined ||
+    event.event_type === "project.configured" && event.payload.configuration.values.repo.pushMethod !== undefined)) {
+    throw new Error("Generate genuine pre-134 history; actual settings restorations, push methods or an instructions repository cannot be relabelled.");
   }
-  db.exec("DELETE FROM retention_metadata WHERE id='settings_file_schema'");
+  db.exec("DELETE FROM retention_metadata WHERE id='settings_file_schema' OR id GLOB 'push_method_upgrade*'");
 }
 /** Genuine 131 history (usage-limit interruptions, the continue-after-limit setting) cannot be relabelled. */
 export function removeHarnessLimitsFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {

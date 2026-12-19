@@ -52,7 +52,8 @@ import type { OAuthOptions } from "./mcp-oauth.ts";
 import { Engagement, isEngagementCommand, isEngagementQuery } from "./engagement.ts";
 import type { ModelRegistryOptions } from "./model-registry.ts";
 import { ContextInputs, isInputCommand, isInputQuery } from "./context-inputs.ts";
-import { automaticApprovalsEnabled, isSandboxCommand, isSandboxQuery, type SandboxCommand, type SandboxQuery, type SandboxResponse, type SandboxReadiness } from "../../../packages/protocol/src/index.ts";
+import { agentPushEnvironment } from "./push-method.ts";
+import { automaticApprovalsEnabled, gitPushMethod, isSandboxCommand, isSandboxQuery, type SandboxCommand, type SandboxQuery, type SandboxResponse, type SandboxReadiness } from "../../../packages/protocol/src/index.ts";
 import type { RemoteOptions } from "./remote.ts";
 import type { SandboxOptions } from "./sandbox-runtime.ts";
 import { ManagedWorkspaces } from "./managed-workspaces.ts";
@@ -1270,6 +1271,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       exitCode: result.exitCode, signal: result.signal, elapsedMs: result.elapsedMs, outputBytes: result.outputBytes,
       cleanup: result.cleanup === "known-group-stopped" ? "known-group-stopped" : "unconfirmed", inspectionDigest };
   }
+  private pushEnvironment(root: string, projectId: string | null): Record<string, string> {
+    const method = gitPushMethod(this.snapshot().settings.values, projectId ? this.sessions.projects.values(projectId) : null);
+    return agentPushEnvironment(method, [{ root, method }]);
+  }
   private commandJob(session: Session, call: ToolCall, signal: AbortSignal) {
     const input = parse(CommandJobSchema, call.arguments);
     signal.throwIfAborted();
@@ -1294,7 +1299,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       const tail = { text: "", bytes: 0, startedAt: performance.now(), pid: null as number | null };
       this.commandTails.set(id, tail);
       return runCommand(root, command, timeout, jobSignal, (text) => { tail.bytes += Buffer.byteLength(text); tail.text = commandTail(tail.text + text); },
-        (pid) => { tail.pid = pid; });
+        (pid) => { tail.pid = pid; }, this.pushEnvironment(root, current.projectId));
     }, () => { this.commandTails.delete(id); this.host.wake(); }, (job) => {
       job.commandJob = { root, command, timeoutMs: timeout, callId: call.id, env: "Local" };
       this.host.commit([{ event_type: "job.started", profile_id: this.snapshot().profileId, project_id: session.projectId, session_id: session.id, payload: { job } }]);

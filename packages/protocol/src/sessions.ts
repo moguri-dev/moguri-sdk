@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from "typebox";
+import { GitPushMethodSchema } from "./git-push.ts";
 import { Value } from "typebox/value";
 import { McpServerSchema, SandboxSchema } from "./config.ts";
 import type { ModelContextPreview } from "./model.ts";
@@ -97,6 +98,8 @@ export const ProjectSettingsSchema = object({
     tourPrompt: Type.Optional(Type.String({ maxLength: 8000 })),
     /** Protocol 130: project script ID the play button runs, and the one run before a session is removed. */
     runScript: Type.Optional(id), cleanupScript: Type.Optional(id),
+    /** Protocol 134 (D108): how agents push from this project. Absent inherits the global method. */
+    pushMethod: Type.Optional(GitPushMethodSchema),
   }),
   sandbox: Type.Union([SandboxSchema, Type.Null()]),
   scripts: Type.Array(object({ id, name: Type.String({ minLength: 1, maxLength: 80 }), command: Type.String({ minLength: 1, maxLength: 16384 }) }), { maxItems: 30 }),
