@@ -1,4 +1,6 @@
 import { Type, type Static } from "typebox";
+import type { Attention } from "./engagement.ts";
+import { phonePaneCommandViolation } from "./phone-panes.ts";
 
 /**
  * Protocol 127 (D86). The phone gateway: a second loopback listener, off by default, that a paired phone reaches through
@@ -11,6 +13,11 @@ export const PHONE_MAX_LOGINS = 20;
 /** Unambiguous upper-case characters for typed pairing codes (no 0/O, 1/I/L). */
 export const PHONE_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
+/** Protocol 134 (D109): the session panes' commands, with the per-field limits of `phonePaneCommandViolation`. */
+export const PHONE_PANE_COMMAND_TYPES = [
+  "workflow.start", "session.organize", "session.pr.associate", "session.side", "session.from-work", "github.execute", "job.cancel",
+] as const;
+
 /**
  * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
  * `approval.respond` with `remember`, `queue.edit` with `attachments`, `queue.add` with `client`, and `session.create` (protocol 131)
@@ -20,19 +27,36 @@ export const PHONE_COMMAND_TYPES = [
   "session.create", "draft.save", "message.send", "queue.add", "queue.send-now", "queue.edit", "queue.reorder", "queue.remove",
   "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
   "terminal.open", "terminal.close",
+  ...PHONE_PANE_COMMAND_TYPES,
 ] as const;
-/** Protocol 132 (D99): commands and reads that need the gateway's `terminals` switch, which is off by default. */
+/** Protocol 132 (D99): commands that need the gateway's `terminals` switch, which is off by default. */
 export const PHONE_TERMINAL_COMMAND_TYPES: readonly string[] = ["terminal.open", "terminal.close"];
-export const PHONE_QUERY_TYPES = ["terminal.read", "activity.list", "activity.read"] as const;
-/** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */
-export const PHONE_ACTIVITY_TOOL = "run_command";
 /**
- * Protocol 132 (D99): what a phone is told when a session wants attention. Metadata only: never a title, prompt, path or output.
+ * What a phone is told when a session needs the user or reached a final state. `title` (the session name) and `body` (the start of the
+ * response or question) are present only while the profile's `notifications.previewContent` setting is on (protocol 134, D109).
  */
-export interface PhoneNotification { id: string; kind: "needs-input" | "finished" | "failed"; sessionId: string | null; at: string }
-/** The attention reasons a phone is notified about, by notification kind. */
-export function phoneNotificationKind(reason: string): PhoneNotification["kind"] | null {
-  return ["question", "approval", "script-review"].includes(reason) ? "needs-input" : reason === "completed" ? "finished" : reason === "failed" ? "failed" : null;
+export interface PhoneNotification {
+  id: string; kind: "needs-input" | "finished" | "failed" | "stopped"; sessionId: string | null; at: string;
+  title?: string; body?: string;
+}
+/**
+ * The notification kind of an attention entry, or null when phones are not told about it. An automation run with its own chat is
+ * already reported by that chat's turns, unless it was blocked before one ran. `ciState` is the result of the CI watch of a `ci` entry.
+ */
+export function phoneNotificationKind(attention: Pick<Attention, "reason" | "sessionId" | "automation">, ciState?: string | null): PhoneNotification["kind"] | null {
+  switch (attention.reason) {
+    case "question": case "approval": case "script-review": return "needs-input";
+    case "completed": return "finished";
+    case "failed": return "failed";
+    case "ci": return ["success", "neutral", "skipped"].includes(ciState ?? "") ? "finished" : "failed";
+    case "automation": {
+      const status = attention.automation?.status;
+      if (status === "blocked") return "failed";
+      if (attention.sessionId !== null) return null;
+      return status === "completed" ? "finished" : status === "stopped" ? "stopped" : status === "failed" || status === "partial" ? "failed" : null;
+    }
+    default: return null;
+  }
 }
 export type PhoneCommandType = (typeof PHONE_COMMAND_TYPES)[number];
 const phoneCommands = new Set<string>(PHONE_COMMAND_TYPES);
@@ -54,7 +78,7 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   }
   // A phone terminal always opens in the session's own folder: no other root and no project script.
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
-  return null;
+  return phonePaneCommandViolation(command);
 }
 
 const login = Type.String({ minLength: 3, maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+$" });
@@ -65,7 +89,7 @@ export const PhoneGatewaySettingsSchema = Type.Object({
   allowedLogins: Type.Array(login, { maxItems: PHONE_MAX_LOGINS, uniqueItems: true }),
   /** Protocol 132 (D99): paired phones may open a session's user terminal, type into it and read it. Absent means off. */
   terminals: Type.Optional(Type.Boolean()),
-  /** Protocol 132 (D99): paired phones may receive metadata-only notifications (live and Web Push). Absent means off. */
+  /** Protocol 132 (D99): paired phones may receive notifications (live and Web Push). Absent means off. */
   notifications: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type PhoneGatewaySettings = Static<typeof PhoneGatewaySettingsSchema>;

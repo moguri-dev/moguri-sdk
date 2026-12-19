@@ -1,6 +1,7 @@
 # Phone gateway
 
-Protocol 127, decision D86. The phone gateway lets the Moguri mobile client
+Protocol 127, decision D86; terminals and notifications in D99, session panes
+and notification content in D109. The phone gateway lets the Moguri mobile client
 (moguri-dev/moguri-mobile-client) steer sessions from a phone without ever
 holding the main service token.
 
@@ -41,6 +42,10 @@ they also need `Authorization: Bearer <device token>` and
 | `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope (`PHONE_COMMAND_TYPES`, below); anything else is refused with `phone_scope` before schema validation |
 | `POST /phone/v1/command-receipt` | The exact receipt of a phone-scope command |
 | `POST /phone/v1/device/revoke` | The phone unpairs itself |
+| `POST /phone/v1/query` | One allowlisted read (`PHONE_QUERY_TYPES`, below); anything else is refused with `phone_scope` before schema validation |
+| `POST /phone/v1/query-cancel` | `{ requestId }` of a read this phone sent with `X-Moguri-Query-Id`; a closed connection cancels it too |
+| `POST /phone/v1/terminal` | Keystrokes or a resize for a terminal of the paired profile |
+| `WS /phone/v1/notifications` | Notifications for a native app, with catch-up after a reconnect |
 | `WS /phone/v1/events` | `authenticate` frame, then replayed events, `ready`, `event` and `invalidate` frames |
 | `GET /*` | The built mobile client from `ServiceOptions.phone.staticDir` (`MOGURI_PHONE_CLIENT_DIR`, which the client launcher passes to a service it starts, or `Contents/Resources/moguri-phone` in the app); unknown paths fall back to `index.html`, and nothing outside that folder is served |
 
@@ -59,9 +64,12 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. |
 
-Everything else is refused, including settings, permissions, policy,
-credentials, provider login, autonomy or Env changes, session deletion and
-terminal input.
+| `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
+| The pane commands | See "Session panes". |
+
+Everything else is refused, including settings, the settings file's export and
+import, permissions, policy, credentials, provider login, autonomy or Env
+changes and session deletion.
 
 Error codes: `identity_not_allowed`, `origin_denied`, `device_unknown`,
 `device_revoked`, `device_identity`, `device_profile`, `pairing_code`,
@@ -89,30 +97,108 @@ All root-owned (`_global` profile):
   generated client folder; no real tailnet or account is involved
   (`tests/phone-gateway.test.ts`).
 
-## Terminals and notifications (protocol 132, D99)
+## Terminals (protocol 132, D99)
 
-Both are off by default and switched on per gateway with
-`application.phone.configure { terminals, notifications }`.
+Off by default, switched on per gateway with
+`application.phone.configure { terminals: true }`. A paired phone may then send
+`terminal.open` (only `sessionId`, `cols`, `rows`: the session's own folder,
+never another root or a project script) and `terminal.close`, post keystrokes
+and resizes to `POST /phone/v1/terminal` (`TerminalInputSchema`) and read output
+with `terminal.read`, plus `activity.list` and `activity.read` limited to
+`toolName: "run_command"`, the agent's commands.
 
-**Terminals.** With `terminals` on, a paired phone may send `terminal.open`
-(only `sessionId`, `cols`, `rows`: the session's own folder, never another
-root or a project script) and `terminal.close`, post keystrokes and resizes to
-`POST /phone/v1/terminal` (`TerminalInputSchema`) and read output with
-`POST /phone/v1/query` (`terminal.read`, plus `activity.list` and `activity.read` limited to `toolName: "run_command"`, the agent's commands). Every other read is refused
-before schema validation. The agent's own commands and their output are
-already part of the session snapshot and event stream.
+## Session panes (protocol 134, D109)
 
-**Notifications.** With `notifications` on, the gateway tells the profile's
-phones when a session needs input (question, approval, script review),
-finished or failed. The payload is metadata only: `{ id, kind, sessionId, at }`.
-It never carries a title, prompt, path or output. Two channels:
+The mobile client shows a session's Code change, Files, Plan, Work item, Side
+chat and Insights panes. Their reads and changes are listed one by one in
+`packages/protocol/src/phone-panes.ts`. They do not need the `terminals` switch:
+pairing a phone already lets it prompt the agent in the same workspace.
 
-- `GET /phone/v1/notifications` (WebSocket, same first `authenticate` message
-  as the event stream) for native apps that keep a background connection.
-- Web Push: `GET /phone/v1/push/key` returns the gateway's VAPID public key,
-  `POST /phone/v1/push/subscribe { subscription }` stores the browser's
-  subscription for that device, `POST /phone/v1/push/unsubscribe` removes it.
-  Messages are encrypted with `aes128gcm` (RFC 8291) and signed with VAPID
-  (RFC 8292). Only the push services of Chrome, Firefox, Safari and Edge are
-  contacted, over HTTPS. A subscription the browser dropped (404/410) is
-  forgotten. Revoking a phone drops its subscription.
+Every read runs in the paired profile through the same service path as on the
+computer, with the same root containment, denied folders, size limits and
+deadlines.
+
+| Read | Limits |
+|---|---|
+| `session.git`, `session.files`, `session.file`, `plan.read` | One session's own workspace |
+| `session.pr_status` | A pull request linked to that session |
+| `github.project`, `github.source` | `scope` must be Local with a `sessionId` |
+| `github.browse` | The same scope, the project's own repository, and only `issues`, `pulls`, `search`, `files`, `contents`, `timeline`, `threads`, `commits`, `checks`, `runs`, `labels`, `assignees` |
+| `github.preview` | The same scope and repository, and only the actions below |
+| `github.read` | Only an operation of this profile whose action is listed below |
+
+| Command | Limits |
+|---|---|
+| `github.execute` | The same scope and repository, with the reviewed digest and every confirmation of the preview, as on the computer. Actions: `github.pr.create`, `.update`, `.draft`, `.merge`, `.revert`, `.reviewers`, `github.issue.create`, `.labels`, `.assignees`, `github.review.comment`, `github.branch.delete`, `github.ci.watch`, and for a new branch `git.branch.create`, `git.branch.rename` and `git.push` to the project's own remote without force |
+| `workflow.start` | Only `address-review`, `fix-conflicts`, `fix-ci` and the read-only `pr-tour`, without `consumeDraft` |
+| `session.organize` | Only `workItemUrl` and `workItemId` |
+| `session.pr.associate`, `session.side` | As on the computer |
+| `session.from-work` | Only a reviewed issue or pull request of the project's own repository |
+| `job.cancel` | Only the job of a Git or GitHub operation whose action is listed above |
+
+The gateway compares the repository with the one `github.project` reports for
+that scope (kept for five minutes), because the computer's GitHub account
+usually reaches many more. Each command writes
+`application.phone_command_admitted` before it runs.
+
+Refused on purpose: every other local Git write (stage, commit, force push,
+rebase, tags, remotes), confirming an unclear Git result
+(`github.acknowledge`), releases, repository settings, CI logs,
+`github.history`, `github.repositories`, `session.media`, `plan.save`, the
+GitHub inbox, Kanban and Linear changes.
+
+**Browser pane.** Not available on a phone. The page lives in a native view of
+the desktop window, one at a time and only while that window shows it. The
+service has no picture or input stream of it, only the agent's own tools, and
+those act under the agent's grant for one session. Showing it on a phone needs a
+new desktop feature with its own consent: streamed frames of pages that may be
+signed in, and input from outside the computer.
+
+## Notifications (protocols 132 and 134, D99 and D109)
+
+Off by default, switched on with
+`application.phone.configure { notifications: true }`. The gateway tells the
+profile's phones when a session needs the user or reached a final state:
+
+| `kind` | Raised by |
+|---|---|
+| `needs-input` | A question, a tool approval, a script review |
+| `finished` | A completed turn with nothing queued after it, a CI watch that passed, an automation run without a chat |
+| `failed` | A failed or partial turn, a CI watch that did not pass, a blocked or failed automation run |
+| `stopped` | A stopped turn, except on the phone that stopped it |
+
+An automation run with a chat is reported by that chat's turns only, so nothing
+arrives twice. Subagents, the GitHub inbox and tool suggestions stay in the
+Inbox.
+
+**Content.** `{ id, kind, sessionId, at }` is always sent. `title` (the session
+name, up to 100 characters) and `body` (the start of the response, question or
+error as one plain line, up to 240 characters) are added only while the
+profile's `notifications.previewContent` setting is on, the same setting that
+controls the desktop's banners. It is off by default. Content only travels over
+the user's tailnet or encrypted for the one browser that subscribed; a push
+service sees the recipient, the size and the time. What a locked phone shows is
+the client's job: the Android app gives the lock screen a version without
+content.
+
+**Native apps.** `WS /phone/v1/notifications` takes the same first
+`authenticate` message as the event stream. `after` is the last `seq` the app
+handled, or 0 to start from now.
+
+| Frame | Meaning |
+|---|---|
+| `{ type: "notification", seq, notification }` | Show it. The same `id` replaces an earlier one. |
+| `{ type: "dismiss", seq, ids }` | Answered, read or deleted elsewhere, or the session moved on: take it down. |
+| `{ type: "ready", seq }` | Caught up. Keep this `seq` as the next `after`. |
+
+After a reconnect the gateway first sends what was missed and still applies, at
+most 50 and no older than a day. An unknown `after` starts over.
+
+**Web Push.** `GET /phone/v1/push/key` returns the gateway's VAPID public key,
+`POST /phone/v1/push/subscribe { subscription }` stores the browser's
+subscription for that device, `POST /phone/v1/push/unsubscribe` removes it.
+Messages are encrypted with `aes128gcm` (RFC 8291), signed with VAPID
+(RFC 8292), urgent and kept for a day, so a sleeping phone still gets them. Only
+the push services of Chrome, Firefox, Safari and Edge are contacted, over HTTPS.
+A subscription the browser dropped (404/410) is forgotten. Revoking a phone
+drops its subscription. A shown Web Push notification cannot be withdrawn.

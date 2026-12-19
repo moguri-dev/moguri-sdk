@@ -47,7 +47,8 @@ export async function githubServiceFixture(options: GitHubWorkflowOptions = {}, 
   };
   let service: Awaited<ReturnType<typeof startService>> | undefined, sdk: MoguriSdk | undefined;
   try {
-    service = await startService({ stateDir, retentionKey, provider, platform: {
+    // Generated services never bind the fixed phone gateway port.
+    service = await startService({ stateDir, retentionKey, provider, phone: { port: 0 }, platform: {
       ...(intakeClock ? { intakeClock } : {}),
       terminal: { executable: process.execPath, args: ["-e", "process.stdin.resume()"], defaultRoot: home },
       integrations: { ...integrations, githubCliRead: async (endpoint, root, signal) => {

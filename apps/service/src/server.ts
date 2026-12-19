@@ -23,7 +23,7 @@ import type { CommandEnvelope, CommandResult, PlatformQuery, PlatformResponse } 
 import { assertOwnedServiceFile, readPrivateServiceFile, readServiceGeneration, readServiceLock, removeOwnedServiceFile, rotateServiceGeneration, type PrivateServiceFile, type ServiceLaunch } from "../../../packages/client/src/service-files.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
 import { LoopDelay } from "./loop-delay.ts";
-import { PhoneGateway, type PhoneGatewayOptions } from "./phone-gateway.ts";
+import { PhoneGateway, queryCancelled, type PhoneGatewayOptions } from "./phone-gateway.ts";
 import { SettingsFileRuntime } from "./settings-file.ts";
 
 const authenticateSchema = Type.Object({
@@ -284,7 +284,7 @@ export async function startService(options: ServiceOptions) {
       events: async (profileId, after) => (await rootProfiles.control(profileId)).events(after),
       execute: (envelope) => executeCommand(envelope),
       receipt: readReceipt,
-      query: async (profileId, query) => (await rootProfiles.control(profileId)).platform.query(query, AbortSignal.timeout(queryTimeoutMs(query.type))),
+      query: async (profileId, query, signal) => (await rootProfiles.control(profileId)).platform.query(query, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(queryTimeoutMs(query.type))])),
       terminalInput: async (profileId, input) => (await rootProfiles.control(profileId)).platform.sessions.input(input),
     }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
     const phoneGateway = phone;
@@ -349,7 +349,6 @@ export async function startService(options: ServiceOptions) {
     let lifecycle: { action: "stop" | "restart"; status: "stopping" | "unconfirmed"; diagnostic: string | null } | null = null;
     const activeQueries = new Map<string, AbortController>(), cancelledQueries = new Map<string, number>();
     const pruneQueries = () => { for (const [key, expires] of cancelledQueries) if (expires <= Date.now()) cancelledQueries.delete(key); };
-    const queryCancelled = () => new MoguriError("query_cancelled", "The client cancelled this query. No result was published.", 409);
     let expectedHost = "";
     const acceptable = (request: IncomingMessage) => request.headers.host === expectedHost &&
       (request.headers.origin === undefined || request.headers.origin === "moguri://app");

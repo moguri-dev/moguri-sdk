@@ -1,4 +1,4 @@
-import { GLOBAL_PROFILE_ID, isRecord, PROFILE_ID, PROTOCOL_VERSION, COMMAND_RECEIPT_WAIT_MS, COMMAND_TIMEOUT_MS, queryTimeoutMs, QUERY_REPLY_GRACE_MS, parse, QuerySchema, type Command, type CommandEnvelope, type CommandResult, type PlatformQuery, type PlatformResponse, type Connection, type Snapshot, type StoredEvent, type VirtualDiskStatus } from "../../protocol/src/index.ts";
+import { clockHours, formatClock, GLOBAL_PROFILE_ID, isRecord, PROFILE_ID, PROTOCOL_VERSION, COMMAND_RECEIPT_WAIT_MS, COMMAND_TIMEOUT_MS, queryTimeoutMs, QUERY_REPLY_GRACE_MS, parse, QuerySchema, type Command, type CommandEnvelope, type CommandResult, type PlatformQuery, type PlatformResponse, type Connection, type Snapshot, type StoredEvent, type VirtualDiskStatus } from "../../protocol/src/index.ts";
 import { responseTiming, type ResponseTiming } from "./request-timing.ts";
 
 export interface ClientState {
@@ -242,7 +242,7 @@ export class MoguriClient {
         this.refreshFailures++;
         console.error("Moguri could not update its state:", error instanceof ClientError ? error.code : error instanceof Error ? error.name : "unknown error");
         if (this.refreshFailures >= REFRESH_FAILURES_SHOWN) {
-          const since = this.refreshedAt === null ? "" : ` What you see is from ${new Date(this.refreshedAt).toLocaleTimeString()}.`;
+          const since = this.refreshedAt === null ? "" : ` What you see is from ${formatClock(this.refreshedAt, { hours: clockHours(this.state.snapshot?.settings.values) })}.`;
           this.update({ error: `Moguri can't update right now.${since} It keeps trying.` });
         }
       } else this.update({ status: "disconnected", error: error instanceof Error ? error.message : "Service connection failed." });

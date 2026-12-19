@@ -3672,3 +3672,39 @@ it. Both are in `~/.moguri/settings.json`.
   folder cannot be read at that moment is checked again on the next start. The
   value is visible in the project's settings and can be cleared there. Chats
   without a project have no project setting, so they use the global method.
+
+## D109. Phones get every final state and the session panes, and can pair with several computers
+
+**Decision, 2026-12-19.** Owner request. Protocol 134, no new event types.
+
+- **Which states notify.** Stopped turns, CI watches and automation runs without
+  a chat are told too, next to questions, approvals, finished and failed turns.
+  A stopped turn creates no Inbox entry, because there is nothing to answer, so
+  the gateway reads it from `turn.finished`. The phone that stopped a session is
+  not told that it stopped.
+- **Nothing is lost while away.** The notification socket ignored its `after`
+  cursor, so anything raised while a phone slept or had no signal was gone. It
+  now catches up with what still applies and withdraws what does not. Web Push
+  messages are urgent and kept for a day instead of an hour.
+- **Content is opt-in.** This replaces D99's "metadata only". The session name
+  and the start of the response are sent only while the existing
+  `notifications.previewContent` setting is on. A second switch for phones was
+  rejected: it is the same choice. Push services never see the text, and the
+  lock screen shows a version without it.
+- **Panes by allowlist.** Code change, Files, Plan, Work item and Side chat use
+  the same queries, commands, previews and confirmations as the desktop.
+  Everything is listed in `phone-panes.ts`; a new read or change is refused until
+  someone adds it. GitHub is limited to the session project's own repository.
+  Merging from a phone is allowed because it needs the same exact review. Local
+  Git is limited to what the New branch button needs, without force.
+- **Still refused.** Other local Git writes, releases, repository settings,
+  settings and their file, permissions and credentials.
+- **Browser pane: not built.** The page exists only in the desktop's window, and
+  no picture or input stream leaves it. Adding one would expose signed-in pages
+  outside the computer and needs its own decision.
+- **Several computers.** Each Moguri has its own address on the tailnet, so each
+  is its own web origin with its own pairing, storage and service worker. The
+  Android app keeps a list of them with one notification connection each. The
+  gateway needed no change, and no computer learns about another.
+- **Reuse.** Attention entries, the Web Push sender, the GitHub workflow service
+  and the existing query path. No new library.

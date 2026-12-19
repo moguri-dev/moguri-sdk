@@ -121,7 +121,8 @@ test("schema 76 upgrades model continuity without rewriting encrypted history, r
     sdk.disconnect(); await writePreContinuityState(fixture.service);
     store = new EventStore(path, fixture.retentionKey);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT id,value FROM retention_metadata ORDER BY id").all(), metadata);
+    // The upgrade also notes which projects it still has to check for an HTTPS push remote (D108).
+    assert.deepEqual(store.db.prepare("SELECT id,value FROM retention_metadata WHERE id<>'push_method_upgrade' ORDER BY id").all(), metadata);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id='model_selection_continuity_schema'").get()?.value, "1");
     assert.deepEqual(retainedCiphertextRows(store.db), before);
     const snapshot = projectEvents(store.events());
