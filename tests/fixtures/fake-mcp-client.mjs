@@ -14,5 +14,8 @@ export async function sessionTools({ command, args }) {
     close: () => client.close(),
   };
 }
-/** "... project-session NAME" in a generated prompt: the start input every stand-in sends. */
-export const projectSessionInput = (prompt) => ({ project: prompt.slice(prompt.indexOf("project-session ") + 16).split("\n")[0].trim(), prompt: "Generated linked task." });
+/** "... project-session NAME" in a generated prompt: the start input every stand-in sends. "unnamed" picks `generated-other` without the prompt naming it. */
+export const projectSessionInput = (prompt) => {
+  const name = prompt.slice(prompt.indexOf("project-session ") + 16).split("\n")[0].trim();
+  return { project: name === "unnamed" ? "generated-other" : name, prompt: "Generated linked task." };
+};

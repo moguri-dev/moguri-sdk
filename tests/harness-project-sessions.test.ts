@@ -19,7 +19,7 @@ for (const harness of Object.keys(harnesses) as Harness[]) {
   test(`${harness}: a running turn starts and follows a linked session without touching the unsent draft`, { timeout: ciTime(90_000) }, async () => {
     const fixture = await harnessFixture(harness), { controller } = fixture.service;
     try {
-      await fixture.send(`generated ${fixture.kind} project-session generated-other`);
+      await fixture.send(`generated ${fixture.kind} project-session unnamed`);
       const pending = await waitFor(() => fixture.session().pendingApproval, 20_000);
       assert.equal(pending.call.name, "mcp__moguri_session__start_project_session");
       assert.deepEqual(pending.call.arguments, { project: "generated-other", prompt: "Generated linked task." });
@@ -42,6 +42,19 @@ for (const harness of Object.keys(harnesses) as Harness[]) {
   });
 }
 
+for (const harness of Object.keys(harnesses) as Harness[]) {
+  test(`${harness}: a prompt that names the project starts its linked session without another question`, { timeout: ciTime(90_000) }, async () => {
+    const fixture = await harnessFixture(harness);
+    try {
+      await fixture.send(`generated ${fixture.kind} project-session generated-other`);
+      const parent = await fixture.terminal();
+      assert.equal(parent.status, "completed", parent.lastError ?? "");
+      assert.deepEqual(fixture.children().map((child) => child.projectId), [fixture.other]);
+      assert.equal(fixture.service.controller.events(0).some((event) => event.event_type === "tool.decided" && event.session_id === fixture.sessionId && event.payload.actor === "user"), false);
+    } finally { await fixture.close(); }
+  });
+}
+
 test("policy, the user and unknown projects all refuse without creating a session", { timeout: ciTime(120_000) }, async () => {
   const fixture = await harnessFixture("claude stream-json");
   const refusal = async (project: string) => {
@@ -53,7 +66,7 @@ test("policy, the user and unknown projects all refuse without creating a sessio
     const missing = await refusal("generated-missing");
     await fixture.approve();
     assert.match(await missing(), /No project in Moguri is named generated-missing\. Known projects: .*generated-other/);
-    const denied = await refusal("generated-other");
+    const denied = await refusal("unnamed");
     await fixture.approve(false);
     assert.match(await denied(), /denied/);
     const { permissions } = fixture.service.controller.snapshot().settings.values;
