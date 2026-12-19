@@ -158,13 +158,16 @@ socket in a private temporary folder and hands the harness a stdio bridge
 through the single config key `mcp_servers.moguri_session`, ACP agents through
 `mcpServers` in `session/new`. Its tools are `start_project_session`,
 `wait_session` (up to 5 minutes per call), `session_context` and
-`session_control` (`dispatch` or `stop`). An Ask Moguri chat also gets
+`session_control` (`dispatch` or `stop`). A Local group chat also gets
+`open_pull_requests`
+([D111](decisions.md#d111-a-group-chat-opens-a-draft-pull-request-per-repository-and-one-chat-can-orchestrate-the-group)). An Ask Moguri chat also gets
 `moguri_diagnostics` and `moguri_report`, even when it is read-only; no other
 chat lists them (D108).
 
 A call runs only after Moguri approved that exact call through the harness's
 normal permission request. The policy subject is the same as for Moguri's own
-loop, so `start_project_session` always asks and deny rules win. Codex asks
+loop: `start_project_session` asks unless the user's prompt for this turn names
+that project (D111), and deny rules win. Codex asks
 through an MCP elicitation, which Moguri accepts only for its own server and
 only after its own review; other servers' elicitations are declined. An ACP
 agent may ask twice in Manual. The calling turn keeps running, and the draft
@@ -179,6 +182,12 @@ list, branches and authorization in its instructions. A path is authorized as
 the member it falls in; a command or search without a path is checked as every
 member. Codex also gets the members' common Git folders as writable sandbox
 roots. A group with a non-Git member stays on Moguri's own loop.
+
+The instructions also list each member's own instruction files (`AGENTS.md` and
+the harness's own), because a harness only loads those of its working directory.
+In the orchestrator of a project group (D111) they explain what it may do with
+the group's other chats. A steered task interrupts a harness turn and continues
+in the same harness session, as a user's steer does.
 
 ### Usage limits (protocol 131, D92)
 

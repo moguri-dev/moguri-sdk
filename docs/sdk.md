@@ -901,6 +901,36 @@ member worktree, keeping dirty or unpushed work; restoring recreates each parked
 member in its own folder and records its new directory identity
 (`reason: "restored"`).
 
+Pull requests of a group chat ([D111](architecture/decisions.md#d111-a-group-chat-opens-a-draft-pull-request-per-repository-and-one-chat-can-orchestrate-the-group), protocol 135).
+`sdk.sessions.groupPrs(sessionId)` returns one entry per repository with its
+branch, commit count, open pull request and `state`: `ready`, `open`,
+`uncommitted`, `unchanged` or `unavailable` (with a `reason`). `behind` is true
+when the pull request lacks the newest commits.
+
+```ts
+const results = await sdk.sessions.openGroupPrs(sessionId, { title: "Add search", body: "Why and how." }, true);
+// [{ name: "api", result: "opened", url }, { name: "web", result: "failed", reason }, ...]
+```
+
+It pushes every changed repository and opens one draft each, with the related
+pull requests listed in every body. `repositories: [{ repository, title?, body? }]`
+limits it or gives a repository its own text. `group_prs_uncommitted` means
+nothing was pushed because a changed repository has uncommitted work. Running it
+again pushes new commits to the open pull requests and retries what failed.
+`associatePr`, `gitSessionScope`, `workspaces.git`, `files` and `file` take the
+repository's project ID as their last argument. Slash commands take its name:
+`/diff REPOSITORY`, `/files REPOSITORY [PATH]`, `/file REPOSITORY PATH`, and
+`/pr` lists a group chat's pull requests while `/pr open TITLE` opens them.
+
+Group orchestrator (D111). `sdk.sessions.orchestrate(sessionId, enabled)`, or
+`/orchestrator on|off`, lets one chat per project group follow the group's other
+chats: `session_context list` returns them in `group`, `inspect` and
+`transcript` read one, and `session_control dispatch` sends one a task.
+`delivery: "steer"` puts the task into the running turn; the default waits for
+it. Stopping, holding, resuming and answering stay with the user.
+`Session.orchestrator` holds the group. `orchestrator_exists` names the chat
+that already has the role.
+
 CLI/TUI/desktop share `/folder-group {"name":"Folder","projectIds":["ID","ID"]}`
 and `/folder-chat [FOLDER_ID] [Local|Sandbox]`; without an argument it lists
 visible folders. Env defaults to Local; explicit Sandbox requires a ready
@@ -1809,7 +1839,8 @@ chat over the bundled Moguri docs and code (any harness), and
 linked child session in another project that the source session orchestrates
 (group-level when both projects share a group). Agents in Moguri's own loop
 and, since protocol 131, agent harnesses reach the same through the
-`start_project_session` tool, which always asks the user. Every client gets
+`start_project_session` tool, which asks the user unless their prompt names that
+project (D111). Every client gets
 `/project-session PROJECT TASK` (project name or ID). When a group session
 cannot start, the result has `scope: "project"` and `groupFallback` with the
 reason, and the child is a single-project session in the target project

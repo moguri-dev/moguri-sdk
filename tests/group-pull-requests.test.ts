@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { executeSlash, type SlashResult } from "../packages/sdk/src/index.ts";
 import { withRelatedPullRequests } from "../apps/service/src/group-pull-requests.ts";
+import { envelope } from "../apps/service/src/controller.ts";
+import { sessionMergedAt } from "../apps/service/src/session-lifecycle.ts";
+import { fixtureProvider, waitFor } from "./fixture.ts";
 import { git, groupGithubFixture } from "./fixtures/group-github.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
@@ -84,4 +88,44 @@ test("two chats of one group have their own branches and pull requests, and a de
     assert.equal(denied.find((outcome) => outcome.name === "generated-web")?.result, "failed");
     assert.deepEqual([fixture.pulls.get("generated-web")!.length, git(fixture.bare("generated-web"), "branch", "--format=%(refname:short)")], [0, "main"]);
   } finally { await fixture.close(); }
+});
+
+test("slash commands take one repository of a group chat, and /pr lists and opens its pull requests", { timeout: ciTime(90_000) }, async () => {
+  const fixture = await groupGithubFixture(["generated-api", "generated-web"]);
+  try {
+    const { sdk } = fixture, id = await fixture.chat("Generated slash change"), text = (result: SlashResult) => result.kind === "text" ? result.text : assert.fail(result.kind);
+    const slash = async (command: string) => text(await executeSlash(sdk, id, command, "tui"));
+    await fixture.commit(id, "generated-web", "web.txt"); await writeFile(join(fixture.root(id, "generated-web"), "loose.txt"), "Generated loose file.\n");
+    assert.match(await slash("/diff generated-web"), /loose\.txt/); assert.doesNotMatch(await slash("/diff generated-api"), /loose\.txt/);
+    assert.match(await slash("/files Generated-Web"), /web\.txt/); assert.equal(await slash("/file generated-web web.txt"), "Generated web.txt\n");
+    await assert.rejects(() => slash("/diff"), /generated-api, generated-web/); await assert.rejects(() => slash("/file generated-web"), { code: "file_path" });
+    assert.match(await slash("/pr"), /^generated-api: unchanged on .+\ngenerated-web: uncommitted on /);
+    git(fixture.root(id, "generated-web"), "add", "."); git(fixture.root(id, "generated-web"), "commit", "-q", "-m", "Generated loose file");
+    assert.match(await slash("/pr open Generated slash title"), /^generated-api: unchanged\ngenerated-web: opened https:\/\/github\.com\/generated-owner\/generated-web\/pull\/21$/);
+    assert.equal(fixture.pulls.get("generated-web")![0]!.title, "Generated slash title");
+    await assert.rejects(() => slash("/pr close"), { code: "group_pr_input" });
+    assert.equal((await executeSlash(sdk, id, "/orchestrator on", "tui")).kind, "ok"); assert.ok(fixture.session(id).orchestrator);
+    assert.equal((await executeSlash(sdk, id, "/orchestrator off", "tui")).kind, "ok"); assert.equal(fixture.session(id).orchestrator ?? null, null);
+  } finally { await fixture.close(); }
+});
+
+test("pull requests an agent opened itself are linked per repository, and the chat counts as merged only when all of them are", { timeout: ciTime(90_000) }, async () => {
+  const provider = await fixtureProvider({ responseMode: "text" }), fixture = await groupGithubFixture(["generated-api", "generated-web"], provider.provider);
+  try {
+    const id = await fixture.chat("Generated detected change", { modelId: provider.modelId });
+    await fixture.commit(id, "generated-api", "api.txt"); await fixture.commit(id, "generated-web", "web.txt");
+    fixture.openOutside(id, "generated-api", 11); fixture.openOutside(id, "generated-web", 21);
+    const draft = () => fixture.session(id).draft.revision;
+    await fixture.service.controller.dispatch(envelope({ type: "draft.save", sessionId: id, expectedRevision: draft(), text: "Generated prompt.", attachments: [] }));
+    await fixture.service.controller.dispatch(envelope({ type: "message.send", sessionId: id, expectedRevision: draft(), delivery: "queue" }));
+    const links = await waitFor(() => fixture.session(id).prAssociations?.length === 2 ? fixture.session(id).prAssociations! : null, 40_000);
+    assert.deepEqual(links.map((link) => [link.scope.projectId, link.pullRequest.number]).sort((left, right) => Number(left[1]) - Number(right[1])),
+      [[fixture.projects[0]!.id, 11], [fixture.projects[1]!.id, 21]]);
+    const session = structuredClone(fixture.session(id)), snapshot = fixture.service.controller.snapshot();
+    assert.equal(sessionMergedAt(session, snapshot), null);
+    Object.assign(session.prAssociations![0]!.pullRequest, { state: "merged", checkedAt: "2026-01-02T00:00:00Z" });
+    assert.equal(sessionMergedAt(session, snapshot), null, "one open pull request keeps the chat unfinished");
+    Object.assign(session.prAssociations![1]!.pullRequest, { state: "merged", checkedAt: "2026-01-03T00:00:00Z" });
+    assert.equal(sessionMergedAt(session, snapshot), Date.parse("2026-01-03T00:00:00Z"));
+  } finally { await fixture.close(); await provider.close(); }
 });

@@ -11,7 +11,7 @@ export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c"
 interface Pull { number: number; title: string; body: string; state: string; draft: boolean; merged: boolean; merged_at?: string; head: string; base: string }
 
 /** A Local group chat over generated repositories, each with its own bare remote and its own in-memory GitHub repository. */
-export async function groupGithubFixture(names = ["generated-api", "generated-web", "generated-docs"], provider?: ProviderAdapter) {
+export async function groupGithubFixture(names = ["generated-api", "generated-web", "generated-docs"], provider?: ProviderAdapter, retentionKey?: Buffer) {
   const pulls = new Map<string, Pull[]>(names.map((name) => [name, []])), writes: { method: string; path: string }[] = [], failing = new Set<string>();
   let remotes = "";
   const bare = (name: string) => join(remotes, `${name}.git`), headSha = (name: string, branch: string) => git(bare(name), "rev-parse", "--verify", `refs/heads/${branch}`);
@@ -53,7 +53,10 @@ export async function groupGithubFixture(names = ["generated-api", "generated-we
     for (let field = 0; field < args.length - 1; field++) if (args[field] === "--raw-field" || args[field] === "--field") { const value = args[field + 1]!, split = value.indexOf("="); fields[value.slice(0, split)] = value.slice(split + 1); }
     const data = answer(args[index + 1]!, args[index + 2]!, fields);
     return data === null ? "HTTP/2.0 404 Not Found\r\n\r\n{}" : `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(data)}`;
-  } }, provider);
+  } }, provider, retentionKey, { githubCliRead: async (endpoint) => {
+    if (/\/commits\/[a-f0-9]+\//.test(endpoint)) return { total_count: 0, check_runs: [], statuses: [] };
+    return answer("GET", endpoint, {});
+  } });
   remotes = join(fixture.directory, "remotes"); await mkdir(remotes);
   const ssh = join(fixture.directory, "generated-git-ssh.mjs");
   await writeFile(ssh, `#!/usr/bin/env node
@@ -77,7 +80,12 @@ process.exit(result.status ?? 67);
   const session = (id: string) => fixture.service.controller.snapshot().sessions.find((value) => value.id === id)!;
   const chat = async (title: string, overrides?: Parameters<typeof fixture.sdk.sessions.createFolder>[2]) => (await fixture.sdk.sessions.createFolder(folderId, title, overrides)).id!;
   const root = (sessionId: string, name: string) => session(sessionId).repositories!.find((binding) => binding.name === name)!.root.root;
-  return { ...fixture, projects, folderId, session, chat, root, pulls, writes, bare, headSha, fail: (name: string, on = true) => { if (on) failing.add(name); else failing.delete(name); },
+  /** Pushes a member's branch and opens its pull request outside Moguri, as an agent's own `gh pr create` does. */
+  const openOutside = (sessionId: string, name: string, number: number) => {
+    const path = root(sessionId, name), branch = git(path, "branch", "--show-current"); git(path, "push", "-q", "origin", branch);
+    pulls.get(name)!.push({ number, title: "Generated outside", body: "", state: "open", draft: true, merged: false, head: branch, base: "main" });
+  };
+  return { ...fixture, openOutside, projects, folderId, session, chat, root, pulls, writes, bare, headSha, fail: (name: string, on = true) => { if (on) failing.add(name); else failing.delete(name); },
     commit: async (sessionId: string, name: string, file: string) => {
       const path = root(sessionId, name); await writeFile(join(path, file), `Generated ${file}\n`);
       git(path, "add", "--", file); git(path, "commit", "-q", "-m", `Generated ${file}`);

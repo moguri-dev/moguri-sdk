@@ -4,6 +4,14 @@ import type { MoguriSdk } from "./index.ts";
 import { sessionShortId } from "./session-ids.ts";
 
 export { sessionSlashCommands } from "../../protocol/src/slash-commands.ts";
+/** A group chat's repository named first in an argument, by name or project ID, and the text after it. Null in a single-project chat. */
+export function groupRepository(session: Session, argument: string, usage: string): { projectId: string; rest: string } | null {
+  if (!session.repositories) return null;
+  const lower = `${argument.trim().toLowerCase()} `, found = session.repositories.flatMap((binding) => [binding.projectId, binding.name].flatMap((key) =>
+    lower.startsWith(`${key.toLowerCase()} `) ? [{ projectId: binding.projectId, rest: argument.trim().slice(key.length).trim(), length: key.length }] : [])).sort((left, right) => right.length - left.length)[0];
+  if (!found) throw new ClientError("group_repository", `Use ${usage} with one of this chat's repositories: ${session.repositories.map((binding) => binding.name).join(", ")}.`);
+  return { projectId: found.projectId, rest: found.rest };
+}
 const json = (value: unknown): SlashResult => ({ kind: "text", text: JSON.stringify(value, null, 2) });
 
 export async function sessionSlash(sdk: MoguriSdk, session: Session, command: { name: string; argument: string }, client: CommandClient): Promise<SlashResult | null> {
@@ -46,6 +54,20 @@ export async function sessionSlash(sdk: MoguriSdk, session: Session, command: { 
       const child = sdk.getState().snapshot?.sessions.find((value) => value.id === started.id);
       const scope = !child ? "linked session" : child.projectFolderId ? "linked group session" : "linked single-project session";
       return ok(`Started a ${scope} in ${target[0].name} (${started.id}). This session can message it and wait for its result.`);
+    }
+    case "orchestrator": {
+      if (argument !== "on" && argument !== "off") throw new ClientError("orchestrator_input", "Use /orchestrator on or /orchestrator off in a chat of a project group.");
+      await sdk.sessions.orchestrate(session.id, argument === "on");
+      return ok(argument === "on" ? "This chat now orchestrates its project group. It can read the group's other chats and send them work." : "This chat no longer orchestrates its project group.");
+    }
+    case "pr": {
+      if (!session.repositories) return null;
+      if (argument.startsWith("open ") && argument.slice(5).trim()) {
+        const opened = await sdk.sessions.openGroupPrs(session.id, { title: argument.slice(5).trim(), body: "" }, true);
+        return { kind: "text", text: opened.map((entry) => `${entry.name}: ${entry.result}${entry.url ? ` ${entry.url}` : ""}${entry.reason ? ` (${entry.reason})` : ""}`).join("\n") };
+      }
+      if (argument) throw new ClientError("group_pr_input", "Use /pr to list this chat's pull requests, or /pr open TITLE to push every changed repository and open a draft for each.");
+      return { kind: "text", text: (await sdk.sessions.groupPrs(session.id)).map((entry) => `${entry.name}: ${entry.state}${entry.branch ? ` on ${entry.branch}` : ""}${entry.pullRequest ? ` ${entry.pullRequest.url}` : ""}${entry.reason ? ` (${entry.reason})` : ""}`).join("\n") };
     }
     case "sessions-bulk": {
       if (argument.startsWith("review ")) return json(await sdk.sessions.bulkPreview(parse(BulkSessionInputSchema, JSON.parse(argument.slice(7)))));

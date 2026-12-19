@@ -319,7 +319,8 @@ export class MyWorkRuntime {
     const matches = (origin: import("../../../packages/protocol/src/github-workflows.ts").GithubSessionOrigin | undefined) =>
       origin?.source.kind === "pull" && origin.source.number === number && origin.source.repository.toLowerCase() === source.repository.toLowerCase() &&
       origin.accountId === source.accountId && equal(githubSourceOwner(origin.binding), githubSourceOwner(source.binding));
-    return state.sessions.filter((session) => session.projectId === source.binding.projectId && session.workspaceId === source.binding.workspaceId &&
+    return state.sessions.filter((session) => (session.repositories ?? [{ projectId: session.projectId, workspaceId: session.workspaceId }]).some((member) =>
+      member.projectId === source.binding.projectId && (member.workspaceId ?? null) === source.binding.workspaceId) &&
       (session.prUrl?.toLowerCase() === url.toLowerCase() && matches(session.githubSource) ||
         watches.some((operation) => operation.originSessionId === session.id) ||
         session.prAssociations?.some((association) => association.scope.url.toLowerCase() === url.toLowerCase() && matches(association.source)))).map((session) => session.id);

@@ -2911,7 +2911,7 @@ moguri#136, agento11y integration).
 - **Sessions in other projects.** A Local session can start a linked session
   in another project (`session.project.spawn`, or the `start_project_session`
   tool). The tool always asks the user, even under automatic approvals or an
-  allow rule. The link is a user-origin parent/child coordination link, so
+  allow rule (D111 allows it when the user's prompt names the project). The link is a user-origin parent/child coordination link, so
   the parent can message and wait for the child like any other child. When
   both projects share a group, the child is a group-level session over the
   group's folders. Since D91 agent harnesses get the same tool.
@@ -2957,7 +2957,7 @@ moguri#136, agento11y integration).
   only when the tool says it is not in Moguri.
 - **Policy.** Each call goes through the harness's normal approval path with
   the same Moguri subject as Moguri's own loop. `start_project_session` always
-  asks (D89), deny rules win, and a call Moguri did not approve with exactly
+  asks (D89, changed by D111), deny rules win, and a call Moguri did not approve with exactly
   those arguments runs nothing. Codex asks through an MCP elicitation; Moguri
   answers only its own server's questions. An ACP agent may ask twice in
   Manual: once through its own permission request and once through Moguri.
@@ -3163,7 +3163,7 @@ and `Session.groupRoot`; the 131 lineage check refuses them in older state.
   ACP agents keep refusing group chats until qualified (superseded by D101).
 - **Not yet.** A worktree group chat stays Local. Adding a repository to an
   existing group chat, a typed "can this group start" check, and per-repository
-  PRs are follow-ups; existing group chats keep their captured original roots.
+  PRs are follow-ups (done in D101 and D111); existing group chats keep their captured original roots.
 
 ## D98. Slow commands and network reads are waited for, not failed
 
@@ -3735,3 +3735,46 @@ linked pull request could never leave its chat.
   continues.
 - **Not on phones yet.** The phone gateway refuses the command. Phones show the
   result.
+
+## D111. A group chat opens a draft pull request per repository, and one chat can orchestrate the group
+
+**Decision, 2026-12-19.** Owner request. Protocol 135. Changes D89 and D91,
+where starting a session in another project always asked.
+
+- **One command for all pull requests.** `session.group_prs.open` pushes the
+  branch of every changed repository of a Local group chat and opens one draft
+  pull request for each. Repositories without commits get none. Agents get the
+  same as the `open_pull_requests` tool, so they don't have to run `gh` once per
+  repository.
+- **Nothing is pushed half-ready.** If a changed repository still has
+  uncommitted work, the request is refused before the first push and names it.
+- **Safe to run again.** A repository that already has an open pull request gets
+  the new commits, never a second pull request. One repository can fail without
+  stopping the others; the result says which and why, and a retry does the rest.
+- **Linked to each other.** Each body ends with a "Related pull requests" list
+  between two HTML comments. Only that part is ever rewritten. GitHub then shows
+  the cross-references by itself. Merging them together stays with the user:
+  GitHub has no atomic merge across repositories.
+- **Same rules as a single repository.** Each push and pull request goes through
+  the GitHub workflow service as that member, so its deny rules, approvals and
+  records apply. A refused repository is reported as failed.
+- **Links belong to a repository.** `session.pr.associate` takes `repository`,
+  branch detection looks at each member worktree, and a chat counts as merged
+  only when none of its pull requests is still open.
+- **One orchestrator per project group.** `session.orchestrator` is a user
+  command. That chat sees the group's other chats, reads their state and
+  transcripts, and sends them work, queued or steered into the running turn. It
+  can't stop, hold or resume them, or answer their questions and approvals.
+  Membership is read live: moving a project out of the group ends it.
+- **Why a role and not more coordination links.** Links are per pair and need a
+  review each time, which does not work for chats the user starts later. The
+  role is one visible switch, and it ends when it is turned off.
+- **Naming a project is permission to start there.** `start_project_session`
+  skips the question when the prompt the user typed for this turn names exactly
+  that project. Names that are also ordinary words need a marker, such as quotes
+  or "the docs repo". Text from issues, automations, other chats and tools never
+  counts. A deny rule or an explicit ask rule still wins.
+- **Not yet.** Phones can't use the new commands. Pull request follow-ups stay
+  off for group chats.
+- **Reuse.** The GitHub workflow service, coordination messages, the queue and
+  the Git worktrees of D97. No new library.
