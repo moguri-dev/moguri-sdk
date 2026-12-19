@@ -243,11 +243,12 @@ test("an agent's wait on its own commit resumes the chat after a restart with Gi
     peer = await new MoguriSdk(restarted.connection).ready();
     assert.match(await executeAutomationsCommand(peer, "list"), /Waiting\nCI on generated\/project@/);
     github.checks = [{ ...check("generated build", "timed_out"), head_sha: head }]; github.runs = [workflow(1, "completed", "timed_out", { head_sha: head })];
-    await waitFor(() => { clock.advanceBy(20_000); return peer!.watches.list()[0]?.deliveredId; });
+    await waitFor(() => { clock.advanceBy(20_000); return peer!.watches.list().find((value) => value.id === watch.id)?.deliveredId; });
     await waitFor(() => fixture.requests.length > sent && !restarted!.controller.snapshot().sessions.find((value) => value.id === fixture.sessionId)!.turnId);
     const prompt = JSON.stringify(fixture.requests[sent]);
     assert.match(prompt, /generated build/); assert.match(prompt, /timed_out/); assert.match(prompt, /Report the result/);
-    assert.equal(peer.watches.active().length, 0);
+    // The scripted model waits again in the resumed turn, so only the first wait has ended.
+    assert.ok(!peer.watches.active().some((value) => value.id === watch.id));
   } finally { peer?.disconnect(); restoreSupervision(); await restarted?.close(); await fixture.close(); }
 });
 
