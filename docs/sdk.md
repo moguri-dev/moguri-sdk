@@ -497,7 +497,11 @@ them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
 what a paired phone may send, matching the mobile client's `scope.ts`. Since
 protocol 131 that adds `session.create` (only `projectId`, a project ID or null
 for a free chat), `queue.add` (without `client`), `queue.edit` (without
-`attachments`), `queue.reorder` and `queue.remove`. Routes, events and threat model:
+`attachments`), `queue.reorder` and `queue.remove`. Protocol 134 adds the session
+panes: `PHONE_PANE_COMMAND_TYPES`, `PHONE_QUERY_TYPES` with `phoneQueryViolation`,
+`PHONE_GITHUB_RESOURCES` and `PHONE_GITHUB_ACTIONS`. `PhoneNotification` gains the
+kind `stopped` and, while `notifications.previewContent` is on, `title` and
+`body`; `phoneNotificationKind` now takes the attention entry. Routes, events and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)

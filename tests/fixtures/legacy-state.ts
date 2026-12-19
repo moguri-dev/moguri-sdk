@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import type { startService } from "../../apps/service/src/server.ts";
-import { hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, PROTOCOL_VERSION, resolveControls, type StoredEvent } from "../../packages/protocol/src/index.ts";
+import { hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, PHONE_PANE_COMMAND_TYPES, PROTOCOL_VERSION, resolveControls, type StoredEvent } from "../../packages/protocol/src/index.ts";
 import { randomUUID } from "node:crypto";
 import type { ControlPlane } from "../../apps/service/src/controller.ts";
 import type { MoguriSdk } from "../../packages/sdk/src/index.ts";
@@ -403,11 +403,12 @@ export function removeGroupRepositoriesFixtureMarker(db: DatabaseSync, events: r
   removeSettingsFileFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='group_repositories_schema'");
 }
-/** Genuine 134 history (settings restorations, the instructions repository) cannot be relabelled. */
+/** Genuine 134 history (settings restorations, the instructions repository, a phone's pane commands) cannot be relabelled. */
 export function removeSettingsFileFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
   if (events.some((event) => event.event_type === "application.settings_restored" || event.event_type === "application.instructions_synced" ||
-    event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined)) {
-    throw new Error("Generate genuine pre-134 history; actual settings restorations or an instructions repository cannot be relabelled.");
+    event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined ||
+    event.event_type === "application.phone_command_admitted" && (PHONE_PANE_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType))) {
+    throw new Error("Generate genuine pre-134 history; actual settings restorations, an instructions repository or a phone's pane commands cannot be relabelled.");
   }
   db.exec("DELETE FROM retention_metadata WHERE id='settings_file_schema'");
 }
