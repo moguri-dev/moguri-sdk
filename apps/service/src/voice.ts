@@ -52,7 +52,7 @@ export class LocalDictation {
   private readonly transcribeLibrary: string;
   private readonly transcribeCommand: string[];
   private readonly digests = new Map<string, { fingerprint: string; digest: string }>();
-  private streaming?: { key: string; server: Promise<Recognizer>; ready: boolean; readonly owner?: Recognizer };
+  private streaming?: { key: string; server: Promise<Recognizer>; loading: AbortController; waiting: number; ready: boolean; readonly owner?: Recognizer };
   private active = new Map<string, { child: ChildProcess | null; stopping: boolean; ready: boolean; terminate?: (signal: NodeJS.Signals) => void }>();
   constructor(stateDir: string, private readonly options: SpeechOptions = {}) {
     this.executable = options.executable ?? fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "../../../.native/speech/bin/nemo-speech" : "./native/speech/bin/nemo-speech", import.meta.url));
@@ -233,41 +233,57 @@ export class LocalDictation {
     }
     return active;
   }
+  /** Loads the model ahead of use. Cancelling the preparation stops the load unless a capture is already waiting for it. */
   async prepare(settings: UserSettings["voice"], signal: AbortSignal): Promise<void> {
+    try { await this.recognizer(settings, signal); }
+    catch (error) {
+      if (signal.aborted && this.streaming && !this.streaming.ready && !this.streaming.waiting) await this.close();
+      throw error;
+    }
+  }
+  /** The load outlives the capture that started it: a cancelled capture neither waits for a cold model nor makes the next one start over. */
+  private async recognizer(settings: UserSettings["voice"], signal: AbortSignal): Promise<Recognizer> {
     const active = await this.verify(signal, settings);
     if (active.source === "managed" && settings.language !== "auto" && !VOICE_LOCALES.some((locale) => locale.code === settings.language && locale.tier !== "adaptation")) {
       throw new MoguriError("speech_language", "Choose auto or a qualified ready/broad-coverage locale.");
     }
     const key = this.recognizerKey(active, settings.backend);
-    if (this.streaming?.key !== key || (await this.streaming.server).closed) {
-      await this.close();
-      let owner: Recognizer | undefined;
-      const own = (recognizer: Recognizer) => { owner = recognizer; };
-      const server: Promise<Recognizer> = active.runtime === "nemo-speech" ?
-        startSpeechServer(this.executable, this.options.prefixArgs ?? [], active.path, settings.backend, signal, (value) => own({
-          get closed() { return value.closed; }, close: () => value.close(), open: (language, streamSignal, changed) => openSpeechStream(value, language, streamSignal, changed) })).then(() => owner!) :
-        loadTranscribeModel(this.transcribeCommand, active.path, settings.backend, signal, (value) => own({
-          get closed() { return value.closed; }, close: () => value.close(), open: (_language, streamSignal, changed) => openTranscribeStream(value, streamSignal, changed) })).then(() => owner!);
-      this.streaming = { key, ready: false, server, get owner() { return owner; } };
-    }
-    const owned = this.streaming!;
-    let server: Recognizer;
-    try { server = await owned.server; } catch (error) {
-      if (this.streaming === owned && !(error instanceof MoguriError && error.code === "speech_partial")) this.streaming = undefined;
-      throw error;
-    }
-    owned.ready = !server.closed;
+    while (this.streaming && (this.streaming.key !== key || this.streaming.owner?.closed)) await this.close();
     signal.throwIfAborted();
+    const owned = this.streaming ??= this.load(key, active, settings.backend);
+    owned.waiting++;
+    const cancelled = Promise.withResolvers<never>(), abort = () => cancelled.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      signal.throwIfAborted();
+      const server = await Promise.race([owned.server, cancelled.promise]);
+      owned.ready = !server.closed;
+      return server;
+    } finally { owned.waiting--; signal.removeEventListener("abort", abort); }
+  }
+  private load(key: string, active: ActiveModel, backend: UserSettings["voice"]["backend"]) {
+    let owner: Recognizer | undefined;
+    const own = (recognizer: Recognizer) => { owner = recognizer; };
+    const loading = new AbortController();
+    const server: Promise<Recognizer> = active.runtime === "nemo-speech" ?
+      startSpeechServer(this.executable, this.options.prefixArgs ?? [], active.path, backend, loading.signal, (value) => own({
+        get closed() { return value.closed; }, close: () => value.close(), open: (language, streamSignal, changed) => openSpeechStream(value, language, streamSignal, changed) })).then(() => owner!) :
+      loadTranscribeModel(this.transcribeCommand, active.path, backend, loading.signal, (value) => own({
+        get closed() { return value.closed; }, close: () => value.close(), open: (_language, streamSignal, changed) => openTranscribeStream(value, streamSignal, changed) })).then(() => owner!);
+    const owned = { key, ready: false, waiting: 0, loading, server, get owner() { return owner; } };
+    void server.catch((error: unknown) => {
+      if (this.streaming === owned && !(error instanceof MoguriError && error.code === "speech_partial")) this.streaming = undefined;
+    });
+    return owned;
   }
   async stream(jobId: string, settings: UserSettings["voice"], signal: AbortSignal, changed: (text: string) => void) {
     if (!jobId) throw new MoguriError("speech_scope", "Streaming recognition needs its exact capture owner.");
-    await this.prepare(settings, signal);
-    const owned = this.streaming!, server = await owned.server, active = this.selected(settings);
+    const server = await this.recognizer(settings, signal), owned = this.streaming, active = this.selected(settings);
     const language = active.source === "managed" ? settings.language : "auto";
     const stream = await server.open(language, signal, changed);
     return { append: stream.append,
       finish: async () => ({ ...await stream.finish(), modelId: active.id, language, source: "local" as const }),
-      cancel: async () => { await stream.cancel(); if (signal.aborted && this.streaming === owned) this.streaming = undefined; },
+      cancel: async () => { await stream.cancel(); if (signal.aborted && server.closed && this.streaming === owned) this.streaming = undefined; },
     };
   }
   /** Explicit, read-only search of model caches or one chosen file/folder. Results are not saved. */
@@ -292,7 +308,11 @@ export class LocalDictation {
   }
   async close(): Promise<void> {
     const owned = this.streaming;
-    if (owned) { await (owned.owner ?? await owned.server).close(); if (this.streaming === owned) this.streaming = undefined; }
+    if (!owned) return;
+    owned.loading.abort();
+    try { await (owned.owner ?? await owned.server).close(); }
+    catch (error) { if (!(error instanceof Error && error.name === "AbortError")) throw error; }
+    if (this.streaming === owned) this.streaming = undefined;
   }
   async transcribe(jobId: string, source: string | "microphone", settings: UserSettings["voice"], signal: AbortSignal, progress: (message: string) => void = () => {}): Promise<{ text: string; modelId: string; language: string; source: "local" }> {
     if (source === "microphone" && settings.inputDeviceId && settings.inputDeviceId !== "default") throw new MoguriError("speech_input_device", "This native capture supports only the default microphone. Use the selected device through desktop capture, or explicitly choose Default in Voice settings. No device was substituted.", 409);

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { encodeSpeechWav } from "../packages/protocol/src/audio.ts";
@@ -115,6 +116,24 @@ test("streamed client capture returns partial text before release and commits on
     assert.equal(events.includes(Buffer.from(pcm).toString("base64")), false);
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("every sample sent and finished before a slow model is ready reaches the recognizer in order", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "moguri-generated-early-pcm-")), received = join(directory, "received.pcm");
+  const { fixture, sdk } = await captureFixture(["--listener-delay", "1000", "--pcm-log", received]);
+  try {
+    const lease = await sdk.voice.startCapture(fixture.sessionId, undefined, { streaming: true });
+    const samples = Int16Array.from({ length: 20_000 }, (_, index) => index + 1), frame = 4096;
+    let sequence = 0;
+    for (let offset = 0; offset < samples.length; offset += frame) {
+      const part = samples.slice(offset, offset + frame);
+      await sdk.voice.appendCapture(fixture.sessionId, lease.id, lease.token, ++sequence, new Uint8Array(part.buffer));
+    }
+    await sdk.voice.finishCapture(fixture.sessionId, lease.id, lease.token, sequence);
+    await assert.rejects(readFile(received), { code: "ENOENT" }, "the recognizer must still be starting");
+    assert.equal((await sdk.jobs.wait(lease.id)).status, "completed");
+    assert.deepEqual(await readFile(received), Buffer.from(samples.buffer));
+  } finally { sdk.disconnect(); await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test("paged and JSON-escaped transcripts are reviewed and inserted completely, without submitting a model request", async () => {

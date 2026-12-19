@@ -3439,6 +3439,50 @@ events, and never mixed with Moguri's cost estimates or budgets.
 - **Left open.** Several accounts for one agent, and offering another account or
   model at a limit.
 
+## D106. Dictation records from the keypress, and chats switch without waiting
+
+**Decision, 2026-12-19.** Owner request. Protocol 134, no new events or
+commands.
+
+**Dictation.** First and last words were lost although the model was fine. The
+microphone opened only after the capture was admitted, the whole snapshot was
+read again and an audio graph was ready. An early release threw the recording
+away, and an empty or cancelled dictation stopped the loaded model.
+
+- **Capture first.** The desktop opens the microphone with the keypress or
+  click, beside `voice.startCapture`. Audio waits in order in the app until the
+  capture is admitted, and in the service until the model is loaded. If the
+  capture is refused, the audio is dropped and the microphone closes.
+- **Direct audio.** The desktop reads the microphone track itself
+  (`MediaStreamTrackProcessor`) and resamples to 16 kHz without gaps between
+  frames. The AudioContext and worklet are gone. Echo cancellation, noise
+  suppression and automatic gain are off, because they are made for calls.
+- **The last word.** After the stop, audio is read until it covers 200 ms past
+  the release, for at most 1.5 seconds. Only then is the capture finished.
+- **Listening means listening.** The state appears with the first real audio
+  frame, not when a job exists.
+- **Warm model.** A cancelled capture or one without words keeps the recognizer
+  loaded. It is unloaded when a real failure happens, the model changes, voice
+  is turned off or the service stops. There is no idle unload, as before.
+- **What remains.** The time the device needs to open cannot be recovered. Only
+  a microphone that is already open would close that gap. That stays the
+  separate opt-in for a focused composer and is off by default.
+
+**Switching chats.** The budget is 200 ms from the click to the chat's newest
+messages and its own draft being visible and usable, with a target of 100 ms.
+
+- **No waiting for the service.** The switch used to wait until the previous
+  chat's draft was saved. Every chat keeps its own draft editor, which saves in
+  the background and tries again after a reconnect.
+- **Newest messages first.** A transcript first shows its newest 12 readable
+  messages, then adds the rest of the newest 150 in small steps that can be
+  interrupted.
+- **Parse once.** Message Markdown is parsed again only when its text changes,
+  not with every app update.
+- **Isolation.** The snapshot already in the app is the cached view, read by
+  chat id. Nothing is copied between chats, so a message, draft or approval
+  cannot appear under another chat.
+
 ## D107. Dashboard parts load on their own, and status filters cover every state
 
 **Decision, 2026-12-19.** Owner request. Protocol 134; no new events, commands,

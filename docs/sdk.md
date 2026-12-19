@@ -939,6 +939,10 @@ shortcut release from finishing a newer click-owned capture.
 Finish acknowledges flush intent; await the original job separately for the
 exact completed transcript. Frames are mono 16-kHz PCM16, bounded per frame and
 capture, authenticated with the transient original nonce, never journaled.
+Append and finish are accepted as soon as the capture is admitted: frames wait
+in order while the model loads, so a client can open its microphone beside
+`startCapture` and send what it already heard. A cancelled capture or one without
+words (`speech_empty`) leaves the model loaded for the next capture (D106).
 `DraftEditor.startDictation` guards the provisional insertion span against
 concurrent/foreign edits. Batch WAV upload and reviewed transcript insertion
 remain separate APIs. Reconnect/restart cannot replay PCM, and cancelling a
