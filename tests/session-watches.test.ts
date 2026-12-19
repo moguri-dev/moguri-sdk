@@ -255,6 +255,7 @@ test("prompts carry their own local clock and rebuild to the same text; slash co
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated first prompt."); await fixture.terminal();
+    await assert.rejects(() => sdk.watches.create(fixture.sessionId, { kind: "checks" }), /name the repository/, "a project outside Git has no checkout to take from");
     const set = await executeSlash(sdk, fixture.sessionId, "/clock 24h", "tui"); assert.equal(set.kind, "ok");
     assert.equal(sdk.settings.get()!.values.interactions.clock, "24h");
     await fixture.send("Generated second prompt."); await fixture.terminal();

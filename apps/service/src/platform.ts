@@ -1059,7 +1059,12 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     const found = await Promise.all(bindings.map(async ({ projectId, workspaceId }) => {
       const scope = { projectId, workspaceId: workspaceId ?? null };
       await this.managed.assert(scope);
-      const root = this.managed.project({ ...scope, repositories: undefined }).path, branch = await readBranchHead(root, signal);
+      const root = this.managed.project({ ...scope, repositories: undefined }).path;
+      const branch = await readBranchHead(root, signal).catch((error: unknown) => {
+        // A folder without its own repository has no checkout on GitHub. Any other failure may pass, so it must not end as "none".
+        if (error instanceof MoguriError && (error.code === "workspace_git_root" || error.code === "program_failed" && /not a git repository/i.test(error.message))) return null;
+        throw error;
+      });
       const configured = (this.snapshot().projectConfigurations.find((value) => value.projectId === projectId) ?? defaultProjectConfiguration(projectId)).values.repo.githubAccess;
       return branch ? [{ repository: branch.repository, head: branch.head, root, access: this.github.controllerAccountAllowed() ? "gh-cli" as const : configured }] : [];
     }));
