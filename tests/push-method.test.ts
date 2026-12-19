@@ -142,12 +142,14 @@ test("updating keeps HTTPS for projects that pushed over HTTPS and gives new one
       await mkdir(root); if (name !== "plain") { git(root, ["init"]); git(root, ["remote", "add", "origin", name === "ssh" ? SSH : HTTPS]); }
       ids[name] = (await app.sdk.command({ type: "project.add", path: root })).id!;
     }
+    const revision = async () => (await app.sdk.projects.configuration(ids.https!)).configuration.revision, reviewed = await revision();
     await app.close();
     const db = new DatabaseSync(join(stateDir, "state.sqlite"));
     removeSettingsFileFixtureMarker(db); db.exec("PRAGMA user_version=133"); db.close();
     const hidden = join(directory, "elsewhere"); execFileSync("/bin/mv", [roots.missing!, hidden]);
     app = await open();
     assert.deepEqual(await Promise.all(["https", "ssh", "plain", "missing"].map((name) => method(app.sdk, ids[name]!))), ["https", undefined, undefined, undefined]);
+    assert.equal(await revision(), reviewed, "reviews and repositories bound to the project's settings stay valid");
     const later = join(directory, "later"); await mkdir(later); git(later, ["init"]); git(later, ["remote", "add", "origin", HTTPS]);
     const added = (await app.sdk.command({ type: "project.add", path: later })).id!;
     const { configuration } = await app.sdk.projects.configuration(ids.https!), { pushMethod: _method, ...repo } = configuration.values.repo;

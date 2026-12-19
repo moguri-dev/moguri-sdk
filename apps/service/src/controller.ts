@@ -1673,7 +1673,8 @@ export class ControlPlane extends EventEmitter {
       identity = { device: String(state.dev), inode: String(state.ino) };
     }
     const key = [this.profileId, session.projectId, session.workspaceId, env];
-    const scopeDigest = frameDigest([key, root, identity, configuration.revision, configuration.values.repo, this.projection.policy.revision]);
+    const { pushMethod: _, ...repo } = configuration.values.repo;
+    const scopeDigest = frameDigest([key, root, identity, configuration.revision, repo, this.projection.policy.revision]);
     return { scopeKey: frameDigest(key), scopeDigest, profileId: this.profileId, projectId: session.projectId, workspaceId: session.workspaceId, env, root, access: configuration.values.repo.githubAccess, ...(remote ? { remote } : {}) };
   }
   private memoryTarget(session: Session): MemoryTarget {
@@ -6683,7 +6684,8 @@ export class ControlPlane extends EventEmitter {
       try {
         if (!await pushesOverHttps(project.path)) return;
         const configuration = structuredClone(this.platform.sessions.projects.configuration(projectId));
-        configuration.revision++; configuration.values.repo.pushMethod = "https";
+        // Same revision: it only writes down how the project already pushes. A new one would void every review and repository bound to it.
+        configuration.values.repo.pushMethod = "https";
         events.push({ event_type: "project.configured", profile_id: this.profileId, project_id: projectId, payload: { configuration } });
       } catch (error) {
         console.error("A project's push remote could not be read; its push method is checked again at the next start:", error instanceof MoguriError ? error.code : "push_method");
