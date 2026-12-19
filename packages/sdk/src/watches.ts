@@ -1,7 +1,7 @@
 import { ClientError } from "../../client/src/index.ts";
 import {
   clockHours, describeClock, formatDayTime, formatUpcoming, localTimeZone, parseTimer, watchActive, watchState, watchTitle, watchUrl,
-  type ClockHours, type SessionWatch, type SlashResult, type WatchRequest,
+  type ClockHours, type SessionWatch, type SlashResult, type StatusLabel, type WatchRequest,
 } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
@@ -32,6 +32,13 @@ export type WatchesApi = ReturnType<typeof createWatchesApi>;
 export function watchWhen(watch: SessionWatch, options: { hours?: ClockHours; timeZone?: string; now?: number } = {}): string {
   if (!watchActive(watch)) return "";
   return watch.target.kind === "timer" ? `due ${formatUpcoming(watch.target.at, options)}` : watch.deadline ? `gives up ${formatUpcoming(watch.deadline, options)}` : "";
+}
+/** The wait's state with its tone. Only a result GitHub reported as good is shown as completed. */
+export function watchStatus(watch: SessionWatch): StatusLabel {
+  const verdict = watch.result?.verdict, tone: StatusLabel["tone"] = watch.status === "cancelled" ? "stopped" : watch.status === "blocked" ? "failed" :
+    verdict ? ["passed", "published", "due"].includes(verdict) ? "completed" : ["failed", "timed_out"].includes(verdict) ? "failed" : "partial" :
+      watch.observation?.state === "unreadable" ? "attention" : watch.observation?.state === "running" ? "running" : "queued";
+  return { label: watchState(watch), tone };
 }
 /** A readable list of waits, shared by the TUI and CLI. */
 export function watchesSummary(watches: readonly SessionWatch[], options: { hours?: ClockHours; timeZone?: string; now?: number; sessionName?: (id: string) => string } = {}): string {

@@ -497,7 +497,7 @@ and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orch
 | `watches.create(sessionId, request)` | `{ kind: "checks" \| "run" \| "release" \| "timer", ... }`. Anything left out of a GitHub request comes from the session: its PR, its branch, its repository. A timer takes `delayMinutes`, or local `at` with an optional `timeZone`, plus a `note` or a `script`. |
 | `watches.cancel(idOrPrefix, expectedRevision?)` | Ends an active wait. Nothing resumes the session for it. |
 
-`watchTitle`, `watchState`, `watchUrl` and `watchWhen` give every client the same
+`watchTitle`, `watchStatus`, `watchState`, `watchUrl` and `watchWhen` give every client the same
 words and links. `watchesSummary`, `waitsSlash`, `timerSlash` and `clockSlash`
 back `/waits`, `/timer` and `/clock`; `/automations` lists active waits first.
 
