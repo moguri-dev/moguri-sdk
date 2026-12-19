@@ -400,7 +400,16 @@ export function removeGroupRepositoriesFixtureMarker(db: DatabaseSync, events: r
   if (events.some((event) => event.event_type === "session.repositories_changed")) {
     throw new Error("Generate genuine pre-133 history; actual group chat repository changes cannot be relabelled.");
   }
+  removeSettingsFileFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='group_repositories_schema'");
+}
+/** Genuine 134 history (settings restorations, the instructions repository) cannot be relabelled. */
+export function removeSettingsFileFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "application.settings_restored" || event.event_type === "application.instructions_synced" ||
+    event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined)) {
+    throw new Error("Generate genuine pre-134 history; actual settings restorations or an instructions repository cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='settings_file_schema'");
 }
 /** Genuine 131 history (usage-limit interruptions, the continue-after-limit setting) cannot be relabelled. */
 export function removeHarnessLimitsFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {

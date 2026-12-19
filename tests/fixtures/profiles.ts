@@ -7,12 +7,13 @@ import type { PlatformOptions } from "../../apps/service/src/platform.ts";
 import { fixtureProvider, generatedNodeSupervision } from "../fixture.ts";
 import { legacySessionControlsJournal } from "./legacy-session-controls-journal.ts";
 
-export async function profileFixture(extra?: (profileId: string, directory: string) => PlatformOptions, workerPath?: string, holdAfterTool = false, legacySessionControls = false) {
+export async function profileFixture(extra?: (profileId: string, directory: string) => PlatformOptions, workerPath?: string, holdAfterTool = false, legacySessionControls = false, globalFiles = false) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-profiles-")), stateDir = join(directory, "state"), key = Buffer.alloc(32, 0x6a);
   const home = join(directory, "home"); await mkdir(home);
+  const configHome = join(directory, "config-home"); if (globalFiles) await mkdir(configHome);
   const providers = await Promise.all([fixtureProvider({ maxOutputTokens: 128, exposeModels: true, holdAfterTool }), fixtureProvider({ maxOutputTokens: 128, exposeModels: true, holdAfterTool }), fixtureProvider({ maxOutputTokens: 128, exposeModels: true, holdAfterTool })]);
   const assigned = new Map<string, typeof providers[number]>([["default", providers[0]!]]), vaults = new Map<string, Map<string, string>>();
-  const options = { stateDir, retentionKey: key, workerPath, profiles: {
+  const options = { stateDir, retentionKey: key, workerPath, ...(globalFiles ? { configHome } : {}), profiles: {
     provider: (id: string) => {
       let provider = assigned.get(id);
       if (!provider) { provider = providers[assigned.size]; if (!provider) throw new Error("Generated provider pool exhausted"); assigned.set(id, provider); }
@@ -43,7 +44,7 @@ export async function profileFixture(extra?: (profileId: string, directory: stri
     await client.command({ type: "draft.save", sessionId: id, expectedRevision: current.draft.revision, text, attachments: [] });
     await client.command({ type: "message.send", sessionId: id, expectedRevision: current.draft.revision + 1, delivery: "queue" });
   };
-  return { directory, stateDir, key, options, providers, assigned, vaults, service, sdk, clients, create, session, send,
+  return { directory, configHome, stateDir, key, options, providers, assigned, vaults, service, sdk, clients, create, session, send,
     close: async (retain = false) => {
       for (const client of clients) client.disconnect(); await service.close(); restoreJournal();
       for (const provider of providers) await provider.close();

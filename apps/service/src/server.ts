@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { chmod, lstat, mkdir, open, realpath, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -24,6 +24,7 @@ import { assertOwnedServiceFile, readPrivateServiceFile, readServiceGeneration, 
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
 import { LoopDelay } from "./loop-delay.ts";
 import { PhoneGateway, type PhoneGatewayOptions } from "./phone-gateway.ts";
+import { SettingsFileRuntime } from "./settings-file.ts";
 
 const authenticateSchema = Type.Object({
   type: Type.Literal("authenticate"), protocolVersion: Type.Literal(PROTOCOL_VERSION),
@@ -97,6 +98,8 @@ export interface ServiceOptions {
   virtualDisk?: VirtualDiskOptions;
   /** D86. The phone gateway listener: a port override (0 in tests) and the built mobile client it serves. */
   phone?: PhoneGatewayOptions;
+  /** D102. The home whose `.moguri` folder holds the global settings and instructions files; omitted leaves that folder alone. */
+  configHome?: string;
 }
 // One event type dominating a large history means a background writer is appending unchanged state, which slows every start.
 export const HISTORY_WARNING = { events: 50_000, dominantShare: 0.5, bytes: 1024 ** 3, readyMs: 5_000 };
@@ -207,6 +210,7 @@ export async function startService(options: ServiceOptions) {
       for (const socket of authenticated.keys()) sendDisk(socket);
     };
     const changed = (profileId: string, events: StoredEvent[]) => {
+      application?.settingsFile?.noticed(profileId, events);
       phone?.publish(profileId, events);
       for (const [socket, scope] of authenticated) {
         if (profileId === GLOBAL_PROFILE_ID) { send(socket, { type: "invalidate" }); continue; }
@@ -258,6 +262,7 @@ export async function startService(options: ServiceOptions) {
       changed,
     });
     diskProfiles = profiles;
+    const cleanInstall = !profiles.catalog().profiles.length && store.historyHealth().events === 0;
     controller = await profiles.initialize();
     const control = controller;
     const rootProfiles = profiles;
@@ -284,7 +289,7 @@ export async function startService(options: ServiceOptions) {
     }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
     const phoneGateway = phone;
     application = new ApplicationRuntime(store, () => changed(GLOBAL_PROFILE_ID, []), {
-      resourceBase, storage, updates: options.updates, facts: () => rootProfiles.maintenanceFacts(), disk, phone: phoneGateway,
+      resourceBase, storage, updates: options.updates, facts: () => rootProfiles.maintenanceFacts(), disk, phone: phoneGateway, configHome: options.configHome,
       quiesce: () => { quiescing ??= rootProfiles.close({ preserveTerminals: true }); void quiescing.catch((error: unknown) => console.error("Relocation quiescence is unconfirmed:", error instanceof Error ? error.message : "owned profile cleanup failed")); },
     });
     const rootApplication = application;
@@ -308,6 +313,13 @@ export async function startService(options: ServiceOptions) {
       const result = performCommand(envelope, owner).finally(() => pendingCommands.delete(key));
       pendingCommands.set(key, { digest: hash, result }); return result;
     };
+    const settingsFile = rootApplication.settingsFile = new SettingsFileRuntime(store.view(GLOBAL_PROFILE_ID), options.configHome, {
+      catalog: () => rootProfiles.catalog(), application: () => rootApplication.configuration(), material: (profileId) => rootProfiles.settingsMaterial(profileId),
+      snapshot: (profileId) => rootProfiles.snapshot(profileId), createProfile: (name, color) => rootProfiles.createReady(name, color),
+      execute: (profileId, command) => executeCommand({ id: randomUUID(), profileId, command }), changed: () => changed(GLOBAL_PROFILE_ID, []),
+    });
+    await settingsFile.start(cleanInstall);
+    rootApplication.instructions.follow(rootApplication.configuration().values.instructionsSource ?? null);
     const executeQuery = async (profileId: string, query: PlatformQuery, signal: AbortSignal, owner?: CommandOwner): Promise<PlatformResponse> => {
       if (owner && owner.profileId !== profileId) throw new MoguriError("command_profile", "The queued read cannot inherit another profile.", 403);
       owner?.guard(); signal.throwIfAborted();
@@ -318,6 +330,10 @@ export async function startService(options: ServiceOptions) {
           query.type === "application.storage.status" ? { type: query.type, storage: rootApplication.storage.status() } :
           query.type === "application.storage.preview" ? { type: query.type, review: await rootApplication.storage.preview(query.path) } :
           query.type === "application.virtual_disk.status" ? { type: query.type, disk: disk.status() } :
+          query.type === "application.instructions.status" ? { type: query.type, instructions: await rootApplication.instructions.status() } :
+          query.type === "application.settings.status" ? { type: query.type, settings: await settingsFile.status() } :
+          query.type === "application.settings.export" ? { type: query.type, export: settingsFile.export() } :
+          query.type === "application.settings.preview" ? { type: query.type, preview: await settingsFile.preview(query.path) } :
           query.type === "application.phone.status" ? { type: query.type, gateway: phoneGateway.status(profileId) } :
           { type: query.type, configuration: rootApplication.configuration() };
       } else if (isProfileQuery(query)) {

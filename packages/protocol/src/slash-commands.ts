@@ -173,7 +173,7 @@ export const slashCommands = [
   { name: "run", description: "Release a held prompt", argument: "ID" },
   { name: "settings", description: "Open shared settings" },
   { name: "theme", description: "List or select shared color palettes and Dark, Light or System mode", argument: "[list|PALETTE [dark|light|system]|dark|light|system]" },
-  { name: "runtime", description: "Inspect the encrypted store, idle-sleep helper and virtual disk", argument: "[power-retry|storage|storage-preview ABSOLUTE_PATH|disk|disk-size GB|disk-off]" },
+  { name: "runtime", description: "Inspect the encrypted store, idle-sleep helper, virtual disk, settings file and instructions repository", argument: "[power-retry|storage|storage-preview ABSOLUTE_PATH|disk|disk-size GB|disk-off|settings-file|settings-preview [PATH]|settings-import DIGEST confirm-replace [PATH]|instructions|instructions-from URL [REF] [PATH]|instructions-sync|instructions-off]" },
   { name: "notification-sounds", description: "Inspect or explicitly remove profile-owned sound snapshots; no playback", argument: "[list|read ID|remove ID SHA confirm-remove]" },
   { name: "updates", description: "Inspect public-release updates or explicitly check/cancel", argument: "[status|history|read ID|check|cancel ID]" },
   { name: "script-review", description: "Read complete script/advice, approve its safe assessment or explicitly force unsafe advice", argument: "[list|read ID|approve ID REVIEW_REV SHA SESSION_REV confirm-reviewed|force ID REVIEW_REV SHA SESSION_REV confirm-unsafe]" },

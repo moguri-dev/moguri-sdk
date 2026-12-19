@@ -3357,3 +3357,42 @@ D97). Protocol 133.
   (`restored`).
 - **Not yet.** Per-repository PR linking stays a desktop concern; Sandbox and
   Remote group worktrees are unchanged.
+
+## D102. Settings and main instructions live in `~/.moguri` and survive a reinstall
+
+**Decision, 2026-12-19.** Owner request. Protocol 134.
+
+The event store stays the source of truth. `~/.moguri` holds two plain files
+next to it that a person can read, back up or copy to another computer.
+
+- **`~/.moguri/settings.json`.** The service writes every profile's settings,
+  its projects with their settings, the app preferences, the allowed
+  environments and the global budget to this file shortly after each change and
+  when it stops. Paths below the home folder are written as `~/`. The file is
+  replaced in one step with mode 0600, and a link to a dotfiles folder is kept.
+- **Restore.** A service that starts without any history applies an existing
+  file before clients connect. Every part goes through its normal user command,
+  so the same checks apply as for a change made by hand. Projects whose folder
+  exists are added; the others wait as pending and get their settings when the
+  folder is added. An existing installation never reads the file back on its
+  own: it is imported after a preview, with the digest that was reviewed.
+- **What is not in the file.** API keys, sign-ins, MCP credentials, phone
+  pairings, the virtual disk, telemetry export and trust in workspace folders
+  or skills. A restore lists what to connect again. It never turns on a
+  provider, Sandbox, voice dictation or skill trust.
+- **Edits by hand.** If the file on disk is not what Moguri last wrote, it is
+  copied to `settings.previous.json` before it is replaced. The same happens to
+  a file from another version, which never blocks a start.
+- **Main instructions from Git.** The app preference `instructionsSource`
+  (`repository`, optional `ref` and `path`, default `AGENTS.md`) makes
+  `~/.moguri/AGENTS.md` follow that file. It is checked at start, every 30
+  minutes and on request, with the user's own Git credentials and no prompts.
+- **Offline.** The local copy is replaced only by a complete, valid file of at
+  most 64 KiB. Any failure keeps it in use and shows a reason. Text the
+  repository never supplied is first kept as `AGENTS.backup-<time>.md`.
+- **Reach.** D99 already reads `~/.moguri/AGENTS.md` for every project. Local
+  chats without a project now get it too.
+- **Isolation.** An explicit `MOGURI_STATE_DIR` leaves `~/.moguri` alone.
+  `MOGURI_AGENT_CONFIG_HOME` picks another home, and an empty value none.
+- **Reuse.** Git, the existing commands, `runProgram` and the clone URL check.
+  No new library. Migration to 134 adds a marker and changes no events.

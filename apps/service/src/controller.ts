@@ -12,6 +12,7 @@ import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyC
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
 import { ACP_CLIENT_VERSION, AcpAgentProvider, acpAutonomousReads, acpCommand, acpEditTool, acpPolicyCalls, acpReadOnlyTool } from "./acp-agent.ts";
 import { MOGURI_ACP_INSTRUCTIONS } from "./acp-agent-stream.ts";
+import type { SettingsMaterial } from "./settings-file.ts";
 import { agentWorkerMessage, type AgentParentMessage, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
 import { MOGURI_CLAUDE_INSTRUCTIONS } from "./claude-agent-stream.ts";
 import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harnessSessionCallName, harnessSessionTool } from "./harness-session-tools.ts";
@@ -23,7 +24,7 @@ import { unreviewedScriptCommand } from "./script-command-guard.ts";
 import { ExtraWorktrees } from "./extra-worktrees.ts";
 import { discoverConfigSync } from "./config-discovery.ts";
 import { harnessConfigProvider } from "../../../packages/protocol/src/config-discovery.ts";
-import { agentConfigHome } from "./project-policy.ts";
+import { agentConfigHome, mainInstructionContext } from "./project-policy.ts";
 import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
 import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
@@ -1608,7 +1609,7 @@ export class ControlPlane extends EventEmitter {
     if (!session.projectId) {
       if (!homeWorkspace(session)) return "";
       const root = session.homeRoot!.root;
-      return `\n<project-free-local-workspace>\n${JSON.stringify({ root, projectId: null, boundary: "Local host, not a sandbox",
+      return `${await mainInstructionContext()}\n<project-free-local-workspace>\n${JSON.stringify({ root, projectId: null, boundary: "Local host, not a sandbox",
         instructions: "Ordinary chat tools can read/write files and run approved commands here without a selected project. Home is not an implicit Git repository. Never borrow a previous project, enumerate Home automatically or silently authenticate. For GitHub operations use an explicitly targeted approved gh --repo owner/repo command, and git -C for an explicitly selected checkout. Interactive browser tools are available through mcp_gateway builtin discovery and browser_status; the actual user must open Browser and enable Agent control. Project-specific knowledge, continuation and publication still require a real project." }).replaceAll("<", "\\u003c")}\n</project-free-local-workspace>`;
     }
     if (session.controls.env === "Sandbox") {
@@ -5293,6 +5294,10 @@ export class ControlPlane extends EventEmitter {
   importMaterial(): Omit<ProfileImportSource, "profileId" | "name"> {
     return { settings: structuredClone(this.projection.settings.values), projects: structuredClone(this.projection.projects),
       hostedCredential: (id, signal) => this.provider.hostedCredential(id, signal), endpointToken: (endpoint, signal) => this.provider.endpointToken(endpoint, signal) };
+  }
+  /** D102. What the settings file keeps of this profile. */
+  settingsMaterial(): SettingsMaterial {
+    return { settings: this.projection.settings.values, projects: this.projection.projects, configurations: this.projection.projectConfigurations };
   }
   private importTarget() { return { profileId: this.profileId, settings: this.projection.settings.values, projects: this.projection.projects }; }
   private importSource(sourceProfileId: string): Promise<ProfileImportSource> {

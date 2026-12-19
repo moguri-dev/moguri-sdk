@@ -86,6 +86,8 @@ export const harnessLimitsSchemaMarker = HARNESS_LIMITS_SCHEMA;
 export const workspacePreferencesSchemaMarker = WORKSPACE_PREFERENCES_SCHEMA;
 /** Protocol 133 marker: group chat repository changes (`session.repositories_changed`) and the group readiness check (D101). */
 export const groupRepositoriesSchemaMarker = "group_repositories_schema";
+/** Protocol 134 marker: the settings file restorations and the Git source of the main instructions file (D102). */
+export const settingsFileSchemaMarker = "settings_file_schema";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -927,6 +929,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=133; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 134 only adds two event types and an optional application preference (D102); no stored row changes.
+      if (version < 134) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(settingsFileSchemaMarker);
+          this.db.exec("PRAGMA user_version=134; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1291,6 +1301,13 @@ export class EventStore {
       if (version >= 132) require(workspacePreferencesSchemaMarker, "workspace preferences");
       if (version < 133 && marker(groupRepositoriesSchemaMarker) !== undefined) throw new Error("Premature group repositories schema marker. Original state was preserved.");
       if (version >= 133) require(groupRepositoriesSchemaMarker, "group repositories");
+      if (version < 134 && marker(settingsFileSchemaMarker) !== undefined) throw new Error("Premature settings file schema marker. Original state was preserved.");
+      if (version >= 134) require(settingsFileSchemaMarker, "settings file");
+      if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.configured' ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined))) {
+        throw new Error("Actual instructions sources or settings restorations cannot become a pre-134 lineage. Original state was preserved.");
+      }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
       }

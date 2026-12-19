@@ -1,9 +1,11 @@
-import { isPhoneGatewayCommand, defaultApplicationPreferences, normalizeApplicationPreferences, GLOBAL_PROFILE_ID, MoguriError, type ApplicationCommand, type ApplicationConfiguration, type CommandEnvelope, type CommandResult, type EventInput, type UpdateQuery, type UpdateResponse } from "../../../packages/protocol/src/index.ts";
+import { isPhoneGatewayCommand, type InstructionsSource, type SettingsRestoration, defaultApplicationPreferences, normalizeApplicationPreferences, GLOBAL_PROFILE_ID, MoguriError, type ApplicationCommand, type ApplicationConfiguration, type CommandEnvelope, type CommandResult, type EventInput, type UpdateQuery, type UpdateResponse } from "../../../packages/protocol/src/index.ts";
 import { digest, EventStore } from "./store.ts";
 import { StorageRelocation, type StorageOptions, type MaintenanceFacts } from "./storage-relocation.ts";
 import { ApplicationUpdates, type UpdateOptions } from "./updates.ts";
 import type { VirtualDiskRuntime } from "./virtual-disk.ts";
 import type { PhoneGateway } from "./phone-gateway.ts";
+import { InstructionsSync } from "./instructions-sync.ts";
+import type { SettingsFileRuntime } from "./settings-file.ts";
 
 export class ApplicationRuntime {
   private readonly global: EventStore;
@@ -14,7 +16,10 @@ export class ApplicationRuntime {
   readonly updates: ApplicationUpdates;
   private readonly disk?: VirtualDiskRuntime;
   private readonly phone?: PhoneGateway;
-  constructor(store: EventStore, private readonly changed: () => void, native: { resourceBase: string; storage?: StorageOptions; updates?: UpdateOptions; facts: () => MaintenanceFacts; quiesce: () => void; disk?: VirtualDiskRuntime; phone?: PhoneGateway }) {
+  readonly instructions: InstructionsSync;
+  /** Set right after construction; it saves and restores through this runtime's own commands. */
+  settingsFile?: SettingsFileRuntime;
+  constructor(store: EventStore, private readonly changed: () => void, native: { resourceBase: string; storage?: StorageOptions; updates?: UpdateOptions; facts: () => MaintenanceFacts; quiesce: () => void; disk?: VirtualDiskRuntime; phone?: PhoneGateway; configHome?: string }) {
     this.disk = native.disk;
     this.phone = native.phone;
     this.global = store.view(GLOBAL_PROFILE_ID);
@@ -25,6 +30,7 @@ export class ApplicationRuntime {
     this.state = event?.event_type === "application.configured" ?
       { revision: event.payload.revision, values: normalizeApplicationPreferences(event.payload.values) } :
       { revision: 0, values: defaultApplicationPreferences() };
+    this.instructions = new InstructionsSync(this.global, native.configHome, changed);
     this.updates = new ApplicationUpdates(this.global, native.resourceBase, native.updates, () => this.state.values.automaticUpdates, changed);
     this.storage = new StorageRelocation(this.global, native.resourceBase, native.storage, () => {
       if (this.updates.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Inspect the original installation before whole-store relocation. Its independent helper/backup cannot be moved or replayed.", 409);
@@ -53,13 +59,22 @@ export class ApplicationRuntime {
         if (!this.phone) throw new MoguriError("phone_gateway_unsupported", "This service has no phone gateway. Nothing was changed.", 409);
         return this.phone.dispatch(envelope, command, finish);
       }
+      if (command.type === "application.instructions.sync") return this.instructions.sync().then(() => finish([]));
+      if (command.type === "application.settings.import") {
+        if (!this.settingsFile) throw new MoguriError("settings_file_unavailable", "Settings files are not ready yet. Nothing was imported.", 503);
+        return this.settingsFile.import(command, (restoration: SettingsRestoration) => finish([{ event_type: "application.settings_restored", profile_id: GLOBAL_PROFILE_ID, payload: { restoration } }], { id: restoration.id }));
+      }
       return this.updates.execute(command, finish);
     }
     const current = this.configuration();
     if (current.revision !== command.expectedRevision) throw new MoguriError("application_configuration_changed", "Application preferences changed. Reload the actual root revision before saving.", 409);
-    const next = { revision: current.revision + 1, values: { ...current.values, ...command.changes } }, result = { revision: next.revision };
+    const { instructionsSource: change, ...changes } = command.changes;
+    const instructionsSource: InstructionsSource | undefined = change ? this.instructions.validate(change) : change === null ? undefined : current.values.instructionsSource;
+    const { instructionsSource: _replaced, ...kept } = current.values;
+    const next = { revision: current.revision + 1, values: { ...kept, ...changes, ...(instructionsSource ? { instructionsSource } : {}) } }, result = { revision: next.revision };
     this.global.commit([{ event_type: "application.configured", profile_id: GLOBAL_PROFILE_ID, payload: next }], { id: envelope.id, digest: hash, result });
     this.state = next;
+    this.instructions.follow(instructionsSource ?? null);
     this.changed(); return result;
   }
   async updateQuery(query: UpdateQuery): Promise<UpdateResponse> {
@@ -72,7 +87,7 @@ export class ApplicationRuntime {
   }
   close(preserveInstaller = false): Promise<void> {
     this.closed = true;
-    this.closing ??= Promise.all([this.updates.close(preserveInstaller), this.disk?.close()]).then(() => { if (this.global.db.isOpen) this.global.close(); })
+    this.closing ??= Promise.all([this.settingsFile?.close(), this.instructions.close(), this.updates.close(preserveInstaller), this.disk?.close()]).then(() => { if (this.global.db.isOpen) this.global.close(); })
       .catch((error: unknown) => { this.closing = undefined; throw error; });
     return this.closing;
   }

@@ -2879,6 +2879,38 @@ opts out without changing other preferences. It governs desktop window close,
 not explicit Quit, tool permissions, held queues or model budgets. Legacy
 application flags retain their values through the genuine-95 migration.
 
+### Settings file and main instructions (D102, protocol 134)
+
+The installed service mirrors all settings to `~/.moguri/settings.json` and
+restores them from there on a clean install. To move to a new computer, copy
+that file to `~/.moguri/` before the first start, or import it later:
+
+```ts
+const { preview } = await sdk.application.settingsFile.preview("/path/moguri-settings.json");
+await sdk.application.settingsFile.import(preview.digest, true, "/path/moguri-settings.json");
+const { settings } = await sdk.application.settingsFile.status(); // path, diagnostic, previousPath, restoration
+const { export: file } = await sdk.application.settingsFile.export(); // filename, text, digest
+```
+
+Leave out the path to use `~/.moguri/settings.json`. `preview` lists the
+profiles and anything this version can't read. An import replaces the settings
+of every profile in the file and leaves other profiles alone.
+`restoration.attention` says what to redo by hand, and
+`restoration.pendingProjects` holds projects whose folder isn't here yet. The
+file never contains keys or sign-ins. MCP arguments and commands are saved as
+typed, so keep secrets out of them.
+
+`application.configure({ instructionsSource: { repository, ref?, path? } },
+revision)` makes `~/.moguri/AGENTS.md` follow a file in a Git repository; `null`
+stops and keeps the copy. `application.instructions.status()` returns `state`
+(`off`, `syncing`, `current`, `offline`, `missing`), the last synced commit and a
+diagnostic. `application.instructions.sync()` checks now and rejects when the
+repository can't be read; the local copy stays in use.
+
+TUI and CLI: `/runtime settings-file`, `settings-preview [PATH]`,
+`settings-import DIGEST confirm-replace [PATH]`, `instructions`,
+`instructions-from URL [REF|-] [PATH]`, `instructions-sync`, `instructions-off`.
+
 Node `ensureConnection` and `connectMoguri` accept an optional
 `confirmUpgrade(review)` callback. Discovery validates private loopback metadata
 and authenticated health before classifying a responsive older service as

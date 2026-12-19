@@ -665,7 +665,28 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         await sdk.application.disk.configure(size, revision);
         return { kind: "text", text: size === null ? "Turning Moguri's virtual disk off. /runtime disk shows when it's done." : `Setting Moguri's virtual disk to ${size} GB. /runtime disk shows when it's ready.` };
       }
-      if (command.argument && command.argument !== "power-retry") throw new ClientError("runtime_command", "Use /runtime, /runtime power-retry, storage, storage-preview PATH, disk, disk-size GB or disk-off. This never resumes a model or changes an execution environment.");
+      if (command.argument === "settings-file") return { kind: "text", text: JSON.stringify(await sdk.application.settingsFile.status(), null, 2) };
+      if (command.argument === "settings-preview" || command.argument.startsWith("settings-preview ")) {
+        return { kind: "text", text: JSON.stringify(await sdk.application.settingsFile.preview(command.argument.slice("settings-preview ".length).trim() || undefined), null, 2) };
+      }
+      if (command.argument.startsWith("settings-import ")) {
+        const [, digest, path] = /^settings-import ([a-f0-9]{64}) confirm-replace(?: (.+))?$/.exec(command.argument) ?? [];
+        if (!digest) throw new ClientError("settings_import_command", "Run /runtime settings-preview [PATH] first, then /runtime settings-import DIGEST confirm-replace [PATH]. Importing replaces the settings of every profile in the file.");
+        await sdk.application.settingsFile.import(digest, true, path);
+        return { kind: "text", text: JSON.stringify((await sdk.application.settingsFile.status()).settings.restoration, null, 2) };
+      }
+      if (command.argument === "instructions") return { kind: "text", text: JSON.stringify(await sdk.application.instructions.status(), null, 2) };
+      if (command.argument === "instructions-sync") {
+        await sdk.application.instructions.sync();
+        return { kind: "text", text: JSON.stringify(await sdk.application.instructions.status(), null, 2) };
+      }
+      if (command.argument === "instructions-off" || command.argument.startsWith("instructions-from ")) {
+        const [repository, ref, ...path] = command.argument.split(/\s+/).slice(1);
+        const instructionsSource = repository ? { repository, ...(ref && ref !== "-" ? { ref } : {}), ...(path.length ? { path: path.join(" ") } : {}) } : null;
+        await sdk.application.configure({ instructionsSource }, (await sdk.application.status()).configuration.revision);
+        return { kind: "text", text: instructionsSource ? "Following this repository for ~/.moguri/AGENTS.md. /runtime instructions shows the result." : "Stopped following the instructions repository. ~/.moguri/AGENTS.md was kept." };
+      }
+      if (command.argument && command.argument !== "power-retry") throw new ClientError("runtime_command", "Use /runtime, /runtime power-retry, storage, storage-preview PATH, disk, disk-size GB, disk-off, settings-file, settings-preview [PATH], settings-import DIGEST confirm-replace [PATH], instructions, instructions-from URL [REF|-] [PATH], instructions-sync or instructions-off. This never resumes a model or changes an execution environment.");
       if (command.argument === "power-retry") await sdk.runtime.retryPower();
       return { kind: "text", text: JSON.stringify(await sdk.runtime.status(), null, 2) };
     case "profiles": return client === "cli" ? { kind: "text", text: JSON.stringify(await sdk.profiles.list(), null, 2) } : { kind: "profiles" };

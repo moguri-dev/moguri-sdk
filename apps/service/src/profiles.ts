@@ -14,6 +14,7 @@ import { writeArtifactExport } from "./artifact-export.ts";
 import { remoteRootQuarantined } from "./remote.ts";
 import { githubRootQuarantined } from "../../../packages/protocol/src/github-workflows.ts";
 import { candidateEnvWriteRoots } from "./candidate-envs.ts";
+import type { SettingsMaterial } from "./settings-file.ts";
 
 interface Options {
   controller(store: EventStore, stateDir: string, hooks: ProfileHooks): ControlPlane;
@@ -67,6 +68,19 @@ export class ProfileRuntime {
       count += state.managedWorkspaces.filter((workspace) => workspace.volume?.diskId === diskId && workspace.status !== "removed").length;
     }
     return count;
+  }
+  /** D102. What the settings file keeps of one profile. An unloaded profile is read from its own configuration events. */
+  settingsMaterial(id: string): SettingsMaterial {
+    const state = this.controllers.get(id)?.settingsMaterial();
+    if (state) return state;
+    const { settings, projects, projectConfigurations } = projectEvents(this.store(id).eventsOfTypes(["settings.updated", "project.added", "project.removed", "project.relocated", "project.configured"]), id);
+    return { settings: settings.values, projects, configurations: projectConfigurations };
+  }
+  /** Creates a profile and waits for its folder and first settings. */
+  async createReady(name: string, color: string | null): Promise<string> {
+    const { id } = await this.dispatch({ id: randomUUID(), profileId: PROFILE_ID, command: { type: "profile.create", name, color, confirm: true } }, { type: "profile.create", name, color, confirm: true });
+    await this.active.get(id!)?.done;
+    return this.profile(id!).id;
   }
   maintenanceFacts() {
     const catalog = this.catalog(), activeOwners: string[] = [], roots: string[] = [];

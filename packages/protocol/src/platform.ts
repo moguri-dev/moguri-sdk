@@ -89,6 +89,8 @@ import { StorageQuerySchema, type StorageResponse } from "./storage-location.ts"
 import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk.ts";
 import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
+import { InstructionsQuerySchema, type InstructionsResponse } from "./instructions-source.ts";
+import { SettingsFileQuerySchema, type SettingsFileResponse } from "./settings-file.ts";
 export * from "./application.ts";
 import { RemoteTargetSchema, ExecutionCommandSchema, ExecutionQuerySchema, type ExecutionResponse, type RemoteExecution } from "./execution.ts";
 import { ManagedWorkspaceCommandSchema, ManagedWorkspaceQuerySchema, type ManagedWorkspaceResponse, type ManagedWorkspace, type ChangeSet } from "./worktrees.ts";
@@ -539,6 +541,8 @@ export const QuerySchema = Type.Union([
   VirtualDiskQuerySchema,
   PhoneGatewayQuerySchema,
   ApplicationQuerySchema,
+  InstructionsQuerySchema,
+  SettingsFileQuerySchema,
   NotificationSoundQuerySchema,
   object({ type: Type.Literal("runtime.status") }),
   object({ type: Type.Literal("integrations.sql.status") }),
@@ -752,6 +756,8 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | VirtualDiskResponse
   | PhoneGatewayResponse
   | ApplicationResponse
+  | InstructionsResponse
+  | SettingsFileResponse
   | NotificationSoundResponse
   | { type: "runtime.status"; runtime: { directory: string; power: PowerStatus } }
   | { type: "integrations.sql.status"; connection: SqlConnection }

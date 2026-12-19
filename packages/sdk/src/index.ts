@@ -1148,7 +1148,7 @@ export class MoguriSdk extends TransportClient {
   };
   readonly application = {
     status: () => this.query({ type: "application.status" }),
-    configure: (changes: Partial<import("../../protocol/src/application.ts").ApplicationPreferences>, expectedRevision: number) => this.command({ type: "application.configure", changes, expectedRevision }),
+    configure: (changes: import("../../protocol/src/application.ts").ApplicationChanges, expectedRevision: number) => this.command({ type: "application.configure", changes, expectedRevision }),
     updates: {
       status: () => this.query({ type: "application.update.status" }),
       read: (id: string) => this.query({ type: "application.update.read", id }),
@@ -1182,6 +1182,19 @@ export class MoguriSdk extends TransportClient {
         return { code: result.phonePairing.code, expiresAt: result.phonePairing.expiresAt };
       },
       revoke: (deviceId: string) => this.command({ type: "application.phone.revoke", deviceId }),
+    },
+    /** D102. The main instructions file followed from a Git repository; set its source with `configure({ instructionsSource })`. */
+    instructions: {
+      status: () => this.query({ type: "application.instructions.status" }),
+      sync: () => this.command({ type: "application.instructions.sync" }),
+    },
+    /** D102. `~/.moguri/settings.json`. `import` applies a file exactly as previewed; without a path it reads the global file. */
+    settingsFile: {
+      status: () => this.query({ type: "application.settings.status" }),
+      export: () => this.query({ type: "application.settings.export" }),
+      preview: (path?: string) => this.query({ type: "application.settings.preview", ...(path ? { path } : {}) }),
+      import: (expectedDigest: string, confirm: true, path?: string, commandId?: string) =>
+        this.command({ type: "application.settings.import", expectedDigest, confirm, ...(path ? { path } : {}) }, commandId),
     },
     storage: {
       status: () => this.query({ type: "application.storage.status" }),
