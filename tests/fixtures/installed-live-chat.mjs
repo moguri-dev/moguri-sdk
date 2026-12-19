@@ -82,7 +82,12 @@ try {
   assert.equal(provider.requests.length, 4);
   if (collector) {
     await waitFor(() => collector.requests.some((request) => request.path === "/v1/traces") && collector.requests.some((request) => request.path === "/v1/metrics"));
-    const status = await sdk.telemetry.export.status();
+    // The service counts spans once it has read the collector's reply, which can be after the collector saw the request.
+    let status = await sdk.telemetry.export.status();
+    for (let n = 0; n < 100 && status.acceptedSpans < 2; n++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      status = await sdk.telemetry.export.status();
+    }
     assert.ok(status.acceptedSpans >= 2); assert.equal(status.failedRequests, 0);
     const metadata = collector.requests.map((request) => request.text).join("\n");
     for (const forbidden of [project, home, id, liveId, "bounded planner", "GENERATED_INSTALLED_LIVE_OWNER", "generated-test-only"]) assert.equal(metadata.includes(forbidden), false);
