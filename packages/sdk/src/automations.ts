@@ -1,5 +1,6 @@
 import { ClientError } from "../../client/src/index.ts";
-import { activeAutomationRun, autonomyLabel, envLabel, describeAutomationSchedule, describeAutomationStep, type Automation, type AutomationRun } from "../../protocol/src/index.ts";
+import { activeAutomationRun, clockHours, autonomyLabel, envLabel, describeAutomationSchedule, describeAutomationStep, type Automation, type AutomationRun } from "../../protocol/src/index.ts";
+import { watchesSummary } from "./watches.ts";
 import type { MoguriSdk } from "./index.ts";
 
 const when = (value: string | null) => value ? new Date(value).toLocaleString() : "none";
@@ -27,7 +28,11 @@ export async function executeAutomationsCommand(sdk: MoguriSdk, argument: string
   const [action = "list", target, flag, ...rest] = argument.trim().split(/\s+/).filter(Boolean);
   const automations = sdk.automations.list(), runs = sdk.automations.runs();
   const names = (id: string) => sdk.getState().snapshot?.projects.find((project) => project.id === id)?.name ?? id;
-  if (action === "list" && !target) return automationsSummary(automations, runs, names);
+  if (action === "list" && !target) {
+    const waits = sdk.watches.active(), snapshot = sdk.getState().snapshot;
+    const summary = automationsSummary(automations, runs, names);
+    return waits.length ? `Waiting\n${watchesSummary(waits, { hours: clockHours(snapshot?.settings.values), sessionName: (id) => snapshot?.sessions.find((session) => session.id === id)?.title ?? id.slice(0, 8) })}\n\n${summary}` : summary;
+  }
   if (rest.length || flag && !(action === "delete" && flag === "stop-running")) throw new ClientError("automation_command", "Use /automations list, runs ID, enable ID, pause ID, run ID, stop RUN_ID or delete ID [stop-running].");
   if (action === "runs") {
     const owner = find(automations, target, "automation"), lines = runs.filter((run) => run.automationId === owner.id).map(runLine);

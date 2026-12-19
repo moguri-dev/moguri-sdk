@@ -3,13 +3,15 @@ import { readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  CommandSchema, defaultPhoneGatewaySettings, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_ACTIVITY_TOOL, PHONE_QUERY_TYPES, phoneNotificationKind, QuerySchema, TerminalInputSchema,
-  type PhoneNotification, type PlatformQuery, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
+  CommandSchema, defaultPhoneGatewaySettings, GithubProjectResponseSchema, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
+  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
+  type PhoneNotification, type PlatformQuery, type GithubScope, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
+import { missedNotices, phoneNotices } from "./phone-notifications.ts";
 import { digest, type EventStore } from "./store.ts";
 import { generateVapidKeys, pushEndpoint, sendPush, type PushSubscription, type VapidKeys } from "./web-push.ts";
 
@@ -20,8 +22,8 @@ export interface PhoneGatewayHost {
   events(profileId: string, after: number): Promise<StoredEvent[]>;
   execute(envelope: CommandEnvelope): Promise<CommandResult>;
   receipt(envelope: CommandEnvelope): Promise<{ status: "committed"; result: CommandResult } | { status: "pending" | "unknown" }>;
-  /** D99: a read on behalf of a paired phone; the gateway admits only `PHONE_QUERY_TYPES`. */
-  query?(profileId: string, query: PlatformQuery): Promise<unknown>;
+  /** D99, D109: a read on behalf of a paired phone; the gateway admits only what `phoneQueryViolation` allows. */
+  query?(profileId: string, query: PlatformQuery, signal?: AbortSignal): Promise<unknown>;
   /** D99: keystrokes or a resize for a terminal of the phone's profile. */
   terminalInput?(profileId: string, input: TerminalInput): Promise<void>;
 }
@@ -39,7 +41,9 @@ const PushSubscriptionSchema = Type.Object({ endpoint: Type.String({ minLength: 
 const SubscribeSchema = Type.Object({ subscription: PushSubscriptionSchema }, { additionalProperties: false });
 type Finish = (events: EventInput[], result?: CommandResult) => CommandResult;
 
-const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10;
+const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10, REPOSITORY_TTL_MS = 5 * 60_000, MAX_READS = 64;
+/** Events that can add or withdraw a notification; every other event skips the snapshot read. */
+const NOTICE_EVENTS = new Set<string>(["attention.raised", "attention.cleared", "attention.acknowledged", "attention.deleted", "turn.started", "turn.finished"]);
 const PairSchema = Type.Object({
   code: Type.String({ minLength: 8, maxLength: 16 }), deviceName: Type.String({ minLength: 1, maxLength: 64 }), protocolVersion: Type.Integer(),
 }, { additionalProperties: false });
@@ -56,6 +60,7 @@ const placeholder = `<!doctype html><meta name="viewport" content="width=device-
 const normalizeCode = (code: string) => code.toUpperCase().replace(/[\s-]/g, "");
 const login = (request: IncomingMessage) => { const value = request.headers["tailscale-user-login"]; return typeof value === "string" ? value : null; };
 const bearer = (request: IncomingMessage) => /^Bearer ([A-Za-z0-9_-]{16,256})$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
+export const queryCancelled = () => new MoguriError("query_cancelled", "The client cancelled this query. No result was published.", 409);
 const publicDevice = ({ tokenDigest: _digest, ...device }: PhoneDeviceRecord): PhoneDevice => device;
 
 export class PhoneGateway {
@@ -67,11 +72,17 @@ export class PhoneGateway {
   private pairingFailures = 0;
   private server: Server | null = null;
   private sockets = new Map<WebSocket, PhoneDeviceRecord>();
-  /** Sockets that asked only for metadata notifications (the native apps' background connection). */
-  private notificationSockets = new Map<WebSocket, PhoneDeviceRecord>();
+  /** Sockets that asked only for notifications (the native apps' background connection), with the last event each one has covered. */
+  private notificationSockets = new Map<WebSocket, { device: PhoneDeviceRecord; seq: number }>();
   private vapid: VapidKeys | null = null;
   private readonly subscriptions = new Map<string, PushSubscription>();
-  private readonly notified = new Set<string>();
+  /** Notices are built one batch at a time, so a reconnecting phone's replay and the live stream neither overlap nor leave a gap. */
+  private notices: Promise<void> = Promise.resolve();
+  /** The phone that stopped a session does not need to be told that it stopped. */
+  private readonly stoppedBy = new Map<string, string>();
+  private readonly repositories = new Map<string, { repository: string; remote: string; expiresAt: number }>();
+  /** Reads in progress by device and request ID, so that a phone that moved on does not keep its computer reading. */
+  private readonly reads = new Map<string, AbortController>();
   private websockets: WebSocketServer | null = null;
   private listening: { host: "127.0.0.1"; port: number } | null = null;
   private diagnostic: string | null = null;
@@ -117,7 +128,7 @@ export class PhoneGateway {
         this.revision = revision; this.settings = settings;
         if (!settings.enabled) this.pairings.clear();
         for (const [socket, device] of this.sockets) if (!settings.enabled || !settings.allowedLogins.includes(device.login)) socket.close(1008, "Phone gateway access changed.");
-        for (const [socket, device] of this.notificationSockets) if (!settings.enabled || !settings.notifications || !settings.allowedLogins.includes(device.login)) socket.close(1008, "Phone gateway access changed.");
+        for (const [socket, { device }] of this.notificationSockets) if (!settings.enabled || !settings.notifications || !settings.allowedLogins.includes(device.login)) socket.close(1008, "Phone gateway access changed.");
         await this.reconcile();
         this.changed();
         return { revision };
@@ -156,26 +167,53 @@ export class PhoneGateway {
     this.global.commit([{ event_type: "application.phone_push_subscription", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: device.id, subscription } }]);
     if (subscription) this.subscriptions.set(device.id, subscription); else this.subscriptions.delete(device.id);
   }
-  /** D99: tells the profile's phones that a session needs input, finished or failed. Metadata only, and only when the user turned it on. */
+  /** D99, D109: tells the profile's phones that a session needs input or reached a final state, only when the user turned it on. */
   private notify(profileId: string, events: StoredEvent[]): void {
     if (!this.settings.enabled || !this.settings.notifications) return;
-    for (const event of events) {
-      if (event.event_type !== "attention.raised" || event.profile_id !== profileId) continue;
-      const attention = event.payload.attention, kind = phoneNotificationKind(attention.reason);
-      if (!kind || attention.acknowledged || !attention.active || this.notified.has(attention.id)) continue;
-      this.notified.add(attention.id);
-      if (this.notified.size > 2000) this.notified.delete(this.notified.values().next().value!);
-      const notification: PhoneNotification = { id: attention.id, kind, sessionId: attention.sessionId, at: attention.createdAt };
-      for (const [socket, device] of this.notificationSockets) if (device.profileId === profileId) this.send(socket, { type: "notification", notification });
-      for (const device of this.activeDevices(profileId)) {
-        const subscription = this.subscriptions.get(device.id);
-        if (!subscription || !this.settings.allowedLogins.includes(device.login)) continue;
-        void sendPush(subscription, notification, this.pushKeys(), { subject: "https://github.com/moguri-dev/moguri", fetch: this.options.fetch }).then((outcome) => {
-          if (outcome === "gone" && !this.closed && this.global.db.isOpen) this.subscribe(device, null);
-          else if (outcome === "failed") console.error("A phone push notification was not accepted by its push service.");
-        }, (error: unknown) => console.error("A phone push notification could not be sent:", error instanceof Error ? error.message : "unknown error"));
+    const relevant = events.filter((event) => event.profile_id === profileId && NOTICE_EVENTS.has(event.event_type));
+    if (!relevant.length || ![...this.notificationSockets.values()].some(({ device }) => device.profileId === profileId) &&
+      !this.activeDevices(profileId).some((device) => this.subscriptions.has(device.id))) return;
+    this.notices = this.notices.then(async () => {
+      if (this.closed) return;
+      for (const event of relevant) if (event.event_type === "turn.started" && event.session_id) this.stoppedBy.delete(event.session_id);
+      const snapshot = await this.host.snapshot(profileId);
+      for (const { seq, notification, dismiss } of phoneNotices(snapshot, relevant)) {
+        const stopper = notification?.kind === "stopped" && notification.sessionId ? this.stoppedBy.get(notification.sessionId) : undefined;
+        if (notification?.sessionId) this.stoppedBy.delete(notification.sessionId);
+        for (const [socket, live] of this.notificationSockets) {
+          if (live.device.profileId !== profileId || live.seq >= seq) continue;
+          if (notification && live.device.id !== stopper) this.send(socket, { type: "notification", seq, notification });
+          if (dismiss) this.send(socket, { type: "dismiss", seq, ids: dismiss });
+        }
+        if (notification) this.push(profileId, notification, stopper);
       }
+      const last = relevant.at(-1)!.seq;
+      for (const live of this.notificationSockets.values()) if (live.device.profileId === profileId) live.seq = Math.max(live.seq, last);
+    }).catch((error: unknown) => console.error("Phone notifications could not be prepared:", error instanceof Error ? error.message : "unknown error"));
+  }
+  private push(profileId: string, notification: PhoneNotification, except?: string): void {
+    for (const device of this.activeDevices(profileId)) {
+      const subscription = this.subscriptions.get(device.id);
+      if (!subscription || device.id === except || !this.settings.allowedLogins.includes(device.login)) continue;
+      void sendPush(subscription, notification, this.pushKeys(), { subject: "https://github.com/moguri-dev/moguri", fetch: this.options.fetch }).then((outcome) => {
+        if (outcome === "gone" && !this.closed && this.global.db.isOpen) this.subscribe(device, null);
+        else if (outcome === "failed") console.error("A phone push notification was not accepted by its push service.");
+      }, (error: unknown) => console.error("A phone push notification could not be sent:", error instanceof Error ? error.message : "unknown error"));
     }
+  }
+  /** Catches a native app up from its last covered event, then keeps the socket on the live stream. `after` 0 starts with nothing to catch up. */
+  private listen(socket: WebSocket, device: PhoneDeviceRecord, after: number): Promise<void> {
+    const listening = this.notices.then(async () => {
+      const snapshot = await this.host.snapshot(device.profileId);
+      // A cursor beyond this store's history belongs to other saved data, so it starts over.
+      const missed = after > 0 && after < snapshot.seq ? missedNotices(snapshot, (await this.host.events(device.profileId, after)).filter((event) => event.seq <= snapshot.seq)) : [];
+      if (socket.readyState !== WebSocket.OPEN || device.revokedAt) { socket.close(1008, "This phone was unpaired."); return; }
+      for (const { seq, notification, dismiss } of missed) this.send(socket, notification ? { type: "notification", seq, notification } : { type: "dismiss", seq, ids: dismiss });
+      this.notificationSockets.set(socket, { device, seq: snapshot.seq });
+      this.send(socket, { type: "ready", seq: snapshot.seq });
+    });
+    this.notices = listening.catch(() => undefined);
+    return listening;
   }
 
   /** Fans service changes out to the phone sockets of the same profile, like the main event stream. */
@@ -209,7 +247,8 @@ export class PhoneGateway {
     const revokedAt = new Date().toISOString(), event: EventInput = { event_type: "application.phone_device_revoked", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: device.id, revokedAt, revokedBy } };
     if (finish) finish([event]); else this.global.commit([event]);
     Object.assign(device, { revokedAt, revokedBy });
-    for (const [socket, owner] of [...this.sockets, ...this.notificationSockets]) if (owner.id === device.id) socket.close(1008, "This phone was unpaired.");
+    for (const [socket, owner] of this.sockets) if (owner.id === device.id) socket.close(1008, "This phone was unpaired.");
+    for (const [socket, live] of this.notificationSockets) if (live.device.id === device.id) socket.close(1008, "This phone was unpaired.");
     this.subscriptions.delete(device.id);
     this.changed();
   }
@@ -313,19 +352,24 @@ export class PhoneGateway {
         if (path === "/phone/v1/push/unsubscribe" && request.method === "POST") { this.subscribe(device, null); json(200, { subscribed: false }); return; }
         throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
       }
-      if (request.method === "POST" && (path === "/phone/v1/terminal" || path === "/phone/v1/query")) {
-        if (!this.settings.terminals) throw new MoguriError("phone_terminals_off", "Phone terminals are off. Turn them on in Settings → Integrations → Phone.", 403);
-        const body = await this.body(request);
-        if (path === "/phone/v1/terminal") {
-          const input = parse(TerminalInputSchema, body), snapshot = await this.host.snapshot(device.profileId);
-          if (!this.host.terminalInput || !snapshot.terminals.some((terminal) => terminal.id === input.terminalId)) throw new MoguriError("terminal_missing", "Terminal is outside this profile.", 404);
-          await this.host.terminalInput(device.profileId, input); json(200, { accepted: true }); return;
-        }
-        // Scope comes before schema validation, so an out-of-scope read never gets shape feedback.
-        const type = typeof body === "object" && body !== null && "type" in body ? body.type : null;
-        if (typeof type !== "string" || !(PHONE_QUERY_TYPES as readonly string[]).includes(type) || !this.host.query) throw new MoguriError("phone_scope", "A paired phone cannot read that. Use Moguri on your computer.", 403);
-        if (type !== "terminal.read" && (body as { toolName?: unknown }).toolName !== PHONE_ACTIVITY_TOOL) throw new MoguriError("phone_scope", "A paired phone can read a session's agent commands, but no other activity.", 403);
-        json(200, await this.host.query(device.profileId, parse(QuerySchema, body))); return;
+      if (request.method === "POST" && path === "/phone/v1/terminal") {
+        this.requireTerminals();
+        const input = parse(TerminalInputSchema, await this.body(request)), snapshot = await this.host.snapshot(device.profileId);
+        if (!this.host.terminalInput || !snapshot.terminals.some((terminal) => terminal.id === input.terminalId)) throw new MoguriError("terminal_missing", "Terminal is outside this profile.", 404);
+        await this.host.terminalInput(device.profileId, input); json(200, { accepted: true }); return;
+      }
+      if (request.method === "POST" && path === "/phone/v1/query") {
+        const body = await this.body(request), requestId = request.headers["x-moguri-query-id"], key = `${device.id}:${typeof requestId === "string" ? requestId : randomUUID()}`, abort = new AbortController();
+        if (this.reads.size >= MAX_READS || this.reads.has(key)) throw new MoguriError("query_capacity", "Too many reads are in progress. Try again in a moment.", 429);
+        const closed = () => { if (!response.writableEnded) abort.abort(queryCancelled()); };
+        this.reads.set(key, abort); response.once("close", closed);
+        try { json(200, await this.read(device, body, abort.signal)); }
+        finally { response.off("close", closed); this.reads.delete(key); }
+        return;
+      }
+      if (request.method === "POST" && path === "/phone/v1/query-cancel") {
+        this.reads.get(`${device.id}:${parse(QueryCancellationSchema, await this.body(request)).requestId}`)?.abort(queryCancelled());
+        json(200, { requested: true }); return;
       }
       if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
       const body = await this.body(request);
@@ -333,7 +377,7 @@ export class PhoneGateway {
       const requested = typeof body === "object" && body !== null && "command" in body && typeof body.command === "object" && body.command !== null ? body.command as Record<string, unknown> : null;
       const violation = typeof requested?.type === "string" ? phoneScopeViolation({ ...requested, type: requested.type }) : null;
       if (violation) throw new MoguriError("phone_scope", violation, 403);
-      if (typeof requested?.type === "string" && PHONE_TERMINAL_COMMAND_TYPES.includes(requested.type) && !this.settings.terminals) throw new MoguriError("phone_terminals_off", "Phone terminals are off. Turn them on in Settings → Integrations → Phone.", 403);
+      if (typeof requested?.type === "string" && PHONE_TERMINAL_COMMAND_TYPES.includes(requested.type)) this.requireTerminals();
       const envelope = parse(CommandSchema, body);
       if (envelope.profileId !== device.profileId) throw new MoguriError("device_profile", "This phone is paired with a different Moguri profile.", 403);
       if (path === "/phone/v1/command-receipt") { json(200, await this.host.receipt(envelope)); return; }
@@ -367,14 +411,67 @@ export class PhoneGateway {
     return { deviceId: device.id, token, profileId, protocolVersion: PROTOCOL_VERSION };
   }
 
+  private requireTerminals(): void {
+    if (!this.settings.terminals) throw new MoguriError("phone_terminals_off", "Phone terminals are off. Turn them on in Settings → Integrations → Phone.", 403);
+  }
+
+  /** One allowlisted read of the phone's profile. Scope comes before schema validation, so an out-of-scope read never gets shape feedback. */
+  private async read(device: PhoneDeviceRecord, body: unknown, signal: AbortSignal): Promise<unknown> {
+    const requested = typeof body === "object" && body !== null ? body as Record<string, unknown> : {}, violation = phoneQueryViolation(requested);
+    if (violation || !this.host.query) throw new MoguriError("phone_scope", violation ?? "A paired phone cannot read that. Use Moguri on your computer.", 403);
+    if ((PHONE_TERMINAL_QUERY_TYPES as readonly unknown[]).includes(requested.type)) this.requireTerminals();
+    const query = parse(QuerySchema, body);
+    if (query.type === "github.read") {
+      const operation = (await this.host.snapshot(device.profileId)).githubOperations.find((operation) => operation.id === query.operationId);
+      if (!operation || !phoneGithubOperation(operation.kind)) throw new MoguriError("phone_scope", "A paired phone can read only the GitHub changes a phone may make.", 403);
+    }
+    if (query.type === "github.browse" || query.type === "github.preview") await this.ownTarget(device, query.scope, requested);
+    signal.throwIfAborted();
+    return this.host.query(device.profileId, query, signal);
+  }
+
+  /** The computer's GitHub account reaches more than one repository; a phone reads and changes only the session project's own, through its own remote. */
+  private async ownTarget(device: PhoneDeviceRecord, scope: GithubScope, value: Record<string, unknown>): Promise<void> {
+    const target = phoneGithubTarget(value);
+    if (target === "checkout") return;
+    const key = JSON.stringify([device.profileId, scope]), cached = this.repositories.get(key);
+    let known = cached && cached.expiresAt > Date.now() ? cached : null;
+    if (!known) {
+      const context = await this.host.query?.(device.profileId, { type: "github.project", scope });
+      if (Value.Check(GithubProjectResponseSchema, context)) known = { repository: context.repository, remote: context.remote.name, expiresAt: Date.now() + REPOSITORY_TTL_MS };
+      if (this.repositories.size >= 100) this.repositories.clear();
+      if (known) this.repositories.set(key, known);
+    }
+    const own = known && target && ("remote" in target ? target.remote === known.remote : target.repository.toLowerCase() === known.repository.toLowerCase());
+    if (!own) throw new MoguriError("phone_scope", "A paired phone uses only the GitHub repository of the session's project.", 403);
+  }
+
+  /** The commands whose target depends on the profile's state: GitHub changes, sessions from GitHub items and cancelling such a change. */
+  private async commandTarget(device: PhoneDeviceRecord, command: CommandEnvelope["command"]): Promise<void> {
+    if (command.type === "github.execute") await this.ownTarget(device, command.scope, command);
+    else if (command.type === "session.from-work") {
+      await this.ownTarget(device, { env: "Local", projectId: command.projectId, ...(command.workspaceId ? { workspaceId: command.workspaceId } : {}) }, command);
+    } else if (command.type === "job.cancel") {
+      const { githubOperations } = await this.host.snapshot(device.profileId);
+      if (!githubOperations.some((operation) => operation.jobId === command.jobId && phoneGithubOperation(operation.kind))) {
+        throw new MoguriError("phone_scope", "A paired phone can cancel only the GitHub changes a phone may make.", 403);
+      }
+    }
+  }
+
   private async command(device: PhoneDeviceRecord, envelope: CommandEnvelope): Promise<CommandResult> {
     const existing = await this.host.receipt(envelope);
     if (existing.status === "committed") return existing.result;
     if (existing.status === "unknown") {
+      await this.commandTarget(device, envelope.command);
       // Provenance is durable before the command can take effect: this exact command came from this paired device.
       this.global.commit([{ event_type: "application.phone_command_admitted", profile_id: GLOBAL_PROFILE_ID, payload: {
         deviceId: device.id, profileId: device.profileId, commandId: envelope.id, commandType: envelope.command.type as PhoneCommandType,
         commandDigest: digest(JSON.stringify(envelope.command)) } }]);
+    }
+    if (envelope.command.type === "session.stop") {
+      if (this.stoppedBy.size >= 100) this.stoppedBy.clear();
+      this.stoppedBy.set(envelope.command.sessionId, device.id);
     }
     return this.host.execute(envelope);
   }
@@ -387,13 +484,12 @@ export class PhoneGateway {
         try {
           const auth = parse(AuthenticateSchema, JSON.parse(data.toString()));
           const device = this.device(auth.token, requestLogin, auth.profileId);
-          if ([...this.sockets.values()].filter((owner) => owner.id === device.id).length >= MAX_SOCKETS_PER_DEVICE) throw new Error("Too many live connections for this phone.");
+          const owners = notifications ? [...this.notificationSockets.values()].map((live) => live.device) : [...this.sockets.values()];
+          if (owners.filter((owner) => owner.id === device.id).length >= MAX_SOCKETS_PER_DEVICE) throw new Error("Too many live connections for this phone.");
           if (notifications) {
-            if ([...this.notificationSockets.values()].filter((owner) => owner.id === device.id).length >= MAX_SOCKETS_PER_DEVICE) throw new Error("Too many live connections for this phone.");
             clearTimeout(timer);
-            this.notificationSockets.set(socket, device);
-            this.send(socket, { type: "ready" });
             socket.on("message", () => socket.close(1008, "Unexpected client event."));
+            await this.listen(socket, device, auth.after);
             return;
           }
           const replay = await this.host.events(device.profileId, auth.after);

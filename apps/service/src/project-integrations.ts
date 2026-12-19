@@ -306,7 +306,7 @@ export class ProjectIntegrations {
     if (result.repository.visibility !== "public") throw new MoguriError("repository_access", "A private/internal repository needs explicitly selected authenticated GitHub access. No credential fallback was used.", 403);
     return result;
   }
-  private async githubRequest(endpoint: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<unknown> {
+  async githubRequest(endpoint: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<unknown> {
     if (access === "gh-cli") {
       if (root === null) throw new MoguriError("github_root", "Authenticated PR inspection requires an explicit bound Local project root. No previous project or account was substituted.", 409);
       if (this.options.githubCliRead) return this.options.githubCliRead(endpoint, root, signal);
@@ -363,9 +363,15 @@ export class ProjectIntegrations {
     });
   }
   /** Latest check runs and commit statuses on one head; a truncated list reports an extra running "(more checks)" entry. */
-  private async headChecks(base: string, headSha: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<PrActivity["checks"]> {
-    const runs = await this.githubRequest(`${base}/commits/${headSha}/check-runs?filter=latest&per_page=100`, access, root, signal);
+  async headChecks(base: string, headSha: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal, pages = 1): Promise<PrActivity["checks"]> {
+    const endpoint = `${base}/commits/${headSha}/check-runs?filter=latest&per_page=100`, runs = await this.githubRequest(endpoint, access, root, signal);
     if (!isRecord(runs) || !Array.isArray(runs.check_runs)) throw new MoguriError("issue_pr_response", "GitHub returned invalid check runs. No follow-up was inferred.");
+    for (let page = 2; page <= pages && typeof runs.total_count === "number" && runs.total_count > runs.check_runs.length; page++) {
+      const next = await this.githubRequest(`${endpoint}&page=${page}`, access, root, signal);
+      if (!isRecord(next) || !Array.isArray(next.check_runs)) throw new MoguriError("issue_pr_response", "GitHub returned invalid check runs. No follow-up was inferred.");
+      if (!next.check_runs.length) break;
+      runs.check_runs.push(...next.check_runs);
+    }
     const at = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
     const checks: PrActivity["checks"] = runs.check_runs.flatMap((value) => isRecord(value) && typeof value.name === "string" && typeof value.status === "string" && value.head_sha === headSha ?
       [{ name: value.name, status: value.status, conclusion: typeof value.conclusion === "string" ? value.conclusion : null,
@@ -381,7 +387,8 @@ export class ProjectIntegrations {
     if (!isRecord(combined) || !Array.isArray(combined.statuses)) throw new MoguriError("issue_pr_response", "GitHub returned an invalid commit status. No follow-up was inferred.");
     for (const value of combined.statuses) if (isRecord(value) && typeof value.context === "string" && typeof value.state === "string") {
       checks.push({ name: value.context, status: value.state === "pending" ? "in_progress" : "completed",
-        conclusion: value.state === "pending" ? null : value.state === "success" ? "success" : "failure" });
+        conclusion: value.state === "pending" ? null : value.state === "success" ? "success" : "failure",
+        ...(typeof value.target_url === "string" && /^https:\/\/\S{1,2040}$/.test(value.target_url) ? { url: value.target_url } : {}) });
     }
     if (typeof combined.total_count === "number" && combined.total_count > combined.statuses.length) checks.push({ name: "(more checks)", status: "in_progress", conclusion: null });
     return checks;

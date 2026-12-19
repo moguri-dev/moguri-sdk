@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   CI_RETRY_TERMINAL, defaultProjectConfiguration, effectivePrAutomation, followUpFacts, LIFECYCLE_EDIT_TOOLS, LIFECYCLE_LIMITS, MoguriError, projectWorkflowDefaults,
-  sessionLifecycle, sessionPrScope, sessionPullRequest, type LifecycleFacts, type PrActivity, type PullRequestLink, type Session, type Snapshot, type StoredEvent,
+  sessionLifecycle, sessionPrScope, sessionPullRequest, watchActive, type LifecycleFacts, type PrActivity, type PullRequestLink, type Session, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import type { PrAutomationRuntime } from "./pr-automation.ts";
 import { runProgram } from "./program.ts";
@@ -114,10 +114,15 @@ export function reportedPrUrl(session: Session, round: LifecycleRound): string |
   for (const message of [...session.messages].reverse()) {
     if (message.role !== "assistant" || !round.lifecycleTurnIds.has(message.turnId)) continue;
     const found = message.text.match(PR_URL);
-    if (found?.length) return found.at(-1)!;
+    const linked = found?.filter((url) => !session.prDetached?.some((entry) => entry.url === pullRequestLink(url).url));
+    if (linked?.length) return linked.at(-1)!;
   }
   return null;
 }
+
+/** The session registered a wait for this PR's checks, which resumes it with their results by itself. */
+const watchesChecks = (snapshot: Snapshot, sessionId: string, pull: PullRequestLink): boolean => (snapshot.watches ?? []).some((watch) => watch.sessionId === sessionId && watchActive(watch) &&
+  watch.target.kind === "checks" && watch.target.number === pull.number && watch.target.repository.toLowerCase() === pull.repo.toLowerCase());
 
 interface FollowUpHost {
   snapshot(): Snapshot;
@@ -185,7 +190,7 @@ export class LifecycleFollowUps {
     const [branch, activity] = await Promise.all([(this.host.branch ?? currentBranch)(root, signal), this.host.activity(pullRequestLink(url), access, root, signal)]);
     if (activity.headRef !== branch) throw new MoguriError("lifecycle_pr_branch", "The reported PR does not track this session's worktree branch. No follow-up was queued.", 409);
     const current = this.host.snapshot().sessions.find((value) => value.id === sessionId);
-    if (this.closed || !current || !lifecycleIdle(current)) return;
+    if (this.closed || !current || !lifecycleIdle(current) || current.prDetached?.some((entry) => entry.url === pullRequestLink(url).url)) return;
     const latest = this.host.snapshot(), automation = this.host.automation ? sessionAutomation(latest, current) : null;
     let ciOwned = new Set<number | string>();
     if (this.host.automation && (automation?.ciRetry.value || (latest.prAutomation ?? []).some((value) => value.sessionId === sessionId && value.kind === "ci-retry" && !CI_RETRY_TERMINAL.has(value.status)))) {
@@ -199,7 +204,7 @@ export class LifecycleFollowUps {
     if (this.closed || !after || !lifecycleIdle(after)) return;
     const modelFollowUps = sessionLifecycle(this.host.snapshot().settings.values).followUps && round.lastLifecycleFinishedAt !== null && round.lastLifecycleOutcome === "completed";
     const facts = followUpFacts({ base: baseFacts(this.host.snapshot(), after, round, url), earlier: round.lifecycle, activity, lastFinishedAt: round.lastLifecycleFinishedAt ?? 0,
-      followUps: modelFollowUps, ciOwned, conflicts: automation?.conflictResolution.value ? { id: randomUUID() } : null });
+      followUps: modelFollowUps, ciOwned, ciWatched: watchesChecks(this.host.snapshot(), sessionId, pullRequestLink(url)), conflicts: automation?.conflictResolution.value ? { id: randomUUID() } : null });
     if (facts) this.host.enqueue(sessionId, facts);
   }
 }

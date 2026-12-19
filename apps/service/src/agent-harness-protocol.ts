@@ -3,6 +3,7 @@ import { Value } from "typebox/value";
 import { ClaudeAgentTransportSchema } from "../../../packages/protocol/src/index.ts";
 import { EXTRA_WORKTREE_RULE } from "../../../packages/protocol/src/session-lifecycle.ts";
 import { HarnessSessionToolSchema } from "./harness-session-tools.ts";
+import { PUSH_RULE } from "./push-method.ts";
 
 /** Work rules every agent harness receives with Moguri's own instructions. */
 export const MOGURI_HARNESS_WORK_RULES = [
@@ -10,8 +11,11 @@ export const MOGURI_HARNESS_WORK_RULES = [
   "Create and change files with your native file tools (for example Write and Edit), never with shell redirection, heredocs or cat/echo/printf into files.",
   "Stay inside this session's working directory and never edit another repository or folder from here. If work belongs to another repository, do not hand it to the user: start a linked session there yourself with the start_project_session tool of the moguri_session MCP server, follow it with wait_session and use its result. Ask the user to import or create the project in Moguri only when that tool says the project is not in Moguri, or when you do not have the tool.",
   EXTRA_WORKTREE_RULE,
-  "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": wait for the command you depend on (run it in the foreground or poll it) and then do X. If you truly cannot wait, say plainly what is left so the user can schedule a follow-up.",
+  PUSH_RULE,
+  "Finish what you start in this turn. Do not end a turn with a promise such as \"I'll do X when Y finishes\": run the command you depend on in the foreground and then do X. For CI, a release or a later time, register it with the session_watch tool of the moguri_session MCP server instead of polling or leaving a watcher running, then end the turn: Moguri resumes this session with the actual results. Never report a result you have not read.",
 ].join(" ");
+/** What one message may carry to a harness; the start frame's 1 MiB prompt also holds labels and up to 64 KiB of earlier transcript. */
+export const HARNESS_INPUT_BYTES = 900 * 1024;
 const id = Type.String({ minLength: 1, maxLength: 256 });
 const text = Type.String({ maxLength: 512 * 1024 });
 const call = Type.Object({ id, name: Type.String({ minLength: 1, maxLength: 256 }), arguments: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false });
@@ -23,11 +27,12 @@ export const ClaudeWorkerStartSchema = Type.Object({
   executable: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
   environment: Type.Record(Type.String(), Type.String()),
   root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
-  prompt: Type.String({ minLength: 1, maxLength: 1024 * 1024 }),
+  /** Empty only when the user sent images without text. */
+  prompt: Type.String({ maxLength: 1024 * 1024 }),
   model: Type.String({ minLength: 1, maxLength: 64 }),
   nativeSessionId: Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }),
   resume: Type.Boolean(),
-  readOnly: Type.Boolean(),
+  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
   /** D99: folders outside `root` the agent may also use, such as the session's temporary folder. */
   extraRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), { maxItems: 8 })),
@@ -46,7 +51,7 @@ export const CodexWorkerStartSchema = Type.Object({
   model: Type.String({ minLength: 1, maxLength: 256 }),
   /** A Codex thread to resume; null starts a new thread whose ID Codex assigns. */
   threadId: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]),
-  readOnly: Type.Boolean(),
+  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)),
   developerInstructions: Type.String({ maxLength: 16 * 1024 }),
   clientVersion: Type.String({ minLength: 1, maxLength: 64 }),
   /** D101: extra folders the workspace-write sandbox may write, such as the common Git folders of the chat's worktrees. */
@@ -66,7 +71,7 @@ export const AcpWorkerStartSchema = Type.Object({
   model: Type.String({ maxLength: 256 }),
   /** An ACP session to load; null starts a new session whose ID the agent assigns. */
   sessionId: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]),
-  readOnly: Type.Boolean(),
+  readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)),
   instructions: Type.String({ maxLength: 16 * 1024 }),
   clientVersion: Type.String({ minLength: 1, maxLength: 64 }),
 }, { additionalProperties: false });
@@ -112,10 +117,12 @@ export const AgentWorkerMessageSchema = Type.Union([
     harnessEstimatedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]) }, { additionalProperties: false }),
   /** D92: the harness ended this turn at its usage limit. `resetsAt` is epoch milliseconds. */
   Type.Object({ kind: Type.Literal("agent.limit"), resetsAt: tokens, resumable: Type.Boolean() }, { additionalProperties: false }),
-  /** D92: one subscription window the harness reported (Claude's 5-hour or weekly limit). `utilization` is a percentage. */
-  Type.Object({ kind: Type.Literal("agent.plan_window"), window: Type.Union([Type.Literal("five_hour"), Type.Literal("weekly")]),
-    status: Type.Union([Type.Literal("allowed"), Type.Literal("warning"), Type.Literal("rejected")]),
-    utilization: Type.Union([Type.Number({ minimum: 0, maximum: 100 }), Type.Null()]), resetsAt: tokens }, { additionalProperties: false }),
+  /** D104: subscription limits the harness reported during this turn. `usedPercent` is 0 to 100 and `resetsAt` epoch milliseconds. */
+  Type.Object({ kind: Type.Literal("agent.plan_usage"), plan: Type.Union([Type.String({ minLength: 1, maxLength: 64 }), Type.Null()]),
+    windows: Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 80 }), model: Type.Union([Type.String({ minLength: 1, maxLength: 80 }), Type.Null()]),
+      minutes: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+      status: Type.Union([Type.Literal("allowed"), Type.Literal("warning"), Type.Literal("rejected"), Type.Null()]),
+      usedPercent: Type.Union([Type.Number({ minimum: 0, maximum: 100 }), Type.Null()]), resetsAt: tokens }, { additionalProperties: false }), { maxItems: 40 }) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("ack") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("finished"), requestId: id, outcome, diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]) }, { additionalProperties: false }),
 ]);

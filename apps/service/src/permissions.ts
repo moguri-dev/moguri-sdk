@@ -1,7 +1,7 @@
 import { relative, isAbsolute, normalize, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { Controls, RememberApproval, RememberedApproval, ToolCall, UserSettings } from "../../../packages/protocol/src/index.ts";
-import { appearanceErrors, commandFamily, sqlEndpoint, skillArchiveUrl, validateShortcutSet, validateModelPreferences, isPasteFilePath, MoguriError,
+import { ASK_MOGURI_TOOLS, appearanceErrors, commandFamily, sqlEndpoint, skillArchiveUrl, validateShortcutSet, validateModelPreferences, isPasteFilePath, MoguriError,
   canonicalWebSite, effectiveWebAllowances, webSiteMatches, isRecord, type WebAccess } from "../../../packages/protocol/src/index.ts";
 import { validateLocalEndpoints } from "./model-registry.ts";
 import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
@@ -17,7 +17,7 @@ export const automaticNativeTools = new Set([
   "git_read", "read_file", "list_files", "find_files", "search_files", "diff_files", "edit_file", "write_file", "query_data",
   "sqlite_query", "sqlite_transaction", "inspect_document", "write_document", "edit_document", "discover_tools", "read_tool_result",
   "read_agent_terminal", "read_command_job", "list_documents", "read_document", "search_document", "query_state", "mutate_state", "review_script",
-  "session_context", "wait_session", "memory_search", "clock", "ask_user", "task_progress", "use_skill", "github_read",
+  "session_context", "wait_session", "session_watch", "memory_search", "clock", "ask_user", "task_progress", "use_skill", "github_read", ...ASK_MOGURI_TOOLS,
 ]);
 export interface PermissionContext {
   sessionId: string; projectId: string | null; env: Controls["env"]; autonomy: Controls["autonomy"];

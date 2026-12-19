@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import {
-  defaultProjectConfiguration, defaultProjectSettings, defaultSettings, isRecord, McpServerSchema, MoguriError, parse,
+  defaultProjectConfiguration, defaultProjectSettings, defaultSettings, gitPushMethod, isRecord, McpServerSchema, MoguriError, parse,
   type Project, type ProjectConfiguration, type ProjectSettings, type SessionWorkspaceResponse, type Snapshot,
 } from "../../../packages/protocol/src/index.ts";
 import { isProtectedProjectPath, writeProjectFile } from "./files.ts";
@@ -11,6 +11,7 @@ import { assertFolderAccess, assertFolderName, folderPolicy, validateProjectPath
 import { runProgram } from "./program.ts";
 import { digest } from "./store.ts";
 import { gitUpstreamRemote, readWorkspaceGit } from "./project-git.ts";
+import { exactPushEnvironment, pushProblem, pushUrl } from "./push-method.ts";
 import { prepareProjectDirectory } from "./project-directory.ts";
 import { repositoryLayout } from "./repository-layout.ts";
 
@@ -214,12 +215,27 @@ export class ProjectService {
       signal.throwIfAborted();
       commit = await this.commitFiles(project, files, base, "chore: initialize repository instructions and MCP defaults", signal);
       pushing = true;
-      await this.git(project, ["push", remote, `${commit}:refs/heads/${branch}`], signal);
+      await this.push(project, remote, `${commit}:refs/heads/${branch}`, signal);
       signal.throwIfAborted();
       return { branch, commit, created };
     } catch (error) {
       if (!attempted) throw error;
       throw new MoguriError("repo_defaults_partial", `Repository defaults are partial. Created: ${created.join(", ") || "unconfirmed"}. Commit: ${commit ?? "not confirmed"}. ${pushing ? `Push to ${branch} may have completed; inspect the remote before retrying.` : "No push was attempted."} ${error instanceof MoguriError ? error.message : "Inspect local files and Git diagnostics."}`, 409);
+    }
+  }
+  private async push(project: Project, remote: string, refspec: string, signal: AbortSignal): Promise<void> {
+    const urls = (await this.git(project, ["remote", "get-url", "--push", "--all", remote], signal)).trim().split("\n");
+    const method = gitPushMethod(this.snapshot().settings.values, this.configuration(project.id).values);
+    for (const url of urls) {
+      const address = pushUrl(url, method);
+      try {
+        await this.git(project, ["push", "--", address, refspec], signal, { GIT_TERMINAL_PROMPT: "0", ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
+          ...exactPushEnvironment(address, method) });
+      } catch (error) {
+        const problem = error instanceof MoguriError && error.code === "program_failed" ? pushProblem(error.message, method, address) : null;
+        if (problem) throw new MoguriError("git_push_method", problem, 409);
+        throw error;
+      }
     }
   }
   async prepareDirectory(root: string, path: string): Promise<void> {

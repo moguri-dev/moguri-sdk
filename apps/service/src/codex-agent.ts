@@ -6,6 +6,7 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { harnessEnvironment, resolveHarnessExecutable } from "./claude-agent.ts";
 import { CodexAppServer, isJson, parseCodexVersion } from "./codex-app-server.ts";
+import { codexPlanReport, type PlanReport } from "./harness-limits.ts";
 
 export interface CodexAgentOptions {
   /** Absolute executable used instead of discovery. Generated fixtures use this; product users set it in Settings. */
@@ -36,7 +37,7 @@ function stopGroup(server: CodexAppServer): Promise<void> {
     void server.exit.then(() => { clearTimeout(term); clearTimeout(hard); kill("SIGTERM"); done(); });
   });
 }
-/** Maps `account/read`; Moguri keeps only the login kind, never the account email, plan or tokens. */
+/** Maps `account/read`; Moguri keeps only the login kind, never the account email or tokens. */
 export function codexAuthMethod(result: unknown): AgentAuthMethod {
   if (!isJson(result)) return "none";
   const account = isJson(result.account) ? result.account : null;
@@ -53,17 +54,27 @@ export function codexModels(pages: unknown[]): CodexAgentModel[] {
   }
   return models.slice(0, 64);
 }
-/** One bounded app-server session: initialize, account/read and paginated model/list. No thread or model call is made. */
-export async function probeCodex(executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 15_000):
-  Promise<{ version: string | null; authMethod: AgentAuthMethod; models: CodexAgentModel[] }> {
+/** One bounded app-server session in its own process group. No thread or model call is made. */
+async function withCodex<T>(executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs: number, run: (server: CodexAppServer, version: string | null) => Promise<T>): Promise<T> {
   signal.throwIfAborted();
   const server = CodexAppServer.spawn(executable, environment.HOME ?? homedir(), environment);
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; void stopGroup(server); }, timeoutMs);
   const abort = () => { void stopGroup(server); };
   signal.addEventListener("abort", abort, { once: true });
-  try {
-    const version = parseCodexVersion(await server.initialize(CODEX_CLIENT_VERSION));
+  try { return await run(server, parseCodexVersion(await server.initialize(CODEX_CLIENT_VERSION))); }
+  catch (error) {
+    if (timedOut || signal.aborted) throw new MoguriError(signal.aborted ? "codex_agent_cancelled" : "codex_agent_timeout", "The Codex status probe was stopped before it answered. No thread was started.", 409);
+    throw new MoguriError("codex_agent_probe", `Codex app-server did not complete its status probe${error instanceof Error ? `: ${error.message.slice(0, 300)}` : ""}. Run \`codex\` in a terminal to check it.`, 503);
+  } finally {
+    clearTimeout(timer); signal.removeEventListener("abort", abort);
+    await stopGroup(server);
+  }
+}
+/** Initialize, account/read and paginated model/list. */
+export function probeCodex(executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 15_000):
+  Promise<{ version: string | null; authMethod: AgentAuthMethod; models: CodexAgentModel[] }> {
+  return withCodex(executable, environment, signal, timeoutMs, async (server, version) => {
     const authMethod = codexAuthMethod(await server.request("account/read", {}));
     if (authMethod === "none") return { version, authMethod, models: [] };
     const pages: unknown[] = [];
@@ -74,13 +85,7 @@ export async function probeCodex(executable: string, environment: Record<string,
       cursor = isJson(page) && typeof page.nextCursor === "string" && page.nextCursor ? page.nextCursor : null;
     } while (cursor && pages.length < 10);
     return { version, authMethod, models: codexModels(pages) };
-  } catch (error) {
-    if (timedOut || signal.aborted) throw new MoguriError(signal.aborted ? "codex_agent_cancelled" : "codex_agent_timeout", "The Codex status probe was stopped before it answered. No thread was started.", 409);
-    throw new MoguriError("codex_agent_probe", `Codex app-server did not complete its status probe${error instanceof Error ? `: ${error.message.slice(0, 300)}` : ""}. Run \`codex\` in a terminal to check it.`, 503);
-  } finally {
-    clearTimeout(timer); signal.removeEventListener("abort", abort);
-    await stopGroup(server);
-  }
+  });
 }
 
 export class CodexAgentProvider {
@@ -152,6 +157,11 @@ export class CodexAgentProvider {
       throw new MoguriError("codex_agent_unavailable", this.diagnostic ?? "Refresh Codex Agent before starting a turn. No other model was substituted.", 409);
     }
     return { ...this.readiness, environment: codexAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable) };
+  }
+  /** D104: the account's own limit windows and plan name, read by the user's Codex CLI with its own sign-in. */
+  planUsage(signal: AbortSignal): Promise<PlanReport> {
+    const { executable, environment } = this.ready();
+    return withCodex(executable, environment, signal, this.options.probeTimeoutMs ?? 15_000, async (server) => codexPlanReport(await server.request("account/rateLimits/read")));
   }
   async close(): Promise<void> { this.closed = true; this.abort.abort(); await this.task?.catch(() => {}); }
 }

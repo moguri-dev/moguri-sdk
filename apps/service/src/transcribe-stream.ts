@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { isRecord, MoguriError } from "../../../packages/protocol/src/core.ts";
 import { MAX_SPEECH_SAMPLES } from "../../../packages/protocol/src/audio.ts";
-import { awaitProcessCleanup, type SpeechStream } from "./speech-stream.ts";
+import { awaitProcessCleanup, keepsRecognizer, type SpeechStream } from "./speech-stream.ts";
 
 export interface TranscribeModelInfo { architecture: string; variant: string; backend: string; sampleRate: number; streaming: boolean; languages: string[] }
 export interface TranscribeHost {
@@ -106,23 +106,32 @@ export async function openTranscribeStream(host: TranscribeHost, signal: AbortSi
   signal.throwIfAborted();
   let text = "", bytes = 0, committed = false, settled = false, cancellation: Promise<void> | undefined, queue = Promise.resolve();
   const publish = (value: unknown) => {
+    if (settled) return;
     if (typeof value !== "string" || Buffer.byteLength(value) > MAX_TEXT || !value.isWellFormed()) throw new MoguriError("speech_limit", "The exact local transcript exceeded its text bound or was invalid. Already inserted text was preserved.");
     const next = value.trim();
     if (next !== text) { text = next; changed(text); }
   };
-  const cancel = () => cancellation ??= (async () => { settled = true; await host.close(); })();
+  const cancel = (failure?: Error) => cancellation ??= (async () => {
+    settled = true;
+    if (!host.closed && keepsRecognizer(signal, failure)) {
+      try { await host.request({ op: "reset" }, 5000); return; }
+      catch (error) { console.error("The local recognizer did not reset its stream and is stopped:", error instanceof MoguriError ? error.code : "speech_partial"); }
+    }
+    await host.close();
+  })();
+  const failed = async (error: unknown): Promise<never> => { await cancel(error instanceof Error ? error : new Error("Local recognition failed.")); throw error; };
   const abort = () => { void cancel().catch((error: unknown) => console.error("Original transcribe stream cleanup failed:", error instanceof MoguriError ? error.code : "speech_partial")); };
   signal.addEventListener("abort", abort, { once: true });
   const serial = <T>(work: () => Promise<T>): Promise<T> => { const next = queue.then(work); queue = next.then(() => {}, () => {}); return next; };
   try { await host.request({ op: "begin" }, 15_000); signal.throwIfAborted(); }
-  catch (error) { signal.removeEventListener("abort", abort); await cancel(); throw error; }
+  catch (error) { signal.removeEventListener("abort", abort); return failed(error); }
   return {
     append: (pcm) => serial(async () => {
       signal.throwIfAborted();
       if (committed || settled || !pcm.length || pcm.length % 2 || pcm.length > 64 * 1024 || bytes + pcm.length > MAX_SPEECH_SAMPLES * 2) throw new MoguriError("speech_audio", "Use the next bounded PCM16 frame of the original recording. No audio was replayed or truncated.");
       bytes += pcm.length;
       try { publish((await host.request({ op: "feed", pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString("base64") })).text); }
-      catch (error) { await cancel(); throw error; }
+      catch (error) { await failed(error); }
     }),
     finish: () => serial(async () => {
       if (committed) throw new MoguriError("speech_capture_no_replay", "The original audio buffer was already committed.");
@@ -132,7 +141,7 @@ export async function openTranscribeStream(host: TranscribeHost, signal: AbortSi
         signal.throwIfAborted();
         if (!text) throw new MoguriError("speech_empty", "No speech was recognized. Existing draft text was preserved.");
         settled = true; return { text };
-      } catch (error) { await cancel(); throw error; }
+      } catch (error) { return await failed(error); }
       finally { signal.removeEventListener("abort", abort); }
     }),
     cancel: async () => { signal.removeEventListener("abort", abort); if (cancellation) await cancellation; else if (!settled) await cancel(); },

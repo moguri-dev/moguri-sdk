@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { Type, type Tool } from "@earendil-works/pi-ai";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
+import { ASK_MOGURI_TOOLS } from "../../../packages/protocol/src/ask-moguri.ts";
 
 export const discoveryTool: Tool = {
   name: "discover_tools",
-  description: "Find tools for this turn by task or exact name. Empty query browses the complete permitted catalogue in pages. Returns metadata/digests and loads selected argument schemas as native typed functions on the next step, without repeating schemas in result text. Discovery does not execute a tool or grant permissions. If search misses, browse or use another query. Skills are discovered separately through skill tools.",
+  description: "Find tools for this turn by task or exact name. Empty query browses every permitted tool in pages. Returns metadata/digests; the schemas load as native functions on the next step, not in the result text. For CI, releases or later times use session_watch, never polling. Discovery never runs a tool or grants permission. If search misses, browse or use another query. Skills are discovered separately through skill tools.",
   parameters: Type.Object({
     query: Type.String({ maxLength: 200 }),
     offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 512 })),
@@ -15,7 +16,7 @@ const words = (text: string): string[] => text.toLowerCase().replaceAll("_", " "
 
 export function catalogForModel(catalog: Tool[], selected: string[]): Tool[] {
   if (selected.length > 64) throw new MoguriError("tool_catalog", "At most 64 tools may be selected for one turn.");
-  const names = [...new Set(["ask_user", "task_progress", ...selected])];
+  const names = [...new Set(["ask_user", "task_progress", ...ASK_MOGURI_TOOLS, ...selected])];
   if (selected.some((name) => !catalog.some((tool) => tool.name === name))) throw new MoguriError("tool_unavailable", "A selected tool is no longer in this execution scope. Rediscover the current catalogue.");
   if (!catalog.some((tool) => tool.name === discoveryTool.name)) return catalog.slice();
   return [discoveryTool, ...names.flatMap((name) => catalog.filter((tool) => tool.name === name && name !== discoveryTool.name))];

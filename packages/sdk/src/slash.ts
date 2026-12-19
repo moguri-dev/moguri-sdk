@@ -20,12 +20,14 @@ import { autonomyLabel } from "../../protocol/src/controls.ts";
 import { myWorkSlash } from "./my-work-slash.ts";
 import { roundupsSlash } from "./roundups.ts";
 import { personasSlash } from "./personas.ts";
+import { clockSlash, timerSlash, waitsSlash } from "./watches.ts";
 import { groupSlash } from "./session-groups.ts";
 import { phoneSlash } from "./phone.ts";
 import { checkpointSlash } from "./checkpoint-slash.ts";
 import { SkillAdmissionCommandSchema } from "../../protocol/src/skill-admission.ts";
 import { personaMentionBoundary } from "../../protocol/src/personas.ts";
 
+import { executeUsageCommand } from "./plan-usage.ts";
 export type { SessionPanel, ArtifactEditorRequest, PlanEditorRequest, SlashResult } from "../../protocol/src/queued-commands.ts";
 export { slashCommands };
 export { builtinSlashClash, builtinClashNotice, tuiSlashCommands } from "../../protocol/src/slash-commands.ts";
@@ -74,6 +76,7 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       if (command.argument) throw new ClientError("about_input", "Use /about without arguments.");
       // The client adds its own build (desktop or TUI) in front of this text; the SDK only knows itself and the protocol.
       return { kind: "client-view", name: "about", argument: "", text: aboutText([SDK_BUILD], PROTOCOL_VERSION) };
+    case "usage": return { kind: "text", text: await executeUsageCommand(sdk, command.argument) };
     case "session": case "sessions": case "work-items": case "code-requests": case "sidebar": case "quit": {
       if (command.name === "sidebar" ? command.argument && !["open", "close"].includes(command.argument) : command.argument) throw new ClientError("navigation_input", "Navigation takes no arguments; use /sidebar [open|close].");
       if (command.name === "quit" && client !== "tui") throw new ClientError("command_client", "This quit action belongs to a compatible TUI; no desktop or service process was closed.");
@@ -286,6 +289,9 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "my-work": return myWorkSlash(sdk, session, command.argument, client);
     case "roundups": return roundupsSlash(sdk, command.argument, client);
     case "personas": return personasSlash(sdk, command.argument);
+    case "waits": return waitsSlash(sdk, session.id, command.argument);
+    case "timer": return timerSlash(sdk, session.id, command.argument);
+    case "clock": return clockSlash(sdk, command.argument);
     case "group": return groupSlash(sdk, session.groupId, command.argument);
     case "phone": return phoneSlash(sdk, command.argument);
     case "knowledge":
@@ -665,7 +671,28 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         await sdk.application.disk.configure(size, revision);
         return { kind: "text", text: size === null ? "Turning Moguri's virtual disk off. /runtime disk shows when it's done." : `Setting Moguri's virtual disk to ${size} GB. /runtime disk shows when it's ready.` };
       }
-      if (command.argument && command.argument !== "power-retry") throw new ClientError("runtime_command", "Use /runtime, /runtime power-retry, storage, storage-preview PATH, disk, disk-size GB or disk-off. This never resumes a model or changes an execution environment.");
+      if (command.argument === "settings-file") return { kind: "text", text: JSON.stringify(await sdk.application.settingsFile.status(), null, 2) };
+      if (command.argument === "settings-preview" || command.argument.startsWith("settings-preview ")) {
+        return { kind: "text", text: JSON.stringify(await sdk.application.settingsFile.preview(command.argument.slice("settings-preview ".length).trim() || undefined), null, 2) };
+      }
+      if (command.argument.startsWith("settings-import ")) {
+        const [, digest, path] = /^settings-import ([a-f0-9]{64}) confirm-replace(?: (.+))?$/.exec(command.argument) ?? [];
+        if (!digest) throw new ClientError("settings_import_command", "Run /runtime settings-preview [PATH] first, then /runtime settings-import DIGEST confirm-replace [PATH]. Importing replaces the settings of every profile in the file.");
+        await sdk.application.settingsFile.import(digest, true, path);
+        return { kind: "text", text: JSON.stringify((await sdk.application.settingsFile.status()).settings.restoration, null, 2) };
+      }
+      if (command.argument === "instructions") return { kind: "text", text: JSON.stringify(await sdk.application.instructions.status(), null, 2) };
+      if (command.argument === "instructions-sync") {
+        await sdk.application.instructions.sync();
+        return { kind: "text", text: JSON.stringify(await sdk.application.instructions.status(), null, 2) };
+      }
+      if (command.argument === "instructions-off" || command.argument.startsWith("instructions-from ")) {
+        const [repository, ref, ...path] = command.argument.split(/\s+/).slice(1);
+        const instructionsSource = repository ? { repository, ...(ref && ref !== "-" ? { ref } : {}), ...(path.length ? { path: path.join(" ") } : {}) } : null;
+        await sdk.application.configure({ instructionsSource }, (await sdk.application.status()).configuration.revision);
+        return { kind: "text", text: instructionsSource ? "Following this repository for ~/.moguri/AGENTS.md. /runtime instructions shows the result." : "Stopped following the instructions repository. ~/.moguri/AGENTS.md was kept." };
+      }
+      if (command.argument && command.argument !== "power-retry") throw new ClientError("runtime_command", "Use /runtime, /runtime power-retry, storage, storage-preview PATH, disk, disk-size GB, disk-off, settings-file, settings-preview [PATH], settings-import DIGEST confirm-replace [PATH], instructions, instructions-from URL [REF|-] [PATH], instructions-sync or instructions-off. This never resumes a model or changes an execution environment.");
       if (command.argument === "power-retry") await sdk.runtime.retryPower();
       return { kind: "text", text: JSON.stringify(await sdk.runtime.status(), null, 2) };
     case "profiles": return client === "cli" ? { kind: "text", text: JSON.stringify(await sdk.profiles.list(), null, 2) } : { kind: "profiles" };

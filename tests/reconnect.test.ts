@@ -32,14 +32,19 @@ test("one failed snapshot cannot poison an authenticated event connection after 
   const original = globalThis.fetch;
   try {
     await client.connect(); await waitFor(() => client.getState().status === "connected");
-    let fail = true;
+    let failures = 1;
     t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      if (String(input).endsWith("/v1/snapshot") && fail) { fail = false; throw new TypeError("Generated transient snapshot disconnect."); }
+      if (String(input).endsWith("/v1/snapshot") && failures) { failures--; throw new TypeError("Generated transient snapshot disconnect."); }
       return original(input, init);
     });
     await client.refresh();
-    assert.match(client.getState().error ?? "", /Generated transient/);
+    assert.equal(failures, 0); assert.equal(client.getState().error, null); assert.equal(client.getState().status, "connected");
     await client.refresh();
+    failures = 3;
+    for (let miss = 0; miss < 3; miss++) await client.refresh();
+    assert.match(client.getState().error ?? "", /can't update right now.*It keeps trying/); assert.equal(client.getState().status, "connected");
+    await client.refresh();
+    assert.equal(client.getState().error, null);
     assert.equal(client.getState().status, "connected");
     await client.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: 0, text: "Generated recovered edit.", attachments: [] });
     assert.equal(fixture.session().draft.text, "Generated recovered edit.");

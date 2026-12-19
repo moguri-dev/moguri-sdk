@@ -54,6 +54,15 @@ async function scenario(request) {
     if (started.isError) await message("msg_8", `Generated linked session refused: ${started.text}`);
     else await message("msg_8", `Generated linked result: ${JSON.parse((await run("wait_session", { targetSessionId: JSON.parse(started.text).sessionId, timeoutMs: 60_000 })).text).latestReply}`);
     await tools.close();
+  } else if (request === "generated codex ask-moguri") {
+    const tools = await sessionTools(servers["mcp_servers.moguri_session"]), input = { sections: ["versions"] };
+    const item = { type: "mcpToolCall", id: "mcp_ask", server: "moguri_session", tool: "moguri_diagnostics", arguments: input };
+    notify("item/started", { item: { ...item, status: "inProgress" } });
+    await ask("mcpServer/elicitation/request", { threadId, turnId, serverName: "moguri_session", mode: "form", message: "Allow?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } });
+    const output = await tools.call("moguri_diagnostics", input);
+    notify("item/completed", { item: { ...item, status: "completed", result: { content: [{ type: "text", text: output.text }] } } });
+    await message("msg_9", `Generated diagnostics: ${(await tools.names()).join(",")} ${output.text}`);
+    await tools.close();
   } else if (request === "generated codex command") {
     const reply = await ask("item/commandExecution/requestApproval", { itemId: "cmd_1", threadId, turnId, command: "npm test", cwd, startedAtMs: Date.now() });
     if (reply?.decision === "accept") {
@@ -80,6 +89,10 @@ async function scenario(request) {
     resetsAt = Number(request.slice(22));
     notify("error", { error: { message: "generated usage limit", codexErrorInfo: "usageLimitExceeded" }, willRetry: false });
     return "failed";
+  } else if (request === "generated codex plan") {
+    // Sparse: only the 5-hour window changed.
+    write({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", primary: { usedPercent: 60, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: null, planType: null } } });
+    await message("msg_9", "Generated Codex plan reported.");
   } else if (request === "generated codex fail") {
     notify("error", { error: { message: "generated upstream failure" }, willRetry: false });
     return "failed";
@@ -111,13 +124,18 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     record({ method, prompt: text, sandboxPolicy: params.sandboxPolicy, approvalPolicy: params.approvalPolicy });
     turnId = `turn_${++counter}`;
     write({ id, result: { turn: { id: turnId, status: "inProgress" } } });
-    const request = text.includes("Current request:\n") ? text.slice(text.lastIndexOf("Current request:\n") + 17) : text;
+    // Moguri leads a prompt with its local clock and, after an interrupted turn, who ended it.
+    const request = (text.includes("Current request:\n") ? text.slice(text.lastIndexOf("Current request:\n") + 17) : text).replace(/^(?:\[[^\]\n]*\]\n)+/, "");
     if (request === "generated codex crash") process.exit(3);
     await delay(10);
     const status = await scenario(request);
     notify("turn/completed", { turn: { id: turnId, status, ...(status === "failed" ? { error: { message: "generated upstream failure" } } : {}) } });
   } else if (method === "account/rateLimits/read" && value.params === undefined) {
-    write({ id, result: { ordinaryUsageAllowed: false, rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 },
+    record({ method });
+    if (resetsAt === null) write({ id, result: { ordinaryUsageAllowed: true, rateLimits: { limitId: "codex", limitName: null, planType: "plus", primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1_900_500_000 } },
+      rateLimitsByLimitId: { codex: { limitId: "codex", primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1_900_000_000 } },
+        generated_mini: { limitId: "generated_mini", limitName: "GPT Generated Mini", primary: { usedPercent: 95, windowDurationMins: 10080, resetsAt: 1_900_500_000 }, secondary: null } } } });
+    else write({ id, result: { ordinaryUsageAllowed: false, rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 },
       spendControlReached: null, rateLimitReachedType: "rate_limit_reached" } } });
   } else if (method === "turn/interrupt") {
     write({ id, result: {} });

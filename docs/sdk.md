@@ -413,11 +413,34 @@ ask`); `continueAllInterrupted` skips chats whose limit has not reset yet.
 give the shared wording. `Snapshot.harnessPlanLimits` holds the subscription
 windows a harness last reported (Claude Agent's 5-hour and weekly limits:
 `window`, `status`, `utilization` percent, `resetsAt`, `observedAt`). It lives
-in the service's memory and refreshes on each Claude Agent turn.
+in the service's memory and refreshes with each report.
 `sessionPlanLimits(session, snapshot.harnessPlanLimits)` returns a Budget label
 such as `5h 42% · week 18%` for a harness chat with an unlimited budget, or null
 to show the budget as before; `describePlanLimits` formats one harness
 ([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
+
+### Plan usage (D104, protocol 134)
+
+`Snapshot.planUsage` lists every signed-in subscription (Claude, Codex,
+Antigravity, Gemini CLI, GitHub Copilot, ChatGPT) with its `plan` name,
+`windows`, `source`, `refreshable` and the last read `error`. A window has its
+`model` (null for the whole plan), `minutes`, `status`, `usedPercent`,
+`resetsAt` and `observedAt`. Null means the provider did not report it: show it
+as unknown, never as unused. Antigravity has a text `report` instead of windows.
+The field is absent without a subscription and on an older service.
+
+```ts
+await sdk.models.refreshPlanUsage(); // no model call, at most one read a minute
+const plans = sdk.getState().snapshot?.planUsage ?? [];
+const summary = planUsageSummary(plans, Date.now(), settings.interactions.planWarningPercent);
+describePlanSummary(summary); // "About 75% left (estimate), 2 of 3 plans reported"
+```
+
+`planWindowLabel`, `describePlanWindow` and `planWarnings` give the shared
+wording for details. `planWarningPercent` (1 to 100, default 80) is the warning
+threshold. `/usage` refreshes and prints the report in the TUI and desktop;
+`/usage warn PERCENT` sets the threshold
+([D104](architecture/decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
 ### Automations (protocol 115)
 
@@ -489,6 +512,24 @@ handle prefix case-insensitively (a leading `@` is ignored) and sorts by handle.
 `personasSlash` are exported. See the [personas contract](architecture/personas.md)
 and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).
 
+### Waits, timers and the clock (D103, protocol 134)
+
+| Call | Behavior |
+| --- | --- |
+| `watches.list(sessionId?)` / `active(sessionId?)` / `get(idOrPrefix)` | Read `Snapshot.watches`: active waits first, then recently ended ones. |
+| `watches.create(sessionId, request)` | `{ kind: "checks" \| "run" \| "release" \| "timer", ... }`. Anything left out of a GitHub request comes from the session: its PR, its branch, its repository. A timer takes `delayMinutes`, or local `at` with an optional `timeZone`, plus a `note` or a `script`. |
+| `watches.cancel(idOrPrefix, expectedRevision?)` | Ends an active wait. Nothing resumes the session for it. |
+
+`watchTitle`, `watchStatus`, `watchState`, `watchUrl` and `watchWhen` give every client the same
+words and links. `watchesSummary`, `waitsSlash`, `timerSlash` and `clockSlash`
+back `/waits`, `/timer` and `/clock`; `/automations` lists active waits first.
+
+`formatMessageTime(at, { hours })` shows a message's time, and its day once it is
+older than 24 hours. `formatClock`, `formatDayTime`, `formatUpcoming` and
+`describeClock` take the same options. Read the setting with
+`clockHours(settings.values)`. `parseTimer("tomorrow at 9 check it", now, zone)`
+reads typed times. See [waits, timers and the clock](architecture/session-waits.md).
+
 ### Phone gateway (protocol 127)
 
 `application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`
@@ -497,7 +538,11 @@ them for text clients. `PHONE_COMMAND_TYPES` and `phoneScopeViolation` define
 what a paired phone may send, matching the mobile client's `scope.ts`. Since
 protocol 131 that adds `session.create` (only `projectId`, a project ID or null
 for a free chat), `queue.add` (without `client`), `queue.edit` (without
-`attachments`), `queue.reorder` and `queue.remove`. Routes, events and threat model:
+`attachments`), `queue.reorder` and `queue.remove`. Protocol 134 adds the session
+panes: `PHONE_PANE_COMMAND_TYPES`, `PHONE_QUERY_TYPES` with `phoneQueryViolation`,
+`PHONE_GITHUB_RESOURCES` and `PHONE_GITHUB_ACTIONS`. `PhoneNotification` gains the
+kind `stopped` and, while `notifications.previewContent` is on, `title` and
+`body`; `phoneNotificationKind` now takes the attention entry. Routes, events and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)
@@ -695,13 +740,19 @@ activity do not count as running. `complete` is false for missing/foreign/bounde
 activity; callers must disclose a lower bound rather than invent an exact zero.
 It reads only supplied observations and grants no child control or PID authority.
 
-`sessionNavigationStatus(session, snapshot)` uses the same canonical indicators
-for Finished/Error/Needs attention/In progress filtering. Idle, held and stopped
-states are not relabeled successful or active. `new` (New chat) marks an
-unarchived chat nobody used yet: no messages, nothing queued or running and an
-empty draft (`emptySession`), so stray empty chats are easy to find and remove.
-`SESSION_NAVIGATION_STATUSES` lists the filters with their labels in display
-order. `compareSessionPrompts(a, b,
+`sessionNavigationStatus(session, snapshot)` gives the one status that describes
+a session, from the same indicators as its icon: finished, error, attention,
+progress, stopped, queued, idle or new. `new` (New chat) marks a chat nobody used
+yet: no messages, nothing queued or running and an empty draft (`emptySession`),
+so stray empty chats are easy to find and remove. Archived sessions have none.
+For filtering, use `matchesSessionStatuses(session, snapshot, filters)`: several
+filters widen the list and an empty list keeps everything.
+`sessionNavigationStatuses(session, snapshot)` returns every filter a session
+matches. Besides its status that is `queued` while prompts wait in its queue, and
+`draft` while its composer holds unsent text or attachments (`sessionHasDraft`).
+Drafts come from the saved session, so the filter agrees across windows, clients
+and restarts. `SESSION_NAVIGATION_STATUSES` lists the filters with their labels
+in display order. `compareSessionPrompts(a, b,
 "newest" | "oldest")` compares each session's latest acknowledged user message,
 falling back to its real creation time only when unsent. These are pure view
 selectors: they do not rewrite stored order, group/pin ownership or lifecycle.
@@ -910,6 +961,10 @@ shortcut release from finishing a newer click-owned capture.
 Finish acknowledges flush intent; await the original job separately for the
 exact completed transcript. Frames are mono 16-kHz PCM16, bounded per frame and
 capture, authenticated with the transient original nonce, never journaled.
+Append and finish are accepted as soon as the capture is admitted: frames wait
+in order while the model loads, so a client can open its microphone beside
+`startCapture` and send what it already heard. A cancelled capture or one without
+words (`speech_empty`) leaves the model loaded for the next capture (D106).
 `DraftEditor.startDictation` guards the provisional insertion span against
 concurrent/foreign edits. Batch WAV upload and reviewed transcript insertion
 remain separate APIs. Reconnect/restart cannot replay PCM, and cancelling a
@@ -1031,7 +1086,10 @@ counts, check start times, app and Actions run IDs) and the `github.pr.draft`
 [GitHub workflows](architecture/github-workflows.md). D65 adds the user-only
 `github.review.comment` action for one inline review comment on the reviewed
 PR head. Once a session has `prAssociations`, `sessions.organize` refuses any
-`prUrl` change with `session_pr_locked`; each association's `pullRequest`
+`prUrl` change with `session_pr_locked`;
+`sessions.detachPr(sessionId, url)` takes one PR off the session ([D110](architecture/decisions.md#d110-a-pull-request-can-be-detached-from-its-chat-by-hand-or-once-it-merges)), and
+`settings.interactions.detachMergedPrs` (absent means `false`) does so when a
+linked PR merges. `Session.prDetached` lists them, and each association's `pullRequest`
 holds that PR's latest observed state. Protocol 120 (D71) adds the user-only
 `github.branch.delete {number, branch}`, for a merged PR's head branch still at
 the merged SHA, and `github.pr.revert {number, draft}`, which opens GitHub's
@@ -1281,6 +1339,10 @@ Unknown dated reports and cost estimates preserve existing provenance.
 `velocity.productivityIncrease` remains null: only retained normal agent-turn
 outcomes, valid timing and actual user approval/answer events are measured.
 Control/role turns and stopped/partial work cannot become successful tasks.
+The service keeps a short list of the events this query needs and extends it as
+history grows, so it does not scan the whole history for each read. Pass an
+`AbortSignal` as the second argument to stop a read that is no longer needed;
+`telemetry.operations` takes one too.
 
 Protocol 129 (moguri-sdk#43) adds `dashboard.insights`, computed by the
 service from the same dated ledger entries and event stream:
@@ -1558,6 +1620,36 @@ regular files from folders without granting model filesystem access. Capture a
 file with `attachments.file`; folders retain preview/digest/confirmation.
 Protected paths, stale managed roots and project denials are not bypassed.
 
+To attach from a composer, use `DraftEditor.attach` (D105). It returns at once,
+lists the attachment in `getState().pendingAttachments` and captures it in the
+background. The message, another window's edit and a repeated click are safe
+meanwhile:
+
+```ts
+const editor = new DraftEditor(sdk, session.id, session.draft);
+await editor.attach({ kind: "file", path: "/explicit/notes.txt" });
+await editor.attach({ kind: "session", sourceSessionId }); // no review
+await editor.attach({ kind: "github", url: "#137", access: "auto" }, {
+  review: async (preview) => confirmWithUser(preview), // required for folders and GitHub
+});
+const [image] = await editor.attach({ kind: "image", data: pngBase64, name: "Screenshot" });
+await editor.attach({ kind: "image", data: markedBase64, name: "Screenshot" }, { replace: image!.id });
+```
+
+The other kinds are `folder`, `project_file` (relative path) and `paste`.
+`cancelAttachment(id)` drops a pending one, `ready()` waits until all of them
+are saved in the draft, and `send` waits for them on its own. `AttachmentCaptures`
+gives a queued prompt's editor the same behavior: `start(source, options)`
+returns the capture, whose `captured` promise holds the attachments to pass to
+`addCapture` and `prompts.edit`.
+
+At protocol level, the capture commands (`attachment.file.add`,
+`attachment.image.add`, `attachment.paste.add`, `attachment.folder.add`,
+`attachment.github.add`, `attachment.session.add` and `attachment.add`) accept
+`stage: "draft"`. The draft is then unchanged until a `draft.save` lists what
+`attachment.staged` returned for that `captureId`. Staged content is kept in
+memory only: it is gone after a service restart.
+
 `githubPreview` / `github` additionally accept `#137`, `owner/repo#137` and
 `&owner/repo/path` (the older `@owner/repo/path` form is still accepted). The first needs the current project's GitHub upstream.
 `access: "auto"` selects the Local controller's CLI or disclosed public-only
@@ -1711,8 +1803,8 @@ in the session's Local root first and keeps the session with `cleanup_failed`
 (409, output tail in the message) if it fails; pass `{ skipCleanup: true }` in
 the options to remove it without cleanup.
 
-Protocol 130 also adds `sessions.askMoguri(title?)`, a project-free chat over
-the bundled Moguri docs and code (any harness), and
+Protocol 130 also adds `sessions.askMoguri(title?)`, a project-free, read-only
+chat over the bundled Moguri docs and code (any harness), and
 `sessions.startInProject(sessionId, projectId, prompt, title?)`, which starts a
 linked child session in another project that the source session orchestrates
 (group-level when both projects share a group). Agents in Moguri's own loop
@@ -1862,6 +1954,18 @@ values while filling new nested defaults. `settings.update/reset` includes
 typed `guidance`, named/custom `appearance`, default `permissions.defaultDecision`,
 optional session `verbosity`, `lifecycle` and existing-daemon integration settings.
 Global/project guidance is recorded in actual future prompt snapshots.
+`git.pushMethod` (`ssh`, `https` or `gh`) picks how agents push; a project's
+`repo.pushMethod` overrides it, and `gitPushMethod(settings, projectValues)`
+returns the one in effect. A push review carries `remote.transport` with the
+method and the exact address ([D108](architecture/decisions.md#d108-ask-moguri-can-look-at-moguri-and-agents-push-over-ssh-by-default)).
+
+`moguri.diagnostics(sections?)` returns redacted facts about this installation
+and `moguri.report({ repository, title, happened, expected, steps? })` drafts a
+bug report. Both only read. `moguriIssueUrl(draft)` builds the link to GitHub's
+new-issue page, or null when the text is too long for a link.
+`moguriReportDraft(toolName, result)` finds the draft in an Ask Moguri chat's
+tool result, and `isAskMoguriSession(session)` recognises such a chat.
+
 `runtime.status()` reports the encrypted directory and real owned idle-sleep
 state; `runtime.retryPower()` retries only that original helper, never a model.
 
@@ -2137,8 +2241,8 @@ working-window settings. Unsupported legacy windows remain visible and block
 inference until explicitly corrected. `modelContextWindows(model)` and
 `sessions.context(id).context.windows` share maximum/half or genuine declared
 choices. `attachments.paste(id,text,selection?,draftRevision?)` atomically
-captures exact pasted text into the current draft; `DraftEditor.paste` also
-preserves unsent/conflicting local edits. The existing authenticated worker
+captures exact pasted text into the current draft; `DraftEditor.paste` does it
+in the background and puts the text back if the capture fails. The existing authenticated worker
 `read_file` broker exposes bounded pages/search without injecting the whole
 file into model context. These are source capabilities, not a claim that any
 earlier immutable SDK/app archive was rebuilt or that issue 17 is complete.
@@ -2192,7 +2296,7 @@ an unapproved install notice is not proof that its postinstall ran.
 | --- | --- |
 | `@moguri-dev/sdk` | Browser-safe `MoguriSdk`, typed protocol, defaults, `DraftEditor`, ASCII identity |
 | `@moguri-dev/sdk/node` | `connectMoguri`, `createRuntime`, private service discovery and explicit owned-service shutdown |
-| `@moguri-dev/sdk/react` | Renderer-independent `useMoguri` subscription hook |
+| `@moguri-dev/sdk/react` | Renderer-independent `useMoguri` subscription and `useLiveQuery` hooks |
 | `@moguri-dev/sdk/mcp` | The single outward native MCP server, bound to one session |
 
 `npm run verify:sdk` packs and installs into a separate temporary consumer,
@@ -2234,6 +2338,21 @@ send it to a model or pass it to plugins. Disconnecting a client does not stop
 the shared service or its owned work. SDK command IDs are idempotent; a lost
 response does not authorize an automatic resend.
 
+A read that its caller aborts rejects with the caller's own reason (an
+`AbortError`), never with a Moguri error. A missed deadline is a `ClientError`
+with `request_timeout` or `query_timeout`.
+
+`new LiveQuery(read, options?)` follows a changing source with one read. It never
+runs two reads at once, joins changes that arrive meanwhile into one follow-up,
+and rests between reads (at least 2 seconds, and four times as long as the last
+read took). `getState()` returns `{ value, loadedAt, loading, error }`: the last
+answer stays through later reads and failures, with the time it arrived. Failed
+reads retry by themselves with a growing pause; `retry()` reads at once and
+`stop()` cancels without an error. In React, `useLiveQuery(client, key, read,
+{ changed, enabled })` starts over for a new `key` and only refreshes for a new
+`changed` value. Give each part of a page its own query, so one slow or failed
+part does not hide the others.
+
 `getState().snapshot` follows the service through its event stream and short,
 debounced refreshes, so it can trail a change another client just committed.
 `await sdk.refresh()` resolves only after reading a snapshot requested after the
@@ -2241,8 +2360,10 @@ call, even while an older refresh is still in flight, so the state then reflects
 every change committed before it.
 
 A failed snapshot refresh while the authenticated event connection is open is
-transient: `status` stays `connected`, `error` says the refresh is retrying,
-and the next refresh clears it. Only a closed or unauthenticated event
+transient: `status` stays `connected`, the last snapshot stays, and the client
+reads again after 300 ms, doubling up to 5 seconds. `error` stays empty until
+three reads in a row failed; then it says when the shown state was read, and the
+next good read clears it. Only a closed or unauthenticated event
 connection, or an incompatible protocol, sets `disconnected`. `command()` waits
 up to `commandReconnectWaitMs` (5000 by default; 0 refuses at once) for a
 reconnect before refusing with `disconnected`; nothing is sent while it waits,
@@ -2878,6 +2999,38 @@ Protocol 96 also exposes the default-on root preference
 opts out without changing other preferences. It governs desktop window close,
 not explicit Quit, tool permissions, held queues or model budgets. Legacy
 application flags retain their values through the genuine-95 migration.
+
+### Settings file and main instructions (D102, protocol 134)
+
+The installed service mirrors all settings to `~/.moguri/settings.json` and
+restores them from there on a clean install. To move to a new computer, copy
+that file to `~/.moguri/` before the first start, or import it later:
+
+```ts
+const { preview } = await sdk.application.settingsFile.preview("/path/moguri-settings.json");
+await sdk.application.settingsFile.import(preview.digest, true, "/path/moguri-settings.json");
+const { settings } = await sdk.application.settingsFile.status(); // path, diagnostic, previousPath, restoration
+const { export: file } = await sdk.application.settingsFile.export(); // filename, text, digest
+```
+
+Leave out the path to use `~/.moguri/settings.json`. `preview` lists the
+profiles and anything this version can't read. An import replaces the settings
+of every profile in the file and leaves other profiles alone.
+`restoration.attention` says what to redo by hand, and
+`restoration.pendingProjects` holds projects whose folder isn't here yet. The
+file never contains keys or sign-ins. MCP arguments and commands are saved as
+typed, so keep secrets out of them.
+
+`application.configure({ instructionsSource: { repository, ref?, path? } },
+revision)` makes `~/.moguri/AGENTS.md` follow a file in a Git repository; `null`
+stops and keeps the copy. `application.instructions.status()` returns `state`
+(`off`, `syncing`, `current`, `offline`, `missing`), the last synced commit and a
+diagnostic. `application.instructions.sync()` checks now and rejects when the
+repository can't be read; the local copy stays in use.
+
+TUI and CLI: `/runtime settings-file`, `settings-preview [PATH]`,
+`settings-import DIGEST confirm-replace [PATH]`, `instructions`,
+`instructions-from URL [REF|-] [PATH]`, `instructions-sync`, `instructions-off`.
 
 Node `ensureConnection` and `connectMoguri` accept an optional
 `confirmUpgrade(review)` callback. Discovery validates private loopback metadata

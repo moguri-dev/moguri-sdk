@@ -2100,8 +2100,8 @@ because existing rows stay valid.
   unchanged lines take no comments because GitHub only accepts comments on
   lines in the diff. Posted comments show under **Reviews**, not inline in the
   diff.
-- **Associations are fixed.** Once a session has an associated PR,
-  `session.organize` refuses to change or clear its PR link. Associations only
+- **Associations are fixed** (D110 adds detaching). Once a session has an
+  associated PR, `session.organize` refuses to change or clear its PR link. Associations only
   grow: Code change offers **Open another pull request** (create only) instead
   of linking a different existing PR. Every associated PR stays listed as a
   tab the user can switch between.
@@ -3357,3 +3357,381 @@ D97). Protocol 133.
   (`restored`).
 - **Not yet.** Per-repository PR linking stays a desktop concern; Sandbox and
   Remote group worktrees are unchanged.
+
+## D102. Settings and main instructions live in `~/.moguri` and survive a reinstall
+
+**Decision, 2026-12-19.** Owner request. Protocol 134.
+
+The event store stays the source of truth. `~/.moguri` holds two plain files
+next to it that a person can read, back up or copy to another computer.
+
+- **`~/.moguri/settings.json`.** The service writes every profile's settings,
+  its projects with their settings, the app preferences, the allowed
+  environments and the global budget to this file shortly after each change and
+  when it stops. Paths below the home folder are written as `~/`. The file is
+  replaced in one step with mode 0600, and a link to a dotfiles folder is kept.
+- **Restore.** A service that starts without any history applies an existing
+  file before clients connect. Every part goes through its normal user command,
+  so the same checks apply as for a change made by hand. Projects whose folder
+  exists are added; the others wait as pending and get their settings when the
+  folder is added. An existing installation never reads the file back on its
+  own: it is imported after a preview, with the digest that was reviewed.
+- **What is not in the file.** API keys, sign-ins, MCP credentials, phone
+  pairings, the virtual disk, telemetry export and trust in workspace folders
+  or skills. A restore lists what to connect again. It never turns on a
+  provider, Sandbox, voice dictation or skill trust.
+- **Edits by hand.** If the file on disk is not what Moguri last wrote, it is
+  copied to `settings.previous.json` before it is replaced. The same happens to
+  a file from another version, which never blocks a start.
+- **Main instructions from Git.** The app preference `instructionsSource`
+  (`repository`, optional `ref` and `path`, default `AGENTS.md`) makes
+  `~/.moguri/AGENTS.md` follow that file. It is checked at start, every 30
+  minutes and on request, with the user's own Git credentials and no prompts.
+- **Offline.** The local copy is replaced only by a complete, valid file of at
+  most 64 KiB. Any failure keeps it in use and shows a reason. Text the
+  repository never supplied is first kept as `AGENTS.backup-<time>.md`.
+- **Reach.** D99 already reads `~/.moguri/AGENTS.md` for every project. Local
+  chats without a project now get it too.
+- **Isolation.** An explicit `MOGURI_STATE_DIR` leaves `~/.moguri` alone.
+  `MOGURI_AGENT_CONFIG_HOME` picks another home, and an empty value none.
+- **Reuse.** Git, the existing commands, `runProgram` and the clone URL check.
+  No new library. Migration to 134 adds a marker and changes no events.
+
+## D103. A session can wait for CI, a release or a time, and reads the clock
+
+**Decision, 2026-12-19.** Owner request. Protocol 134.
+Contract: [waits, timers and the clock](session-waits.md).
+
+- **A wait is a service record, not a shell.** Agents said "waiting on CI" and
+  ended the turn, or left a watcher running and later read its exit code as a
+  pass. `session_watch` registers a wait the service polls and that survives a
+  restart.
+- **The result is what GitHub said.** Every check or job by name, conclusion and
+  link. Failed, cancelled, skipped, timed out, no checks and gave up are
+  different verdicts, and an unreadable answer is none of them.
+- **A one-off timer is the same record.** Scheduled prompts hold a user's exact
+  draft and automations start new chats, so neither could resume a session with
+  an agent's note. Timer scripts reuse the automation script path, with its
+  trust, approval and no-replay rules. A trusted run names its timer in
+  `watchId`.
+- **Three causes of "you asked me to stop".** Moguri closed Claude Code's input
+  at the first result, so a turn after a background watcher could not ask for
+  permission and saw its tools refused. Claude Code stores every interruption as
+  a refusal by the user, also when Moguri interrupted. And Moguri's own
+  follow-up text told the model to stop. The input now stays open while
+  background work is due, the next prompt says who ended the turn, and the
+  follow-up text no longer says it.
+- **The clock belongs to the prompt.** The local time goes into each user prompt
+  and is kept with it. A time in the static prompt would break caching on every
+  turn.
+- **Stop ends waits.** A user who stops a chat does not expect it to start again.
+- **Not listed as waits.** The two-minute check after a push and the PR
+  follow-ups of [session lifecycle](session-lifecycle.md) are settings of the
+  chat, not something it waits for. A wait on the same PR replaces its CI
+  follow-up.
+
+## D104. Plan usage comes from each agent's own supported report
+
+**Decision, 2026-12-19.** Owner request and issue 31. Protocol 134.
+
+Moguri shows how much is left of the subscriptions a user signed in to. The
+numbers are the providers' own. They are kept in memory, never stored as
+events, and never mixed with Moguri's cost estimates or budgets.
+
+- **Claude.** The public `rate_limit_event` of a running turn: 5-hour, weekly,
+  and weekly limits for Opus, Sonnet and Fable. Claude Code often leaves out the
+  percentage while a limit is far away, and then it stays unknown. The plan name
+  is `subscriptionType` from `claude auth status`. The experimental `get_usage`
+  control and the internal `unifiedWindows` field are not used (D92).
+- **Codex.** `account/rateLimits/read` of the user's own Codex CLI, read once
+  when Codex Agent becomes ready and on request, plus the sparse
+  `account/rateLimits/updated` notification during a turn. No model call.
+- **Antigravity.** Antigravity CLI 1.5.31 and newer answer `/usage` over ACP
+  without a model call. Moguri sends it on request only, and only when the agent
+  advertises the command. The format is undocumented, so the text is shown as it
+  is and no percentage is read from it.
+- **Gemini CLI, GitHub Copilot, Sign in with ChatGPT.** They expose no plan
+  limits through a supported route Moguri uses. They are listed as unknown with
+  the reason.
+- **Not done.** Moguri reads no other tool's credential store and calls no
+  undocumented endpoint. An API key or cloud account has no plan and is not
+  listed.
+- **One number.** For each subscription, what is left is 100 minus its most used
+  limit on the whole plan. The circle is the average over subscriptions, each
+  with the same weight: all unused is 100%, and half of one of two is 75%. Plans
+  differ in size, so an average of several is labelled an estimate.
+- **Unknown.** A subscription without a known percentage is left out of the
+  average, so it looks neither free nor used, and the label says how many plans
+  are included. A limit whose reset time has passed is unknown until the next
+  report. With nothing known there is no number.
+- **Limits for one model** appear in the details and can warn, but do not move
+  the circle, because the rest of the plan still works.
+- **Warning.** `settings.interactions.planWarningPercent`, 80 unless set. The
+  provider's own warning counts too.
+- **Refresh.** `plan.usage.refresh` runs at most once a minute. Nothing polls.
+- **Left open.** Several accounts for one agent, and offering another account or
+  model at a limit.
+
+## D105. Attachments are captured in the background and never block a message
+
+**Decision, 2026-12-19.** Owner request. Protocol 134.
+
+Two problems had the same shape: a message stayed queued forever because its
+attachment could never be sent, and a second click on an attachment was
+answered with a draft conflict.
+
+- **Cause of the stuck queue.** Agent chats (Claude, Codex, ACP) accepted every
+  attachment at send but refused all except pasted text when the turn started.
+  The prompt then waited with nothing the user could do, and "Send now" hit the
+  same refusal. They now receive every text kind through the renderer Moguri's
+  own models use.
+- **Refused at the click.** What the chosen model can never take (an image it
+  can't read, a prompt that is too large) is refused when it is sent or sent
+  from the queue, with the reason. The message stays in the composer.
+- **Where attach time went.** With 30,000 events and 61 chats, reading a
+  session took 5 ms. Each save took about 100 ms because it rebuilds the
+  projection, and one click did up to two saves and two snapshot reads before
+  anything changed on screen. The second click then carried an old revision.
+- **Staged captures.** Capture commands accept `stage: "draft"`. The service
+  keeps the content in memory, as it already does for queued prompt edits, and
+  the draft stays as it is. `attachment.staged` with `captureId` returns what a
+  capture made. The next `draft.save` that lists it keeps it. Only that save
+  checks the draft revision, so an edit in another window is still a conflict
+  and typing during a capture is not.
+- **Clients.** `DraftEditor.attach` lists the attachment in
+  `pendingAttachments` before it returns. Asking for the same source while it
+  is pending joins it. A message sent meanwhile waits for its attachments and
+  comes back with the reason if one fails. `AttachmentCaptures` does the same
+  for a queued prompt's edit.
+- **The same thing twice.** Content already in the message is left alone. A
+  newer capture of the same source takes the old one's place. Commands without
+  `stage` follow the same rule, so older flows also stop conflicting.
+- **Replacing an image.** A marked-up image is a new capture saved in the place
+  of the old one, through the normal image checks. A sent message has no draft
+  entry to replace, so its image can't change.
+- **Review stays.** Folders and GitHub references still need an approved
+  preview, and the service still compares the digest. A session attached
+  without a review is read again, up to three more times, if it changed in
+  between.
+- **Budgets.** 100 ms until the attachment is visible, 500 ms until it is
+  attached and 1,500 ms for documents, which are read in a separate process.
+  Network time, videos and the time a person spends on a review are not part of
+  them. `tests/attachment-captures.test.ts` enforces them for every form.
+
+## D106. Dictation records from the keypress, and chats switch without waiting
+
+**Decision, 2026-12-19.** Owner request. Protocol 134, no new events or
+commands.
+
+**Dictation.** First and last words were lost although the model was fine. The
+microphone opened only after the capture was admitted, the whole snapshot was
+read again and an audio graph was ready. An early release threw the recording
+away, and an empty or cancelled dictation stopped the loaded model.
+
+- **Capture first.** The desktop opens the microphone with the keypress or
+  click, beside `voice.startCapture`. Audio waits in order in the app until the
+  capture is admitted, and in the service until the model is loaded. If the
+  capture is refused, the audio is dropped and the microphone closes.
+- **Direct audio.** The desktop reads the microphone track itself
+  (`MediaStreamTrackProcessor`) and resamples to 16 kHz without gaps between
+  frames. The AudioContext and worklet are gone. Echo cancellation, noise
+  suppression and automatic gain are off, because they are made for calls.
+- **The last word.** After the stop, audio is read until it covers 200 ms past
+  the release, for at most 1.5 seconds. Only then is the capture finished.
+- **Listening means listening.** The state appears with the first real audio
+  frame, not when a job exists.
+- **Warm model.** A cancelled capture or one without words keeps the recognizer
+  loaded. It is unloaded when a real failure happens, the model changes, voice
+  is turned off or the service stops. There is no idle unload, as before.
+- **What remains.** The time the device needs to open cannot be recovered. Only
+  a microphone that is already open would close that gap. That stays the
+  separate opt-in for a focused composer and is off by default.
+
+**Switching chats.** The budget is 200 ms from the click to the chat's newest
+messages and its own draft being visible and usable, with a target of 100 ms.
+
+- **No waiting for the service.** The switch used to wait until the previous
+  chat's draft was saved. Every chat keeps its own draft editor, which saves in
+  the background and tries again after a reconnect.
+- **Newest messages first.** A transcript first shows its newest 12 readable
+  messages, then adds the rest of the newest 150 in small steps that can be
+  interrupted.
+- **Parse once.** Message Markdown is parsed again only when its text changes,
+  not with every app update.
+- **Isolation.** The snapshot already in the app is the cached view, read by
+  chat id. Nothing is copied between chats, so a message, draft or approval
+  cannot appear under another chat.
+
+## D107. Dashboard parts load on their own, and status filters cover every state
+
+**Decision, 2026-12-19.** Owner request. Protocol 134; no new events, commands,
+queries or fields.
+
+**What went wrong.** The banner "The user aborted a request." was Moguri's own
+deadline: Chromium uses that text when a deadline passes while a reply is being
+read. The dashboard cleared its data and started a new query on every session
+change without stopping the old one, and each query scanned the whole history on
+the service's only thread. Busy sessions could therefore keep the page empty and
+slow down the state refresh.
+
+- **Aborts.** A read stopped by its caller rejects with the caller's reason. It
+  is never reported as a failure, even if the service cannot confirm the stop.
+- **State refresh.** One failed refresh on an open connection is retried
+  quietly, with a growing pause. After three in a row the client says that it
+  cannot update and from when the shown state is.
+- **`LiveQuery`.** One shared helper, with a React hook, for a read that follows
+  a changing source: one request at a time, one follow-up for many changes, a
+  rest between reads, the last answer kept with its time, its own error and
+  retry. Each part of a page uses its own.
+- **Dashboard history.** The service keeps only the events `dashboard.overview`
+  needs and extends that list as history grows. It is rebuilt when history
+  shrinks, for example after a session is deleted. Nothing new is stored.
+  Results are unchanged. A test holds a 30-day read over 300,000 generated
+  events and 30,000 model calls to 250 ms.
+- **Status filters.** `stopped`, `queued`, `idle` and `draft` join the shared
+  list. `matchesSessionStatuses` is the one matcher for every client. `queued`
+  and `draft` describe what waits in a session, so they can match next to its
+  status: a finished chat with unsent text matches both Finished and Draft.
+- **Drafts.** The filter reads the draft that `draft.saved` already keeps in the
+  session. Draft text is not copied anywhere else.
+- **Rejected.** A result cache by revision: streaming changes the revision all
+  the time, so it would rarely help. A worker thread: the query is short once it
+  stops scanning everything.
+
+## D108. Ask Moguri can look at Moguri, and agents push over SSH by default
+
+**Decision, 2026-12-19.** Owner request. Protocol 134. Extends D89.
+
+**What Ask Moguri reads.**
+
+- **Bundled reference.** The docs and the code of the exact installed version
+  ship with the app. The SDK package now carries its own source in
+  `dist/source`: about 8 MB unpacked and 2 MB compressed, next to a service
+  bundle that already holds the same code. Reading pinned files from public
+  GitHub was the other option. It would fail offline, send a request to GitHub
+  for each question, and miss local builds. All of it is Moguri's own MIT code,
+  so shipping it adds no licence duty. The chat reads and searches it with the
+  ordinary read and search tools of its model or harness.
+- **Diagnostics.** `moguri_diagnostics` returns versions, service, store,
+  failures of the last seven days, session and queue states, providers and
+  harnesses, and setup. It reads the projection, the event log and the last 256
+  KiB of `service.log`, stays under 16 KiB and changes nothing. There is no SQL
+  and no free query.
+- **Redacted at the source.** A result holds only numbers, switches, versions
+  and identifiers. An error code, job kind or log code is reported only when
+  Moguri's own code defines that exact text; anything else counts as `other`.
+  Error text becomes one of twelve fixed reasons (`rate_limit`, `sign_in`,
+  `network`, ...). Model endpoints the user named become `local-1`, `remote-1`.
+  Sessions appear by the first eight characters of their random ID.
+- **Only there.** The two tools exist only in Ask Moguri chats, in Moguri's own
+  loop and in every harness, so no other chat's prompt grows. They run without
+  an approval because they cannot change or send anything. New Ask Moguri
+  chats start in read-only mode.
+
+**Bug reports.** `moguri_report` drafts an issue for `moguri`, `moguri-sdk` or
+`moguri-tui`. The service writes the facts (versions, OS, error codes, counts).
+The model writes what happened, what should happen and the steps. The service
+then replaces secrets, links, email addresses, paths, IP addresses and every
+name it knows (projects, repositories, accounts, hosts, session titles). A
+private word that only the user typed cannot be recognised, which is why the
+user reads and edits the exact text. Moguri never creates the issue: the client
+opens GitHub's new-issue page with the text filled in after a click, and the
+user submits it there. `moguriIssueUrl` returns null when the text is too long
+for a link; the client then offers to copy it.
+
+**Suggestions page.** The desktop page is gone. Its parts live in Ask Moguri
+(setup gaps, reading past prompts after a review), Capabilities (proposed
+skills, scripts, hooks and memory, repeated tasks) and settings chats
+(configuration reviews). `suggestions.preview`, `suggestions.generate`, the
+`/suggestions` command and all stored events stay, because the TUI and the CLI
+use them and old logs must replay.
+
+**How agents push.** `git.pushMethod` in the global settings is `ssh` (the
+default), `https` or `gh`. `repo.pushMethod` in a project's settings overrides
+it. Both are in `~/.moguri/settings.json`.
+
+- **Where it applies.** Reviewed pushes and publication, branch and tag pushes,
+  default-file publication, `run_command` and background commands, and all
+  harness processes, on Local and Remote hosts. Worktree set-up, checkpoints
+  and wind-down commits never push. Cloning uses the address the user chose.
+  Sandbox has no Git credentials and still cannot push.
+- **No change to the repository.** The method is applied per command through
+  Git's own `pushInsteadOf` and `insteadOf` rules in the environment. Remotes
+  in `.git/config` are not rewritten, and fetches keep their address. One
+  exception: for a remote with an explicit `pushurl` equal to its fetch
+  address Git offers no push-only rule, so it also fetches with the method.
+- **No fallback.** A failed push names the method and what is missing: no SSH
+  key, an unknown host key, no HTTPS credential helper, or `gh` missing or
+  signed out. Moguri never tries another method.
+- **Credentials** stay with the SSH agent, Git's credential helper or `gh`.
+  Agent shells and harnesses now get `SSH_AUTH_SOCK`, which they need for SSH.
+- **Existing installations.** The update to 134 notes which projects existed.
+  On the first start, each of those whose push address is HTTPS gets
+  `repo.pushMethod: https`, so a setup that works today keeps working. All
+  other projects, new projects and new installations use SSH. A project whose
+  folder cannot be read at that moment is checked again on the next start. The
+  value is visible in the project's settings and can be cleared there. Chats
+  without a project have no project setting, so they use the global method.
+
+## D109. Phones get every final state and the session panes, and can pair with several computers
+
+**Decision, 2026-12-19.** Owner request. Protocol 134, no new event types.
+
+- **Which states notify.** Stopped turns, CI watches and automation runs without
+  a chat are told too, next to questions, approvals, finished and failed turns.
+  A stopped turn creates no Inbox entry, because there is nothing to answer, so
+  the gateway reads it from `turn.finished`. The phone that stopped a session is
+  not told that it stopped.
+- **Nothing is lost while away.** The notification socket ignored its `after`
+  cursor, so anything raised while a phone slept or had no signal was gone. It
+  now catches up with what still applies and withdraws what does not. Web Push
+  messages are urgent and kept for a day instead of an hour.
+- **Content is opt-in.** This replaces D99's "metadata only". The session name
+  and the start of the response are sent only while the existing
+  `notifications.previewContent` setting is on. A second switch for phones was
+  rejected: it is the same choice. Push services never see the text, and the
+  lock screen shows a version without it.
+- **Panes by allowlist.** Code change, Files, Plan, Work item and Side chat use
+  the same queries, commands, previews and confirmations as the desktop.
+  Everything is listed in `phone-panes.ts`; a new read or change is refused until
+  someone adds it. GitHub is limited to the session project's own repository.
+  Merging from a phone is allowed because it needs the same exact review. Local
+  Git is limited to what the New branch button needs, without force.
+- **Still refused.** Other local Git writes, releases, repository settings,
+  settings and their file, permissions and credentials.
+- **Browser pane: not built.** The page exists only in the desktop's window, and
+  no picture or input stream leaves it. Adding one would expose signed-in pages
+  outside the computer and needs its own decision.
+- **Several computers.** Each Moguri has its own address on the tailnet, so each
+  is its own web origin with its own pairing, storage and service worker. The
+  Android app keeps a list of them with one notification connection each. The
+  gateway needed no change, and no computer learns about another.
+- **Reuse.** Attention entries, the Web Push sender, the GitHub workflow service
+  and the existing query path. No new library.
+
+## D110. A pull request can be detached from its chat, by hand or once it merges
+
+**Decision, 2026-12-19.** Owner request. Protocol 134. Changes D65, where a
+linked pull request could never leave its chat.
+
+- **One explicit command.** `session.pr.detach { sessionId, url,
+  expectedRevision }` takes one linked PR off the chat. Only Moguri's link
+  goes: GitHub, Git, the branch and the worktree stay as they are.
+  `session.organize` still refuses to replace or clear a link while there are
+  associations, so no other change drops one by accident.
+- **It stays off.** The chat remembers detached PRs in `prDetached` (the last
+  100). Branch detection, the chat's card and its change set would otherwise
+  link the same PR again at once. Linking it again by hand works as before and
+  forgets that it was detached. A new PR from the same branch links normally.
+- **After a merge, if you want.** `interactions.detachMergedPrs` is off by
+  default. When on, the commit that records a linked PR as merged also detaches
+  it. A PR that had already merged when it was linked, or when the setting was
+  turned on, stays: otherwise linking a merged PR on purpose would not work,
+  and one switch would change many old chats.
+- **The merge is not forgotten.** `mergedAt` keeps when Moguri saw it, so
+  archiving merged chats and the dashboard's merged count work as before.
+- **Nothing keeps working on a detached PR.** Its follow-ups stop, and a waiting
+  automatic CI rerun ends as superseded. A rerun GitHub already started
+  continues.
+- **Not on phones yet.** The phone gateway refuses the command. Phones show the
+  result.

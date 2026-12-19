@@ -13,7 +13,7 @@ if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: 
 if (args[0] === "--version") { process.stdout.write("2.1.325 (Claude Code)\n"); process.exit(0); }
 if (args[0] === "auth" && args[1] === "status") {
   const method = process.env.FAKE_CLAUDE_AUTH ?? "api_key";
-  process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid" })}\n`);
+  process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid", ...(method === "claude.ai" ? { subscriptionType: "max" } : {}) })}\n`);
   process.exit(method === "none" ? 1 : 0);
 }
 if (args[0] === "-p") {
@@ -31,7 +31,7 @@ const sessionId = option("--resume") ?? option("--session-id") ?? "00000000-0000
 const model = option("--model") ?? "sonnet";
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const pending = new Map();
-let counter = 0, hookIds = [], interrupted = false, cost = 0;
+let counter = 0, hookIds = [], interrupted = false, closed = false, watching = false, cost = 0;
 const control = (request) => new Promise((resolve) => { const id = `fake_${++counter}`; pending.set(id, resolve); write({ type: "control_request", request_id: id, request }); });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function tool(name, input, id, during) {
@@ -91,6 +91,13 @@ async function turn(full) {
     }
     await tools.close();
     result();
+  } else if (prompt.includes("generated claude ask-moguri")) {
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { sections: ["versions"] };
+    let output;
+    await tool("mcp__moguri_session__moguri_diagnostics", input, `toolu_${randomUUID()}`, async () => { output = await tools.call("moguri_diagnostics", input); return output; });
+    text(`msg_done_${Date.now()}`, `Generated diagnostics: ${(await tools.names()).join(",")} ${output?.text}`);
+    await tools.close();
+    result();
   } else if (prompt.includes("generated claude limit")) {
     // "generated claude limit SECONDS [TYPE]": the subscription limit notice arrives as a synthetic reply and an error result.
     const [seconds, type = "five_hour"] = prompt.slice(prompt.indexOf("claude limit ") + 13).split("\n")[0].split(" ");
@@ -123,6 +130,22 @@ async function turn(full) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");
     result();
+  } else if (prompt.includes("generated claude watcher")) {
+    // A background shell outlives the first result. Claude Code then wakes itself and needs permission to read what happened.
+    const base = { type: "system", session_id: sessionId, uuid: randomUUID() }, task = { task_id: "generated-watch", task_type: "local_bash", description: "Watch checks" };
+    watching = true;
+    await tool("Bash", { command: "./generated-watch-checks.sh", run_in_background: true }, `toolu_${randomUUID()}`);
+    write({ ...base, subtype: "background_tasks_changed", tasks: [task] });
+    text(`msg_wait_${Date.now()}`, "Waiting on CI.");
+    result();
+    await delay(300);
+    write({ ...base, subtype: "background_tasks_changed", tasks: [] });
+    write({ ...base, subtype: "init", model, cwd: process.cwd(), tools: ["Bash"], permissionMode: "default" });
+    const read = closed ? false : await tool("Bash", { command: "./generated-read-checks.sh" }, `toolu_${randomUUID()}`);
+    text(`msg_done_${Date.now()}`, read ? "Generated checks were read." : "Generated stream closed before the checks were read.");
+    result();
+    if (closed) process.exit(0);
+    watching = false;
   } else if (prompt.includes("generated claude install")) {
     const allowed = await tool("Bash", { command: "brew install generated-tool" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated install approved." : "Generated install denied.");
@@ -181,5 +204,5 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       process.stderr.write(`${error instanceof Error ? error.message : "fake failure"}\n`); process.exit(3);
     });
   }
-}).on("close", () => setTimeout(() => process.exit(0), 20));
+}).on("close", () => { closed = true; if (!watching) setTimeout(() => process.exit(0), 20); });
 }

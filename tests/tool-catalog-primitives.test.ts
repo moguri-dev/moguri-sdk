@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tools } from "../apps/service/src/tools.ts";
+import { tools as everyTool } from "../apps/service/src/tools.ts";
+import { ASK_MOGURI_TOOLS, isAskMoguriTool } from "../packages/protocol/src/index.ts";
 import { catalogForModel, discoverTools, toolSchemaDigest } from "../apps/service/src/tool-catalog.ts";
 
+const tools = everyTool.filter((tool) => !isAskMoguriTool(tool.name));
 test("discovery keeps a small typed bootstrap and loads only selected available schemas", () => {
   const bootstrap = catalogForModel(tools, []);
   assert.deepEqual(bootstrap.map((tool) => tool.name), ["discover_tools", "ask_user", "task_progress"]);
+  assert.deepEqual(catalogForModel(everyTool, []).map((tool) => tool.name), ["discover_tools", "ask_user", "task_progress", ...ASK_MOGURI_TOOLS], "an Ask Moguri chat sees its tools at once");
   const selected = catalogForModel(tools, ["read_file", "write_file", "read_file"]);
   assert.deepEqual(selected.map((tool) => tool.name), ["discover_tools", "ask_user", "task_progress", "read_file", "write_file"]);
   assert.deepEqual(selected.find((tool) => tool.name === "write_file")?.parameters, tools.find((tool) => tool.name === "write_file")?.parameters);

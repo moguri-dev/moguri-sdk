@@ -84,24 +84,27 @@ test("two clients cannot consume the same draft revision and the losing exact pa
   } finally { for (const editor of editors) editor.dispose(); first.disconnect(); second.disconnect(); await fixture.close(); }
 });
 
-test("edits arriving during an acknowledged capture remain a conflict instead of being silently discarded", async (t) => {
+test("typing and a second paste during a capture are kept beside it, and text whose capture fails returns to the composer", async (t) => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
-  const command = sdk.command.bind(sdk); let held = false, release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const command = sdk.command.bind(sdk), gate = Promise.withResolvers<void>(); let fail = false;
   t.mock.method(sdk, "command", async (...args: Parameters<typeof command>) => {
-    if (args[0].type === "draft.paste") { held = true; await gate; }
+    if (args[0].type === "attachment.paste.add") { if (fail) throw new Error("Generated capture failure"); await gate.promise; }
     return command(...args);
   });
   try {
-    const text = Array.from({ length: 51 }, (_, index) => `Generated overlapping edit ${index}`).join("\n");
-    const capturing = editor.paste(text); await waitFor(() => held);
-    editor.edit(`Generated concurrent prefix\n${editor.getState().text}`);
-    release(); await assert.rejects(() => capturing, /changed while.*saving/i);
-    assert.equal(editor.getState().text, `Generated concurrent prefix\n${text}`);
-    assert.equal(editor.getState().conflict, true);
-    assert.equal(fixture.session().draft.attachments.length, 1);
-    assert.equal(fixture.session().draft.text, "");
-  } finally { release(); editor.dispose(); sdk.disconnect(); await fixture.close(); }
+    const [first, second] = ["first", "second"].map((name) => Array.from({ length: 51 }, (_, index) => `Generated ${name} ${index}`).join("\n")) as [string, string];
+    const capturing = [editor.paste(first), editor.paste(second)];
+    assert.deepEqual(editor.getState().pendingAttachments.map(({ kind, label }) => [kind, label]), [["paste", "Pasted text"], ["paste", "Pasted text"]]);
+    editor.edit("Generated text typed meanwhile");
+    gate.resolve(); await Promise.all(capturing);
+    assert.equal(editor.getState().conflict, false);
+    assert.equal(fixture.session().draft.text, "Generated text typed meanwhile");
+    assert.equal(fixture.session().draft.attachments.length, 2);
+    fail = true;
+    await assert.rejects(editor.paste(first), /Generated capture failure/);
+    assert.equal(editor.getState().text, `Generated text typed meanwhile${first}`);
+    assert.equal(editor.getState().dirty, true);
+  } finally { gate.resolve(); editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
 test("Remote scoped-file reads use authenticated owned frames and a policy change invalidates an earlier approval", { skip: process.platform !== "darwin", timeout: ciTime(25_000) }, async (t) => {

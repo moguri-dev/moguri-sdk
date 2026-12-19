@@ -89,7 +89,7 @@ test("a trusted transcribe.cpp model streams through its isolated host and a cha
   } finally { await dictation.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("cancelling or crashing a transcribe.cpp stream ends its exact host and never reports partial text as a result", async () => {
+test("a cancelled or empty transcribe.cpp dictation keeps the loaded host, while a crash ends it without reporting partial text", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-voice-host-")), marker = join(directory, "hosts"), path = join(directory, "moonshine.gguf");
   const dictation = new LocalDictation(directory, { ...speech, transcribeHost: [...fakeHost, "--started-marker", marker] });
   const crashing = new LocalDictation(directory, { ...speech, transcribeHost: [...fakeHost, "--crash-on-feed"] });
@@ -100,12 +100,12 @@ test("cancelling or crashing a transcribe.cpp stream ends its exact host and nev
     const cancelled = await dictation.stream("generated-cancelled", voice, new AbortController().signal, () => {});
     await cancelled.append(new Uint8Array(6400));
     await cancelled.cancel();
-    const [, first] = await hosts();
-    assert.throws(() => process.kill(Number(first), 0), { code: "ESRCH" });
+    const [, loaded] = await hosts();
+    assert.doesNotThrow(() => process.kill(Number(loaded), 0));
     const replacement = await dictation.stream("generated-replacement", voice, new AbortController().signal, () => {});
     await replacement.append(new Uint8Array(6400));
     assert.equal((await replacement.finish()).text, "Generated transcribe dictation.");
-    assert.equal((await hosts()).length, 3);
+    assert.equal((await hosts()).length, 2, "the next dictation must not load the model again");
     const aborting = new AbortController();
     const aborted = await dictation.stream("generated-aborted", voice, aborting.signal, () => {});
     aborting.abort();

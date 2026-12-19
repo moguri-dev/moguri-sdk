@@ -1,9 +1,10 @@
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 const marker = process.argv.indexOf("--started-marker");
 const ready = () => {
   if (marker >= 0) writeFileSync(process.argv[marker + 1], String(process.pid));
   if (process.argv.includes("--live") && !process.argv.includes("--no-ready")) process.stderr.write('[live] listening on "Generated audio device" at 16000 Hz; press Ctrl-C to stop\n');
 };
+if (process.argv.includes("--starts-log")) appendFileSync(process.argv[process.argv.indexOf("--starts-log") + 1], `${process.pid}\n`);
 const live = process.argv.includes("--live");
 const argument = (name) => process.argv[process.argv.indexOf(name) + 1];
 const transcript = process.argv.includes("--empty-transcript") ? "" : process.argv.includes("--long-transcript") ? "Generated paged local dictation. ".repeat(2000).trim() : process.argv.includes("--escaped-transcript") ? '"'.repeat(80_000) : "Generated local dictation.";
@@ -47,6 +48,7 @@ if (process.argv.includes("--unconfirmed-output")) {
       connection.send(JSON.stringify({ type: "session.created", session: { sample_rate: 16000, input_audio_format: "pcm16" } }));
       connection.on("message", (data, binary) => {
         if (binary) {
+          if (process.argv.includes("--pcm-log")) appendFileSync(argument("--pcm-log"), data);
           frames++;
           if (transcript && frames <= 2) connection.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: frames === 1 ? "Generated " : "local " }));
           return;

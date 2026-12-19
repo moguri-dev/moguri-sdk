@@ -1,4 +1,5 @@
 import { installedWorktreesHome } from "./extra-worktrees.ts";
+import { installedConfigHome } from "./global-folder.ts";
 import { stateDirectory } from "../../../packages/client/src/node.ts";
 import { startService } from "./server.ts";
 import { stateLocationDirectory } from "../../../packages/client/src/state-location.ts";
@@ -20,6 +21,8 @@ if (import.meta.main) {
       platform: { worktreesHome: installedWorktreesHome(process.env), sandbox: { distribution: installed ? join(installed.root, "Contents", "Resources", "moguri-native") : undefined },
         // D89: the Moguri docs and code an "ask Moguri" chat works in, bundled with the app or pointed to explicitly.
         reference: process.env.MOGURI_REFERENCE_DIR || (installed ? join(installed.root, "Contents", "Resources", "moguri-reference") : undefined) },
+      // D102: the installed app keeps its settings and main instructions in ~/.moguri; an isolated state folder leaves them alone.
+      configHome: installedConfigHome(process.env),
       updates: { version: installed?.version ?? runtimeBuildVersion(), installationRoot: installed?.root },
       // D86: the built mobile client the phone gateway serves, bundled with the app or pointed to explicitly.
       phone: { staticDir: process.env.MOGURI_PHONE_CLIENT_DIR || (installed ? join(installed.root, "Contents", "Resources", "moguri-phone") : undefined) } });

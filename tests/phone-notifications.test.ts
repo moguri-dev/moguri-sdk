@@ -3,7 +3,8 @@ import { createDecipheriv, createECDH, createHmac, createPublicKey, verify } fro
 import test from "node:test";
 import { WebSocket } from "ws";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
-import { PROTOCOL_VERSION, phoneNotificationKind, phoneScopeViolation } from "../packages/protocol/src/index.ts";
+import { PROTOCOL_VERSION, phoneNotificationKind, phoneScopeViolation, type Attention, type AttentionAutomation } from "../packages/protocol/src/index.ts";
+import { plainPreview } from "../apps/service/src/phone-notifications.ts";
 import { encryptPush, generateVapidKeys, pushEndpoint, vapidAuthorization } from "../apps/service/src/web-push.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
@@ -36,12 +37,20 @@ test("Web Push messages are encrypted for the subscriber, signed for the push se
   assert.equal(verify("sha256", Buffer.from(`${head}.${claims}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature!, "base64url")), true);
   for (const endpoint of ["http://fcm.googleapis.com/x", "https://generated.invalid/push", "https://user@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x", "not a url"]) assert.throws(() => pushEndpoint(endpoint), /push/);
   assert.equal(pushEndpoint("https://web.push.apple.com/generated").hostname, "web.push.apple.com");
-  assert.deepEqual(["question", "approval", "script-review", "completed", "failed", "ci", "my-work"].map(phoneNotificationKind), ["needs-input", "needs-input", "needs-input", "finished", "failed", null, null]);
+  const kind = (reason: Attention["reason"]) => phoneNotificationKind({ reason, sessionId: "s" });
+  assert.deepEqual((["question", "approval", "script-review", "completed", "failed", "ci", "my-work", "tool-suggestion"] as const).map(kind),
+    ["needs-input", "needs-input", "needs-input", "finished", "failed", "failed", null, null]);
+  assert.equal(phoneNotificationKind({ reason: "ci", sessionId: "s" }, "success"), "finished");
+  const run = (status: AttentionAutomation["status"], sessionId: string | null) => phoneNotificationKind({ reason: "automation", sessionId,
+    automation: { automationId: "a", runId: "r", runRevision: 1, name: "Generated run", status } });
+  assert.deepEqual((["completed", "failed", "partial", "stopped", "blocked", "running", "skipped"] as const).map((status) => run(status, null)),
+    ["finished", "failed", "failed", "stopped", "failed", null, null]);
+  assert.deepEqual([run("completed", "s"), run("blocked", "s")], [null, "failed"], "a run's own chat reports its turns, so it is not told twice");
   assert.match(phoneScopeViolation({ type: "terminal.open", sessionId: "s", cols: 80, rows: 24, root: "/elsewhere" }) ?? "", /cannot choose another folder/);
   assert.equal(phoneScopeViolation({ type: "terminal.open", sessionId: "s", cols: 80, rows: 24 }), null);
 });
 
-test("phone terminals and notifications are off by default; once on, a phone gets metadata-only notifications live and by Web Push", async () => {
+test("phone terminals and notifications are off by default; once on, a phone gets notifications live and by Web Push, without content while previews are off", async () => {
   const pushes: { url: string; headers: Headers; body: Buffer }[] = [];
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 64, phone: { port: 0, fetch: async (input, init) => {
     pushes.push({ url: String(input), headers: new Headers(init?.headers), body: Buffer.from(init?.body as Uint8Array) });
@@ -68,7 +77,7 @@ test("phone terminals and notifications are off by default; once on, a phone get
     assert.equal(await code(await call("/phone/v1/commands", device.token, { id: crypto.randomUUID(), profileId: "default", command: { type: "terminal.open", sessionId: fixture.sessionId, cols: 80, rows: 24 } })), "phone_terminals_off");
 
     await sdk.application.phone.configure({ terminals: true, notifications: true }, status.revision);
-    assert.equal(await code(await call("/phone/v1/query", device.token, { type: "session.git", sessionId: fixture.sessionId, diff: false })), "phone_scope");
+    assert.equal(await code(await call("/phone/v1/query", device.token, { type: "usage.summary", sessionId: fixture.sessionId })), "phone_scope");
     assert.equal(await code(await call("/phone/v1/query", device.token, { type: "terminal.read", terminalId: "generated", offset: 0, limit: 10 })), "terminal_missing");
     assert.equal(await code(await call("/phone/v1/query", device.token, { type: "activity.list", sessionId: fixture.sessionId })), "phone_scope");
     const commands = await call("/phone/v1/query", device.token, { type: "activity.list", sessionId: fixture.sessionId, toolName: "run_command" });
@@ -100,4 +109,68 @@ test("phone terminals and notifications are off by default; once on, a phone get
     assert.doesNotMatch(JSON.stringify(live), /Generated private prompt text/);
     socket.close();
   } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("phones hear about every final state, catch up after being away, and see content only with previews on", async () => {
+  const fixture = await setupFixture({ maxOutputTokens: 64, phone: { port: 0 }, respond: (request) => JSON.stringify((request.messages as unknown[]).at(-1)).includes("generated held request") ? { text: "Partial", hold: true } :
+    { text: "## Generated summary\n\nAll **three** files in [the folder](https://generated.invalid) are updated." } });
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  const sockets: WebSocket[] = [];
+  try {
+    await fixture.configure();
+    let status = (await sdk.application.phone.status()).gateway;
+    await sdk.application.phone.configure({ enabled: true, allowedLogins: [owner], notifications: true }, status.revision);
+    status = (await sdk.application.phone.status()).gateway;
+    const origin = `http://127.0.0.1:${status.listening!.port}`, { code } = await sdk.application.phone.pair();
+    const device = await (await fetch(`${origin}/phone/v1/pair`, { method: "POST", headers: { "Tailscale-User-Login": owner, "Content-Type": "application/json" },
+      body: JSON.stringify({ code, deviceName: "Generated phone", protocolVersion: PROTOCOL_VERSION }) })).json() as { token: string };
+    type Frame = { type: string; seq: number; ids?: string[]; notification?: { id: string; kind: string; sessionId: string; title?: string; body?: string } };
+    const listen = async (after: number) => {
+      const socket = new WebSocket(`${origin.replace("http", "ws")}/phone/v1/notifications`, { headers: { "Tailscale-User-Login": owner } }), frames: Frame[] = [];
+      sockets.push(socket);
+      socket.on("message", (data) => frames.push(JSON.parse(String(data))));
+      socket.once("open", () => socket.send(JSON.stringify({ type: "authenticate", protocolVersion: PROTOCOL_VERSION, token: device.token, after, profileId: "default" })));
+      const ready = await waitFor(() => frames.find((frame) => frame.type === "ready"));
+      return { socket, frames, ready, told: (kind: string) => frames.find((frame) => frame.notification?.kind === kind)?.notification };
+    };
+    const send = async (text: string) => {
+      const saved = await sdk.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision, text, attachments: [] });
+      await sdk.command({ type: "message.send", sessionId: fixture.sessionId, expectedRevision: saved.revision!, delivery: "queue" });
+    };
+    const first = await listen(0);
+    assert.deepEqual(first.frames.map((frame) => frame.type), ["ready"], "a new phone is not flooded with old entries");
+
+    const settings = fixture.service.controller.snapshot().settings;
+    await sdk.settings.update({ ...settings.values, notifications: { ...settings.values.notifications, previewContent: true } }, settings.revision);
+    await send("Generated first request");
+    const finished = await waitFor(() => first.told("finished"));
+    assert.equal(finished.title, fixture.session().title);
+    assert.equal(finished.body, "Generated summary All three files in the folder are updated.");
+
+    await send("generated held request");
+    await waitFor(() => first.frames.some((frame) => frame.type === "dismiss" && frame.ids?.includes(finished.id)));
+    await waitFor(() => fixture.session().turnId && fixture.session().messages.some((message) => message.text.includes("Partial")));
+    await sdk.command({ type: "session.stop", sessionId: fixture.sessionId });
+    const stopped = await waitFor(() => first.told("stopped"));
+    assert.deepEqual([stopped.sessionId, stopped.body], [fixture.sessionId, "Partial"]);
+    const cursor = first.frames.at(-1)!.seq;
+    first.socket.terminate();
+
+    await send("Generated request while the phone sleeps");
+    await waitFor(() => fixture.service.controller.snapshot().attention.find((entry) => entry.reason === "completed" && entry.active));
+    const second = await listen(cursor);
+    assert.ok(second.told("finished"), "what was raised while the phone was away arrives on reconnect");
+    assert.equal(second.told("stopped"), undefined);
+    assert.ok(second.frames.some((frame) => frame.type === "dismiss" && frame.ids?.includes(stopped.id)), "a notification that no longer applies is withdrawn");
+    assert.equal(second.frames.at(-1)!.type, "ready");
+    const third = await listen(second.ready.seq);
+    assert.deepEqual(third.frames.map((frame) => frame.type), ["ready"], "nothing is told twice");
+    assert.deepEqual((await listen(Number.MAX_SAFE_INTEGER)).frames.map((frame) => frame.type), ["ready"]);
+  } finally { for (const socket of sockets) socket.terminate(); sdk.disconnect(); await fixture.close(); }
+});
+
+test("a notification preview is one bounded plain line", () => {
+  assert.equal(plainPreview("# Done\n\n- `one`\n- **two**\n```ts\nconst three = 3;\n```"), "Done one two const three = 3;");
+  const long = plainPreview("word ".repeat(200));
+  assert.ok(Array.from(long).length <= 240 && long.endsWith("..."));
 });

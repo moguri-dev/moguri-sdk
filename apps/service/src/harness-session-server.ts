@@ -9,11 +9,13 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { Value } from "typebox/value";
 import { AgentHostToolReplySchema, type AgentApprovalReply, type AgentHostToolReply } from "./agent-harness-protocol.ts";
+import { isAskMoguriTool } from "../../../packages/protocol/src/ask-moguri.ts";
 import { failPending, request } from "./agent-worker-runtime.ts";
-import { HARNESS_SESSION_SERVER, HARNESS_SESSION_TOOLS, isHarnessSessionTool, type HarnessSessionTool } from "./harness-session-tools.ts";
+import { HARNESS_SESSION_SERVER, HARNESS_SESSION_TOOLS, harnessTurnTools, type HarnessSessionTool } from "./harness-session-tools.ts";
 
 type Json = Record<string, unknown>;
 export interface SessionToolCommand { command: string; args: string[] }
+type HarnessTurn = Parameters<typeof harnessTurnTools>[0];
 type Execute = (tool: HarnessSessionTool, input: Json) => Promise<AgentHostToolReply>;
 const pending = new Set<string>();
 /** Runs one session tool in the control plane. Without a call ID it consumes the approval the harness already obtained for this exact input. */
@@ -28,7 +30,7 @@ export const stopSessionTools = () => failPending(pending, "The Moguri turn is s
 /** One per-turn MCP server on a socket in a private 0700 directory, reached by the harness through the stdio bridge. */
 export class HarnessSessionServer {
   private constructor(readonly command: SessionToolCommand, private readonly directory: string, private readonly listener: SocketServer, private readonly sockets: Set<Socket>) {}
-  static async start(execute: Execute): Promise<HarnessSessionServer> {
+  static async start(names: HarnessSessionTool[], execute: Execute): Promise<HarnessSessionServer> {
     const directory = await mkdtemp(join(tmpdir(), "moguri-")), path = join(directory, "s"), sockets = new Set<Socket>();
     try {
       const listener = createServer((socket) => {
@@ -36,10 +38,10 @@ export class HarnessSessionServer {
         socket.once("close", () => sockets.delete(socket));
         socket.on("error", (error) => console.error(`Moguri session tool connection failed: ${error.message}`));
         const server = new Server({ name: HARNESS_SESSION_SERVER, version: "1" }, { capabilities: { tools: {} } });
-        server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: Object.entries(HARNESS_SESSION_TOOLS).map(([name, tool]) =>
-          ({ name, description: tool.description, inputSchema: tool.schema as unknown as Tool["inputSchema"] })) }));
+        server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: names.map((name) =>
+          ({ name, description: HARNESS_SESSION_TOOLS[name].description, inputSchema: HARNESS_SESSION_TOOLS[name].schema as unknown as Tool["inputSchema"], ...(isAskMoguriTool(name) ? { annotations: { readOnlyHint: true } } : {}) })) }));
         server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-          const result = isHarnessSessionTool(params.name) ? await execute(params.name, params.arguments ?? {}) : { text: `Moguri has no ${params.name} session tool.`, isError: true };
+          const name = names.find((value) => value === params.name), result = name ? await execute(name, params.arguments ?? {}) : { text: `Moguri has no ${params.name} session tool.`, isError: true };
           return { content: [{ type: "text", text: result.text }], isError: result.isError };
         });
         void server.connect(new StdioServerTransport(socket, socket)).catch((error: unknown) => {
@@ -57,15 +59,16 @@ export class HarnessSessionServer {
     }
   }
   /** A missing tool server never stops the turn; the failure is logged and the harness works without these tools. */
-  static async open(readOnly: boolean, execute: Execute): Promise<HarnessSessionServer | null> {
-    if (readOnly) return null;
-    try { return await HarnessSessionServer.start(execute); }
+  static async open(turn: HarnessTurn, execute: Execute): Promise<HarnessSessionServer | null> {
+    const names = harnessTurnTools(turn);
+    if (!names.length) return null;
+    try { return await HarnessSessionServer.start(names, execute); }
     catch (error) { console.error(`Moguri session tools could not start: ${error instanceof Error ? error.message : "unknown error"}`); return null; }
   }
   /** For harnesses whose own MCP approval Moguri does not use: each call is recorded and reviewed as a Moguri call before it runs. */
-  static openReviewed<C extends { id: string }>(readOnly: boolean, record: { hostCall(tool: HarnessSessionTool, input: Json): C; hostResult(call: C, result: AgentHostToolReply): void },
+  static openReviewed<C extends { id: string }>(turn: HarnessTurn, record: { hostCall(tool: HarnessSessionTool, input: Json): C; hostResult(call: C, result: AgentHostToolReply): void },
     approve: (call: C) => Promise<AgentApprovalReply>): Promise<HarnessSessionServer | null> {
-    return HarnessSessionServer.open(readOnly, async (tool, input) => {
+    return HarnessSessionServer.open(turn, async (tool, input) => {
       const call = record.hostCall(tool, input), decision = await approve(call);
       const result = decision.allow ? await runSessionTool(tool, input, call.id) : { text: decision.message, isError: true };
       record.hostResult(call, result);

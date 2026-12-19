@@ -91,6 +91,17 @@ export function budgetModelGroups(entries: BudgetEntry[], plans: BudgetPlan[] = 
 }
 const DAY = 86_400_000;
 const dateText = (value: number) => new Date(value).toISOString().slice(0, 10);
+const dayTexts = new Map<number, string>();
+/** {@link dateText} with one remembered text per UTC day: accounting reads format the same few days for every call. */
+function dayText(value: number): string {
+  const day = Math.floor(value / DAY);
+  let text = dayTexts.get(day);
+  if (text === undefined) {
+    if (dayTexts.size >= 4096) dayTexts.clear();
+    dayTexts.set(day, text = dateText(value));
+  }
+  return text;
+}
 function utcDate(value: string): number {
   const parsed = Date.parse(`${value}T00:00:00.000Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(parsed) || dateText(parsed) !== value) throw new MoguriError("telemetry_date", "Choose a real UTC calendar date (YYYY-MM-DD). No date was silently normalized.", 409);
@@ -110,9 +121,10 @@ export function budgetWindow(range?: BudgetRange, now = Date.now()): { from: num
 const callTime = (entry: BudgetEntry): number | null => {
   if (entry.imported && entry.timeBasis !== "model-start" || entry.timeBasis === "unknown" || !/^\d{4}-\d{2}-\d{2}T.*Z$/.test(entry.createdAt)) return null;
   const time = Date.parse(entry.createdAt);
-  return Number.isFinite(time) && dateText(time) === entry.createdAt.slice(0, 10) ? time : null;
+  return Number.isFinite(time) && dayText(time) === entry.createdAt.slice(0, 10) ? time : null;
 };
 function period(time: number, bucket: Exclude<BudgetBucket, "all">): { from: string; to: string } {
+  if (bucket === "day") return { from: dayText(time), to: dayText(time) };
   const start = new Date(time); start.setUTCHours(0, 0, 0, 0);
   if (bucket === "week") start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
   if (bucket === "month") start.setUTCDate(1);

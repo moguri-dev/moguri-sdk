@@ -62,7 +62,7 @@ async function run(start: AcpWorkerStart): Promise<void> {
   const normalizer = new AcpUpdateNormalizer(start.model || null, send);
   let outcome: Outcome = "failed", diagnostic: string | null = null, initialized = false, usage: AcpUsage | null = null, usd: number | null = null;
   const began = Date.now();
-  const tools = await HarnessSessionServer.openReviewed(start.readOnly, normalizer, approve);
+  const tools = await HarnessSessionServer.openReviewed(start, normalizer, approve);
   const mcpServers = tools ? [{ name: HARNESS_SESSION_SERVER, ...tools.command, env: [] }] : [];
   try {
     const live = server = new CodexAppServer(agent.spawn(start.executable, start.args, start.root, start.environment), { label: spec.product, jsonrpc: true });

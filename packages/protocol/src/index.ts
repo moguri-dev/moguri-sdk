@@ -75,7 +75,7 @@ import { projectMyWorkSource, projectMyWorkRefresh, type MyWorkSource, type MyWo
 import { projectLinearOperation, type LinearEventPayloads, type LinearOperation } from "./linear-workflows.ts";
 import type { DependencyRegistry, WorkspaceEventPayloads } from "./workspace.ts";
 import type { TaskPlan, TaskProgressReport } from "./progress.ts";
-import { SessionPrObservationSchema, SessionPrAssociationSchema, SessionPrDetectionSchema, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrAssociation, type SessionPrDetection } from "./session-status.ts";
+import { SessionPrObservationSchema, SessionPrAssociationSchema, SessionPrDetectionSchema, SessionPrDetachedSchema, SESSION_PR_DETACHED_LIMIT, sessionPullRequestUrls, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrDetached, type SessionPrAssociation, type SessionPrDetection } from "./session-status.ts";
 import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLink, type CoordinationMessage, type CoordinationTaskOrigin } from "./coordination.ts";
 import { SessionWaitSchema, type SessionWait } from "./session-controls.ts";
 import type { WorkflowKind } from "./workflows.ts";
@@ -100,10 +100,17 @@ export * from "./queued-commands.ts";
 import { CommandClientSchema, CommandDraftSourceSchema, LiveSlashControlSchema, QueuedContinuationChoiceSchema, parseSlashInput, projectCommandExecution, type CommandDraftSource, type CommandExecution, type QueuedSlash, type LiveSlashControl, type QueuedContinuationChoice } from "./queued-commands.ts";
 import { ScheduledPromptCommandSchema, projectScheduledPrompt, type ScheduledPrompt } from "./scheduled-prompts.ts";
 export * from "./scheduled-prompts.ts";
+import type { PromptClock } from "./local-clock.ts";
+export * from "./local-clock.ts";
+import { WatchCommandSchema, projectSessionWatch, recentWatches, sessionWatchEventTypes, type SessionWatch, type SessionWatchEventPayloads } from "./session-watches.ts";
+export * from "./session-watches.ts";
 import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
+import { PlanUsageCommandSchema, type PlanSubscription } from "./plan-usage.ts";
+export * from "./plan-usage.ts";
 import { InterruptedSessionCommandSchema, projectInterruption, type HarnessPlanLimits, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
 export * from "./interrupted-sessions.ts";
+export * from "./git-push.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
@@ -119,6 +126,7 @@ export * from "./language-tools.ts";
 export * from "./chat-outputs.ts";
 export * from "./playwright-tools.ts";
 export * from "./chat-titles.ts";
+export * from "./ask-moguri.ts";
 import { projectChatTitle, type ChatTitleRecord } from "./chat-titles.ts";
 import { projectRepositoryImport, type RepositoryImportBatch } from "./repository-imports.ts";
 import { projectWorkspaceFolder, workspaceFolderEventTypes, type WorkspaceFolder, type WorkspaceFolderEventPayloads } from "./workspace-folders.ts";
@@ -128,7 +136,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
 /** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). Protocol 133: the `projects.group_readiness` check, the `session.repository.add` command and `session.repositories_changed` for group chats (D101). */
 /** Protocol 132 (D99): optional `workspace`, `savedFilters` and `video` settings. */
-export const PROTOCOL_VERSION = 133;
+/** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
+export const PROTOCOL_VERSION = 134;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -176,12 +185,13 @@ export const CommandSchema = object({
     object({ type: Type.Literal("session.retry"), ...sessionId, failureId: id, expectedRevision: revision }),
     ScheduledPromptCommandSchema,
     AutomationCommandSchema,
+    WatchCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
     object({ type: Type.Literal("draft.paste"), ...sessionId, expectedRevision: revision, text, attachments, pastedText: text,
       start: Type.Integer({ minimum: 0, maximum: MAX_TEXT }), end: Type.Integer({ minimum: 0, maximum: MAX_TEXT }) }),
-    object({ type: Type.Literal("attachment.add"), ...sessionId, expectedRevision: revision, path: Type.String({ minLength: 1, maxLength: 4096 }) }),
+    object({ type: Type.Literal("attachment.add"), ...sessionId, expectedRevision: revision, path: Type.String({ minLength: 1, maxLength: 4096 }), stage: Type.Optional(Type.Literal("draft")) }),
     object({ type: Type.Literal("message.send"), ...sessionId, expectedRevision: revision, delivery: Type.Union([Type.Literal("auto"), Type.Literal("queue"), Type.Literal("steer"), Type.Literal("interrupt")]), held: Type.Optional(Type.Boolean()),
       client: Type.Optional(CommandClientSchema),
       continueWorkChoice: Type.Optional(Type.Union([Type.Literal("kanban"), Type.Literal("prompt")])) }),
@@ -203,6 +213,7 @@ export const CommandSchema = object({
     object({ type: Type.Literal("provider.cancel") }),
     object({ type: Type.Literal("provider.logout") }),
     object({ type: Type.Literal("provider.refresh") }),
+    PlanUsageCommandSchema,
     object({ type: Type.Literal("policy.set"), allowedEnvs: Type.Array(Type.Union([Type.Literal("Local"), Type.Literal("Sandbox"), Type.Literal("Remote")]), { minItems: 1, uniqueItems: true }) }),
     PlatformCommandSchema,
   ]),
@@ -317,6 +328,8 @@ export interface QueueItem {
   automation?: AutomationItem;
   /** Moguri-queued wrap-up or follow-up turn; shown as a notice, never as user text. */
   lifecycle?: import("./session-lifecycle.ts").LifecycleFacts;
+  /** Protocol 134 (D103): the local clock the model reads with this prompt. Absent on older prompts, whose context stays unchanged. */
+  clock?: PromptClock;
 }
 export interface Approval { id: string; stepId: string; call: ToolCall; policyRevision: number; permissionRevision?: number; recommendation?: string; recommendationSource?: ModelAdviceSource }
 export interface OwnedProcess { callId: string; pid: number; processGroup: number; turnId: string; stepId?: string; outcome: string; env?: Controls["env"] }
@@ -385,6 +398,8 @@ export interface Session {
   prUrl: string | null;
   prObservation?: SessionPrObservation | null;
   prAssociations?: SessionPrAssociation[];
+  /** Protocol 134 (D110): pull requests taken off this session, oldest first. */
+  prDetached?: SessionPrDetached[];
   /** Protocol 131: the branch and head from which the service linked prUrl automatically; cleared when prUrl changes. */
   prDetected?: { branch: string; headSha: string; at: string };
   workItemId: string | null;
@@ -437,6 +452,8 @@ export interface Snapshot extends PlatformSnapshot {
   capabilities: { env: Controls["env"]; ready: boolean; reason: string }[];
   /** Protocol 131: subscription usage windows harnesses reported since the service started (D92). Show them instead of an unlimited Budget. */
   harnessPlanLimits?: HarnessPlanLimits[];
+  /** Protocol 134: the plan limits of every signed-in subscription, as its own provider reported them (D104). */
+  planUsage?: PlanSubscription[];
 }
 export interface Connection {
   protocolVersion: number;
@@ -447,7 +464,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
+export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -476,6 +493,8 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
    */
   "session.repositories_changed": { repositories: SessionRepository[]; reason: "added" | "restored" };
   "session.pr_associated": { association: SessionPrAssociation; actor: "user" };
+  /** Protocol 134 (D110): `service` only after the linked PR was seen merged with `interactions.detachMergedPrs` on. */
+  "session.pr_detached": { url: string; actor: "user" | "service"; mergedAt: string | null };
   "session.sandbox_bound": { workspaceId: string };
   "sandbox.workspace_recorded": { workspace: SandboxWorkspace };
   "sandbox.execution_recorded": { execution: SandboxExecution };
@@ -580,6 +599,8 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "telemetry.export_configured": { configuration: OtlpConfiguration; actor: "user"; reviewDigest: string };
   "application.configured": ApplicationConfiguration;
   "application.storage_recorded": { operation: StorageMove };
+  "application.instructions_synced": import("./instructions-source.ts").InstructionsSyncRecord;
+  "application.settings_restored": { restoration: import("./settings-file.ts").SettingsRestoration };
   "application.virtual_disk_saved": { disk: import("./virtual-disk.ts").VirtualDisk };
   "application.update_recorded": { update: ApplicationUpdate };
   "notification.sound_saved": { sound: NotificationSound };
@@ -667,12 +688,12 @@ export const eventTypes: readonly EventType[] = [
   "prompt.schedule_recorded",
   "model.request_bound", "model.authorization_changed", "model.failure_recorded", "recovery.cycle_recorded", "turn.retry_started",
   "coordination.linked", "coordination.message", "coordination.delivered", "session.wait_recorded", "command.inspected", "process.ended",
-  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.repositories_changed", "session.pr_associated", "session.archived", "session.restored", "session.resumed", "session.blocked",
+  "project.added", "session.created", "session.home_bound", "session.repository_observed", "session.repository_dismissed", "session.project_bound", "chat.writer_recorded", "slash.command_recorded", "slash.live_recorded", "slash.continuation_chosen", "session.configured", "session.continue_work_chosen", "model.selection_remembered", "session.pr_observed", "session.pr_detected", "session.repositories_changed", "session.pr_associated", "session.pr_detached", "session.archived", "session.restored", "session.resumed", "session.blocked",
   "draft.saved", "skill.used", "skill.loaded", "skill.admission_recorded", "skill.publisher_saved", "skill.trust_blocked", "skill.consumed", "checkpoint.recorded", "checkpoint.capture_recorded", "checkpoint.capture_forgotten", "checkpoint.forgotten", "rewind.recorded", "session.rewound", "queue.enqueued", "queue.edited", "queue.removed", "queue.reordered", "queue.delivery_changed", "turn.started",
   "steer.applied", "steering.applied", "model.started", "assistant.delta", "model.completed", "tool.requested", "tool.decided",
   "tool.started", "tool.output", "process.started", "tool.completed", "tool.background_completed", "turn.recovery_entered", "turn.stop_requested", "turn.stop_acknowledged",
   "turn.finished", "task.progress_reported", "task.plan_updated", "policy.updated", "provider.changed", "mcp.oauth_changed",
-  "settings.updated", "application.configured", "application.storage_recorded", "application.virtual_disk_saved", "application.update_recorded", "notification.sound_saved", "notification.sound_removed", "capability.saved", "capability.deleted", "capability.proposed", "proposal.decided", "job.started", "job.progress", "job.finished",
+  "settings.updated", "application.configured", "application.instructions_synced", "application.settings_restored", "application.storage_recorded", "application.virtual_disk_saved", "application.update_recorded", "notification.sound_saved", "notification.sound_removed", "capability.saved", "capability.deleted", "capability.proposed", "proposal.decided", "job.started", "job.progress", "job.finished",
   "board.saved", "issue.saved", "script.review_recorded", "script.review_approved", "repository.trust_recorded", "repository.script_reserved", "cache.prepared",
   "session.organized", "chat.title_recorded", "session.title_generated", "session.mode_requested", "session.mode_changed", "session.browser_changed", "session.deleted", "project.removed",
   "project.relocated", "project.configured", "project.folder_saved", "project.folder_removed", "session.group_saved", "artifact.saved", "terminal.changed", "terminal.owner_changed", "turn.prompt_bound", "queue.released", "queue.held",
@@ -690,6 +711,7 @@ export const eventTypes: readonly EventType[] = [
   "project.work_recorded",
   "pricing.catalog_recorded",
   ...automationEventTypes,
+  ...sessionWatchEventTypes,
   "session.interruption_recorded",
   ...roundupEventTypes,
   ...personaEventTypes,
@@ -737,6 +759,12 @@ function validRetainedIssueLink(link: GithubIssueLink, sources: Map<string, Gith
     if (key !== null) sources.set(key, copy);
   }
   return true;
+}
+
+/** A pull request linked again is no longer a detached one. */
+function relinked(session: Session, url: string): void {
+  const rest = session.prDetached?.filter((entry) => entry.url !== url);
+  if (rest?.length) session.prDetached = rest; else delete session.prDetached;
 }
 
 /** A confirmed-cleanup claim needs an actual started Local run_command/run_script process at the same turn and step. */
@@ -827,13 +855,16 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const questions = new Map<string, UserQuestion>();
   const routings = new Map<string, RoutingTurn>();
   const scheduledPrompts = new Map<string, ScheduledPrompt>();
+  const watches = new Map<string, SessionWatch>();
   const automations = new Map<string, Automation>();
   const automationRuns = new Map<string, AutomationRun>();
   let roundupSettings: RoundupSettings | null = null;
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
   const personaRuns = new Map<string, PersonaRun>();
-  const automationScriptOwner = (attempt: { sessionId: string; turnId: string; automation?: { runId: string; step: number } }) => {
+  const automationScriptOwner = (attempt: { sessionId: string; turnId: string; automation?: { runId: string; step: number }; watchId?: string }) => {
+    const watch = attempt.watchId ? watches.get(attempt.watchId) : undefined;
+    if (watch) return ["active", "finished"].includes(watch.status) && ![...trustedScriptAttempts.values()].some((value) => value.watchId === watch.id) && watch.sessionId === attempt.sessionId && watch.target.kind === "timer" && watch.target.script !== null;
     const run = attempt.automation ? automationRuns.get(attempt.automation.runId) : undefined;
     return Boolean(run && run.status === "running" && run.sessionId === attempt.sessionId && run.step === attempt.automation!.step &&
       run.steps[run.step]?.kind === "script" && run.progress[run.step]?.status === "running" && run.progress[run.step]?.turnId === attempt.turnId);
@@ -1753,6 +1784,12 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const record = event.payload.record;
       prAutomation.set(record.id, projectPrAutomationRecord(prAutomation.get(record.id), record, event));
     }
+    if (event.event_type === "watch.recorded") {
+      const watch = event.payload.watch;
+      if (!sessions.has(watch.sessionId)) throw new MoguriError("watch_corrupt", "A wait lost its owning session. State was preserved.", 409);
+      watches.set(watch.id, projectSessionWatch(watches.get(watch.id), watch, event));
+      continue;
+    }
     if (event.event_type === "job.started") {
       const job = event.payload.job;
       if (job.repositoryImportId || job.kind === "project.import-many") {
@@ -2117,7 +2154,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         detection.pullRequest.url !== scope.url) {
         throw new MoguriError("session_pr_scope", "An automatic PR link lost its exact session, worktree or root binding, or the session already had a PR. State was preserved.", 409);
       }
-      session.prUrl = detection.scope.url;
+      session.prUrl = detection.scope.url; relinked(session, session.prUrl);
       const { branch, headSha, ...observation } = structuredClone(detection);
       session.prObservation = observation;
       session.prDetected = { branch, headSha, at: event.timestamp };
@@ -2140,6 +2177,25 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       if (index < 0) associations.push(structuredClone(association)); else associations[index] = structuredClone(association);
       if (!session.prUrl) session.prUrl = association.scope.url;
       if (session.prUrl === association.scope.url) session.prObservation = structuredClone(association);
+      relinked(session, association.scope.url);
+      session.revision++;
+      continue;
+    }
+    if (event.event_type === "session.pr_detached") {
+      const { url, actor, mergedAt } = event.payload, entry = { url, at: event.timestamp, actor, mergedAt };
+      if (!Value.Check(SessionPrDetachedSchema, entry) || actor === "service" && !mergedAt || event.project_id !== session.projectId ||
+        !sessionPullRequestUrls(session, { issues: [...issues.values()], managedWorkspaces: [...managedWorkspaces.values()], changeSets: [...changeSets.values()],
+          projects: [...projects.values()], projectConfigurations: [...projectConfigurations.values()] }).includes(url)) {
+        throw new MoguriError("session_pr_detach", "A detached PR was not linked to its session. State was preserved.", 409);
+      }
+      const rest = session.prAssociations?.filter((value) => value.scope.url !== url);
+      if (rest?.length) session.prAssociations = rest; else delete session.prAssociations;
+      if (session.prUrl === url) {
+        session.prUrl = rest?.[0]?.scope.url ?? null; delete session.prDetected;
+        if (session.githubSource?.source.kind === "pull") delete session.githubSource;
+      }
+      if (session.prObservation?.scope.url === url) session.prObservation = rest?.[0] ? structuredClone(rest[0]) : null;
+      session.prDetached = [...session.prDetached?.filter((value) => value.url !== url) ?? [], entry].slice(-SESSION_PR_DETACHED_LIMIT);
       session.revision++;
       continue;
     }
@@ -2262,7 +2318,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         if (changes.parentSessionId !== undefined) session.parentSessionId = changes.parentSessionId ?? undefined;
         if (changes.prUrl !== undefined) {
           if (changes.prUrl !== session.prUrl) { session.prObservation = null; delete session.prDetected; if (session.githubSource?.source.kind === "pull") delete session.githubSource; }
-          session.prUrl = changes.prUrl;
+          session.prUrl = changes.prUrl; if (changes.prUrl) relinked(session, changes.prUrl);
         }
         if (changes.workItemUrl !== undefined) {
           if (changes.workItemUrl !== session.workItemUrl && session.githubSource?.source.kind === "issue") delete session.githubSource;
@@ -2712,6 +2768,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     coordinationLinks: [...coordinationLinks.values()].filter((link) => sessions.has(link.parentId) && sessions.has(link.childId)),
     coordinationMessages: [...coordinationMessages.values()].filter((message) => sessions.has(message.toSessionId)),
     settings, lastModelSelection, scheduledPrompts: [...scheduledPrompts.values()].filter((prompt) => sessions.has(prompt.sessionId)),
+    watches: recentWatches([...watches.values()].filter((watch) => sessions.has(watch.sessionId))),
     automations: [...automations.values()].filter((automation) => automation.status !== "deleted"),
     automationRuns: recentAutomationRuns([...automationRuns.values()].filter((run) => automations.get(run.automationId)?.status !== "deleted" || activeAutomationRun(run))),
     dependencyRoundup: roundupSettings, dependencyRoundupRuns: recentRoundupRuns([...roundupRuns.values()]),

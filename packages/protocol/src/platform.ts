@@ -6,6 +6,7 @@ import { McpServerSchema, SandboxSchema } from "./config.ts";
 import { ToolPreferencesSchema } from "./tool-preferences.ts";
 export * from "./tool-preferences.ts";
 import { SandboxManagementSchema, defaultSandboxManagement } from "./sandbox-management.ts";
+import { GitPushMethodSchema } from "./git-push.ts";
 import { BRANCH_PREFIX_PATTERN, SessionWorkspaceCommandSchema, SessionWorkspaceQuerySchema, type SessionWorkspaceResponse, type SessionWorkspaceSnapshot, type ProjectCloneIntent } from "./sessions.ts";
 import { OAuthCommandSchema, OAuthQuerySchema, type OAuthResponse, type McpAuthorization } from "./oauth.ts";
 import { EngagementCommandSchema, EngagementQuerySchema, type EngagementResponse, type ConfigurationProposal, type Attention } from "./engagement.ts";
@@ -40,6 +41,7 @@ import { SkillSourceSchema, SkillSwitchSchema, SkillSwitchCommandSchema, SkillGa
 import { DashboardQuerySchema, type DashboardResponse } from "./dashboard.ts";
 import { AnalyticsQuerySchema, type AnalyticsResponse } from "./analytics.ts";
 import { SessionLifecycleSettingsSchema } from "./session-lifecycle.ts";
+import { ClockHoursSchema } from "./local-clock.ts";
 import { PrAutomationCommandSchema, PrAutomationSettingsSchema, type PrAutomationRecord } from "./pr-automation.ts";
 export * from "./skill-gateway.ts";
 export * from "./skill-list.ts";
@@ -89,6 +91,9 @@ import { StorageQuerySchema, type StorageResponse } from "./storage-location.ts"
 import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk.ts";
 import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
+import { InstructionsQuerySchema, type InstructionsResponse } from "./instructions-source.ts";
+import { AskMoguriQuerySchema, type AskMoguriResponse } from "./ask-moguri.ts";
+import { SettingsFileQuerySchema, type SettingsFileResponse } from "./settings-file.ts";
 export * from "./application.ts";
 import { RemoteTargetSchema, ExecutionCommandSchema, ExecutionQuerySchema, type ExecutionResponse, type RemoteExecution } from "./execution.ts";
 import { ManagedWorkspaceCommandSchema, ManagedWorkspaceQuerySchema, type ManagedWorkspaceResponse, type ManagedWorkspace, type ChangeSet } from "./worktrees.ts";
@@ -225,8 +230,14 @@ export const SettingsSchema = object({
     continueInterrupted: Type.Optional(ContinueInterruptedSchema),
     /** Protocol 131: continue a chat by itself once the harness usage limit that stopped it resets (D92). Absent means on. */
     continueAfterLimit: Type.Optional(Type.Boolean()),
+    /** Protocol 134: warn once a subscription limit is this much used (D104). Absent means 80. */
+    planWarningPercent: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
     /** Protocol 117: when a turn completes, start the top prompt you held in its queue (D53). Absent means on; false keeps held prompts waiting. */
-    autoSendQueue: Type.Optional(Type.Boolean()) }),
+    autoSendQueue: Type.Optional(Type.Boolean()),
+    /** Protocol 134: take a pull request off its chat once it is seen merged (D110). Absent means off. */
+    detachMergedPrs: Type.Optional(Type.Boolean()),
+    /** Protocol 134: 12-hour or 24-hour times in prompts and every client (D103). Absent means "12h". */
+    clock: Type.Optional(ClockHoursSchema) }),
   systemPrompt: Type.String({ minLength: 1, maxLength: 64 * 1024 }),
   instructions: Type.String({ maxLength: 64 * 1024 }),
   guidance: Type.Optional(GuidanceSchema),
@@ -305,8 +316,8 @@ export const SettingsSchema = object({
   hostedDeviceId: Type.Optional(HostedDeviceIdSchema),
   startup: object({ global: ControlDefaultsSchema, profile: ControlDefaultsSchema }),
   remote: Type.Union([RemoteTargetSchema, Type.Null()]),
-  /** Optional prefix for branch names Moguri generates, such as "yourname/". */
-  git: Type.Optional(object({ branchPrefix: Type.String({ maxLength: 60, pattern: BRANCH_PREFIX_PATTERN }) })),
+  /** `branchPrefix` goes in front of branch names Moguri generates, such as "yourname/". `pushMethod` (protocol 134, D108) is how agents push; absent means SSH. */
+  git: Type.Optional(object({ branchPrefix: Type.Optional(Type.String({ maxLength: 60, pattern: BRANCH_PREFIX_PATTERN })), pushMethod: Type.Optional(GitPushMethodSchema) })),
   wrapUp: Type.Optional(SessionLifecycleSettingsSchema),
   /** Protocol 113 pull request automation defaults. Absent means both flags are off. */
   prAutomation: Type.Optional(PrAutomationSettingsSchema),
@@ -539,8 +550,11 @@ export const QuerySchema = Type.Union([
   VirtualDiskQuerySchema,
   PhoneGatewayQuerySchema,
   ApplicationQuerySchema,
+  InstructionsQuerySchema,
+  SettingsFileQuerySchema,
   NotificationSoundQuerySchema,
   object({ type: Type.Literal("runtime.status") }),
+  AskMoguriQuerySchema,
   object({ type: Type.Literal("integrations.sql.status") }),
   ProgressQuerySchema,
   GithubQuerySchema,
@@ -650,6 +664,8 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   /** Protocol 113 CI retry and conflict resolution records for existing sessions. */
   prAutomation?: PrAutomationRecord[];
   scheduledPrompts: import("./scheduled-prompts.ts").ScheduledPrompt[];
+  /** Protocol 134 (D103): what sessions wait for (CI, runs, releases, timers), running ones first, then the latest ended ones. */
+  watches?: import("./session-watches.ts").SessionWatch[];
   /** Protocol 115: recurring schedules and declarative workflows; deleted definitions are omitted. */
   automations: import("./automations.ts").Automation[];
   /** Recent runs per automation (every active run included); full history stays in the event log. */
@@ -752,7 +768,10 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | VirtualDiskResponse
   | PhoneGatewayResponse
   | ApplicationResponse
+  | InstructionsResponse
+  | SettingsFileResponse
   | NotificationSoundResponse
+  | AskMoguriResponse
   | { type: "runtime.status"; runtime: { directory: string; power: PowerStatus } }
   | { type: "integrations.sql.status"; connection: SqlConnection }
   | GithubResponse

@@ -1,8 +1,9 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
-import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, QuerySchema, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformQuery, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
+import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
+import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
 import { kupoProfileDraft, lineageDraft } from "./compound.ts";
 import { executeSlash, type SlashResult } from "./slash.ts";
 import { runInTerminal } from "./terminal-run.ts";
@@ -15,6 +16,7 @@ import { createGithubApi } from "./github.ts";
 import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
+import { createWatchesApi } from "./watches.ts";
 import { createSessionGroupsApi } from "./session-groups.ts";
 import { createGitApi } from "./git.ts";
 import { createLinearWorkflowApi } from "./linear.ts";
@@ -39,8 +41,10 @@ export { executeOtlpCommand } from "./telemetry-export.ts";
 export { executeStainlessCommand, type StainlessCommandOutput } from "./stainless.ts";
 export { automationsSummary, executeAutomationsCommand } from "./automations.ts";
 export { roundupSummary, roundupsSlash } from "./roundups.ts";
+export { clockSlash, timerSlash, waitsSlash, watchesSummary, watchStatus, watchWhen, type WatchesApi } from "./watches.ts";
 export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from "./personas.ts";
 export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
+export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
@@ -51,8 +55,10 @@ export type { WorkspaceFeature } from "./workspace-features.ts";
 export type { CommandViewContext, CommandViewHandler, CommandViewOutcome, CommandClientAttachment, CommandClientOptions } from "./commands.ts";
 export { ClientError };
 export { DraftEditor, pendingInputStatus } from "../../client/src/draft.ts";
+export { addCapture, AttachmentCaptures, type AttachmentOptions, type AttachmentSource, type AttachmentTarget, type PendingAttachment } from "../../client/src/attachments.ts";
 export type { DraftDictation, DraftPendingInput } from "../../client/src/draft.ts";
 export type { ClientState, ClientRequestTiming } from "../../client/src/index.ts";
+export { LiveQuery, type LiveQueryOptions, type LiveQueryState } from "../../client/src/live-query.ts";
 export const sessionTitle = (session: Session, limit = 64, fallback = "New session"): string =>
   session.titleSource === "factory" ? fallback.slice(0, limit) : session.title;
 export function sessionRepositoryProposal(session: Session | null | undefined, snapshot: Pick<Snapshot, "projects" | "settings"> | null | undefined):
@@ -172,6 +178,8 @@ export class MoguriSdk extends TransportClient {
   readonly roundups = createRoundupsApi(this);
   /** Taggable personas (protocol 119): start disabled; tagging an enabled @handle starts a linked subsession. */
   readonly personas = createPersonasApi(this);
+  /** What sessions wait for: CI, a workflow run, a release or a time (D103). */
+  readonly watches = createWatchesApi(this);
   /** Session group overview and reviewed Stop group (D84). */
   readonly sessionGroups = createSessionGroupsApi(this);
   readonly git = createGitApi(this);
@@ -372,6 +380,9 @@ export class MoguriSdk extends TransportClient {
       this.command({ type: "sessions.bulk", input: preview.input, expectedDigest: preview.digest, confirm, ...(options.confirmRunning ? { confirmRunning: true as const } : {}) }),
     associatePr: (sessionId: string, source: import("../../protocol/src/github-workflows.ts").GithubSessionSource, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.pr.associate", sessionId, source, expectedRevision }),
+    /** Takes one linked PR off this chat (D110). The pull request, its branch and the worktree stay as they are; link it again any time. */
+    detachPr: (sessionId: string, url: string, expectedRevision = this.sessionRevision(sessionId)) =>
+      this.command({ type: "session.pr.detach", sessionId, url, expectedRevision }),
     kupoMode: (sessionId: string, kupoMode: import("../../protocol/src/kupo-modes.ts").KupoMode, expectedRevision = this.sessionRevision(sessionId)) => {
       const session = this.getState().snapshot?.sessions.find((session) => session.id === sessionId);
       if (!session || session.controls.modelId !== "kupo" || this.settings.get()?.values.kupo.workflow !== "auto") throw new ClientError("routing_mode", "Choose automatic Kupo in this actual session before selecting its mode. Fixed-model effort and legacy policies are unchanged.");
@@ -527,6 +538,8 @@ export class MoguriSdk extends TransportClient {
       return result;
     },
     refresh: () => this.command({ type: "provider.refresh" }),
+    /** D104: asks the agents that can answer without a model call for their plan limits; the snapshot's `planUsage` then updates. At most one read a minute. */
+    refreshPlanUsage: () => this.command({ type: "plan.usage.refresh" }),
     evidence: (modelId: string) => this.query({ type: "model.evidence", modelId }),
     setToken: (endpointId: string, token: string) => this.command({ type: "models.token.set", endpointId, token }),
     clearToken: (endpointId: string) => this.command({ type: "models.token.clear", endpointId }),
@@ -633,7 +646,7 @@ export class MoguriSdk extends TransportClient {
       setCredential: (endpoint: string, name: string, value: string) => this.command({ type: "telemetry.export.credential.set", endpoint, name, value }),
       removeCredential: (endpoint: string, name: string) => this.command({ type: "telemetry.export.credential.remove", endpoint, name }),
     },
-    operations: (filters: Omit<Extract<TelemetryQuery, { type: "telemetry.operations" }>, "type"> = {}) => this.query({ type: "telemetry.operations", ...filters }),
+    operations: (filters: Omit<Extract<TelemetryQuery, { type: "telemetry.operations" }>, "type"> = {}, signal?: AbortSignal) => this.query({ type: "telemetry.operations", ...filters }, signal),
     storage: () => this.query({ type: "telemetry.storage" }),
   };
   readonly activity = {
@@ -664,7 +677,7 @@ export class MoguriSdk extends TransportClient {
     check: (sessionId: string, tool: string, args: Record<string, unknown> = {}) => this.query({ type: "permissions.check", sessionId, tool, arguments: args }),
   };
   readonly dashboard = {
-    overview: (filters: Omit<DashboardQuery, "type"> = {}) => this.query({ type: "dashboard.overview", ...filters }),
+    overview: (filters: Omit<DashboardQuery, "type"> = {}, signal?: AbortSignal) => this.query({ type: "dashboard.overview", ...filters }, signal),
   };
   /** Live, in-memory turn analytics for running and recent sessions; the service never stores or exports it. */
   readonly analytics = {
@@ -1129,12 +1142,6 @@ export class MoguriSdk extends TransportClient {
     run: (sessionId: string, command: string, signal?: AbortSignal) => runInTerminal(this, sessionId, command, signal),
   };
   slash(sessionId: string, text: string, client: "desktop" | "tui" | "cli" = "desktop"): Promise<SlashResult> { return executeSlash(this, sessionId, text, client); }
-  async query<Q extends PlatformQuery>(query: Q, signal?: AbortSignal): Promise<Extract<PlatformResponse, { type: Q["type"] }>> {
-    parse(QuerySchema, query);
-    const result = await this.request("/v1/query", query, signal);
-    if (!isRecord(result) || result.type !== query.type) throw new ClientError("invalid_response", "The service returned an incompatible capability response.");
-    return result as Extract<PlatformResponse, { type: Q["type"] }>;
-  }
   readonly settings = {
     get: () => this.getState().snapshot?.settings ?? null,
     update: (settings: UserSettings, expectedRevision: number, acknowledgePromptRisk = false) =>
@@ -1142,13 +1149,18 @@ export class MoguriSdk extends TransportClient {
     reset: (section: SettingsSection | "all", expectedRevision: number) =>
       this.command({ type: "settings.reset", section, expectedRevision }),
   };
+  /** D108. Redacted facts about this installation, and a bug report draft. Neither sends anything or changes state. */
+  readonly moguri = {
+    diagnostics: (sections?: DiagnosticsSection[]) => this.query({ type: "moguri.diagnostics", ...(sections ? { sections } : {}) }),
+    report: (report: MoguriReportInput) => this.query({ type: "moguri.report", report }),
+  };
   readonly runtime = {
     status: () => this.query({ type: "runtime.status" }),
     retryPower: () => this.command({ type: "runtime.power.retry" }),
   };
   readonly application = {
     status: () => this.query({ type: "application.status" }),
-    configure: (changes: Partial<import("../../protocol/src/application.ts").ApplicationPreferences>, expectedRevision: number) => this.command({ type: "application.configure", changes, expectedRevision }),
+    configure: (changes: import("../../protocol/src/application.ts").ApplicationChanges, expectedRevision: number) => this.command({ type: "application.configure", changes, expectedRevision }),
     updates: {
       status: () => this.query({ type: "application.update.status" }),
       read: (id: string) => this.query({ type: "application.update.read", id }),
@@ -1182,6 +1194,19 @@ export class MoguriSdk extends TransportClient {
         return { code: result.phonePairing.code, expiresAt: result.phonePairing.expiresAt };
       },
       revoke: (deviceId: string) => this.command({ type: "application.phone.revoke", deviceId }),
+    },
+    /** D102. The main instructions file followed from a Git repository; set its source with `configure({ instructionsSource })`. */
+    instructions: {
+      status: () => this.query({ type: "application.instructions.status" }),
+      sync: () => this.command({ type: "application.instructions.sync" }),
+    },
+    /** D102. `~/.moguri/settings.json`. `import` applies a file exactly as previewed; without a path it reads the global file. */
+    settingsFile: {
+      status: () => this.query({ type: "application.settings.status" }),
+      export: () => this.query({ type: "application.settings.export" }),
+      preview: (path?: string) => this.query({ type: "application.settings.preview", ...(path ? { path } : {}) }),
+      import: (expectedDigest: string, confirm: true, path?: string, commandId?: string) =>
+        this.command({ type: "application.settings.import", expectedDigest, confirm, ...(path ? { path } : {}) }, commandId),
     },
     storage: {
       status: () => this.query({ type: "application.storage.status" }),

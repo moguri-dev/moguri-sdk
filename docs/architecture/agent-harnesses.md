@@ -33,8 +33,7 @@ approximated:
 - Finite token/USD budgets, including profile and global caps. Claude Code makes
   its own model calls, so Moguri cannot reserve before each dispatch (D25).
 - Sandbox and Remote envs, Autopilot, side, subagent, settings and
-  multi-repository chats, and attachments other than pasted text and (Claude
-  Agent only) PNG images. Moguri model options never apply: selecting a harness
+  multi-repository chats, and images on agents other than Claude Agent. Moguri model options never apply: selecting a harness
   model clears them, and clients show thinking and context as provider defined.
   A steer interrupts the turn (see Steering).
 - Remembered grants for Claude Code tools. Each prompt is approved once.
@@ -62,8 +61,9 @@ user's consent to run their installed executable. Discovery then:
 1. Resolves an explicit absolute `executablePath`, otherwise `claude` on `PATH`,
    then `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`.
 2. Runs `claude --version` and requires at least 2.1.0.
-3. Runs `claude auth status` and keeps only `authMethod`. Email and organization
-   are discarded. Exit 1 or `none` means not signed in.
+3. Runs `claude auth status` and keeps only `authMethod` and the plan name
+   (`subscriptionType`). Email and organization are discarded. Exit 1 or `none`
+   means not signed in.
 
 Probes start no session, MCP server, hook or model call. They have a 10-second
 deadline and kill their own process group on timeout. Sonnet, Opus, Fable and
@@ -89,7 +89,10 @@ long-lived streaming session:
    `--session-id`, so a crashed first turn or a discarded history is never resumed.
 2. A new native session in a Moguri session with earlier history receives that
    text transcript (at most 64 KiB, one copy per response) as labelled context. It
-   grants no permissions. Pasted text attachments are inlined into the prompt.
+   grants no permissions. Every text attachment is written into the prompt, with
+   files, folders, sessions and GitHub text marked as untrusted content and
+   documents with their page or cell references. A prompt over 900 KiB, or an
+   image for an agent that can't read images, is refused when it is sent (D105).
 3. The worker spawns Claude Code in its own process group with a curated
    environment: shell basics plus `ANTHROPIC_*`, `CLAUDE_*`, cloud-provider and
    proxy variables. Moguri tokens never reach it. `USER` and `LOGNAME` fall back to
@@ -155,7 +158,9 @@ socket in a private temporary folder and hands the harness a stdio bridge
 through the single config key `mcp_servers.moguri_session`, ACP agents through
 `mcpServers` in `session/new`. Its tools are `start_project_session`,
 `wait_session` (up to 5 minutes per call), `session_context` and
-`session_control` (`dispatch` or `stop`).
+`session_control` (`dispatch` or `stop`). An Ask Moguri chat also gets
+`moguri_diagnostics` and `moguri_report`, even when it is read-only; no other
+chat lists them (D108).
 
 A call runs only after Moguri approved that exact call through the harness's
 normal permission request. The policy subject is the same as for Moguri's own
@@ -184,11 +189,23 @@ service records a `limit` interruption that continues the chat after the reset
 ([interrupted chats](interrupted-sessions.md#usage-limits-protocol-131-d92)).
 ACP agents report no structured limit, so their chats wait for the user.
 
-Claude Code also reports its 5-hour and weekly windows while still allowed.
-The worker forwards each as `agent.plan_window` (utilization as a percent; a
-0 to 1 fraction is scaled) and the service keeps the latest of each in
-`Snapshot.harnessPlanLimits` for the Budget label. Model-specific weekly
-windows and overage are not shown.
+### Plan usage (protocol 134, D104)
+
+Workers forward the limits a harness reports while it works as
+`agent.plan_usage`, and `apps/service/src/plan-usage.ts` keeps the latest of
+each in memory for `Snapshot.planUsage`. Its 5-hour and weekly account windows
+also fill `Snapshot.harnessPlanLimits` for the Budget label.
+
+| Subscription | Source | Read when |
+| --- | --- | --- |
+| Claude | `rate_limit_event`: 5-hour, weekly, and weekly Opus, Sonnet and Fable (`seven_day_overage_included`) limits. A 0 to 1 fraction is scaled to a percent. Paid overage is ignored. Plan name from `claude auth status`. | During Claude Agent turns |
+| Codex | `account/rateLimits/read` and `account/rateLimits/updated`. Limits other than `codex` are for one model. | When Codex Agent becomes ready, during turns, on refresh |
+| Antigravity | The text answer to `/usage`, sent only when `available_commands_update` lists it. The account address is removed. | On refresh |
+| Gemini CLI, GitHub Copilot, Sign in with ChatGPT | None | Never, shown as unknown |
+
+A refresh uses a separate bounded process, starts no thread and makes no model
+call. A failed read keeps the earlier values and records the reason
+([D104](decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
 ### Steering
 
@@ -278,8 +295,8 @@ an explicit absolute `executablePath`, otherwise `codex` on `PATH`, then
 session (15 seconds, own process group) runs `initialize`, `account/read` and
 paginated `model/list`; it starts no thread and makes no model call. The version
 comes from the initialize user agent. Only the login kind is kept (`chatgpt`,
-`api_key` or `third_party` for a configured custom provider); the account email and
-plan are discarded. No account means not signed in. Every listed, non-hidden model
+`api_key` or `third_party` for a configured custom provider); the account email is
+discarded. No account means not signed in. Every listed, non-hidden model
 becomes `codex-agent.<model>`.
 
 Codex Agent is blocked when the profile's default tool decision is deny, because

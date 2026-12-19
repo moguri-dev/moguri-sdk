@@ -409,8 +409,18 @@ export class PrAutomationRuntime {
         headRef: facts.conflicts.headRef, baseRef: facts.conflicts.baseRef, baseSha: facts.conflicts.baseSha }, status: "queued", turnId: null, turnOutcome: null, verification: null, diagnostic: null };
     return this.event(undefined, value);
   }
+  /** A detached PR is no longer polled, so its waiting reruns end here (D110). */
+  private releaseDetached(): void {
+    const snapshot = this.host.snapshot();
+    for (const value of snapshot.prAutomation ?? []) {
+      if (value.kind !== "ci-retry" || CI_RETRY_TERMINAL.has(value.status) || this.inflight.has(value.id) ||
+        !snapshot.sessions.find((session) => session.id === value.sessionId)?.prDetached?.some((entry) => entry.url === value.binding.url)) continue;
+      this.save(value, { ...value, status: "superseded", notBefore: null, diagnostic: "This pull request was detached from the chat. No further reruns; any rerun GitHub already started keeps running." });
+    }
+  }
   /** Verifies conflict turns that finished, from the actual worktree. Runs at most one pass at a time. */
   async settleConflicts(signal: AbortSignal = this.shutdown.signal): Promise<void> {
+    this.releaseDetached();
     const queued = (this.host.snapshot().prAutomation ?? []).filter((value): value is ConflictResolutionRecord => value.kind === "conflict-resolution" && value.status === "queued");
     if (!queued.length || this.settling || this.closed) return;
     this.settling = true;

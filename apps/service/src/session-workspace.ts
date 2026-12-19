@@ -3,9 +3,10 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { assertRunningConfirmed } from "./running-sessions.ts";
+import { verifiedMergeAt } from "./session-prs.ts";
 import { runProjectCleanup } from "./project-cleanup.ts";
 import {
-  MAX_TEXT, currentProjectSettings, githubItemIdentity, MoguriError, readOnlySource, sessionOrderScope, sessionPrScope, sameSessionPrScope, type SessionPrAssociation, type GithubResponse, type GithubWorkSource, type PullRequestLink, type SessionPrScope, type CommandResult, type EventInput, type Session, type SessionMode, type SessionWorkspaceCommand,
+  MAX_TEXT, currentProjectSettings, githubItemIdentity, MoguriError, readOnlySource, sessionOrderScope, sessionPrScope, sessionPullRequestStates, sessionPullRequestUrls, sameSessionPrScope, type SessionPrAssociation, type GithubResponse, type GithubWorkSource, type PullRequestLink, type SessionPrScope, type CommandResult, type EventInput, type Session, type SessionMode, type SessionWorkspaceCommand,
   type SessionWorkspaceQuery, type SessionWorkspaceResponse, type Snapshot, type TerminalInput, type RetainedArtifact, type SessionChildrenReview,
   sessionChildBindings, sessionSubtree,
   type ModelContextPreview, type ResolvedControls, type Project, type ProjectArtifactChoice, type PlanBinding, type TerminalState, type RuntimeCloseOptions,
@@ -328,7 +329,7 @@ export class SessionWorkspace {
       case "session.organize": {
         const session = this.session(command.sessionId); this.revision(session.revision, command.expectedRevision);
         if (command.changes.prUrl !== undefined && command.changes.prUrl !== session.prUrl && session.prAssociations?.length) {
-          throw new MoguriError("session_pr_locked", "Associated pull requests stay with their session and can't be replaced or unlinked. Open or associate another pull request instead. Nothing was changed.", 409);
+          throw new MoguriError("session_pr_locked", "This session's pull requests can't be replaced here. Detach one, or associate another pull request. Nothing was changed.", 409);
         }
         if (command.changes.title !== undefined && !command.changes.title.trim()) throw new MoguriError("session_title", "A session name cannot be empty.");
         if (command.changes.parentSessionId !== undefined) {
@@ -397,6 +398,16 @@ export class SessionWorkspace {
           source: { version: 1 as const, source: reviewed.source, accountId: reviewed.accountId, binding: reviewed.binding, digest: reviewed.digest } };
         return finish([this.event(session, { event_type: "session.pr_associated", profile_id: this.snapshot().profileId,
           payload: { association, actor: "user" } })], { revision: session.revision + 1 });
+      }
+      case "session.pr.detach": {
+        const session = this.session(command.sessionId); this.revision(session.revision, command.expectedRevision);
+        const snapshot = this.snapshot();
+        if (!sessionPullRequestUrls(session, snapshot).includes(command.url)) {
+          throw new MoguriError("session_pr_missing", "That pull request is not linked to this session. Nothing was changed.", 404);
+        }
+        const link = sessionPullRequestStates(session, snapshot).find((value) => value.url === command.url);
+        return finish([this.event(session, { event_type: "session.pr_detached", profile_id: snapshot.profileId,
+          payload: { url: command.url, actor: "user", mergedAt: verifiedMergeAt(link) } })], { revision: session.revision + 1 });
       }
       case "session.mode": {
         const session = this.session(command.sessionId); this.revision(session.revision, command.expectedRevision);

@@ -40,11 +40,11 @@ export function encryptPush(subscription: PushSubscription, payload: Buffer, sal
   const header = Buffer.alloc(21); salt.copy(header, 0); header.writeUInt32BE(4096, 16); header.writeUInt8(server.length, 20);
   return Buffer.concat([header, server, body]);
 }
-/** Sends one encrypted push. Returns "gone" when the browser dropped the subscription, so it can be forgotten. */
+/** Sends one encrypted push, urgent and kept for a day so a sleeping phone still gets it. Returns "gone" when the browser dropped the subscription, so it can be forgotten. */
 export async function sendPush(subscription: PushSubscription, payload: unknown, keys: VapidKeys, options: { subject: string; fetch?: typeof fetch; signal?: AbortSignal; ttl?: number }): Promise<"sent" | "gone" | "failed"> {
   const endpoint = pushEndpoint(subscription.endpoint), body = encryptPush(subscription, Buffer.from(JSON.stringify(payload)));
   const response = await (options.fetch ?? fetch)(endpoint, { method: "POST", redirect: "error", signal: options.signal ?? AbortSignal.timeout(15_000), body: new Uint8Array(body),
-    headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: String(options.ttl ?? 3600), Urgency: "normal", Authorization: vapidAuthorization(endpoint, keys, options.subject) } });
+    headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: String(options.ttl ?? 86_400), Urgency: "high", Authorization: vapidAuthorization(endpoint, keys, options.subject) } });
   await response.body?.cancel();
   return response.ok ? "sent" : response.status === 404 || response.status === 410 ? "gone" : "failed";
 }

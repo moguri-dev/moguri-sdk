@@ -19,6 +19,11 @@ export interface SpeechStream {
   cancel(): Promise<void>;
 }
 
+/** Only the capture ended: a user's cancel or a recording without words leaves the loaded model healthy, so the next dictation starts warm. */
+export const keepsRecognizer = (signal: AbortSignal, failure?: Error): boolean =>
+  (!failure || failure.name === "AbortError" || failure instanceof MoguriError && failure.code === "speech_empty") &&
+  (!signal.aborted || signal.reason instanceof Error && signal.reason.name === "AbortError");
+
 async function verifyListener(response: Response, signal: AbortSignal): Promise<void> {
   if (!response.body) throw new MoguriError("speech_protocol", "The private recognizer returned no authenticated model inventory.");
   const reader = response.body.getReader(), chunks: Uint8Array[] = [];
@@ -191,8 +196,10 @@ export async function openSpeechStream(server: SpeechServer, language: string, s
   socket.once("error", () => fail(new MoguriError("speech_socket", "The private local recognition transport failed. No audio was sent to a different endpoint.")));
   socket.once("close", () => { closed.resolve(); if (!settled) fail(new MoguriError("speech_partial", "The original recognizer connection closed before final acknowledgement. Already inserted text is preserved.", 409)); });
   const cancel = () => cancellation ??= (async () => {
+    const reusable = keepsRecognizer(signal, failure);
     fail(new DOMException("The original streaming capture was cancelled.", "AbortError"));
     settled = true; socket.terminate();
+    if (reusable && await Promise.race([closed.promise.then(() => true), delay(3000, false, { ref: false })])) return;
     await server.close();
   })();
   const abort = () => { void cancel().catch((error: unknown) => console.error("Original streaming recognition cleanup failed:", error instanceof MoguriError ? error.code : "speech_partial")); };
@@ -221,7 +228,7 @@ export async function openSpeechStream(server: SpeechServer, language: string, s
           closing = setTimeout(() => reject(new MoguriError("speech_partial", "The original recognizer did not acknowledge stream cleanup.", 409)), 3000);
         })]);
         return result;
-      } catch (error) { await cancel(); throw error; }
+      } catch (error) { failure ??= error instanceof Error ? error : new Error("Local finalization failed."); await cancel(); throw error; }
       finally { clearTimeout(deadline); clearTimeout(closing); signal.removeEventListener("abort", abort); }
     },
     cancel: async () => { signal.removeEventListener("abort", abort); if (cancellation) await cancellation; else if (!settled) await cancel(); },

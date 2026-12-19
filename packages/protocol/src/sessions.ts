@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from "typebox";
+import { GitPushMethodSchema } from "./git-push.ts";
 import { Value } from "typebox/value";
 import { McpServerSchema, SandboxSchema } from "./config.ts";
 import type { ModelContextPreview } from "./model.ts";
@@ -97,6 +98,8 @@ export const ProjectSettingsSchema = object({
     tourPrompt: Type.Optional(Type.String({ maxLength: 8000 })),
     /** Protocol 130: project script ID the play button runs, and the one run before a session is removed. */
     runScript: Type.Optional(id), cleanupScript: Type.Optional(id),
+    /** Protocol 134 (D108): how agents push from this project. Absent inherits the global method. */
+    pushMethod: Type.Optional(GitPushMethodSchema),
   }),
   sandbox: Type.Union([SandboxSchema, Type.Null()]),
   scripts: Type.Array(object({ id, name: Type.String({ minLength: 1, maxLength: 80 }), command: Type.String({ minLength: 1, maxLength: 16384 }) }), { maxItems: 30 }),
@@ -192,6 +195,8 @@ export const SessionWorkspaceCommandSchema = Type.Union([
   object({ type: Type.Literal("session.repository.dismiss"), sessionId: id, expectedRevision: revision }),
   object({ type: Type.Literal("session.organize"), sessionId: id, expectedRevision: revision, changes: SessionChangesSchema, confirmDetach: Type.Optional(Type.Literal(true)) }),
   object({ type: Type.Literal("session.pr.associate"), sessionId: id, expectedRevision: revision, source: GithubSessionSourceSchema }),
+  /** Protocol 134 (D110). Only the link in Moguri goes; nothing on GitHub, in Git or in the worktree changes. */
+  object({ type: Type.Literal("session.pr.detach"), sessionId: id, expectedRevision: revision, url: Type.String({ minLength: 1, maxLength: 2048 }) }),
   object({ type: Type.Literal("session.reorder"), sessions: Type.Array(object({ sessionId: id, revision }), { minItems: 1, maxItems: 1000 }) }),
   object({ type: Type.Literal("session.reorder"), projectId: nullableId, parentSessionId: nullableId, groupId: nullableId, projectFolderId: Type.Optional(nullableId), archived: Type.Boolean(),
     sessions: Type.Array(object({ sessionId: id, revision }), { minItems: 1, maxItems: 1000 }) }),
