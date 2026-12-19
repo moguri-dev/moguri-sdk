@@ -55,6 +55,7 @@ export type { UpdateManifest } from "../../protocol/src/application-updates.ts";
 export { hasBackgroundServiceHistory } from "../../protocol/src/application.ts";
 export { validateSpeechWav } from "../../protocol/src/audio.ts";
 export { hasNativeCandidateIdentityHistory } from "../../protocol/src/candidate-workspaces.ts";
+export { PHONE_PANE_COMMAND_TYPES } from "../../protocol/src/phone-gateway.ts";
 export type { CompoundSettings } from "../../protocol/src/compound.ts";
 export { hasGithubPrCiHistory } from "../../protocol/src/github-workflows.ts";
 export type { GithubScope } from "../../protocol/src/github-workflows.ts";
