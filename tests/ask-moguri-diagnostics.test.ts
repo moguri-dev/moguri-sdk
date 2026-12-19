@@ -93,7 +93,7 @@ test("a report link fills in GitHub's form and refuses text that is too long", (
 });
 
 test("only Ask Moguri chats get the tools, also when a harness turn is read-only", () => {
-  const moguri = ["moguri_diagnostics", "moguri_report"], project = ["start_project_session", "wait_session", "session_context", "session_control"];
+  const moguri = ["moguri_diagnostics", "moguri_report"], project = ["start_project_session", "wait_session", "session_context", "session_watch", "session_control"];
   assert.deepEqual(harnessTurnTools({ readOnly: true, askMoguri: true }), moguri);
   assert.deepEqual(harnessTurnTools({ readOnly: false }), project); assert.deepEqual(harnessTurnTools({ readOnly: true }), []);
   assert.deepEqual(harnessTurnTools({ readOnly: false, askMoguri: true }), [...moguri, ...project]);

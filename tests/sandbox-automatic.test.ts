@@ -32,7 +32,8 @@ test("managed Send automatically snapshots the complete bound project and captur
     assert.ok(capture); assert.ok(admitted?.event_type === "turn.started");
     assert.equal(capture.phase, "before"); assert.equal(capture.status, "consumed");
     assert.equal(capture.consumedByEventId, admitted.id); assert.equal(capture.source.kind, "queue");
-    assert.equal(capture.source.id, admitted.payload.item.id); assert.equal(capture.source.digest, frameDigest(admitted.payload.item));
+    assert.equal(capture.source.id, admitted.payload.item.id); const { clock, ...queued } = admitted.payload.item;
+    assert.ok(clock); assert.equal(capture.source.digest, frameDigest(queued), "the queued prompt was captured before its turn got the time");
     assert.equal(capture.checkpointId, owner.checkpointId); assert.equal(capture.turnId, execution.turnId);
     const before = JSON.parse(fixture.service.store.blob(capture.workspaceDigest!));
     assert.equal(before.boundary.workspaceId, workspace.id); assert.equal(before.boundary.inputDigest, execution.inputDigest);
