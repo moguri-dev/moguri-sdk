@@ -33,6 +33,7 @@ test("shared settings default dark, prompt edits need acknowledgement and restor
     assert.match(JSON.stringify(messages[0]), /Generated custom instructions/);
     assert.match(JSON.stringify(messages[0]), /moguri-execution-contract/);
     assert.match(JSON.stringify(messages[0]), /moguri-product-context/);
+    assert.match(JSON.stringify(messages[0]), /User commands: fenced bash, cd <dir> && first if needed; say so/);
     assert.match(JSON.stringify(messages[0]), /https:\/\/github\.com\/moguri-dev\/moguri-tui/);
     assert.match(JSON.stringify(messages[0]), /npm ci/);
     assert.match(JSON.stringify(messages[0]), /npm run build/);
