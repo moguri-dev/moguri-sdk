@@ -28,6 +28,8 @@ export const TrustedScriptAttemptSchema = object({
   callId: Type.String({ minLength: 1, maxLength: 256 }), path, sourceDigest: hash, rootDigest: hash, inputDigest: hash, at: Type.String(),
   /** Protocol 115: a model-free automation script step owns this attempt instead of a model call. */
   automation: Type.Optional(object({ runId: id, step: Type.Integer({ minimum: 0, maximum: 9 }) })),
+  /** Protocol 134: a timer's script (D103) owns this attempt instead. */
+  watchId: Type.Optional(id),
 });
 export type TrustedScriptAttempt = Static<typeof TrustedScriptAttemptSchema>;
 export const RepositoryTrustCommandSchema = Type.Union([

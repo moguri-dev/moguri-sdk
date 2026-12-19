@@ -405,9 +405,10 @@ export function removeGroupRepositoriesFixtureMarker(db: DatabaseSync, events: r
 }
 /** Genuine 134 history (settings restorations, the instructions repository) cannot be relabelled. */
 export function removeSettingsFileFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
-  if (events.some((event) => event.event_type === "application.settings_restored" || event.event_type === "application.instructions_synced" ||
+  if (events.some((event) => event.event_type === "application.settings_restored" || event.event_type === "application.instructions_synced" || event.event_type === "watch.recorded" ||
+    event.event_type === "settings.updated" && event.payload.settings.interactions?.clock !== undefined ||
     event.event_type === "application.configured" && event.payload.values.instructionsSource !== undefined)) {
-    throw new Error("Generate genuine pre-134 history; actual settings restorations or an instructions repository cannot be relabelled.");
+    throw new Error("Generate genuine pre-134 history; actual settings restorations, an instructions repository, waits or a clock setting cannot be relabelled.");
   }
   db.exec("DELETE FROM retention_metadata WHERE id='settings_file_schema'");
 }

@@ -100,6 +100,10 @@ export * from "./queued-commands.ts";
 import { CommandClientSchema, CommandDraftSourceSchema, LiveSlashControlSchema, QueuedContinuationChoiceSchema, parseSlashInput, projectCommandExecution, type CommandDraftSource, type CommandExecution, type QueuedSlash, type LiveSlashControl, type QueuedContinuationChoice } from "./queued-commands.ts";
 import { ScheduledPromptCommandSchema, projectScheduledPrompt, type ScheduledPrompt } from "./scheduled-prompts.ts";
 export * from "./scheduled-prompts.ts";
+import type { PromptClock } from "./local-clock.ts";
+export * from "./local-clock.ts";
+import { WatchCommandSchema, projectSessionWatch, recentWatches, sessionWatchEventTypes, type SessionWatch, type SessionWatchEventPayloads } from "./session-watches.ts";
+export * from "./session-watches.ts";
 import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
 import { InterruptedSessionCommandSchema, projectInterruption, type HarnessPlanLimits, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
@@ -128,7 +132,7 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 
 /** Protocol 117: `interactions.autoSendQueue` starts the top user-held queued prompt after a completed turn (D53); optional `user.name` and `onboarding.completedAt` settings and the Amber palette (D54); the `dynamic` Kupo mode and published-price model classes (D55); Kupo workflow settings, price-class Cascade, cross-lab Critique, the `council` plan with optional `reviewStepIds` on `routing.response_selected`, and per-mode workflow availability (D56); the user's `session.browser.control` command with optional `browserAgentControl` on `session.organized` (D61). Protocol 119: dependency update roundups over My Work (#8, D66) and taggable agent personas (#10, D67). Protocol 127: the phone gateway, its root-owned settings, paired devices and command provenance (D86). Protocol 128: `agent.title_reported`, harness-written first-turn chat titles, and `command` lifecycle follow-ups (D87). Protocol 129: disclosure-3 OTLP export with GenAI semantic conventions, protobuf encoding and collector path prefixes (moguri-sdk#42); dashboard insight aggregates and the read-only `permissions.check` dry run (moguri-sdk#43). Protocol 130: updates read public releases only, so the update token, its `application.update.credential` query and `UpdateStatus.credential` are gone and a saved token is deleted; the install request waits minutes and a lost reply fails the install; `workspace.reconcile` and automatic recovery adopt a managed worktree's changed branch (D89). Protocol 131: the `limit` interruption cause and `interactions.continueAfterLimit` continue a chat after a harness usage limit resets (D92); `session.pr_detected` (D94); harness context filling on `agent.usage`, `agent.compacted` and `Session.agentContext` (D96); group chat worktrees with `ManagedWorkspace.group`, `SessionRepository.workspaceId` and `Session.groupRoot` (D97). Protocol 133: the `projects.group_readiness` check, the `session.repository.add` command and `session.repositories_changed` for group chats (D101). */
 /** Protocol 132 (D99): optional `workspace`, `savedFilters` and `video` settings. */
-/** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. */
+/** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. */
 export const PROTOCOL_VERSION = 134;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
@@ -177,6 +181,7 @@ export const CommandSchema = object({
     object({ type: Type.Literal("session.retry"), ...sessionId, failureId: id, expectedRevision: revision }),
     ScheduledPromptCommandSchema,
     AutomationCommandSchema,
+    WatchCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
@@ -318,6 +323,8 @@ export interface QueueItem {
   automation?: AutomationItem;
   /** Moguri-queued wrap-up or follow-up turn; shown as a notice, never as user text. */
   lifecycle?: import("./session-lifecycle.ts").LifecycleFacts;
+  /** Protocol 134 (D103): the local clock the model reads with this prompt. Absent on older prompts, whose context stays unchanged. */
+  clock?: PromptClock;
 }
 export interface Approval { id: string; stepId: string; call: ToolCall; policyRevision: number; permissionRevision?: number; recommendation?: string; recommendationSource?: ModelAdviceSource }
 export interface OwnedProcess { callId: string; pid: number; processGroup: number; turnId: string; stepId?: string; outcome: string; env?: Controls["env"] }
@@ -448,7 +455,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
+export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -693,6 +700,7 @@ export const eventTypes: readonly EventType[] = [
   "project.work_recorded",
   "pricing.catalog_recorded",
   ...automationEventTypes,
+  ...sessionWatchEventTypes,
   "session.interruption_recorded",
   ...roundupEventTypes,
   ...personaEventTypes,
@@ -830,13 +838,16 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const questions = new Map<string, UserQuestion>();
   const routings = new Map<string, RoutingTurn>();
   const scheduledPrompts = new Map<string, ScheduledPrompt>();
+  const watches = new Map<string, SessionWatch>();
   const automations = new Map<string, Automation>();
   const automationRuns = new Map<string, AutomationRun>();
   let roundupSettings: RoundupSettings | null = null;
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
   const personaRuns = new Map<string, PersonaRun>();
-  const automationScriptOwner = (attempt: { sessionId: string; turnId: string; automation?: { runId: string; step: number } }) => {
+  const automationScriptOwner = (attempt: { sessionId: string; turnId: string; automation?: { runId: string; step: number }; watchId?: string }) => {
+    const watch = attempt.watchId ? watches.get(attempt.watchId) : undefined;
+    if (watch) return ["active", "finished"].includes(watch.status) && ![...trustedScriptAttempts.values()].some((value) => value.watchId === watch.id) && watch.sessionId === attempt.sessionId && watch.target.kind === "timer" && watch.target.script !== null;
     const run = attempt.automation ? automationRuns.get(attempt.automation.runId) : undefined;
     return Boolean(run && run.status === "running" && run.sessionId === attempt.sessionId && run.step === attempt.automation!.step &&
       run.steps[run.step]?.kind === "script" && run.progress[run.step]?.status === "running" && run.progress[run.step]?.turnId === attempt.turnId);
@@ -1755,6 +1766,12 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "pr_automation.recorded") {
       const record = event.payload.record;
       prAutomation.set(record.id, projectPrAutomationRecord(prAutomation.get(record.id), record, event));
+    }
+    if (event.event_type === "watch.recorded") {
+      const watch = event.payload.watch;
+      if (!sessions.has(watch.sessionId)) throw new MoguriError("watch_corrupt", "A wait lost its owning session. State was preserved.", 409);
+      watches.set(watch.id, projectSessionWatch(watches.get(watch.id), watch, event));
+      continue;
     }
     if (event.event_type === "job.started") {
       const job = event.payload.job;
@@ -2715,6 +2732,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     coordinationLinks: [...coordinationLinks.values()].filter((link) => sessions.has(link.parentId) && sessions.has(link.childId)),
     coordinationMessages: [...coordinationMessages.values()].filter((message) => sessions.has(message.toSessionId)),
     settings, lastModelSelection, scheduledPrompts: [...scheduledPrompts.values()].filter((prompt) => sessions.has(prompt.sessionId)),
+    watches: recentWatches([...watches.values()].filter((watch) => sessions.has(watch.sessionId))),
     automations: [...automations.values()].filter((automation) => automation.status !== "deleted"),
     automationRuns: recentAutomationRuns([...automationRuns.values()].filter((run) => automations.get(run.automationId)?.status !== "deleted" || activeAutomationRun(run))),
     dependencyRoundup: roundupSettings, dependencyRoundupRuns: recentRoundupRuns([...roundupRuns.values()]),

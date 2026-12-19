@@ -7,6 +7,7 @@ import { runCommand } from "./supervisor.ts";
 import { assertFolderAccess, matchesFolder, readTools, fileTools, fileWriteTools, workspaceTools, type FolderPolicy } from "./project-policy.ts";
 import { fetchNativePage, fetchNativeSource, fetchPageContent, pageView } from "./web-page.ts";
 import { leanTools } from "./lean-tools.ts";
+import { systemTimeZone } from "./system-time-zone.ts";
 import { discoveryTool, discoverTools } from "./tool-catalog.ts";
 import { boundedProgram, programSucceeded, editProjectFile, findProjectFiles, searchProjectFiles, queryProjectData, readFileSelection } from "./lean-files.ts";
 import { isRecord, parse } from "../../../packages/protocol/src/core.ts";
@@ -107,7 +108,7 @@ export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: 
     .filter((tool) => tool.name !== "moguri_config" || scope.metachat)
     .filter((tool) => scope.project || scope.workspace && !projectOnlyTools.has(tool.name) || scope.pasteFiles && tool.name === "read_file" || !workspaceTools.has(tool.name))
     .filter((tool) => !scope.metachat || tool.name === "moguri_config" || tool.name === "ask_user")
-    .filter((tool) => scope.env !== "Sandbox" || ["discover_tools", "read_tool_result", "clock", "web_search", "web_fetch", "fetch_page", "ask_user", "task_progress", "list_documents", "read_document", "search_document", ...fileTools, "run_command", "read_agent_terminal"].includes(tool.name))
+    .filter((tool) => scope.env !== "Sandbox" || ["discover_tools", "read_tool_result", "clock", "session_watch", "web_search", "web_fetch", "fetch_page", "ask_user", "task_progress", "list_documents", "read_document", "search_document", ...fileTools, "run_command", "read_agent_terminal"].includes(tool.name))
     .filter((tool) => mode !== "read-only" || readTools.has(tool.name) || scope.coordinator && tool.name === "session_control")
     .map((tool) => tool.name === "project_work" && mode === "read-only" ? { ...tool, parameters: ProjectWorkReadSchema } : tool)
     .filter((tool) => !folders || !folders.denied.length && !folders.readOnly.length || !["github_read", "git_read", "git_write", "github_write", "run_command", "run_script", "command_job", "mcp_gateway", "debug", "diff_files"].includes(tool.name))
@@ -248,7 +249,7 @@ export async function executeTool(root: string | null, call: ToolCall, signal: A
     case "clock": {
       const before = performance.now();
       if (args.action === "wait") await sleep(Number(args.milliseconds ?? 0), undefined, { signal });
-      return { text: JSON.stringify({ utc: new Date().toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, monotonicMs: performance.now(), elapsedMs: performance.now() - before }), isError: false, outcome: "completed" };
+      return { text: JSON.stringify({ utc: new Date().toISOString(), timezone: systemTimeZone(), monotonicMs: performance.now(), elapsedMs: performance.now() - before }), isError: false, outcome: "completed" };
     }
     case "fetch_page": return { text: JSON.stringify(await fetchNativePage(String(args.url), signal, safety?.webAccess)), isError: false, outcome: "completed" };
     case "list_files": return { text: JSON.stringify((await listProjectFiles(root!, String(args.path))).filter((path) => !safety || !matchesFolder(path, safety.folders.denied))), isError: false, outcome: "completed" };
