@@ -30,20 +30,43 @@ export interface DocumentList { boundary: "scoped-controller-snapshot"; untruste
 export const documentDescriptor = (attachment: DocumentAttachment): DocumentDescriptor => ({
   attachmentId: attachment.id, name: attachment.path, format: attachment.format, digest: attachment.digest, originalBytes: attachment.bytes, extractedBytes: attachment.extractedBytes, summary: attachment.summary,
 });
+export const ATTACHMENT_LIMITS = { count: 16, bytes: 12 * 1024 * 1024 } as const;
 export const attachmentBytes = (attachment: Attachment): number => attachment.bytes + (attachment.kind === "document" ? attachment.extractedBytes : 0);
+/** What an attachment was captured from. Clipboard content has no lasting source, so there it is the content itself. */
+const attachmentSource = (attachment: Attachment): string => !("source" in attachment) ? `${attachment.kind}\0${attachment.path}` :
+  ["clipboard", "paste"].includes(attachment.source.kind) ? `${attachment.kind}\0${attachment.digest}` : `${attachment.source.kind.split("-")[0]}\0${attachment.source.location}`;
+/**
+ * Adds one capture to the attachments of a message. Content that is already there stays as it is, so a repeated click changes
+ * nothing; a newer capture of the same source takes the old one's place, and so does one that replaces the attachment `replace`.
+ */
+export function mergeAttachments(current: Attachment[], added: readonly Attachment[], replace?: string): Attachment[] {
+  const sources = new Set(added.map(attachmentSource)), digests = new Set(added.map((attachment) => attachment.digest));
+  const previous = current.filter((attachment) => attachment.id !== replace && sources.has(attachmentSource(attachment)));
+  if (replace === undefined && previous.length === added.length && previous.every((attachment) => digests.has(attachment.digest))) return current;
+  const replaced = new Set([...previous.map((attachment) => attachment.id), ...(replace === undefined ? [] : [replace])]);
+  const at = replace === undefined ? current.findIndex((attachment) => replaced.has(attachment.id)) : current.findIndex((attachment) => attachment.id === replace);
+  const before = at < 0 ? current : current.slice(0, at), after = at < 0 ? [] : current.slice(at);
+  return [...before.filter((attachment) => !replaced.has(attachment.id)), ...added, ...after.filter((attachment) => !replaced.has(attachment.id))];
+}
 export const attachmentDigests = (attachment: Attachment): string[] => attachment.kind === "document" ? [attachment.digest, attachment.originalDigest] : [attachment.digest];
 export const isDocumentTool = (name: string): boolean => name === "read_document" || name === "search_document" || name === "list_documents";
 export const DocumentListToolSchema = DocumentListOptionsSchema;
 export const DocumentReadToolSchema = Type.Object({ attachmentId: id, ...DocumentReadOptionsSchema.properties }, { additionalProperties: false });
 export const DocumentSearchToolSchema = Type.Object({ attachmentId: id, ...DocumentSearchOptionsSchema.properties }, { additionalProperties: false });
-/** With `queueItemId`, the capture is staged for that queued item's edit and `expectedRevision` is the queue revision, not the draft's. */
-const scope = { sessionId: id, expectedRevision: revision, queueItemId: Type.Optional(id) };
+/**
+ * With `queueItemId`, the capture is staged for that queued item's edit and `expectedRevision` is the queue revision, not the draft's.
+ * With `stage: "draft"` (D105), it is staged for the composer: the draft stays as it is until a `draft.save` lists the capture, and
+ * only that save checks the draft's revision. Typing, or a second capture, during a slow one is then never a conflict.
+ */
+const scope = { sessionId: id, expectedRevision: revision, queueItemId: Type.Optional(id), stage: Type.Optional(Type.Literal("draft")) };
 const access = Type.Union([Type.Literal("public"), Type.Literal("gh-cli"), Type.Literal("auto")]);
 export type AttachmentAccess = Static<typeof access>;
 export const InputCommandSchema = Type.Union([
   Type.Object({ type: Type.Literal("attachment.file.add"), ...scope, path, mode: Type.Union([Type.Literal("text"), Type.Literal("image"), Type.Literal("document"), Type.Literal("video"), Type.Literal("auto")]), captureId: Type.Optional(id) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.document.cancel"), sessionId: id, captureId: id }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.image.add"), ...scope, data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }), name: Type.String({ minLength: 1, maxLength: 100 }) }, { additionalProperties: false }),
+  /** Text of more than 50 lines, kept as a file instead of inline text. */
+  Type.Object({ type: Type.Literal("attachment.paste.add"), ...scope, text: Type.String({ minLength: 51, maxLength: 128 * 1024 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.folder.add"), ...scope, path, expectedDigest: hash, confirm: Type.Literal(true) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.github.add"), ...scope, url: Type.String({ minLength: 1, maxLength: 2048 }), access, expectedDigest: hash, confirm: Type.Literal(true) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.session.add"), ...scope, sourceSessionId: id, expectedDigest: hash, confirm: Type.Literal(true) }, { additionalProperties: false }),
@@ -60,8 +83,8 @@ export const InputQuerySchema = Type.Union([
   Type.Object({ type: Type.Literal("attachment.github.preview"), sessionId: id, url: Type.String({ minLength: 1, maxLength: 2048 }), access }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.session.preview"), sessionId: id, sourceSessionId: id }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.read"), sessionId: id, attachmentId: id }, { additionalProperties: false }),
-  /** Captures staged for one queued prompt's edit (D48); they are saved only by that prompt's queue.edit. */
-  Type.Object({ type: Type.Literal("attachment.staged"), sessionId: id, queueItemId: id }, { additionalProperties: false }),
+  /** Captures staged for one queued prompt's edit (D48) or, without `queueItemId`, for the composer (D105). `captureId`, the ID a capture command returned, selects everything that capture made. */
+  Type.Object({ type: Type.Literal("attachment.staged"), sessionId: id, queueItemId: Type.Optional(id), captureId: Type.Optional(id) }, { additionalProperties: false }),
 ]);
 export type InputQuery = Static<typeof InputQuerySchema>;
 export interface ContextPreview {

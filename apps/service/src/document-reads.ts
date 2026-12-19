@@ -2,6 +2,7 @@ import { DOCUMENT_LIMITS as L, cellCoordinates, type DocumentData, type Document
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import { textFilePage } from "./files.ts";
 
+export const documentLines = (units: DocumentUnit[]): string => units.map((unit) => `${JSON.stringify(unit)}\n`).join("");
 export function documentPage(document: DocumentData, options: DocumentReadOptions): DocumentPage {
   if (options.page !== undefined && document.format !== "pdf" || (options.sheet !== undefined || options.range !== undefined) && document.format !== "xlsx" ||
     options.range !== undefined && options.sheet === undefined || options.section !== undefined && (options.page !== undefined || options.sheet !== undefined)) throw new MoguriError("document_selection", "Choose a PDF page, a document section, or an exact XLSX sheet with optional A1 range, not mixed selectors.");

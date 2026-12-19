@@ -33,8 +33,7 @@ approximated:
 - Finite token/USD budgets, including profile and global caps. Claude Code makes
   its own model calls, so Moguri cannot reserve before each dispatch (D25).
 - Sandbox and Remote envs, Autopilot, side, subagent, settings and
-  multi-repository chats, and attachments other than pasted text and (Claude
-  Agent only) PNG images. Moguri model options never apply: selecting a harness
+  multi-repository chats, and images on agents other than Claude Agent. Moguri model options never apply: selecting a harness
   model clears them, and clients show thinking and context as provider defined.
   A steer interrupts the turn (see Steering).
 - Remembered grants for Claude Code tools. Each prompt is approved once.
@@ -90,7 +89,10 @@ long-lived streaming session:
    `--session-id`, so a crashed first turn or a discarded history is never resumed.
 2. A new native session in a Moguri session with earlier history receives that
    text transcript (at most 64 KiB, one copy per response) as labelled context. It
-   grants no permissions. Pasted text attachments are inlined into the prompt.
+   grants no permissions. Every text attachment is written into the prompt, with
+   files, folders, sessions and GitHub text marked as untrusted content and
+   documents with their page or cell references. A prompt over 900 KiB, or an
+   image for an agent that can't read images, is refused when it is sent (D105).
 3. The worker spawns Claude Code in its own process group with a curated
    environment: shell basics plus `ANTHROPIC_*`, `CLAUDE_*`, cloud-provider and
    proxy variables. Moguri tokens never reach it. `USER` and `LOGNAME` fall back to
