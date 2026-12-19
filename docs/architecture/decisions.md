@@ -3396,3 +3396,36 @@ next to it that a person can read, back up or copy to another computer.
   `MOGURI_AGENT_CONFIG_HOME` picks another home, and an empty value none.
 - **Reuse.** Git, the existing commands, `runProgram` and the clone URL check.
   No new library. Migration to 134 adds a marker and changes no events.
+
+## D103. A session can wait for CI, a release or a time, and reads the clock
+
+**Decision, 2026-12-19.** Owner request. Protocol 134.
+Contract: [waits, timers and the clock](session-waits.md).
+
+- **A wait is a service record, not a shell.** Agents said "waiting on CI" and
+  ended the turn, or left a watcher running and later read its exit code as a
+  pass. `session_watch` registers a wait the service polls and that survives a
+  restart.
+- **The result is what GitHub said.** Every check or job by name, conclusion and
+  link. Failed, cancelled, skipped, timed out, no checks and gave up are
+  different verdicts, and an unreadable answer is none of them.
+- **A one-off timer is the same record.** Scheduled prompts hold a user's exact
+  draft and automations start new chats, so neither could resume a session with
+  an agent's note. Timer scripts reuse the automation script path, with its
+  trust, approval and no-replay rules. A trusted run names its timer in
+  `watchId`.
+- **Three causes of "you asked me to stop".** Moguri closed Claude Code's input
+  at the first result, so a turn after a background watcher could not ask for
+  permission and saw its tools refused. Claude Code stores every interruption as
+  a refusal by the user, also when Moguri interrupted. And Moguri's own
+  follow-up text told the model to stop. The input now stays open while
+  background work is due, the next prompt says who ended the turn, and the
+  follow-up text no longer says it.
+- **The clock belongs to the prompt.** The local time goes into each user prompt
+  and is kept with it. A time in the static prompt would break caching on every
+  turn.
+- **Stop ends waits.** A user who stops a chat does not expect it to start again.
+- **Not listed as waits.** The two-minute check after a push and the PR
+  follow-ups of [session lifecycle](session-lifecycle.md) are settings of the
+  chat, not something it waits for. A wait on the same PR replaces its CI
+  follow-up.

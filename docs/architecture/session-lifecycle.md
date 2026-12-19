@@ -71,7 +71,7 @@ One bounded read gets the PR head, up to 300 reviews and the head's latest check
   from your own account are ignored, because the agent pushes and replies as you.
 - **CI**: every check run on the head finished and at least one ended `failure`, `timed_out`,
   `startup_failure` or `action_required`. One follow-up per head, at most two per round. When the same set
-  of checks fails again after a fix, the follow-up is `repeated` and tells the model to stop and ask.
+  of checks fails again after a fix, the follow-up is `repeated` and tells the model to ask the user first.
   After that the round gets no more CI follow-ups.
 
 A follow-up is admitted only if the chat is still idle and in the same round. A new request starts a new

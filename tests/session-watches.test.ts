@@ -261,10 +261,10 @@ test("prompts carry their own local clock and rebuild to the same text; slash co
     const users = (request: Record<string, unknown>) => (request.messages as { role: string; content: unknown }[]).filter((message) => message.role === "user").map((message) => JSON.stringify(message.content));
     const first = fixture.requests.findLast((request) => !JSON.stringify(request).includes("second prompt"))!, second = fixture.requests.at(-1)!;
     const line = users(first).find((text) => text.includes("Generated first prompt."))!;
-    assert.match(line, /\[Moguri clock: \w{3} \d{1,2} \w{3} \d{4} \d{1,2}:\d{2} (AM|PM), /);
+    assert.match(line, /\[\w{3} \d{1,2} \w{3} \d{4} \d{1,2}:\d{2} (AM|PM), /);
     assert.ok(users(second).includes(line), "an earlier prompt keeps its exact text, so the cached prefix still matches");
     assert.match(users(second).at(-1)!, /\d{4} \d{2}:\d{2}, /);
-    assert.doesNotMatch(JSON.stringify((second.messages as { role: string }[]).filter((message) => message.role === "system")), /Moguri clock/, "the static prompt carries no time");
+    assert.doesNotMatch(JSON.stringify((second.messages as { role: string }[]).filter((message) => message.role === "system")), /\d{4} \d{1,2}:\d{2}/, "the static prompt carries no time");
     assert.equal(fixture.session().messages.find((message) => message.role === "user")!.text, "Generated first prompt.", "the chat shows what the user wrote");
     const timer = await executeSlash(sdk, fixture.sessionId, "/timer 2h Check the generated deploy", "tui");
     assert.match(timer.kind === "ok" ? timer.message : "", /^Timer: due /);
@@ -308,7 +308,7 @@ test("Claude Code reads the clock with each prompt, gets a wait's results and le
   const prompts = async () => (await fixture.log()).flatMap((entry) => typeof entry.prompt === "string" ? [entry.prompt] : []);
   try {
     await fixture.send("generated first harness request"); await waitFor(() => !fixture.session().turnId && fixture.session().messages.some((message) => message.role === "assistant"));
-    assert.match((await prompts())[0]!, /^\[Moguri clock: /);
+    assert.match((await prompts())[0]!, /^\[\w{3} \d{1,2} \w{3} \d{4} /);
     await sdk.watches.create(fixture.session().id, { kind: "timer", delayMinutes: 5, note: "Continue the generated work." });
     const count = (await prompts()).length; clock.advanceBy(5 * MINUTE + 1000);
     while ((await prompts()).length === count) await new Promise((resolve) => setTimeout(resolve, 25));

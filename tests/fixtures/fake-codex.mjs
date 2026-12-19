@@ -111,7 +111,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     record({ method, prompt: text, sandboxPolicy: params.sandboxPolicy, approvalPolicy: params.approvalPolicy });
     turnId = `turn_${++counter}`;
     write({ id, result: { turn: { id: turnId, status: "inProgress" } } });
-    const request = text.includes("Current request:\n") ? text.slice(text.lastIndexOf("Current request:\n") + 17) : text;
+    // Moguri leads a prompt with its local clock and, after an interrupted turn, who ended it.
+    const request = (text.includes("Current request:\n") ? text.slice(text.lastIndexOf("Current request:\n") + 17) : text).replace(/^(?:\[[^\]\n]*\]\n)+/, "");
     if (request === "generated codex crash") process.exit(3);
     await delay(10);
     const status = await scenario(request);

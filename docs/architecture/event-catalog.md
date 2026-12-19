@@ -78,6 +78,7 @@ Unused scope fields are null in checkpoint 1.
 | `application.phone_configured`, `application.phone_device_paired`, `application.phone_device_revoked`, `application.phone_command_admitted` | Protocol 127, global (D86): phone gateway settings, paired devices with token digests only, revocations, and phone command provenance written before the command runs. See `phone-gateway.md`. |
 | `application.instructions_synced` | Protocol 134, global (D102): the repository, commit and digest last copied to `~/.moguri/AGENTS.md`. Written only when one of them changes; never the text. |
 | `application.settings_restored` | Protocol 134, global (D102): one restored settings file (clean install or import), its digest, what needs attention, and saved settings of projects that are not on this computer yet. Not a permission; each setting has its own event. |
+| `watch.recorded` | Protocol 134, session (D103, [contract](session-waits.md)): the whole wait with its next revision. What was asked for is fixed, a result never changes, and an ended wait never becomes active again. |
 | `change_set.saved` | Stable workspace/branch/base and optional ticket/PR association. No publish/merge authorization. |
 | `session.workspace_bound` | Explicit nullable binding for a fresh idle session; existing conversation/queue is not moved. |
 | `terminal.changed` | Owned user-console lifecycle and immutable Local/Remote env/peer/root/launch/original-command, never input/output or keystroke hashes. Acknowledged inspection is distinct from proven closure. |

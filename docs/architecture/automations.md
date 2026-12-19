@@ -8,7 +8,9 @@ decision record is [D50](decisions.md#d50-recurring-automations-and-declarative-
 adds project-free automations and Inbox entries for runs (protocol 117).
 One-time scheduled prompts in an existing chat
 ([recovery and scheduling](recovery-scheduling-kupo.md#scheduled-prompts)) are
-unchanged and remain a separate, lighter feature.
+unchanged and remain a separate, lighter feature. One-off timers and waits for CI
+or a release are [session waits](session-waits.md); clients list them with
+automations.
 
 ## Owner decisions (2026-11-19)
 

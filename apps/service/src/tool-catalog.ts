@@ -4,7 +4,7 @@ import { MoguriError } from "../../../packages/protocol/src/core.ts";
 
 export const discoveryTool: Tool = {
   name: "discover_tools",
-  description: "Find tools for this turn by task or exact name. Empty query browses the complete permitted catalogue in pages. Returns metadata/digests and loads selected argument schemas as native typed functions on the next step, without repeating schemas in result text. Discovery does not execute a tool or grant permissions. If search misses, browse or use another query. Skills are discovered separately through skill tools.",
+  description: "Find tools for this turn by task or exact name. Empty query browses every permitted tool in pages. Returns metadata/digests; the schemas load as native functions on the next step, not in the result text. For CI, releases or later times use session_watch, never polling. Discovery never runs a tool or grants permission. If search misses, browse or use another query. Skills are discovered separately through skill tools.",
   parameters: Type.Object({
     query: Type.String({ maxLength: 200 }),
     offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 512 })),

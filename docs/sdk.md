@@ -489,6 +489,24 @@ handle prefix case-insensitively (a leading `@` is ignored) and sorts by handle.
 `personasSlash` are exported. See the [personas contract](architecture/personas.md)
 and [D67](architecture/decisions.md#d67-taggable-personas-under-an-implicit-orchestrator).
 
+### Waits, timers and the clock (D103, protocol 134)
+
+| Call | Behavior |
+| --- | --- |
+| `watches.list(sessionId?)` / `active(sessionId?)` / `get(idOrPrefix)` | Read `Snapshot.watches`: active waits first, then recently ended ones. |
+| `watches.create(sessionId, request)` | `{ kind: "checks" \| "run" \| "release" \| "timer", ... }`. Anything left out of a GitHub request comes from the session: its PR, its branch, its repository. A timer takes `delayMinutes`, or local `at` with an optional `timeZone`, plus a `note` or a `script`. |
+| `watches.cancel(idOrPrefix, expectedRevision?)` | Ends an active wait. Nothing resumes the session for it. |
+
+`watchTitle`, `watchState`, `watchUrl` and `watchWhen` give every client the same
+words and links. `watchesSummary`, `waitsSlash`, `timerSlash` and `clockSlash`
+back `/waits`, `/timer` and `/clock`; `/automations` lists active waits first.
+
+`formatMessageTime(at, { hours })` shows a message's time, and its day once it is
+older than 24 hours. `formatClock`, `formatDayTime`, `formatUpcoming` and
+`describeClock` take the same options. Read the setting with
+`clockHours(settings.values)`. `parseTimer("tomorrow at 9 check it", now, zone)`
+reads typed times. See [waits, timers and the clock](architecture/session-waits.md).
+
 ### Phone gateway (protocol 127)
 
 `application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`

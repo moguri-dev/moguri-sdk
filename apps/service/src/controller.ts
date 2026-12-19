@@ -309,7 +309,7 @@ function compactablePrefix(selection: ReturnType<typeof selectCompactionPrefix>,
  */
 /** Appended to a steer that interrupts an agent harness turn so the earlier request is not dropped. */
 export const HARNESS_STEER_NOTE = "After you finish this request, continue the earlier work I asked for in this session. Reread my previous prompt if you need to.";
-const clockLine = (clock: PromptClock | undefined): string => clock ? `[Moguri clock: ${describeClock(clock)}]\n` : "";
+const clockLine = (clock: PromptClock | undefined): string => clock ? `[${describeClock(clock)}]\n` : "";
 export function harnessSteerText(text: string): string { return `${text.trimEnd()}\n\n${HARNESS_STEER_NOTE}`; }
 function heldByUser(history: readonly StoredEvent[], sessionId: string, itemId: string): boolean {
   for (let index = history.length - 1; index >= 0; index--) {

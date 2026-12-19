@@ -50,7 +50,7 @@ test("a finite estimate policy forwards the reduced output bound and preserves c
     assert.equal(status.totals.heldTokens, 0); assert.equal(status.totals.billedUsd, null);
     await sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelOptions: { contextWindow: 8192 } });
     assert.equal((await sdk.budgets.status(fixture.sessionId)).status.totals.reportedTokens, 42);
-    await fixture.send("Generated second cumulative request with a larger retained context."); await fixture.terminal();
+    await fixture.send("Generated second cumulative request."); await fixture.terminal();
     assert.equal(fixture.requests.length, 1);
     assert.equal(fixture.session().status, "partial");
     assert.ok(fixture.service.controller.snapshot().artifacts.some((artifact) => artifact.origin === "checkpoint"));
