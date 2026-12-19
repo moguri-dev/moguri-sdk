@@ -3397,6 +3397,42 @@ next to it that a person can read, back up or copy to another computer.
 - **Reuse.** Git, the existing commands, `runProgram` and the clone URL check.
   No new library. Migration to 134 adds a marker and changes no events.
 
+## D107. Dashboard parts load on their own, and status filters cover every state
+
+**Decision, 2026-12-19.** Owner request. Protocol 134; no new events, commands,
+queries or fields.
+
+**What went wrong.** The banner "The user aborted a request." was Moguri's own
+deadline: Chromium uses that text when a deadline passes while a reply is being
+read. The dashboard cleared its data and started a new query on every session
+change without stopping the old one, and each query scanned the whole history on
+the service's only thread. Busy sessions could therefore keep the page empty and
+slow down the state refresh.
+
+- **Aborts.** A read stopped by its caller rejects with the caller's reason. It
+  is never reported as a failure, even if the service cannot confirm the stop.
+- **State refresh.** One failed refresh on an open connection is retried
+  quietly, with a growing pause. After three in a row the client says that it
+  cannot update and from when the shown state is.
+- **`LiveQuery`.** One shared helper, with a React hook, for a read that follows
+  a changing source: one request at a time, one follow-up for many changes, a
+  rest between reads, the last answer kept with its time, its own error and
+  retry. Each part of a page uses its own.
+- **Dashboard history.** The service keeps only the events `dashboard.overview`
+  needs and extends that list as history grows. It is rebuilt when history
+  shrinks, for example after a session is deleted. Nothing new is stored.
+  Results are unchanged. A test holds a 30-day read over 300,000 generated
+  events and 30,000 model calls to 250 ms.
+- **Status filters.** `stopped`, `queued`, `idle` and `draft` join the shared
+  list. `matchesSessionStatuses` is the one matcher for every client. `queued`
+  and `draft` describe what waits in a session, so they can match next to its
+  status: a finished chat with unsent text matches both Finished and Draft.
+- **Drafts.** The filter reads the draft that `draft.saved` already keeps in the
+  session. Draft text is not copied anywhere else.
+- **Rejected.** A result cache by revision: streaming changes the revision all
+  the time, so it would rarely help. A worker thread: the query is short once it
+  stops scanning everything.
+
 ## D109. Phones get every final state and the session panes, and can pair with several computers
 
 **Decision, 2026-12-19.** Owner request. Protocol 134, no new event types.

@@ -29,6 +29,9 @@ function isSnapshot(value: unknown, profileId: string): value is Snapshot {
 function isEvent(value: unknown): value is StoredEvent {
   return isRecord(value) && typeof value.seq === "number" && value.schema_version === 1 && typeof value.event_type === "string" && isRecord(value.payload);
 }
+const REFRESH_RETRY_MS = 300, REFRESH_RETRY_MAX_MS = 5000;
+/** One missed update is retried quietly. Only this many misses in a row are worth telling the user about. */
+const REFRESH_FAILURES_SHOWN = 3;
 export class MoguriClient {
   private state: ClientState = { snapshot: null, status: "connecting", error: null, events: [], disk: null };
   private listeners = new Set<() => void>();
@@ -42,6 +45,8 @@ export class MoguriClient {
   private refreshAgain = false;
   private refreshFollowUp?: Promise<void>;
   private refreshError: unknown;
+  private refreshFailures = 0;
+  private refreshedAt: number | null = null;
   private after = 0;
   private backoff = 300;
   private requestTimings: ClientRequestTiming[] = [];
@@ -106,10 +111,15 @@ export class MoguriClient {
       completed = true; return result;
     } catch (error) {
       const failed = cancellation ? await cancellation : null;
+      // The caller stopped this read itself, for example because a newer one replaced it. That is never a failure to show.
+      if (signal?.aborted) {
+        if (failed) console.error("Moguri could not confirm that a replaced read stopped:", failed.code);
+        signal.throwIfAborted();
+      }
       if (failed) throw failed;
-      if (requestId && deadline.aborted && !signal?.aborted) throw new ClientError("query_timeout", "This source read exceeded its service deadline and delivery allowance. No state was changed or source operation replayed. Inspect the selected source and retry the read explicitly.");
-      // A caller's own cancellation stays an AbortError, which callers discard; a missed deadline is a named, readable failure.
-      if (deadline.aborted && !signal?.aborted && !(error instanceof ClientError)) throw new ClientError("request_timeout", path === "/v1/commands" ?
+      if (requestId && deadline.aborted) throw new ClientError("query_timeout", "This source read exceeded its service deadline and delivery allowance. No state was changed or source operation replayed. Inspect the selected source and retry the read explicitly.");
+      // Chromium reports a deadline that passes while the body is read as "The user aborted a request."; name what happened instead.
+      if (deadline.aborted && !(error instanceof ClientError)) throw new ClientError("request_timeout", path === "/v1/commands" ?
         "Moguri's service did not answer this change in time. Nothing was resent; its outcome is read from the command receipt." :
         "Moguri's service took too long to answer. Nothing was changed; the request is retried when the connection is healthy.");
       throw error;
@@ -211,6 +221,7 @@ export class MoguriClient {
       const sessions = new Set(snapshot.sessions.map((session) => session.id));
       if (this.state.snapshot && snapshot.seq < this.state.snapshot.seq) { this.refreshAgain = true; return; }
       this.after = Math.max(this.after, snapshot.seq);
+      this.refreshFailures = 0; this.refreshedAt = Date.now();
       this.update({ snapshot, error: this.readySocket === this.socket ? null : this.state.error,
         ...(this.readySocket === this.socket && this.socket?.readyState === WebSocket.OPEN ? { status: "connected" as const } : {}),
         events: this.state.events.filter((event) => (!event.project_id || projects.has(event.project_id)) && (!event.session_id || sessions.has(event.session_id))) });
@@ -219,11 +230,17 @@ export class MoguriClient {
       if (this.disposed || generation !== this.generation || connection !== this.connection) return;
       this.refreshError = error;
       const live = this.readySocket === this.socket && this.socket?.readyState === WebSocket.OPEN;
-      // A slow or failed snapshot read on an open, authenticated event connection is transient: stay connected and read again.
+      // A slow or failed snapshot read on an open, authenticated event connection is transient: stay connected, keep the last
+      // snapshot and read again, waiting longer each time so a busy service can catch up.
       if (live && !(error instanceof ClientError && error.code === "protocol_incompatible")) {
-        this.update({ error: `Refreshing Moguri state failed (${error instanceof Error ? error.message : "unknown error"}). Retrying; the event connection is open.` });
+        this.refreshFailures++;
+        console.error("Moguri could not update its state:", error instanceof ClientError ? error.code : error instanceof Error ? error.name : "unknown error");
+        if (this.refreshFailures >= REFRESH_FAILURES_SHOWN) {
+          const since = this.refreshedAt === null ? "" : ` What you see is from ${new Date(this.refreshedAt).toLocaleTimeString()}.`;
+          this.update({ error: `Moguri can't update right now.${since} It keeps trying.` });
+        }
       } else this.update({ status: "disconnected", error: error instanceof Error ? error.message : "Service connection failed." });
-      if (live) this.scheduleRefresh(300);
+      if (live) this.scheduleRefresh(Math.min(REFRESH_RETRY_MS * 2 ** Math.max(0, this.refreshFailures - 1), REFRESH_RETRY_MAX_MS));
     }
   }
   private scheduleRefresh(delay = 40): void {
@@ -250,6 +267,7 @@ export class MoguriClient {
           this.after = Math.max(this.after, snapshot.seq);
           this.backoff = 300;
           this.readySocket = socket;
+          this.refreshFailures = 0; this.refreshedAt = Date.now();
           if (message.disk !== undefined && !isDiskStatus(message.disk)) throw new Error("Invalid disk status.");
           this.update({ status: "connected", error: null,
             snapshot: this.state.snapshot && this.state.snapshot.seq > snapshot.seq ? this.state.snapshot : snapshot,
