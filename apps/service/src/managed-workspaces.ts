@@ -316,7 +316,16 @@ export class ManagedWorkspaces {
     const used = workspaces.flatMap((workspace) => workspace.group ? [workspace.group.folder] : []);
     let folder = ManagedWorkspaces.groupFolders([...used, project.name]).at(-1)!;
     for (let index = 2; existsSync(join(root, folder)); index++) folder = `${ManagedWorkspaces.groupFolders([project.name])[0]}-${index}`;
-    return this.groupMember(session.id, session.title, root, folder, workspaces.find((workspace) => workspace.volume)?.volume, project, plan, signal);
+    const disk = this.volume?.current() ?? null;
+    const volume = workspaces.find((workspace) => workspace.volume)?.volume ??
+      (disk && root.startsWith(`${disk.root}/`) ? { kind: "virtual-disk" as const, diskId: disk.diskId } : undefined);
+    return this.groupMember(session.id, session.title, root, folder, volume, project, plan, signal);
+  }
+  /** Protocol 136 (D112): the empty private folder of a lazy group chat; members get their worktrees there once a prompt needs them. */
+  async createGroupRoot(sessionId: string): Promise<SessionGroupRoot> {
+    if (!this.host.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_env", "Local Git preparation is excluded by allowed-env policy. No other transport or original checkout was substituted.", 403);
+    const { root } = await this.groupParent(sessionId), metadata = await lstat(root, { bigint: true });
+    return { root, device: String(metadata.dev), inode: String(metadata.ino) };
   }
   /** The group chat's own folder, after checking it is still the exact private directory that was captured. */
   groupRoot(session: Pick<Session, "groupRoot">): string {

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { insideLocalRoot, projectIdentifier, SessionHomeRootSchema, type SessionHomeRoot, type SessionRepositoryProposal } from "../../../packages/protocol/src/sessions.ts";
+import { insideLocalRoot, projectIdentifier, SessionHomeRootSchema, type SessionHomeRoot, type SessionPendingRepository, type SessionRepository, type SessionRepositoryProposal } from "../../../packages/protocol/src/sessions.ts";
 import { Value } from "typebox/value";
 import { CHAT_TITLE_PROMPT, chatTitlePrompt, type ChatTitleRecord } from "../../../packages/protocol/src/chat-titles.ts";
 import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type LifecycleFacts } from "../../../packages/protocol/src/session-lifecycle.ts";
@@ -114,7 +114,7 @@ import type { ScriptReviewScope } from "./script-reviews.ts";
 import { COMPLETE_SOURCE_ENVELOPE_BYTES } from "../../../packages/protocol/src/skill-admission.ts";
 import { ProjectWorkRuntime } from "./project-work.ts";
 import { GroupPullRequests } from "./group-pull-requests.ts";
-import { namesProject, userTurnText } from "./project-naming.ts";
+import { namesProject, userItemText, userTurnText } from "./project-naming.ts";
 import { OpenPullRequestsSchema, sessionProjectFolder, type GroupPrOutcome } from "../../../packages/protocol/src/group-work.ts";
 import { continueWorkInput, isKanbanCommand } from "../../../packages/protocol/src/kanban.ts";
 import { workflowGuidance, readOnlyWorkflow, type WorkflowKind } from "../../../packages/protocol/src/workflows.ts";
@@ -341,6 +341,8 @@ export class ControlPlane extends EventEmitter {
   private recoveryRoundWork?: Promise<void>;
   private readonly nativeDns;
   private readonly paused = new Set<string>();
+  /** D112: group chats preparing member worktrees before their next turn. */
+  private readonly groupPreparations = new Map<string, AbortController>();
   private readonly repositoryBindDiagnostics = new Set<string>();
   private readonly dispatching = new Map<string, { digest: string; result: Promise<CommandResult> }>();
   private shuttingDown = false;
@@ -2121,6 +2123,8 @@ export class ControlPlane extends EventEmitter {
     if (command.overrides?.modelId) this.available(startup.controls, false);
     let repositories: import("../../../packages/protocol/src/sessions.ts").SessionRepository[] | undefined;
     let groupRoot: import("../../../packages/protocol/src/sessions.ts").SessionGroupRoot | undefined;
+    let pendingRepositories: import("../../../packages/protocol/src/sessions.ts").SessionPendingRepository[] | undefined;
+    if (command.lazyRepositories && !command.projectFolderId) throw new MoguriError("repository_scope", "Only a group chat can prepare its repositories later.", 409);
     const groupSessionId = randomUUID();
     if (command.projectFolderId) {
       if (projectId || command.workspaceId || !command.folderProjects?.length || !["Local", "Sandbox"].includes(startup.controls.env)) throw new MoguriError("repository_scope", "A folder session requires the exact reviewed member set and a qualified Local or managed Sandbox boundary, never a single/base/Remote checkout.", 409);
@@ -2157,10 +2161,17 @@ export class ControlPlane extends EventEmitter {
         throw new MoguriError(`${harness.replace("-", "_")}_session`, `${agentHarnessName(harness)} works in this group chat's own folder, and ${original.project.name} isn't a Git repository, so it can't get a worktree there. Choose a model on Moguri's own loop or remove ${original.project.name} from the group.`, 409);
       }
       const worktrees = planned.flatMap(({ project, plan }) => plan ? [{ project, plan }] : []);
-      const prepared = worktrees.length ? await this.platform.managed.prepareGroup(groupSessionId, command.title ?? "Group chat", worktrees, AbortSignal.timeout(10 * 60_000)) : null;
-      repositories = await Promise.all(planned.map(async ({ project }) => prepared?.repositories.get(project.id) ??
-        { projectId: project.id, name: project.name, root: await sourceRoot(project.path) }));
-      groupRoot = prepared?.groupRoot;
+      if (command.lazyRepositories && worktrees.length) {
+        // D112: only the folder now; each Git member gets its worktree before the first turn whose prompt needs it.
+        groupRoot = await this.platform.managed.createGroupRoot(groupSessionId);
+        pendingRepositories = worktrees.map(({ project }) => ({ projectId: project.id, name: project.name }));
+        repositories = await Promise.all(planned.flatMap(({ project, plan }) => plan ? [] : [(async () => ({ projectId: project.id, name: project.name, root: await sourceRoot(project.path) }))()]));
+      } else {
+        const prepared = worktrees.length ? await this.platform.managed.prepareGroup(groupSessionId, command.title ?? "Group chat", worktrees, AbortSignal.timeout(10 * 60_000)) : null;
+        repositories = await Promise.all(planned.map(async ({ project }) => prepared?.repositories.get(project.id) ??
+          { projectId: project.id, name: project.name, root: await sourceRoot(project.path) }));
+        groupRoot = prepared?.groupRoot;
+      }
       current();
       await this.platform.managed.assert({ projectId: null, workspaceId: null, repositories });
       current();
@@ -2175,7 +2186,7 @@ export class ControlPlane extends EventEmitter {
     const id = groupSessionId;
     const changeSet = command.workspaceId ? this.projection.changeSets.find((value) => value.workspaceId === command.workspaceId) : undefined;
     const create = (workspaceId: string | null, workspaceOrigin?: SessionWorkspaceOrigin): EventInput => ({ event_type: "session.created", profile_id: this.profileId, project_id: projectId, session_id: id, payload: { title: command.title ?? (command.reference ? "ask Moguri" : "New session"), ...(command.title === undefined && !command.reference ? { titleSource: "factory" as const } : {}), ...startup,
-      ...(repositories ? { repositories, projectFolderId: command.projectFolderId, ...(groupRoot ? { groupRoot } : {}) } : {}), workspaceId,
+      ...(repositories ? { repositories, projectFolderId: command.projectFolderId, ...(groupRoot ? { groupRoot } : {}), ...(pendingRepositories ? { pendingRepositories } : {}) } : {}), workspaceId,
       ...(workspaceOrigin ? { workspaceOrigin } : {}),
       ...(reference ? { mode: "read-only" as const } : {}),
       ...(!projectId && !repositories && startup.controls.env === "Local" ? { homeRoot: reference ?? this.platform.sessions.homeRoot() } : {}),
@@ -6171,6 +6182,11 @@ export class ControlPlane extends EventEmitter {
       }
       if (session.kind === "subagent" && [...this.runs.values()].filter((run) => this.session(run.sessionId).kind === "subagent").length >= this.projection.settings.values.subagents.maxParallel) continue;
       let item = session.queue.find((item) => item.delivery !== "steer" && !item.held)!;
+      if (this.groupPreparations.has(session.id)) continue;
+      if (session.pendingRepositories && session.controls.env === "Local" && !item.command) {
+        const needed = this.groupMembersNeeded(session, item);
+        if (needed.length) { this.prepareGroupMembers(session, needed); continue; }
+      }
       let sideContext: SideContext | undefined;
       try {
         this.assertOrdinaryTurn(session);
@@ -6655,7 +6671,7 @@ export class ControlPlane extends EventEmitter {
     const session = this.session(command.sessionId), project = this.projectRequired(command.projectId);
     const idle = (current: Session) => {
       if (current.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "This chat changed meanwhile. Review it and add the repository again; nothing was added.", 409);
-      if (current.turnId || this.runs.has(current.id) || this.externalRuns.has(current.id)) throw new MoguriError("session_busy", "Stop or wait for the current turn first. A running turn's repositories never change underneath it.", 409);
+      if (current.turnId || this.runs.has(current.id) || this.externalRuns.has(current.id) || this.groupPreparations.has(current.id)) throw new MoguriError("session_busy", "Stop or wait for the current turn first. A running turn's repositories never change underneath it.", 409);
     };
     if (!session.groupRoot || !session.repositories || session.status === "archived" || session.kind !== "agent") {
       throw new MoguriError("repository_scope", "Only an open group chat with its own worktrees can take another repository. Start a new group chat instead.", 409);
@@ -6671,6 +6687,47 @@ export class ControlPlane extends EventEmitter {
     idle(current);
     return finish([this.event(current, "session.repositories_changed", { repositories: [...current.repositories!, binding], reason: "added" })]);
   }
+  /** D112: the pending members this prompt needs: the ones the user names, or all of them when nothing is prepared yet and none is named. */
+  private groupMembersNeeded(session: Session, item: QueueItem): SessionPendingRepository[] {
+    const pending = session.pendingRepositories ?? [], text = userItemText(item);
+    const named = pending.filter((member) => namesProject(text, member.name));
+    return named.length || session.repositories?.some((binding) => binding.workspaceId) ? named : pending;
+  }
+  /**
+   * D112: prepares the needed members' worktrees, one at a time, before the turn starts, so a running turn's repositories never change.
+   * Prepared members are recorded even when a later one fails; the failure blocks the chat with the member's name and keeps the prompt queued.
+   */
+  private prepareGroupMembers(session: Session, members: readonly SessionPendingRepository[]): void {
+    const abort = new AbortController();
+    this.groupPreparations.set(session.id, abort);
+    void (async () => {
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(10 * 60_000)]), prepared: SessionRepository[] = [];
+      let failure: unknown;
+      try {
+        for (const member of members) {
+          signal.throwIfAborted();
+          const current = this.session(session.id), project = this.projectRequired(member.projectId);
+          const plan = await this.platform.managed.defaultSession(project.id, current.title, current.id);
+          if (!plan) throw new MoguriError("workspace_group_member", `${project.name} isn't a Git repository anymore, so it can't get a worktree in this group chat.`, 409);
+          prepared.push(await this.platform.managed.addGroupMember({ ...current, repositories: [...current.repositories ?? [], ...prepared] }, project, plan, signal));
+        }
+      } catch (error) { failure = error; }
+      this.groupPreparations.delete(session.id);
+      if (this.shuttingDown || this.removingSession(session.id)) return;
+      try {
+        const current = this.session(session.id), events: EventInput[] = [];
+        if (prepared.length) events.push(this.event(current, "session.repositories_changed", { repositories: [...current.repositories ?? [], ...prepared], reason: "prepared" }));
+        if (failure) {
+          const diagnostic = failure instanceof Error ? failure.message : String(failure);
+          console.error("Group chat worktree preparation failed:", failure instanceof MoguriError ? failure.code : "workspace_group_member", diagnostic);
+          this.paused.add(session.id);
+          events.push(this.event(current, "session.blocked", { diagnostic: `${diagnostic} Your prompt is still queued; send it again or resume to retry.` }));
+        }
+        if (events.length) this.commit(events);
+      } catch (error) { console.error("Group chat worktree preparation could not be recorded:", error instanceof Error ? error.message : String(error)); }
+      this.pumpAll();
+    })();
+  }
   /** D97. What a harness in a group chat needs: the repositories in its working directory, their branches, and that the prompt covers all of them. */
   private groupGuidance(session: Session): string {
     if (!session.groupRoot || !session.repositories) return "";
@@ -6680,7 +6737,8 @@ export class ControlPlane extends EventEmitter {
       return `- ./${workspace?.group?.folder ?? binding.name}: ${binding.name}${workspace ? `, a Git worktree on branch ${workspace.branch}` : ""}${instructions.length ? `. Instructions: ${instructions.join(", ")}` : ""}`;
     });
     const publishing = this.groupPrsOffered(session) ? " When the user wants pull requests, commit in every changed repository, then call open_pull_requests of the moguri_session MCP server once: it opens one draft per changed repository and links them to each other. Don't push or open them yourself." : "";
-    return `\n\nThis is a group chat. Your working directory holds one folder per repository:\n${lines.join("\n")}\nThe user's prompt authorizes work in every listed repository. Before changing a repository, read and follow its own instruction files listed above; AGENTS.md wins over tool-specific files, and none of them applies to another repository. Run Git and build commands inside the repository's folder. Approvals, deny rules, Envs and budgets still apply, and pushing or merging still needs the user.${publishing}`;
+    const pending = session.pendingRepositories?.length ? `\nThe group also has ${session.pendingRepositories.map((member) => member.name).join(", ")}, without a folder yet: Moguri prepares one when the user names it in a message. If the task needs one, say so and ask the user to name it.` : "";
+    return `\n\nThis is a group chat. Your working directory holds one folder per repository:\n${lines.join("\n")}${pending}\nThe user's prompt authorizes work in every listed repository. Before changing a repository, read and follow its own instruction files listed above; AGENTS.md wins over tool-specific files, and none of them applies to another repository. Run Git and build commands inside the repository's folder. Approvals, deny rules, Envs and budgets still apply, and pushing or merging still needs the user.${publishing}`;
   }
   /** D111: what the orchestrator of a project group may do, for both Moguri's own loop and harnesses. */
   private orchestratorGuidance(session: Session): string {
@@ -9414,6 +9472,7 @@ export class ControlPlane extends EventEmitter {
     this.flushDeltas();
     this.platform.sessions.terminals.beginClose();
     this.providerStartupAbort.abort();
+    for (const preparation of this.groupPreparations.values()) preparation.abort();
     this.intake.close(); this.watches.close();
     const commands = this.queuedCommands.close();
     const candidateCleanup = this.candidateCleanup.close();

@@ -96,6 +96,40 @@ const twoMemberGroup = async (fixture: Awaited<ReturnType<typeof setupFixture>>,
   return { first, second, secondPath, folderId: group.id! };
 };
 
+test("a lazy group chat prepares only the repositories a prompt names, or every one when nothing is named yet", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    const { first, second, secondPath, folderId } = await twoMemberGroup(fixture, sdk);
+    const name = (id: string) => fixture.service.controller.snapshot().projects.find((value) => value.id === id)!.name;
+    const session = (id: string) => fixture.service.controller.snapshot().sessions.find((value) => value.id === id)!;
+    const idle = (id: string) => waitFor(() => !session(id).turnId && !session(id).queue.length);
+    const named = (await sdk.sessions.createFolder(folderId, "Generated lazy work", { modelId: fixture.modelId }, { lazyRepositories: true })).id!;
+    const created = session(named);
+    assert.ok(created.groupRoot, "the chat has its own folder");
+    assert.deepEqual([created.repositories, created.pendingRepositories?.map((member) => member.projectId)], [[], [first, second]]);
+    assert.equal(fixture.service.controller.snapshot().managedWorkspaces.some((workspace) => workspace.group?.sessionId === named), false, "no worktree before a prompt");
+
+    await sdk.prompts.add(named, `Generated task for the ${name(second)} repo.`);
+    await idle(named);
+    const prepared = session(named);
+    assert.deepEqual([prepared.repositories?.map((binding) => binding.projectId), prepared.pendingRepositories?.map((member) => member.projectId)], [[second], [first]]);
+    assert.ok(prepared.repositories![0]!.root.root.startsWith(`${prepared.groupRoot!.root}/`));
+    assert.ok((await sdk.workspaces.files(named, ".", second)).entries.includes("member.txt"));
+    assert.deepEqual([git(secondPath, "status", "--porcelain").trim(), git(secondPath, "branch", "--show-current").trim()], ["", "main"]);
+
+    await sdk.prompts.add(named, "Generated follow-up that names nothing.");
+    await idle(named);
+    assert.deepEqual(session(named).repositories?.map((binding) => binding.projectId), [second], "a later unnamed prompt prepares nothing more");
+    await sdk.sessions.addRepository(named, first, session(named).revision);
+    assert.deepEqual([session(named).repositories?.map((binding) => binding.projectId), session(named).pendingRepositories], [[second, first], undefined]);
+
+    const unnamed = (await sdk.sessions.createFolder(folderId, "Generated lazy fallback", { modelId: fixture.modelId }, { lazyRepositories: true })).id!;
+    await sdk.prompts.add(unnamed, "Generated first prompt that names nothing.");
+    await idle(unnamed);
+    assert.deepEqual([session(unnamed).repositories?.map((binding) => binding.projectId), session(unnamed).pendingRepositories], [[first, second], undefined]);
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
 test("the group readiness check names a non-Git member an agent harness can't reach, and reports every member's workspace", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
