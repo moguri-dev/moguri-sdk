@@ -96,7 +96,15 @@ export async function homebrewCaskroom(prefixes: readonly string[]): Promise<str
   return null;
 }
 const homebrewDiagnostic = `Homebrew manages this Moguri installation. Run \`${HOMEBREW_UPGRADE_COMMAND}\` to update; Moguri won't replace a Homebrew-managed app itself.`;
-const pendingInstallation = (record: ApplicationUpdate) => Boolean(record.installation) && !["completed", "failed", "cancelled"].includes(record.status);
+const SETTLED: readonly ApplicationUpdate["status"][] = ["completed", "failed", "cancelled"];
+const pendingInstallation = (record: ApplicationUpdate) => Boolean(record.installation) && !SETTLED.includes(record.status);
+/** Removes one private directory the updater created. A missing one is fine; anything substituted for it is left alone. */
+async function removeOwnedDirectory(path: string): Promise<void> {
+  if (await absent(path)) return;
+  const found = await lstat(path);
+  if (!found.isDirectory() || found.isSymbolicLink() || found.uid !== process.getuid?.()) throw new Error(`${path} is no longer the updater's own directory, so it was kept.`);
+  await rm(path, { recursive: true, force: true, maxRetries: 2 });
+}
 const absent = async (path: string) => {
   try { await lstat(path); return false; }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return true; throw error; }
@@ -122,7 +130,7 @@ export async function reconcileInstallation(value: ApplicationUpdate, running: {
   const hash = () => bundleTreeSha512(review.destination).catch(() => null);
   if (semver.gte(running.version, target)) {
     if (await hash() === value.release!.manifest.bundleSha512) return { status: "completed", diagnostic: "The update finished installing." };
-    return { status: "completed", diagnostic: `Moguri ${running.version} replaced this update to ${target}. The previous app's backup, if any, stays at ${review.backup}.` };
+    return { status: "completed", diagnostic: `Moguri ${running.version} replaced this update to ${target}.` };
   }
   if (await absent(review.backup) || await hash() === review.oldBundleSha512) {
     return { status: "failed", diagnostic: `The original installation never replaced the app: Moguri ${running.version} still runs from the reviewed location (installer journal: ${journal?.state ?? "missing"}). Nothing was replayed; check for updates again.` };
@@ -135,6 +143,7 @@ export class ApplicationUpdates {
   private readonly vault: SecretVault;
   private readonly root: string;
   private closed = false;
+  private cleaning?: Promise<void>;
   private manager: UpdateStatus["manager"] = null;
   private readonly keyId: string;
   private readonly stallMs: number;
@@ -185,6 +194,23 @@ export class ApplicationUpdates {
       catch (error) {
         console.error("Moguri update: retained installation evidence could not be read:", error instanceof Error ? error.message : error);
         this.record({ ...value, status: "partial", diagnostic: "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry." });
+      }
+    }
+    if (this.status().enabled) this.cleaning = this.removeLeftovers();
+  }
+  /**
+   * Deletes what settled updates left behind: downloads, installer copies and previous apps, about 1.5 GB each. Runs only after
+   * reconciliation, so the previous app is kept until the new version is confirmed running. Pending and ready updates are kept.
+   */
+  private async removeLeftovers(): Promise<void> {
+    for (const { id, status, installation } of [...this.records.values()]) {
+      if (this.closed) return;
+      if (!SETTLED.includes(status)) continue;
+      const paths = [join(this.root, id), join(this.root, `installer-${id}`)];
+      if (installation) paths.push(join(dirname(installation.review.destination), `.Moguri-update-${id}`));
+      for (const path of paths) {
+        try { await removeOwnedDirectory(path); }
+        catch (error) { console.error("Moguri update: an old update's files could not be removed; retrying on next start.", error instanceof Error ? error.message : error); }
       }
     }
   }
@@ -239,7 +265,7 @@ export class ApplicationUpdates {
       const current = this.read(value.id), cancelled = abort.signal.aborted;
       const diagnostic = error instanceof Error ? error.message : "Update verification failed. No executable was installed.";
       console.error("Moguri update:", cancelled ? "cancelled; original partial bytes retained" : diagnostic);
-      this.record({ ...current, status: cancelled ? "cancelled" : "failed", diagnostic: cancelled ? "The original update was cancelled. Partial files remain for inspection; no installation or retry occurred." : diagnostic });
+      this.record({ ...current, status: cancelled ? "cancelled" : "failed", diagnostic: cancelled ? "The update was cancelled and nothing was installed. Its partial files are removed the next time Moguri starts." : diagnostic });
     }).finally(() => { if (this.active?.id === value.id) this.active = undefined; this.report(null); });
     this.active = { id: value.id, abort, done }; return result;
   }
@@ -493,6 +519,7 @@ export class ApplicationUpdates {
     this.closed = true; this.active?.abort.abort(); this.preparing?.abort.abort();
     const preparing = this.preparing?.done;
     await this.active?.done;
+    await this.cleaning;
     if (preparing) await preparing.catch((error: unknown) => console.error("Original installer preparation ended during shutdown:", error instanceof Error ? error.message : "partial retained preparation"));
     if (this.installer && !preserveInstaller) {
       const child = this.installer.child;
@@ -506,7 +533,11 @@ export class ApplicationUpdates {
     }
   }
 }
+/**
+ * Keeps the update quarantined (0x0081) so Gatekeeper still checks it, and adds the flag Finder sets when an app is moved into place
+ * (0x0100). Without it macOS runs the app from an App Translocation mount, which outlives the app and blocks opening the next update.
+ */
 export async function quarantineUpdate(path: string, id: string): Promise<void> {
   if (process.platform !== "darwin") throw new Error("Native update quarantine is qualified only on macOS.");
-  await promisify(execFile)("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0081;${Math.floor(Date.now() / 1000).toString(16)};Moguri;${id}`, path], { timeout: 5000, maxBuffer: 4096 });
+  await promisify(execFile)("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0181;${Math.floor(Date.now() / 1000).toString(16)};Moguri;${id}`, path], { timeout: 5000, maxBuffer: 4096 });
 }

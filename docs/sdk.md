@@ -3271,11 +3271,15 @@ target (or a newer) version completes it, and an untouched running app with no
 previous-app backup marks it failed so a new check is admitted. Only a live
 helper, an unverifiable location or a replaced app with a retained backup stays
 unconfirmed. A failed preparation never armed its helper, so it is failed, not
-partial.
+partial. Once an update is completed, failed or cancelled, the service deletes
+its download, installer copy and previous app in the background on startup. The
+previous app is therefore kept until the new version is confirmed running.
 Source/embedded runtimes need explicit `updates` authority to check releases;
 production derives the packaged installation root from the actual pinned Node
 runtime, never a user-selected arbitrary application path. Updated bundles keep
-macOS quarantine, so Gatekeeper may run them from a random read-only App
+macOS quarantine, so Gatekeeper still checks them, with the same flag Finder
+sets on a moved app so macOS opens them in place. Apps installed another way, or
+by an updater from before that flag, may still run from a random read-only App
 Translocation mount. The service then reads the mount table to find the
 original location and uses it as the installation root once that copy verifies
 as the same Moguri version; otherwise it keeps the translocated root, logs why,
