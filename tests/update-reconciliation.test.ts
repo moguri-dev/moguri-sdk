@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ApplicationUpdate, UpdateInstallJournal } from "../packages/protocol/src/index.ts";
-import { ApplicationUpdates, reconcileInstallation } from "../apps/service/src/updates.ts";
+import { ApplicationUpdates, quarantineUpdate, reconcileInstallation } from "../apps/service/src/updates.ts";
 import { GLOBAL_PROFILE_ID } from "../packages/protocol/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { writeInstallJournal } from "../apps/service/src/update-installation.ts";
@@ -27,7 +29,7 @@ async function setup(directory: string) {
     installation: { helperDirectory, journal, requestedProfileId: "generated", helperPid, intentDigest: digest, review: { id, version: update.manifest.version, destination: old.root, stagedBundle: update.root,
       candidateSibling: join(sibling, "Moguri.app"), backup: join(sibling, "previous.app"), oldBundleSha512: old.manifest.bundleSha512, bundleSha512: update.manifest.bundleSha512, digest: "e".repeat(64) } } });
   const write = (state: UpdateInstallJournal["state"], diagnostic: string | null = null) => writeInstallJournal(journal, { schemaVersion: 1, id, intentDigest, state, diagnostic });
-  return { old, update, value, write, sibling };
+  return { directory, old, update, value, write, sibling, helperDirectory };
 }
 
 test("an installer that never replaced the app no longer blocks later checks", async () => {
@@ -106,5 +108,69 @@ test("an install whose reply was lost is recorded as failed so later checks are 
       assert.equal(updates.hasPendingInstallation(), false);
       assert.equal(new ApplicationUpdates(global, fixture.directory, undefined, () => false, () => {}).hasPendingInstallation(), false);
     } finally { global.close(); await fixture.close(); }
+  });
+});
+
+const exists = (path: string) => access(path).then(() => true, () => false);
+async function startedUpdates(directory: string, root: string, version: string, records: ApplicationUpdate[], run: (updates: ApplicationUpdates) => Promise<void>) {
+  const fixture = await setupFixture(), global = fixture.service.store.view("_global");
+  try {
+    for (const update of records) global.commit([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update } }]);
+    const updates = new ApplicationUpdates(global, directory, { version, arch: "arm64", installationRoot: root, homebrewPrefixes: [],
+      vault: { read: async () => null, write: async () => {}, remove: async () => {} } }, () => false, () => {});
+    await updates.initialize(); await updates["cleaning"]; await updates.close();
+    await run(updates);
+  } finally { global.close(); await fixture.close(); }
+}
+
+test("once the new version runs, its download, installer and previous app are removed and user data is kept", { skip: process.platform !== "darwin" }, async () => {
+  await scenario(async ({ directory, old, update, value, write, sibling, helperDirectory }) => {
+    await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
+    await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
+    await write("installed");
+    const record = value(), download = join(directory, "updates", record.id), database = join(directory, "moguri.sqlite");
+    const unknown = join(directory, "Applications", `.Moguri-update-${randomUUID()}`);
+    await mkdir(download); await writeFile(join(download, "release.zip"), "generated"); await writeFile(database, "generated user data"); await mkdir(unknown);
+    await startedUpdates(directory, old.root, update.manifest.version, [record], async (updates) => {
+      assert.equal(updates.read(record.id).status, "completed");
+      for (const path of [download, helperDirectory, sibling]) assert.equal(await exists(path), false, path);
+      for (const path of [old.root, database, unknown]) assert.equal(await exists(path), true, path);
+    });
+  });
+});
+
+test("an unconfirmed installation keeps its previous app and receipts", { skip: process.platform !== "darwin" }, async () => {
+  await scenario(async ({ directory, old, update, value, write, sibling, helperDirectory }) => {
+    await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
+    await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
+    await write("replacing");
+    await startedUpdates(directory, old.root, old.manifest.version, [value()], async (updates) => {
+      assert.equal(updates.hasPendingInstallation(), true);
+      for (const path of [helperDirectory, join(sibling, "previous.app")]) assert.equal(await exists(path), true, path);
+    });
+  });
+});
+
+test("failed and cancelled downloads are removed, while a ready update and a substituted symlink's target are kept", { skip: process.platform !== "darwin" }, async () => {
+  await scenario(async ({ directory, old, value }) => {
+    const base = { ...value(), installation: null };
+    const failed = { ...base, id: randomUUID(), status: "failed" as const }, linked = { ...base, id: randomUUID(), status: "cancelled" as const }, ready = { ...base, id: randomUUID(), status: "ready" as const };
+    const path = (id: string) => join(directory, "updates", id), target = join(directory, "elsewhere");
+    await mkdir(path(failed.id)); await mkdir(path(ready.id)); await mkdir(target); await writeFile(join(target, "keep"), "generated"); await symlink(target, path(linked.id));
+    await startedUpdates(directory, old.root, old.manifest.version, [failed, linked, ready], async () => {
+      assert.equal(await exists(path(failed.id)), false);
+      assert.equal(await exists(path(ready.id)), true);
+      assert.equal(await exists(join(target, "keep")), true);
+    });
+  });
+});
+
+test("an update stays quarantined but opens in place instead of from a translocated copy", { skip: process.platform !== "darwin" }, async () => {
+  await scenario(async ({ update }) => {
+    await quarantineUpdate(update.root, "generated");
+    const flags = Number.parseInt((await promisify(execFile)("/usr/bin/xattr", ["-p", "com.apple.quarantine", update.root])).stdout.split(";")[0]!, 16);
+    assert.equal(flags & 0x0081, 0x0081, "Gatekeeper still checks the update");
+    assert.equal(flags & 0x0100, 0x0100, "macOS does not translocate the update");
+    assert.equal(flags & 0x0040, 0, "Moguri never records a user approval");
   });
 });
