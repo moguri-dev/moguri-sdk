@@ -27,8 +27,8 @@ import { RememberApprovalSchema } from "./permissions.ts";
 import type { SessionTelemetry } from "./activity.ts";
 export { describeActivityCall } from "./activity-labels.ts";
 import {
-  currentProjectSettings, defaultProjectSettings, projectIdentifier, ProjectCloneIntentSchema, SessionRepositoriesSchema, SessionGroupRootSchema, SessionHomeRootSchema, ChatWriterSchema,
-  SessionChildrenReviewSchema, type SessionRepository, type SessionGroupRoot, type SessionHomeRoot, type ChatWriter,
+  currentProjectSettings, defaultProjectSettings, projectIdentifier, ProjectCloneIntentSchema, SessionRepositoriesSchema, SessionPreparedRepositoriesSchema, SessionPendingRepositoriesSchema, SessionGroupRootSchema, SessionHomeRootSchema, ChatWriterSchema,
+  SessionChildrenReviewSchema, type SessionRepository, type SessionPendingRepository, type SessionGroupRoot, type SessionHomeRoot, type ChatWriter,
   insideLocalRoot, type SessionRepositoryProposal,
   ProjectWorkspaceModeSchema, SessionWorkspaceOriginSchema, type SessionWorkspaceOrigin,
 } from "./sessions.ts";
@@ -140,7 +140,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 132 (D99): optional `workspace`, `savedFilters` and `video` settings. */
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
 /** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
-export const PROTOCOL_VERSION = 135;
+/** Protocol 136 (D112): a Local group chat prepares a member's worktree only when a prompt needs it (`Session.pendingRepositories`, reason `prepared`). */
+export const PROTOCOL_VERSION = 136;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -174,6 +175,8 @@ export const CommandSchema = object({
       folderProjects: Type.Optional(Type.Array(object({ projectId: id, revision: Type.Integer({ minimum: 0 }) }), { minItems: 1, maxItems: 1000 })),
       title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })), overrides: Type.Optional(ControlDefaultsSchema), workspaceId: Type.Optional(id),
       workspaceMode: Type.Optional(ProjectWorkspaceModeSchema),
+      /** Protocol 136 (D112): a Local group chat prepares each Git member's worktree only before the first turn whose prompt needs it. */
+      lazyRepositories: Type.Optional(Type.Boolean()),
       /** Protocol 130 (D89): an "ask Moguri" chat, a project-free chat that works in the bundled Moguri docs and code. */
       reference: Type.Optional(Type.Literal("moguri")) }),
     object({ type: Type.Literal("session.configure"), ...sessionId, expectedRevision: revision, controls: ControlsSchema, rememberModelSelection: Type.Optional(Type.Literal(true)) }),
@@ -391,6 +394,8 @@ export interface Session {
   repositories?: SessionRepository[];
   /** Protocol 131 (D97): the Moguri-owned folder holding this group chat's member worktrees; agent harnesses run with it as root. */
   groupRoot?: SessionGroupRoot;
+  /** Protocol 136 (D112): Git members of this group chat without a worktree yet; one is prepared before the turn whose prompt needs it. */
+  pendingRepositories?: SessionPendingRepository[];
   /** Protocol 135 (D111): the user made this chat the orchestrator of its project group. */
   orchestrator?: import("./group-work.ts").SessionOrchestrator;
   homeRoot?: SessionHomeRoot;
@@ -478,7 +483,7 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "slash.live_recorded": { control: LiveSlashControl };
   "slash.continuation_chosen": { choice: QueuedContinuationChoice };
   "project.added": { project: Project };
-  "session.created": { title: string; titleSource?: "factory" | "user"; controls: Controls; defaults?: DefaultsSnapshot; parentSessionId?: string; coordinationParentId?: string; parentSnapshotDigest?: string; readOnly?: boolean; contextDigest?: string; inheritedImages?: boolean; pasteFiles?: Extract<Attachment, { kind: "paste_file" }>[]; documents?: Extract<Attachment, { kind: "document" }>[]; kind?: SessionKind; purpose?: "kanban"; projectFolderId?: string; repositories?: SessionRepository[]; groupRoot?: SessionGroupRoot; homeRoot?: SessionHomeRoot; mode?: SessionMode; prUrl?: string | null; workItemId?: string | null; workItemUrl?: string | null; githubSource?: GithubSessionOrigin; suggestionSources?: SuggestionSource[]; workspaceId?: string | null; workspaceOrigin?: SessionWorkspaceOrigin };
+  "session.created": { title: string; titleSource?: "factory" | "user"; controls: Controls; defaults?: DefaultsSnapshot; parentSessionId?: string; coordinationParentId?: string; parentSnapshotDigest?: string; readOnly?: boolean; contextDigest?: string; inheritedImages?: boolean; pasteFiles?: Extract<Attachment, { kind: "paste_file" }>[]; documents?: Extract<Attachment, { kind: "document" }>[]; kind?: SessionKind; purpose?: "kanban"; projectFolderId?: string; repositories?: SessionRepository[]; groupRoot?: SessionGroupRoot; pendingRepositories?: SessionPendingRepository[]; homeRoot?: SessionHomeRoot; mode?: SessionMode; prUrl?: string | null; workItemId?: string | null; workItemUrl?: string | null; githubSource?: GithubSessionOrigin; suggestionSources?: SuggestionSource[]; workspaceId?: string | null; workspaceOrigin?: SessionWorkspaceOrigin };
   "chat.title_recorded": { title: ChatTitleRecord };
   "session.title_generated": { titleId: string; expectedTitleRevision: number; title: string };
   "session.home_bound": { root: SessionHomeRoot };
@@ -499,7 +504,7 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
    * Protocol 133 (D101): a group chat's repository set after the user added a member (`added`) or after an archived member worktree was
    * recreated on restore (`restored`). Every earlier member keeps its project, name and worktree; only a restored member's directory identity moves.
    */
-  "session.repositories_changed": { repositories: SessionRepository[]; reason: "added" | "restored" };
+  "session.repositories_changed": { repositories: SessionRepository[]; reason: "added" | "restored" | "prepared" };
   /** Protocol 135 (D111): the user made this chat its project group's orchestrator, or ended that. */
   "session.orchestrator_set": { projectFolderId: string | null; actor: "user" };
   "session.pr_associated": { association: SessionPrAssociation; actor: "user" };
@@ -1991,8 +1996,15 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         event.payload.workspaceOrigin === "explicit-checkout" && (!event.project_id || event.payload.workspaceId || event.payload.controls.env !== "Local"))) {
         throw new MoguriError("workspace_origin", "Session isolation lost its actual managed-root origin. No original checkout was substituted.", 409);
       }
-      const repositories = event.payload.repositories;
+      const repositories = event.payload.repositories, pending = event.payload.pendingRepositories;
       const homeRoot = event.payload.homeRoot;
+      if (pending !== undefined) {
+        const members = [...repositories ?? [], ...Value.Check(SessionPendingRepositoriesSchema, pending) ? pending : []];
+        if (!repositories || !Value.Check(SessionPendingRepositoriesSchema, pending) || !event.payload.groupRoot || event.payload.parentSessionId || event.payload.controls.env !== "Local" ||
+          new Set(members.map((member) => member.projectId)).size !== members.length || new Set(members.map((member) => member.name.toLowerCase())).size !== members.length) {
+          throw new MoguriError("session_repositories_corrupt", "A lazy group chat lost its exact pending member set or its own Local folder. No member was inferred.", 409);
+        }
+      }
       if (homeRoot && (!Value.Check(SessionHomeRootSchema, homeRoot) || event.project_id || repositories || event.payload.workspaceId ||
         event.payload.controls.env !== "Local" || event.payload.readOnly || event.payload.kind && !["agent", "side"].includes(event.payload.kind))) {
         throw new MoguriError("chat_home_corrupt", "A Home binding requires an ordinary project-free Local chat, not a synthetic project or private role.", 409);
@@ -2000,7 +2012,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       if (repositories || event.payload.projectFolderId) {
         const inherited = event.payload.parentSessionId ? sessions.get(event.payload.parentSessionId) : undefined;
         if (event.project_id || event.payload.workspaceId || !event.payload.projectFolderId || !projectFolders.has(event.payload.projectFolderId) ||
-          !Value.Check(SessionRepositoriesSchema, repositories) ||
+          !Value.Check(pending ? SessionPreparedRepositoriesSchema : SessionRepositoriesSchema, repositories) ||
           new Set(repositories.map((repository) => repository.projectId)).size !== repositories.length ||
           new Set(repositories.map((repository) => repository.name.toLowerCase())).size !== repositories.length ||
           new Set(repositories.map((repository) => repository.root.root)).size !== repositories.length ||
@@ -2012,7 +2024,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
               !workspace.group || workspace.group.sessionId !== event.session_id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path ||
               workspace.identity?.inode !== repository.root.inode;
           }) ||
-          event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !repositories.some((repository) => repository.workspaceId) ||
+          event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !pending && !repositories.some((repository) => repository.workspaceId) ||
             inherited?.repositories && JSON.stringify(inherited.groupRoot) !== JSON.stringify(event.payload.groupRoot)) ||
           event.payload.groupRoot === undefined && repositories.some((repository) => repository.workspaceId)) {
           throw new MoguriError("session_repositories_corrupt", "The folder session lost its exact original project/root set. No member, common parent or replacement root was inferred.", 409);
@@ -2040,6 +2052,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         ...(event.payload.purpose ? { purpose: event.payload.purpose } : {}),
         ...(repositories ? { projectFolderId: event.payload.projectFolderId, repositories: structuredClone(repositories) } : {}),
         ...(event.payload.groupRoot ? { groupRoot: structuredClone(event.payload.groupRoot) } : {}),
+        ...(pending ? { pendingRepositories: structuredClone(pending) } : {}),
         ...(homeRoot ? { homeRoot: structuredClone(homeRoot) } : {}),
         prUrl: event.payload.prUrl ?? null, prObservation: null, workItemId: event.payload.workItemId ?? null, workItemUrl: event.payload.workItemUrl ?? null,
         ...(origin ? { githubSource: structuredClone(origin) } : {}), browserUrl: null,
@@ -2139,8 +2152,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "session.repositories_changed") {
       const before = session.repositories, after = event.payload.repositories, groupRoot = session.groupRoot;
       const same = (a: SessionRepository, b: SessionRepository) => a.projectId === b.projectId && a.name === b.name && a.workspaceId === b.workspaceId;
-      if (!before || !groupRoot || !Value.Check(SessionRepositoriesSchema, after) || !["added", "restored"].includes(event.payload.reason) ||
-        after.length !== before.length + (event.payload.reason === "added" ? 1 : 0) || before.some((binding, index) => !same(binding, after[index]!)) ||
+      const reason = event.payload.reason, added = after.length - (before?.length ?? 0), pending = session.pendingRepositories ?? [];
+      // D112: `prepared` adds one or more pending members, each under its pending name, before the turn that needs them.
+      if (!before || !groupRoot || !Value.Check(SessionRepositoriesSchema, after) || !["added", "restored", "prepared"].includes(reason) ||
+        added !== (reason === "added" ? 1 : reason === "restored" ? 0 : Math.max(1, added)) || before.some((binding, index) => !same(binding, after[index]!)) ||
+        reason === "prepared" && after.slice(before.length).some((binding) => !pending.some((member) => member.projectId === binding.projectId && member.name === binding.name)) ||
         new Set(after.map((binding) => binding.projectId)).size !== after.length || new Set(after.map((binding) => binding.name.toLowerCase())).size !== after.length ||
         new Set(after.map((binding) => binding.root.root)).size !== after.length ||
         after.some((binding, index) => {
@@ -2152,6 +2168,10 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         throw new MoguriError("session_repositories_corrupt", "A group chat's repository change lost its exact members, worktrees or folder. No member was dropped or replaced.", 409);
       }
       session.repositories = structuredClone(after);
+      if (session.pendingRepositories) {
+        const remaining = session.pendingRepositories.filter((member) => !after.some((binding) => binding.projectId === member.projectId));
+        if (remaining.length) session.pendingRepositories = remaining; else delete session.pendingRepositories;
+      }
       session.revision++;
       continue;
     }

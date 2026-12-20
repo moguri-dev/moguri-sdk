@@ -3778,3 +3778,31 @@ where starting a session in another project always asked.
   off for group chats.
 - **Reuse.** The GitHub workflow service, coordination messages, the queue and
   the Git worktrees of D97. No new library.
+
+## D112. A group chat prepares a worktree only when a prompt needs it
+
+**Decision, 2026-12-20.** Owner request. Protocol 136. Changes D97 for chats
+created with `lazyRepositories`.
+
+- **Why.** Preparing every member up front made a new group chat wait minutes
+  for worktrees it might never use, and the waiting showed in the sidebar.
+- **Folder first.** The chat starts with its own empty folder and its Git
+  members in `Session.pendingRepositories`. Nothing is checked out yet.
+- **Prepared before the turn.** Before a queued prompt starts, Moguri prepares
+  the pending members the user's prompt names, with the D111 naming rules, or
+  every pending member when none is named and none is prepared yet. Text from
+  automations, other chats and tools never names one. The turn starts only after
+  `session.repositories_changed` (`prepared`), so a running turn's repositories
+  never change.
+- **Later members.** A later prompt that names a pending member prepares it
+  before its turn; `session.repository.add` takes one too. The agent sees the
+  pending members and asks the user to name one it needs.
+- **Failure.** Members already prepared are recorded. The chat is blocked with a
+  message naming the repository and the prompt stays queued; sending again or
+  resuming retries. Partial worktrees stay visible as before.
+- **Shown in the chat.** Clients show preparation in the chat itself, not in
+  navigation.
+- **Not yet.** Sandbox and Remote group chats and the TUI keep preparing every
+  member up front.
+- **Reuse.** The D97/D101 group worktrees and the D111 project naming. No new
+  library.

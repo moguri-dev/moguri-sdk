@@ -901,6 +901,21 @@ member worktree, keeping dirty or unpushed work; restoring recreates each parked
 member in its own folder and records its new directory identity
 (`reason: "restored"`).
 
+Lazy group chats ([D112](architecture/decisions.md#d112-a-group-chat-prepares-a-worktree-only-when-a-prompt-needs-it), protocol 136).
+`sessions.createFolder(folderId, title?, overrides?, { lazyRepositories: true })`
+creates only the chat's empty `groupRoot` and lists its Git members in
+`Session.pendingRepositories [{ projectId, name }]`; non-Git members keep their
+original folder in `repositories` as before. Before a turn starts, Moguri
+prepares the worktrees of the pending members the user's prompt names (same
+naming rules as D111), or of every pending member when none is named and none
+is prepared yet. `session.repositories_changed` (`reason: "prepared"`) appends
+them and drops them from `pendingRepositories`; the turn starts afterwards, so a
+running turn's repositories never change. A failure records the members already
+prepared, blocks the chat with a message naming the repository and keeps the
+prompt queued; sending or resuming retries. `addRepository` also takes a pending
+member. Clients show preparation progress in the chat from the group's
+`ManagedWorkspace` records (`group.sessionId`).
+
 Pull requests of a group chat ([D111](architecture/decisions.md#d111-a-group-chat-opens-a-draft-pull-request-per-repository-and-one-chat-can-orchestrate-the-group), protocol 135).
 `sdk.sessions.groupPrs(sessionId)` returns one entry per repository with its
 branch, commit count, open pull request and `state`: `ready`, `open`,

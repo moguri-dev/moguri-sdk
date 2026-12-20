@@ -439,12 +439,14 @@ export class MoguriSdk extends TransportClient {
     side: (sessionId: string) => this.command({ type: "session.side", sessionId }),
     askSide: (sessionId: string, prompt: string, expectedDraftRevision?: number) => this.command({ type: "session.side.prompt", sessionId, prompt,
       ...(expectedDraftRevision === undefined ? {} : { expectedDraftRevision }) }),
-    createFolder: (projectFolderId: string, title?: string, overrides?: ControlDefaults) => {
+    /** `lazyRepositories` (protocol 136, D112): a Local chat prepares each member's worktree only before the first prompt that needs it. */
+    createFolder: (projectFolderId: string, title?: string, overrides?: ControlDefaults, options: { lazyRepositories?: boolean } = {}) => {
       const snapshot = this.getState().snapshot;
       if (!snapshot?.projectFolders.some((folder) => folder.id === projectFolderId)) throw new ClientError("project_folder", "Choose an existing folder in this profile.");
       const folderProjects = snapshot.projectConfigurations.filter((configuration) => configuration.folderId === projectFolderId)
         .sort((a, b) => a.order - b.order).map((configuration) => ({ projectId: configuration.projectId, revision: configuration.revision }));
-      return this.command({ type: "session.create", projectFolderId, folderProjects, ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}) });
+      return this.command({ type: "session.create", projectFolderId, folderProjects, ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}),
+        ...(options.lazyRepositories ? { lazyRepositories: true } : {}) });
     },
     /** Protocol 133 (D101): add a project to an idle Local group chat. It gets its own worktree in the chat's folder. */
     addRepository: (sessionId: string, projectId: string, expectedRevision = this.sessionRevision(sessionId)) =>
