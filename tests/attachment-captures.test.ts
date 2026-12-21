@@ -10,7 +10,7 @@ import { generatedIssueRevisions, generatedResponsiveHistory } from "./fixtures/
 import { ciTime } from "./fixtures/time-scale.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(120_000) };
+const mac = { timeout: ciTime(120_000) };
 const approve = async () => true;
 const screenshot = (color = "#306030") => sharp({ create: { width: 2880, height: 1800, channels: 3, background: color } }).png().toBuffer();
 /** Answers GitHub reads for generated/example: issue 4, pull request 5 and no other reference. */

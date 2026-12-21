@@ -121,7 +121,7 @@ test("a real stdio MCP is discovered through the native gateway and credentials 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("the single outward MCP exposes discovery/call/result but no user-only settings or approval tool", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("the single outward MCP exposes discovery/call/result but no user-only settings or approval tool", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   const server = createGatewayMcpServer(sdk, fixture.sessionId);
@@ -152,7 +152,7 @@ test("the single outward MCP exposes discovery/call/result but no user-only sett
   } finally { await caller.close(); await server.close(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("permission revocation invalidates a waiting MCP request and cancellation does not execute it", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("permission revocation invalidates a waiting MCP request and cancellation does not execute it", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -225,7 +225,7 @@ test("MCP discovery bounds repeated cursors and service shutdown waits for owned
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an external MCP approval holds the project lease against other agents and external callers", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("an external MCP approval holds the project lease against other agents and external callers", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

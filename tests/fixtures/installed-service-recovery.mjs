@@ -88,7 +88,7 @@ try {
   await sdk.command({ type: "draft.save", sessionId: session.id, expectedRevision: 2, text: "Generated retained packaged draft.", attachments: [] });
   const artifact = await sdk.artifacts.create(session.id, { kind: "research-note", name: "Generated packaged retention", text: "Generated independent artifact survives service restart." });
   let terminal, before, owner, terminalMarker;
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" || process.platform === "linux") {
     terminal = await sdk.terminal.open(session.id);
     before = await sdk.terminal.read(terminal.id); owner = sdk.getState().snapshot.terminalOwners[0];
     terminalMarker = join(projectRoot, "generated-terminal-once");

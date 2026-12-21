@@ -151,7 +151,7 @@ test("startup health names a dominant background event type before history becom
   assert.match(churn.warning ?? "", /issue\.saved holds 120711 of 145434.*state\.sqlite is 3072 MiB.*startup took 20000 ms.*issue\.saved=120711, job\.started=6554/);
 });
 
-test("streamed text is batched, and startup compaction keeps one fragment per completed step and every partial step", { skip: process.platform !== "darwin" }, async () => {
+test("streamed text is batched, and startup compaction keeps one fragment per completed step and every partial step", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 256 });
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

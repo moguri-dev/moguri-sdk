@@ -3,7 +3,7 @@ import test from "node:test";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
-test("an enabled turn-start hook requires real tool approval before model admission and never supplies model context", { skip: process.platform !== "darwin" }, async () => {
+test("an enabled turn-start hook requires real tool approval before model admission and never supplies model context", async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -29,7 +29,7 @@ test("an enabled turn-start hook requires real tool approval before model admiss
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("denied or failed hooks never become a successful turn or an extra paid call", { skip: process.platform !== "darwin" }, async () => {
+test("denied or failed hooks never become a successful turn or an extra paid call", async () => {
   for (const trigger of ["turn.start", "turn.end"] as const) {
     const fixture = await setupFixture();
     const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -52,7 +52,7 @@ test("denied or failed hooks never become a successful turn or an extra paid cal
   }
 });
 
-test("stopping a running hook propagates cancellation without admitting a model", { skip: process.platform !== "darwin" }, async () => {
+test("stopping a running hook propagates cancellation without admitting a model", async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

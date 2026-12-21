@@ -350,7 +350,7 @@ test("corrupt, non-private and symlinked connection metadata cannot become permi
   }
 });
 
-test("intentional restart retains original drafts, held work, artifacts, receipts and unknown charges without replay", { skip: process.platform !== "darwin" }, async () => {
+test("intentional restart retains original drafts, held work, artifacts, receipts and unknown charges without replay", async () => {
   const fixture = await setupFixture(), stateDir = join(fixture.directory, "state");
   let sdk: MoguriSdk | undefined = await new MoguriSdk(fixture.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

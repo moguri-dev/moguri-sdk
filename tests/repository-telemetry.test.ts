@@ -14,7 +14,7 @@ import { generatedRepositoryMetadata as metadata } from "./fixtures/repository-i
 import { routedFixture } from "./fixtures/single-routing.ts";
 import { runProgram } from "../apps/service/src/program.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
-test("verified repository snapshots bind future actual model/tool attribution while origin/license changes never rewrite old charges", { skip: process.platform !== "darwin" }, async () => {
+test("verified repository snapshots bind future actual model/tool attribution while origin/license changes never rewrite old charges", async () => {
   let license = "MIT", lookups = 0;
   const fixture = await setupFixture({ platform: { integrations: { fetch: async (url, init) => {
     lookups++; assert.equal(String(url), "https://api.github.com/repos/generated/example"); assert.equal(new Headers(init?.headers).has("Authorization"), false);
@@ -61,7 +61,7 @@ test("verified repository snapshots bind future actual model/tool attribution wh
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a repository refresh that loses its reviewed root or is cancelled cannot publish metadata or dispatch a model", { skip: process.platform !== "darwin" }, async () => {
+test("a repository refresh that loses its reviewed root or is cancelled cannot publish metadata or dispatch a model", async () => {
   let release = () => {}, held = false;
   const barrier = new Promise<void>((resolve) => { release = resolve; });
   const fixture = await setupFixture({ platform: { integrations: { fetch: async () => { held = true; await barrier; return Response.json(metadata()); } } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -78,7 +78,7 @@ test("a repository refresh that loses its reviewed root or is cancelled cannot p
   } finally { release(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("a public repository with unknown license stays attributable while open-source filtering discloses the unverified category", { skip: process.platform !== "darwin" }, async () => {
+test("a public repository with unknown license stays attributable while open-source filtering discloses the unverified category", async () => {
   const fixture = await setupFixture({ platform: { integrations: { fetch: async () => Response.json({ ...metadata(), license: { spdx_id: null } }) } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await generatedRepository(fixture.project); await git(fixture.project, "remote", "add", "origin", "https://github.com/generated/example.git");
@@ -154,7 +154,7 @@ test("private metadata uses only explicitly selected local GitHub CLI access, no
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("actual SSH attribution observes the remote origin, rejects host CLI fallback and records real remote model provenance", { skip: process.platform !== "darwin", timeout: ciTime(25_000) }, async () => {
+test("actual SSH attribution observes the remote origin, rejects host CLI fallback and records real remote model provenance", { timeout: ciTime(25_000) }, async () => {
   const fixture = await remoteFixture({ platform: { integrations: { fetch: async () => Response.json(metadata()) } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const host = initializeGeneratedRepository(fixture.project), remote = initializeGeneratedRepository(fixture.workspace);
@@ -175,7 +175,7 @@ test("actual SSH attribution observes the remote origin, rejects host CLI fallba
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("legacy repository gaps and independently retained attribution survive schema-21 upgrade/restart without retroactive backfill", { skip: process.platform !== "darwin" }, async () => {
+test("legacy repository gaps and independently retained attribution survive schema-21 upgrade/restart without retroactive backfill", async () => {
   const fixture = await setupFixture({ legacyTurnCheckpointJournal: true, workerPath: fileURLToPath(new URL("./fixtures/legacy-worker-83.ts", import.meta.url)), platform: { integrations: { fetch: async () => Response.json(metadata()) } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -200,7 +200,7 @@ test("legacy repository gaps and independently retained attribution survive sche
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("actual Single classifier and solver retain their own repository/role snapshots without another metadata lookup", { skip: process.platform !== "darwin" }, async () => {
+test("actual Single classifier and solver retain their own repository/role snapshots without another metadata lookup", async () => {
   let lookups = 0;
   const fixture = await routedFixture({ platform: { integrations: { fetch: async () => { lookups++; return Response.json(metadata()); } } } });
   try {
@@ -216,7 +216,7 @@ test("actual Single classifier and solver retain their own repository/role snaps
   } finally { await fixture.close(); }
 });
 
-test("compaction, side and optional tool-less child roles capture real repository provenance through the same owner ledger", { skip: process.platform !== "darwin" }, async () => {
+test("compaction, side and optional tool-less child roles capture real repository provenance through the same owner ledger", async () => {
   let lookups = 0;
   const fixture = await setupFixture({ maxOutputTokens: 128, replyText: "Generated bounded retained summary.", platform: { integrations: { fetch: async () => { lookups++; return Response.json(metadata()); } } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();

@@ -94,7 +94,7 @@ test("session reorder checks complete sibling revisions atomically and preserves
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("Other is an explicit real-user answer, not a new choice or permission and not an unrelated draft", { skip: process.platform !== "darwin" }, async () => {
+test("Other is an explicit real-user answer, not a new choice or permission and not an unrelated draft", async () => {
   const fixture = await setupFixture({ holdAfterTool: true }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("generated structured question choices only");
@@ -113,7 +113,7 @@ test("Other is an explicit real-user answer, not a new choice or permission and 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("resuming three held prompts waits for three separate owned terminal turns", { skip: process.platform !== "darwin", timeout: ciTime(25_000) }, async () => {
+test("resuming three held prompts waits for three separate owned terminal turns", { timeout: ciTime(25_000) }, async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
@@ -133,7 +133,7 @@ test("resuming three held prompts waits for three separate owned terminal turns"
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("cancelling a resumed queue retains undispatched prompts and restart never drains them without another explicit resume", { skip: process.platform !== "darwin" }, async () => {
+test("cancelling a resumed queue retains undispatched prompts and restart never drains them without another explicit resume", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

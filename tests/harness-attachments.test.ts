@@ -13,7 +13,7 @@ import { generatedDocx } from "./fixtures/documents.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 type Harness = "claude" | "codex";
-const limits = { skip: process.platform !== "darwin", timeout: ciTime(90_000) };
+const limits = { timeout: ciTime(90_000) };
 const modelIds = { claude: claudeAgentModelId("sonnet"), codex: codexAgentModelId("gpt-generated") };
 
 /** A chat on a generated Claude Code or Codex stand-in, plus a second chat with one public exchange to attach. */

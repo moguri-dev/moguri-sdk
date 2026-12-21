@@ -8,7 +8,7 @@ import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-test("a new Local Git project task owns an isolated default worktree and draft-PR guidance without touching the original checkout", { skip: process.platform !== "darwin" }, async () => {
+test("a new Local Git project task owns an isolated default worktree and draft-PR guidance without touching the original checkout", async () => {
   const f = await setupFixture(), git = initializeGeneratedRepository(f.project), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const index = git(["write-tree"]), branch = git(["branch", "--show-current"]);
@@ -35,7 +35,7 @@ test("a new Local Git project task owns an isolated default worktree and draft-P
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("an explicit original-checkout choice and existing conversations are retained instead of being silently moved", { skip: process.platform !== "darwin" }, async () => {
+test("an explicit original-checkout choice and existing conversations are retained instead of being silently moved", async () => {
   const f = await setupFixture(), git = initializeGeneratedRepository(f.project), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const created = await sdk.command({ type: "session.create", projectId: f.session().projectId, title: "Generated explicit checkout", workspaceMode: "checkout" });
@@ -95,7 +95,7 @@ test("multi-repository chats never silently acquire original Git checkouts: Git 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("a prompt really queued during default-root preparation waits for the actual ready worktree without borrowing the original checkout", { skip: process.platform !== "darwin", timeout: ciTime(10_000) }, async () => {
+test("a prompt really queued during default-root preparation waits for the actual ready worktree without borrowing the original checkout", { timeout: ciTime(10_000) }, async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   initializeGeneratedRepository(f.project);
   const queued = Promise.withResolvers<string>();

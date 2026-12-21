@@ -107,7 +107,7 @@ test("typing and a second paste during a capture are kept beside it, and text wh
   } finally { gate.resolve(); editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("Remote scoped-file reads use authenticated owned frames and a policy change invalidates an earlier approval", { skip: process.platform !== "darwin", timeout: ciTime(25_000) }, async (t) => {
+test("Remote scoped-file reads use authenticated owned frames and a policy change invalidates an earlier approval", { timeout: ciTime(25_000) }, async (t) => {
   const fixture = await remoteFixture({ readPaste: { search: "Generated selected section", limit: 64 } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const gate = holdRemoteFrame(t, fixture.service.controller.remote, "delegate");
   try {
@@ -126,7 +126,7 @@ test("Remote scoped-file reads use authenticated owned frames and a policy chang
   } finally { gate.release(); gate.restore(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("an actual pinned SSH worker reads only the explicitly approved paste page without any local checkout write", { skip: process.platform !== "darwin", timeout: ciTime(25_000) }, async () => {
+test("an actual pinned SSH worker reads only the explicitly approved paste page without any local checkout write", { timeout: ciTime(25_000) }, async () => {
   const fixture = await remoteFixture({ readPaste: { search: "Generated selected section", limit: 64 } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.probe(); await fixture.select();
@@ -145,7 +145,7 @@ test("an actual pinned SSH worker reads only the explicitly approved paste page 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("context preview sizes the pending file descriptor without retaining or injecting its large source body", { skip: process.platform !== "darwin" }, async () => {
+test("context preview sizes the pending file descriptor without retaining or injecting its large source body", async () => {
   const fixture = await setupFixture({ contextWindow: 16384 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const created = await sdk.sessions.create(null, "Generated paste preview", { modelId: fixture.modelId, modelOptions: { contextWindow: 8192 } });
@@ -182,7 +182,7 @@ test("the shared editor captures a long paste immediately without normalizing CR
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("a project-free owned worker receives only paste metadata, then uses its approved bounded file search", { skip: process.platform !== "darwin" }, async () => {
+test("a project-free owned worker receives only paste metadata, then uses its approved bounded file search", async () => {
   const fixture = await setupFixture({ readPaste: { search: "Generated selected section", limit: 64 } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -204,7 +204,7 @@ test("a project-free owned worker receives only paste metadata, then uses its ap
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("explicit child context copies retain their own scoped file grant after source-session deletion", { skip: process.platform !== "darwin" }, async () => {
+test("explicit child context copies retain their own scoped file grant after source-session deletion", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();
@@ -221,7 +221,7 @@ test("explicit child context copies retain their own scoped file grant after sou
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a settings-only chat preserves a pasted file and blocks before inference when no file tool is exposed", { skip: process.platform !== "darwin" }, async () => {
+test("a settings-only chat preserves a pasted file and blocks before inference when no file tool is exposed", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const created = await sdk.metachat.create(null);

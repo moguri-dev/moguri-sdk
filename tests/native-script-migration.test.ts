@@ -9,7 +9,7 @@ import { scriptReviewFixture } from "./fixtures/script-review.ts";
 import { removeNativeScriptFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { waitFor } from "./fixture.ts";
 
-test("genuine102 Local reviews upgrade atomically without ciphertext changes and preserve an exact later user force", { skip: process.platform !== "darwin" }, async () => {
+test("genuine102 Local reviews upgrade atomically without ciphertext changes and preserve an exact later user force", async () => {
   const f = await scriptReviewFixture({ unsafe: true });
   let reopened: Awaited<ReturnType<typeof startService>> | undefined, sdk: MoguriSdk | undefined;
   try {
@@ -47,9 +47,7 @@ test("genuine102 Local reviews upgrade atomically without ciphertext changes and
   } finally { sdk?.disconnect(); await reopened?.close(); await f.close(); }
 });
 
-for (const forgotten of [false, true]) test(`storage-only native result references survive reopen and ${forgotten ? "forgotten" : "retained"} grants cannot downgrade`, {
-  skip: process.platform !== "darwin",
-}, async () => {
+for (const forgotten of [false, true]) test(`storage-only native result references survive reopen and ${forgotten ? "forgotten" : "retained"} grants cannot downgrade`, async () => {
   const f = await scriptReviewFixture({ autopilot: true });
   let store: EventStore | undefined;
   try {

@@ -10,7 +10,7 @@ import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 test("v2 candidate transport receipts stay exported and quarantined through every artifact-deletion surface", {
-  skip: process.platform !== "darwin", timeout: ciTime(45_000),
+  timeout: ciTime(45_000),
 }, async (t) => {
   const f = await remoteFixture(), sdk = new MoguriSdk(f.service.connection);
   t.after(() => f.close()); t.after(() => sdk.disconnect());

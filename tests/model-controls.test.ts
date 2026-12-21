@@ -98,7 +98,7 @@ test("large reasoning responses use the declared model ceiling on each actual tr
   });
 });
 
-test("an approved README edit can finish with reported reasoning output above 8192 without fallback or retry", { skip: process.platform !== "darwin" }, async () => {
+test("an approved README edit can finish with reported reasoning output above 8192 without fallback or retry", async () => {
   const original = "# Generated repository\n", text = `${original}\n## Users\n\nMoguri is an AI harness for local development.\n`;
   const fixture = await setupFixture({
     reasoning: true, maxOutputTokens: 32768, contextWindow: 262144,
@@ -123,7 +123,7 @@ test("an approved README edit can finish with reported reasoning output above 81
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("genuinely incomplete tool output stays partial with its actual limit and cannot execute or replay a file write", { skip: process.platform !== "darwin" }, async () => {
+test("genuinely incomplete tool output stays partial with its actual limit and cannot execute or replay a file write", async () => {
   const fixture = await setupFixture({
     reasoning: true, maxOutputTokens: 4096, finishReason: "length",
     toolCall: { name: "write_file", args: { path: "README.md", text: "Generated forbidden partial write.", expectedDigest: "absent" } },
@@ -143,7 +143,7 @@ test("genuinely incomplete tool output stays partial with its actual limit and c
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("context/effort settings share the SDK, remain independent of autonomy and bind actual worker requests", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("context/effort settings share the SDK, remain independent of autonomy and bind actual worker requests", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture({ reasoning: true, contextWindow: 32768 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -170,7 +170,7 @@ test("context/effort settings share the SDK, remain independent of autonomy and 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a retained Max preference sends only the High effort supported by the selected actual worker model", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("a retained Max preference sends only the High effort supported by the selected actual worker model", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture({ reasoning: true, responseMode: "text", maxOutputTokens: 128 });
   const original = fixture.provider.state.models[0]!;
   original.thinkingLevels = ["low", "high"];
@@ -191,7 +191,7 @@ test("a retained Max preference sends only the High effort supported by the sele
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("overfull working context stops before any model call and preserves the full admitted prompt", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("overfull working context stops before any model call and preserves the full admitted prompt", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture({ contextWindow: 16384 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -217,10 +217,8 @@ test("schema-4 state upgrades without changing events, receipts or encrypted con
     assertCurrentSchema(restarted.store);
     assert.deepEqual(restarted.controller.events(0).slice(0, before.length).map(({ id, seq }) => ({ id, seq })), before);
     sdk = await new MoguriSdk(restarted.connection).ready();
-    if (process.platform === "darwin") {
-      await sdk.sessions.configure(fixture.sessionId, { ...restarted.controller.snapshot().sessions[0]!.controls, modelId: fixture.modelId });
-      await sdk.sessions.modelOptions(fixture.sessionId, { contextWindow: 32768 });
-    } else restarted.store.commit([{ event_type: "session.configured", profile_id: "default", project_id: fixture.session().projectId, session_id: fixture.sessionId, payload: { controls: { ...fixture.session().controls, modelId: fixture.modelId, modelOptions: { contextWindow: 32768 } } } }]);
+    await sdk.sessions.configure(fixture.sessionId, { ...restarted.controller.snapshot().sessions[0]!.controls, modelId: fixture.modelId });
+    await sdk.sessions.modelOptions(fixture.sessionId, { contextWindow: 32768 });
     sdk.disconnect(); await restarted.close();
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
     assert.equal(restarted.controller.snapshot().sessions[0]?.controls.modelOptions?.contextWindow, 32768);

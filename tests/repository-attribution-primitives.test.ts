@@ -141,7 +141,7 @@ test("sanitized attribution remains separate from forgotten source data and fore
   } finally { store.close(); }
 });
 
-test("actual pinned SSH Git metadata names only the remote root, never the different host checkout, with zero model calls", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("actual pinned SSH Git metadata names only the remote root, never the different host checkout, with zero model calls", { timeout: ciTime(20_000) }, async () => {
   const fixture = await remoteFixture();
   try {
     const host = initializeGeneratedRepository(fixture.project), remote = initializeGeneratedRepository(fixture.workspace);

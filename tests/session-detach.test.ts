@@ -55,7 +55,7 @@ test("global terminal slash creation is retired without creating a console or hi
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("detach acknowledgement and opt-out cannot bypass active owned work", { skip: process.platform !== "darwin" }, async () => {
+test("detach acknowledgement and opt-out cannot bypass active owned work", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const parent = await sdk.sessions.create(fixture.session().projectId, "Generated active-work parent");
@@ -73,7 +73,7 @@ test("detach acknowledgement and opt-out cannot bypass active owned work", { ski
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("neither detach confirmation nor a saved opt-out can promote model-owned subagents", { skip: process.platform !== "darwin" }, async () => {
+test("neither detach confirmation nor a saved opt-out can promote model-owned subagents", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await sdk.refresh();

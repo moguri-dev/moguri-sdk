@@ -54,7 +54,7 @@ test("concurrent artifact edits claim one revision and exports persist exactly w
   } finally { sdk.disconnect(); peer.disconnect(); await fixture.close(); }
 });
 
-test("exact canonical source promotion preserves model versus user provenance, not a streamed fragment or fake human answer", { skip: process.platform !== "darwin" }, async () => {
+test("exact canonical source promotion preserves model versus user provenance, not a streamed fragment or fake human answer", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated artifact source question."); await fixture.terminal(); await sdk.refresh();

@@ -5,7 +5,7 @@ import { MoguriSdk, slashCommands } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { startService } from "../apps/service/src/server.ts";
 
-test("thinking and effort shortcuts preserve the window and autonomy, remember only explicit effort and never infer", { skip: process.platform !== "darwin" }, async () => {
+test("thinking and effort shortcuts preserve the window and autonomy, remember only explicit effort and never infer", async () => {
   const fixture = await setupFixture({ reasoning: true, contextWindow: 32769 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await sdk.refresh();
@@ -31,7 +31,7 @@ test("thinking and effort shortcuts preserve the window and autonomy, remember o
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("context presets respect only actual provider declarations and never round an unsupported half into another window", { skip: process.platform !== "darwin" }, async () => {
+test("context presets respect only actual provider declarations and never round an unsupported half into another window", async () => {
   const fixture = await setupFixture({ contextWindow: 131072, supportedContextWindows: [32768, 65536] }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await sdk.refresh();
@@ -48,7 +48,7 @@ test("context presets respect only actual provider declarations and never round 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a minimum-sized model never clamps its half and automatic Kupo keeps an exact supported shared ceiling", { skip: process.platform !== "darwin" }, async () => {
+test("a minimum-sized model never clamps its half and automatic Kupo keeps an exact supported shared ceiling", async () => {
   const fixture = await setupFixture({ contextWindow: 8192, maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await assert.rejects(() => sdk.slash(fixture.sessionId, "/context-window max"), /fixed model/i);
@@ -66,7 +66,7 @@ test("a minimum-sized model never clamps its half and automatic Kupo keeps an ex
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("concurrent revisions and an actual running model cannot replace saved tuning through a shortcut", { skip: process.platform !== "darwin" }, async () => {
+test("concurrent revisions and an actual running model cannot replace saved tuning through a shortcut", async () => {
   const fixture = await setupFixture({ reasoning: true, contextWindow: 32769, respond: () => ({ hold: true }) });
   const sdk = await new MoguriSdk(fixture.service.connection).ready(), other = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -87,7 +87,7 @@ test("concurrent revisions and an actual running model cannot replace saved tuni
   } finally { sdk.disconnect(); other.disconnect(); await fixture.close(); }
 });
 
-test("exact shortcut tuning and its original effort survive a real service restart without a model call", { skip: process.platform !== "darwin" }, async () => {
+test("exact shortcut tuning and its original effort survive a real service restart without a model call", async () => {
   const fixture = await setupFixture({ reasoning: true, contextWindow: 32769 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -106,7 +106,7 @@ test("exact shortcut tuning and its original effort survive a real service resta
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("context-window accepts exact tokens and min/half/max while preserving effort and forwarding the exact admitted ceiling", { skip: process.platform !== "darwin" }, async () => {
+test("context-window accepts exact tokens and min/half/max while preserving effort and forwarding the exact admitted ceiling", async () => {
   const fixture = await setupFixture({ reasoning: true, contextWindow: 32769, maxOutputTokens: 32768 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await sdk.refresh();

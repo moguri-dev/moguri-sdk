@@ -65,7 +65,7 @@ test("automatic Kupo state rejects missing or corrupt current schema markers wit
   });
 });
 
-test("actual automatic routing ownership cannot be relabelled as schema 60", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("actual automatic routing ownership cannot be relabelled as schema 60", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await sdk.sessions.selectModel(fixture.sessionId, "kupo"); await fixture.send("Generated actual retained automatic route."); await fixture.terminal();
@@ -76,7 +76,7 @@ test("actual automatic routing ownership cannot be relabelled as schema 60", { s
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("selected-response projection rejects foreign originals, missing reviews, changed bytes and replay", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("selected-response projection rejects foreign originals, missing reviews, changed bytes and replay", { timeout: ciTime(20_000) }, async () => {
   const fixture = await routedFixture({ configured: false });
   try {
     fixture.options.respond = (_request, index) => ({ text: JSON.stringify(index === 1 ?

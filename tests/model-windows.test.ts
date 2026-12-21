@@ -35,7 +35,7 @@ test("pool eligibility and its synthetic capacity use the actual declared defaul
   assert.equal(kupoAvailability(policy, [model], false).model?.contextWindow, 8192);
 });
 
-test("owned-role preview reserves complete future context against the declared window, not the theoretical maximum", { skip: process.platform !== "darwin" }, async () => {
+test("owned-role preview reserves complete future context against the declared window, not the theoretical maximum", async () => {
   const fixture = await ownedSequenceFixture({ contextWindow: 131072, supportedContextWindows: [8192] });
   try {
     await assert.rejects(() => fixture.execution.preview(fixture.input), /whole future role context|working context/i);
@@ -44,7 +44,7 @@ test("owned-role preview reserves complete future context against the declared w
   } finally { await fixture.close(); }
 });
 
-test("generation preview refuses a declared window too small for the exact reviewed instructions before a paid call", { skip: process.platform !== "darwin" }, async () => {
+test("generation preview refuses a declared window too small for the exact reviewed instructions before a paid call", async () => {
   const fixture = await candidateGenerationFixture(undefined, { contextWindow: 131072, supportedContextWindows: [8192] });
   try {
     const settings = structuredClone(fixture.sdk.settings.get()!.values);
@@ -55,7 +55,7 @@ test("generation preview refuses a declared window too small for the exact revie
   } finally { await fixture.close(); }
 });
 
-test("SDK context choices bind provider windows, reject stale values and record the actual request window", { skip: process.platform !== "darwin" }, async () => {
+test("SDK context choices bind provider windows, reject stale values and record the actual request window", async () => {
   const fixture = await setupFixture({ contextWindow: 131072, supportedContextWindows: [32768, 65536] });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

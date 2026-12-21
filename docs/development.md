@@ -6,8 +6,11 @@ architecture rules.
 
 ## Toolchain
 
-- macOS on Apple silicon runs the full suite. Linux runs the portable
-  foundation only; it is not release qualification.
+- macOS on Apple silicon runs the full suite. Linux runs it without the
+  checks for macOS-only features (Sandbox, virtual disks, Stainless, updates)
+  and needs what [platform support](platform-support.md) lists; the Linux host
+  qualification additionally needs a D-Bus session with an unlocked Secret
+  Service keyring (below).
 - Node.js 26, pinned in [`.node-version`](../.node-version). `package.json`
   enforces it with `engine-strict`.
 - npm (bundled with Node). Dependencies are pinned exactly (`save-exact`).
@@ -88,10 +91,35 @@ into three shards per OS, because one shared macOS runner needs about 100
 minutes for the whole suite. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
 to Node, which assigns test files round-robin in glob order, so the shards
 partition the suite exactly; leave it unset to run everything. `verify:sdk`
-runs in its own macOS job, because its packed-consumer checks start Local
-sessions, and also reports the product latency budgets (below). CI uses four
+runs in its own macOS job, the reference host for the full packed-consumer
+checks, and also reports the product latency budgets (below). CI uses four
 macOS runners at a time: three shards and that job. Run the relevant checks
 locally before opening a PR.
+
+The Ubuntu shards run the suite without macOS-only skips. A test that only
+makes sense on macOS (Sandbox, virtual disks, Stainless, updates, the owned
+browser's macOS install) says why with `macOnly()` from
+`tests/fixtures/mac-only.ts`; do not add a bare platform skip. The
+`Linux Local runtime` job is the Linux host qualification
+([platform support](platform-support.md)): it installs GNOME Keyring, opens a
+D-Bus session, unlocks a new keyring and runs the checks that need a real
+host with `MOGURI_LINUX_QUALIFICATION=1`, including
+`tests/linux-local-runtime.test.ts`, which packs the SDK, installs it into a
+separate consumer and drives the installed service. Those checks skip
+themselves with a reason anywhere else, and the job fails if one is skipped.
+To run them on a Linux machine or container after `npm ci && npm run build`:
+
+```sh
+dbus-run-session -- sh -c '
+  gnome-keyring-daemon --unlock --components=secrets   # reads a password on stdin
+  MOGURI_LINUX_QUALIFICATION=1 node --import tsx --test --test-concurrency=1 --test-force-exit \
+    tests/os-keychain.test.ts tests/keep-awake.test.ts tests/process-tree.test.ts \
+    tests/state-home.test.ts tests/linux-local-runtime.test.ts
+'
+```
+
+The logind check in `tests/keep-awake.test.ts` needs a running
+systemd-logind, which a plain container does not have; it says so and skips.
 
 Shared runners run the suite several times slower than a developer Mac, so CI
 separates two kinds of timing ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)):

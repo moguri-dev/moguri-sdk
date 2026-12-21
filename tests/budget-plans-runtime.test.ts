@@ -129,7 +129,7 @@ test("canonical owner completion releases only undispatched planned capacity whi
   } finally { await f.close(); }
 });
 
-test("stopping a genuine owned worker releases its unused plan but retains the real interrupted model reservation", { skip: process.platform !== "darwin" }, async () => {
+test("stopping a genuine owned worker releases its unused plan but retains the real interrupted model reservation", async () => {
   const f = await budgetPlanFixture();
   try {
     await f.send("generated slow owned turn with unused wind-down capacity"); await waitFor(() => f.requests.length === 1);

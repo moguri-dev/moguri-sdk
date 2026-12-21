@@ -179,7 +179,7 @@ test("competing cold-start clients wait for the same authenticated service even 
   }
 });
 
-test("Finder-style service startup preserves the original PATH and exposes standard macOS tools without forwarding ambient values", { skip: process.platform !== "darwin" }, async () => {
+test("Finder-style service startup preserves the original PATH and exposes standard macOS tools without forwarding ambient values", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-launch-path-"));
   const previousPath = process.env.PATH, previousValue = process.env.MOGURI_GENERATED_UNFORWARDED;
   let connection: Awaited<ReturnType<typeof ensureConnection>> | undefined;

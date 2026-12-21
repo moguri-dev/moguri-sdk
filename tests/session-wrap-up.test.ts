@@ -67,7 +67,7 @@ async function repositoryFixture(options: GeneratedProviderOptions = {}) {
   return { f, sdk, id, current, send, settled, lifecycle, close: async () => { sdk.disconnect(); await f.close(); } };
 }
 
-test("an edited managed worktree gets one wrap-up turn after the round, shown as a notice; disabling it stops new ones", { skip: process.platform !== "darwin", timeout: ciTime(60_000) }, async () => {
+test("an edited managed worktree gets one wrap-up turn after the round, shown as a notice; disabling it stops new ones", { timeout: ciTime(60_000) }, async () => {
   const o = await repositoryFixture();
   try {
     await o.send("generated write");
@@ -88,7 +88,7 @@ test("an edited managed worktree gets one wrap-up turn after the round, shown as
   } finally { await o.close(); }
 });
 
-test("the PR watcher queues one review follow-up, one CI fix, then a stop-and-ask turn, only for the session's own branch", { skip: process.platform !== "darwin", timeout: ciTime(60_000) }, async () => {
+test("the PR watcher queues one review follow-up, one CI fix, then a stop-and-ask turn, only for the session's own branch", { timeout: ciTime(60_000) }, async () => {
   const o = await repositoryFixture({ respond: (request) => {
     if (wrapping(request)) return { text: "Committed and opened https://github.com/generated/repo/pull/7 as a draft." };
     const messages = (request.messages as unknown[]).filter(isRecord), user = messages.findLastIndex((message) => message.role === "user");

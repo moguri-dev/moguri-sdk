@@ -240,7 +240,7 @@ test("disabled IDs and exact provider choices survive a real service restart wit
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-for (const cached of [false, true]) test(`disabling a model while ${cached ? "an already prepared result" : "provider preparation"} is held blocks admission without a paid request`, { skip: process.platform !== "darwin" }, async () => {
+for (const cached of [false, true]) test(`disabling a model while ${cached ? "an already prepared result" : "provider preparation"} is held blocks admission without a paid request`, async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let release!: () => void, preparing = false;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -256,7 +256,7 @@ for (const cached of [false, true]) test(`disabling a model while ${cached ? "an
   } finally { release(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("losing the exact source during repository attribution cannot dispatch previously prepared credentials", { skip: process.platform !== "darwin" }, async (t) => {
+test("losing the exact source during repository attribution cannot dispatch previously prepared credentials", async (t) => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let release!: () => void, capturing = false;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -271,7 +271,7 @@ test("losing the exact source during repository attribution cannot dispatch prev
   } finally { release(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("disabling a model after admission retains the actual completion and charges without replay", { skip: process.platform !== "darwin" }, async () => {
+test("disabling a model after admission retains the actual completion and charges without replay", async () => {
   const fixture = await setupFixture({ stream: { chunks: ["Generated admitted ", "model result."], delayMs: 180 } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated already admitted availability.");

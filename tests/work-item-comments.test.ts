@@ -75,7 +75,7 @@ for (const comments of [false, true]) test(`a generated 100-card catalogue with 
   assertLatencyBudget("Filtering 100 bounded work items (component)", elapsedMs, 50);
 });
 
-test("GitHub work-item previews, imports and actual model context exclude hidden comments before use", { skip: process.platform !== "darwin" }, async () => {
+test("GitHub work-item previews, imports and actual model context exclude hidden comments before use", async () => {
   const marker = "GENERATED_HIDDEN_WORK_ITEM_INSTRUCTION", url = "https://github.com/generated/example/issues/4";
   const fixture = await setupFixture({ platform: { integrations: { fetch: async () => Response.json({
     number: 4, html_url: url, title: `Generated <!--${marker}-->visible task`,
@@ -118,7 +118,7 @@ test("local work items and legacy projections expose comment-filtered text witho
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("legacy typed work-item attachments preserve originals but disclose filtered view digests before UI/model reads", { skip: process.platform !== "darwin" }, async () => {
+test("legacy typed work-item attachments preserve originals but disclose filtered view digests before UI/model reads", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const marker = "GENERATED_HIDDEN_LEGACY_ATTACHMENT";
   try {
@@ -140,7 +140,7 @@ test("legacy typed work-item attachments preserve originals but disclose filtere
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("GitHub Kanban and Linear reads/imports remove hidden work instructions before they reach stored cards", { skip: process.platform !== "darwin" }, async () => {
+test("GitHub Kanban and Linear reads/imports remove hidden work instructions before they reach stored cards", async () => {
   const marker = "GENERATED_HIDDEN_IMPORTED_INSTRUCTION";
   const github = await githubBoardFixture();
   try {

@@ -56,7 +56,7 @@ test("the private readiness bridge rejects every foreign machine/root/build bind
 });
 
 test("real pinned SSH readiness observes only generated remote-process facts and never calls the controller collector", {
-  skip: process.platform !== "darwin", timeout: ciTime(30_000),
+  timeout: ciTime(30_000),
 }, async () => {
   const fixture = await remoteFixture({ platform: { modelReadiness: {
     collect: async () => { throw new Error("Controller readiness is forbidden for the selected generated SSH owner."); },

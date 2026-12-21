@@ -19,7 +19,7 @@ const cases: Array<{
 ];
 
 for (const selected of cases) test(`finite ${selected.env} ${selected.pattern}/${selected.autonomy}/${selected.cap}${selected.image ? "/image" : ""} retains every real role, context and charge`, {
-  skip: process.platform !== "darwin", timeout: ciTime(40_000),
+  timeout: ciTime(40_000),
 }, async () => {
   const fixture = await routedFixture({ env: selected.env, configured: false, legacy: false, imageInput: selected.image, toolInput: true });
   try {

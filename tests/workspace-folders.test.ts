@@ -49,7 +49,7 @@ test("discovery lists real repositories, dot-folder repositories included, witho
   } finally { await f.close(); }
 });
 
-test("a trusted folder registers read-only projects that only ever work in Moguri-owned worktrees", { skip: process.platform !== "darwin" }, async () => {
+test("a trusted folder registers read-only projects that only ever work in Moguri-owned worktrees", async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const root = join(f.directory, "workspace");
@@ -94,7 +94,7 @@ test("a trusted folder registers read-only projects that only ever work in Mogur
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("a folder trusted before a reboot keeps syncing when macOS renumbers its device but the path and inode are unchanged", { skip: process.platform !== "darwin" }, async () => {
+test("a folder trusted before a reboot keeps syncing when macOS renumbers its device but the path and inode are unchanged", async () => {
   const f = await setupFixture();
   let sdk = await new MoguriSdk(f.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -116,7 +116,7 @@ test("a folder trusted before a reboot keeps syncing when macOS renumbers its de
   } finally { sdk.disconnect(); await restarted?.close(); await f.close(); }
 });
 
-test("sync adds new repositories, honors exclusions and removals, pauses when off and survives restart", { skip: process.platform !== "darwin" }, async () => {
+test("sync adds new repositories, honors exclusions and removals, pauses when off and survives restart", async () => {
   const f = await setupFixture();
   let sdk = await new MoguriSdk(f.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

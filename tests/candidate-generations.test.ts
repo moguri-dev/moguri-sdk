@@ -8,7 +8,7 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { candidateGenerationFixture as fixture, generatedCandidatePatch as patch } from "./fixtures/candidate-generation-api.ts";
 
-test("owned generation uses the selected real worker/ledger and retains a model proposal without touching either checkout or promoting output to solver context", { skip: process.platform !== "darwin" }, async () => {
+test("owned generation uses the selected real worker/ledger and retains a model proposal without touching either checkout or promoting output to solver context", async () => {
   const f = await fixture();
   try {
     const original = await readFile(join(f.project, "fixture.txt"), "utf8"), index = await readFile(join(f.project, ".git/index"));
@@ -30,7 +30,7 @@ test("owned generation uses the selected real worker/ledger and retains a model 
   } finally { await f.close(); }
 });
 
-test("separate generated staging/application preserves canonical model authorship without converting generation into user acceptance", { skip: process.platform !== "darwin" }, async () => {
+test("separate generated staging/application preserves canonical model authorship without converting generation into user acceptance", async () => {
   const f = await fixture();
   try {
     const generated = await f.generate(), result = await f.settled(generated.id); assert.equal(result.generation.status, "proposed"); assert.ok(result.proposal);
@@ -49,7 +49,7 @@ test("separate generated staging/application preserves canonical model authorshi
   } finally { await f.close(); }
 });
 
-test("concurrent clients cannot replace the same session's original owned generation after asynchronous review", { skip: process.platform !== "darwin" }, async () => {
+test("concurrent clients cannot replace the same session's original owned generation after asynchronous review", async () => {
   const f = await fixture(), peer = await new MoguriSdk(f.service.connection).ready();
   try {
     const preview = (await f.sdk.candidates.generatePreview(f.sessionId, f.workspace.id, f.input)).preview;
@@ -72,7 +72,7 @@ test("generation refuses a missing fixed model before looking up a Local root", 
   } finally { t.mock.restoreAll(); await f.close(); }
 });
 
-test("invalid generated JSON or an unreviewed model path retains actual charges and raw output without staging or quarantining unchanged roots", { skip: process.platform !== "darwin" }, async () => {
+test("invalid generated JSON or an unreviewed model path retains actual charges and raw output without staging or quarantining unchanged roots", async () => {
   for (const reply of ["Generated not JSON.", JSON.stringify({ ...patch, edits: [{ ...patch.edits[0], path: "second.txt" }] })]) {
     const f = await fixture(reply);
     try {
@@ -86,7 +86,7 @@ test("invalid generated JSON or an unreviewed model path retains actual charges 
   }
 });
 
-test("stopping an owned generation keeps unknown model usage held and cannot publish a proposal or affect source/staging", { skip: process.platform !== "darwin" }, async () => {
+test("stopping an owned generation keeps unknown model usage held and cannot publish a proposal or affect source/staging", async () => {
   const f = await fixture();
   try {
     const started = await f.generate({ ...f.input, task: "generated slow code proposal" }); await waitFor(() => f.requests.length === 1);
@@ -100,7 +100,7 @@ test("stopping an owned generation keeps unknown model usage held and cannot pub
   } finally { await f.close(); }
 });
 
-test("generation cancellation still reaches owned inference when either stop-intent journal append fails", { skip: process.platform !== "darwin" }, async () => {
+test("generation cancellation still reaches owned inference when either stop-intent journal append fails", async () => {
   for (const failure of ["generation-intent", "turn-request"] as const) {
     const f = await fixture();
     try {
@@ -122,7 +122,7 @@ test("generation cancellation still reaches owned inference when either stop-int
   }
 });
 
-test("original generation commands cannot re-probe/re-dispatch after lost receipts, source changes or explicit artifact deletion", { skip: process.platform !== "darwin" }, async (t) => {
+test("original generation commands cannot re-probe/re-dispatch after lost receipts, source changes or explicit artifact deletion", async (t) => {
   const f = await fixture();
   try {
     const started = await f.generate(), result = await f.settled(started.id); assert.equal(result.generation.status, "proposed");
@@ -139,7 +139,7 @@ test("original generation commands cannot re-probe/re-dispatch after lost receip
   } finally { t.mock.restoreAll(); await f.close(); }
 });
 
-test("generation history survives source archival/reopen, then permanent source deletion removes proposals without refunding charges or allowing paid resurrection", { skip: process.platform !== "darwin" }, async () => {
+test("generation history survives source archival/reopen, then permanent source deletion removes proposals without refunding charges or allowing paid resurrection", async () => {
   const f = await fixture(); let reopened: Awaited<ReturnType<typeof startService>> | undefined;
   try {
     const started = await f.generate(), result = await f.settled(started.id);
@@ -172,7 +172,7 @@ test("generation history survives source archival/reopen, then permanent source 
   } finally { await reopened?.close(); await f.close(); }
 });
 
-test("a cancelled generation waiter cannot cancel owned inference or delete/archive its active report", { skip: process.platform !== "darwin" }, async () => {
+test("a cancelled generation waiter cannot cancel owned inference or delete/archive its active report", async () => {
   const f = await fixture();
   try {
     const started = await f.generate({ ...f.input, task: "generated slow generation waiter" }); await waitFor(() => f.requests.length === 1);
@@ -188,7 +188,7 @@ test("a cancelled generation waiter cannot cancel owned inference or delete/arch
   } finally { await f.close(); }
 });
 
-test("generation uses the same finite token cap, preserves missing telemetry and rejects a provider output-bound violation", { skip: process.platform !== "darwin" }, async () => {
+test("generation uses the same finite token cap, preserves missing telemetry and rejects a provider output-bound violation", async () => {
   for (const mode of ["finite", "blocked", "missing-usage", "output-violation"] as const) {
     const f = await fixture(JSON.stringify(patch), { ...(mode === "missing-usage" ? { omitUsage: true } : {}), ...(mode === "output-violation" ? { maxOutputTokens: 8 } : {}) });
     try {
@@ -207,7 +207,7 @@ test("generation uses the same finite token cap, preserves missing telemetry and
   }
 });
 
-test("changed source after a model request retains raw output/charges but cannot publish a fresh-input proposal", { skip: process.platform !== "darwin" }, async () => {
+test("changed source after a model request retains raw output/charges but cannot publish a fresh-input proposal", async () => {
   const f = await fixture();
   try {
     const started = await f.generate({ ...f.input, task: "generated delayed source change" }); await waitFor(() => f.requests.length === 1);

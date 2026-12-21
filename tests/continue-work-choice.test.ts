@@ -20,7 +20,7 @@ test("a continue-work draft requires an actual per-request route choice before c
   } finally { await fixture.close(); await provider.close(); }
 });
 
-test("shared slash handling returns a typed per-request choice instead of dispatching a task or dropping an existing draft", { skip: process.platform !== "darwin" }, async () => {
+test("shared slash handling returns a typed per-request choice instead of dispatching a task or dropping an existing draft", async () => {
   const provider = await fixtureProvider({ responseMode: "text" }), fixture = await githubApplicationFixture({ provider: provider.provider, ownedNetwork: true });
   try {
     await fixture.sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelId: provider.modelId });
@@ -52,7 +52,7 @@ test("an editor's route review binds its exact draft revision and immutable prof
   } finally { editor.dispose(); await fixture.close(); await provider.close(); }
 });
 
-test("choosing the model sends the exact prompt normally and never remembers a Kanban routing preference", { skip: process.platform !== "darwin" }, async () => {
+test("choosing the model sends the exact prompt normally and never remembers a Kanban routing preference", async () => {
   const provider = await fixtureProvider({ responseMode: "text" }), fixture = await githubApplicationFixture({ provider: provider.provider, ownedNetwork: true });
   try {
     await fixture.sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelId: provider.modelId });

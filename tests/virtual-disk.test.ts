@@ -27,7 +27,7 @@ async function until<T>(read: () => Promise<T | false | null | undefined>, timeo
   }
 }
 
-test("the virtual disk holds new worktrees, pauses work when full, reclaims archived pushed worktrees, resizes and turns off only when empty", { skip: process.platform !== "darwin" }, async () => {
+test("the virtual disk holds new worktrees, pauses work when full, reclaims archived pushed worktrees, resizes and turns off only when empty", async () => {
   const f = await setupFixture({ virtualDisk: { intervalMs: 100, reserve: (total) => total - 48 * MiB, resume: (total) => total - 24 * MiB } });
   const git = initializeGeneratedRepository(f.project), remote = await mkdtemp(join(tmpdir(), "moguri-generated-remote-"));
   run(remote, ["init", "--bare", "--initial-branch=main"]); git(["remote", "add", "origin", remote]); git(["push", "--quiet", "origin", "main"]);
@@ -176,7 +176,7 @@ test("a disk image that already exists is never adopted, attached or deleted, an
   } finally { await t.close(); }
 });
 
-test("a resource folder configured in another letter case still gives the disk's canonical worktree root", { skip: process.platform !== "darwin" }, async (t) => {
+test("a resource folder configured in another letter case still gives the disk's canonical worktree root", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "moguri-generated-case-")), spelled = join(dirname(folder), basename(folder).toUpperCase());
   const store = new EventStore(join(folder, "state.sqlite"), GENERATED_RETENTION_KEY), global = store.view(GLOBAL_PROFILE_ID);
   const disk = new VirtualDiskRuntime(global, spelled, { changed: () => {}, reclaim: async () => {}, owners: () => [], worktrees: () => 0 },

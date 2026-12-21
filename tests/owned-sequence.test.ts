@@ -14,7 +14,7 @@ import { waitFor, GENERATED_RETENTION_KEY } from "./fixture.ts";
 import type { GeneratedProviderOptions } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-test("actual control plane owns complete planned roles, real serial worker starts/results and explicit data contexts without touching either checkout", { skip: process.platform !== "darwin" }, async () => {
+test("actual control plane owns complete planned roles, real serial worker starts/results and explicit data contexts without touching either checkout", async () => {
   const f = await fixture();
   try {
     const index = await readFile(join(f.project, ".git/index")), head = f.git(["rev-parse", "HEAD"]);
@@ -80,7 +80,7 @@ test("a future role that cannot fit rejects the whole operation without a hold, 
   } finally { await f.close(); }
 });
 
-test("failure inside complete initial-plan admission rolls back every prefix before launching the actual worker", { skip: process.platform !== "darwin" }, async () => {
+test("failure inside complete initial-plan admission rolls back every prefix before launching the actual worker", async () => {
   const f = await fixture();
   try {
     const artifacts = f.control.snapshot().artifacts.length;
@@ -99,7 +99,7 @@ test("failure inside complete initial-plan admission rolls back every prefix bef
   } finally { await f.close(); }
 });
 
-test("actual initial-start and result-insert failures dispatch no unauthorized next role and retain only admitted unknown capacity", { skip: process.platform !== "darwin" }, async () => {
+test("actual initial-start and result-insert failures dispatch no unauthorized next role and retain only admitted unknown capacity", async () => {
   for (const event of ["model.started", "model.completed"]) {
     const f = await fixture();
     try {
@@ -116,7 +116,7 @@ test("actual initial-start and result-insert failures dispatch no unauthorized n
   }
 });
 
-test("owned sequence stop reaches actual inference, releases undispatched roles and never records stopped work as completed", { skip: process.platform !== "darwin" }, async () => {
+test("owned sequence stop reaches actual inference, releases undispatched roles and never records stopped work as completed", async () => {
   const f = await fixture();
   try {
     const created = await f.start({ ...f.input, input: { ...f.input.input, task: "generated slow bounded roles" } });
@@ -132,7 +132,7 @@ test("owned sequence stop reaches actual inference, releases undispatched roles 
   } finally { await f.close(); }
 });
 
-test("whole finite capacity fits exactly, rejects one token less without a prefix and settles every real role once", { skip: process.platform !== "darwin" }, async () => {
+test("whole finite capacity fits exactly, rejects one token less without a prefix and settles every real role once", async () => {
   const f = await fixture();
   try {
     const preview = await f.execution.preview(f.input), tokens = preview.document.roles.reduce((total, role) => total + role.inputBound + role.outputBound, 0);
@@ -147,7 +147,7 @@ test("whole finite capacity fits exactly, rejects one token less without a prefi
   } finally { await f.close(); }
 });
 
-test("concurrent internal admissions cannot replace the same session's actual owned sequence after source review", { skip: process.platform !== "darwin" }, async () => {
+test("concurrent internal admissions cannot replace the same session's actual owned sequence after source review", async () => {
   const f = await fixture();
   try {
     const results = await Promise.allSettled([f.start(), f.start()]);
@@ -159,7 +159,7 @@ test("concurrent internal admissions cannot replace the same session's actual ow
   } finally { await f.close(); }
 });
 
-test("the real controller deduplicates one pending original intent and rejects different arguments before any second admission", { skip: process.platform !== "darwin" }, async () => {
+test("the real controller deduplicates one pending original intent and rejects different arguments before any second admission", async () => {
   const f = await fixture();
   try {
     const preview = await f.execution.preview(f.input), review = { digest: preview.digest, confirmCost: true as const }, id = randomUUID();
@@ -172,7 +172,7 @@ test("the real controller deduplicates one pending original intent and rejects d
   } finally { await f.close(); }
 });
 
-test("changed original source or model metadata during later preparation preserves the first raw result and dispatches no second call", { skip: process.platform !== "darwin" }, async (t) => {
+test("changed original source or model metadata during later preparation preserves the first raw result and dispatches no second call", async (t) => {
   for (const change of ["source", "model"] as const) {
     const f = await fixture();
     try {
@@ -193,7 +193,7 @@ test("changed original source or model metadata during later preparation preserv
   }
 });
 
-test("unknown, over-limit, incomplete, tool-calling or empty results retain their actual observations without authorizing another role", { skip: process.platform !== "darwin" }, async () => {
+test("unknown, over-limit, incomplete, tool-calling or empty results retain their actual observations without authorizing another role", async () => {
   const cases: GeneratedProviderOptions[] = [
     { omitUsage: true }, { finishReason: "length" }, { replyText: "x".repeat(32 * 1024 + 1) }, { replyText: "" },
     { usage: { prompt_tokens: 30, completion_tokens: 65, total_tokens: 95 } }, { responseMode: "auto" },
@@ -220,7 +220,7 @@ test("unknown, over-limit, incomplete, tool-calling or empty results retain thei
   }
 });
 
-test("stop during the next actual preparation prevents its planned capacity from transferring or another request from dispatching", { skip: process.platform !== "darwin" }, async (t) => {
+test("stop during the next actual preparation prevents its planned capacity from transferring or another request from dispatching", async (t) => {
   const f = await fixture(); let preparingSecond = false;
   try {
     const prepare = f.provider.prepare.bind(f.provider); let prepares = 0;
@@ -240,7 +240,7 @@ test("stop during the next actual preparation prevents its planned capacity from
   } finally { t.mock.restoreAll(); await f.close(); }
 });
 
-test("failed atomic stop-intent journals still cancel actual inference without pretending that the request was retained", { skip: process.platform !== "darwin" }, async () => {
+test("failed atomic stop-intent journals still cancel actual inference without pretending that the request was retained", async () => {
   for (const type of ["turn.stop_requested", "role.sequence_recorded"]) {
     const f = await fixture();
     try {
@@ -259,7 +259,7 @@ test("failed atomic stop-intent journals still cancel actual inference without p
   }
 });
 
-test("the captured operation deadline stops actual in-flight work and cannot launch a replacement role", { skip: process.platform !== "darwin" }, async () => {
+test("the captured operation deadline stops actual in-flight work and cannot launch a replacement role", async () => {
   const f = await fixture();
   try {
     const started = await f.start({ ...f.input, timeoutMs: 4000, input: { ...f.input.input, task: "generated slow owned deadline" } });
@@ -271,7 +271,7 @@ test("the captured operation deadline stops actual in-flight work and cannot lau
   } finally { await f.close(); }
 });
 
-test("lost receipts and explicitly deleted original intent never look up a root/model or dispatch paid work again", { skip: process.platform !== "darwin" }, async (t) => {
+test("lost receipts and explicitly deleted original intent never look up a root/model or dispatch paid work again", async (t) => {
   const f = await fixture();
   try {
     const started = await f.start(), record = await f.settled(started.id);
@@ -313,7 +313,7 @@ test("an automatic composer pool cannot approve alternate models for the private
   } finally { await f.close(); }
 });
 
-test("owned admission snapshots caller input and cost review before yielding rather than following later object mutation", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async (t) => {
+test("owned admission snapshots caller input and cost review before yielding rather than following later object mutation", { timeout: ciTime(20_000) }, async (t) => {
   const f = await fixture(), gate = Promise.withResolvers<void>(), captured = Promise.withResolvers<void>();
   try {
     const preview = f.execution.preview.bind(f.execution), input = structuredClone(f.input), prepared = await preview(input);
@@ -346,7 +346,7 @@ test("changed original receipt ownership while source review is held cannot be a
   } finally { gate.resolve(); t.mock.restoreAll(); await f.close(); }
 });
 
-test("actual generated role inputs/results survive source deletion and service reopen without a checkout or model preparation", { skip: process.platform !== "darwin" }, async (t) => {
+test("actual generated role inputs/results survive source deletion and service reopen without a checkout or model preparation", async (t) => {
   const f = await fixture(); let reopened: Awaited<ReturnType<typeof startService>> | undefined;
   try {
     const started = await f.start(), original = await f.settled(started.id);

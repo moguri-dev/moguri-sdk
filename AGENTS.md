@@ -69,7 +69,7 @@
 - Wrap per-test timeouts and local polling deadlines in `ciTime()` from `tests/fixtures/time-scale.ts`; CI sets `MOGURI_TEST_TIME_SCALE` for slower runners. Product latency budgets go through `tests/fixtures/latency-budgets.ts` (enforced locally, including pre-tag `verify:sdk`; reported in CI and the release workflow); never scale them, retry samples or add blanket retries.
 - Releases follow `docs/releasing.md`: tag `v<version>` and let `.github/workflows/release.yml` publish to GitHub Packages and create the GitHub release. Never publish to npmjs.
 - Developer setup, layout and checks: `docs/development.md`. Contributor policy: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`.
-- Linux CI checks the portable foundation but skips macOS-only agent execution; it is not proof of Linux release readiness.
+- Local sessions are qualified on macOS and Linux (D08, `docs/platform-support.md`). Linux CI runs the suite without macOS-only skips, and the `Linux Local runtime` job qualifies the packed SDK with a real keyring; a test that stays macOS-only names its reason with `macOnly()`. Every platform switch is explicit, and an unknown platform reports not ready with a reason. There is no packaged Linux app.
 
 # Issue Tracking
 

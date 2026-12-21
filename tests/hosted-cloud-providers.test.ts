@@ -10,7 +10,7 @@ import { modelLab, parseHostedKeyArgument } from "../packages/protocol/src/index
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(90_000) };
+const mac = { timeout: ciTime(90_000) };
 type Seen = { path: string; headers: IncomingMessage["headers"]; body: Record<string, unknown> | null };
 /** Generated loopback stand-ins for the Gemini API and OpenAI-compatible chat completions (Groq, DeepSeek, Azure). No real provider is contacted. */
 async function fakeCloud() {

@@ -11,7 +11,7 @@ import { ciTime } from "./fixtures/time-scale.ts";
 type ValidationReview = Extract<CompoundResponse, { type: "compound.read" }>["pendingValidation"];
 
 test("public compound options bind the classifier and every route role before preview or paid dispatch", {
-  skip: process.platform !== "darwin", timeout: ciTime(40_000),
+  timeout: ciTime(40_000),
 }, async () => {
   const f = await compoundApiFixture({ reasoning: true, hostedRoles: true });
   try {
@@ -42,7 +42,7 @@ test("public compound options bind the classifier and every route role before pr
 });
 
 for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pattern} forwards the exact window and no manual Kupo effort to every actual role without capacity relabeling`, {
-  skip: process.platform !== "darwin", timeout: ciTime(40_000),
+  timeout: ciTime(40_000),
 }, async () => {
   const f = await compoundApiFixture({ reasoning: true, hostedRoles: true });
   try {
@@ -96,7 +96,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pa
 });
 
 for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${pattern} preserves exact pooled windows through failed draft tests and the later ${pattern === "cascade" ? "escalation" : "critic/revision"}`, {
-  skip: process.platform !== "darwin", timeout: ciTime(360_000),
+  timeout: ciTime(360_000),
 }, async () => {
   const f = await remoteCompoundFixture(pattern);
   try {
@@ -133,7 +133,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${patte
 });
 
 test("a peer journal options change during validation cannot authorize a later role or retain the old project-test review", {
-  skip: process.platform !== "darwin", timeout: ciTime(30_000),
+  timeout: ciTime(30_000),
 }, async () => {
   const f = await compoundApiFixture({ reasoning: true, hostedRoles: true });
   try {

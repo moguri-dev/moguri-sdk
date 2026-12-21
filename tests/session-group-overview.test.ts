@@ -89,7 +89,7 @@ test("a stop is reported per chat from actual outcomes and settles only when eve
 const reopen = (fixture: Awaited<ReturnType<typeof setupFixture>>) =>
   startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
 
-test("Stop group stops exactly the reviewed members through session.stop, refuses stale reviews and survives a restart without replay", { skip: process.platform !== "darwin" }, async () => {
+test("Stop group stops exactly the reviewed members through session.stop, refuses stale reviews and survives a restart without replay", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   let sdk = await new MoguriSdk(fixture.service.connection).ready(), service: Awaited<ReturnType<typeof reopen>> | undefined;
   try {

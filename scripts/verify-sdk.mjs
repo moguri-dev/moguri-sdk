@@ -3,26 +3,14 @@ import { access, mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { installPackedSdk } from "../tests/fixtures/packed-consumer.mjs";
 // CI stretches harness deadlines on slower shared runners (#1); product latency budgets are never scaled.
 const ciTime = (milliseconds) => milliseconds * Math.max(1, Number(process.env.MOGURI_TEST_TIME_SCALE) || 1);
 
 const temporary = await mkdtemp(join(tmpdir(), "moguri-sdk-consumer-"));
 let ssh, github, controllerGithub;
 try {
-  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  const archive = process.argv[2] ? resolve(process.argv[2]) :
-    join(temporary, JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", temporary], { encoding: "utf8" }))[0].filename);
-  const consumer = join(temporary, "consumer"), sdkName = manifest.name, packageRoot = join(consumer, "node_modules", sdkName);
-  await mkdir(consumer);
-  await writeFile(join(consumer, "package.json"), JSON.stringify({
-    name: "generated-moguri-sdk-consumer", private: true, type: "module",
-    dependencies: { [sdkName]: `file:${archive}` },
-    allowScripts: { ...manifest.allowScripts, [manifest.name]: true },
-  }));
-  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--no-progress"], { cwd: consumer, stdio: "inherit" });
-  execFileSync("npm", ["install-scripts", "approve", manifest.name, "--no-allow-scripts-pin"], { cwd: consumer, stdio: "inherit" });
-  execFileSync("npm", ["rebuild", manifest.name, "--no-fund", "--no-progress"], { cwd: consumer, stdio: "inherit" });
-  execFileSync("npm", ["audit", "--audit-level=moderate"], { cwd: consumer, stdio: "inherit" });
+  const { manifest, consumer, packageRoot } = await installPackedSdk(temporary, process.argv[2]), sdkName = manifest.name;
   const installedSdk = await import(pathToFileURL(join(packageRoot, "dist", "sdk", "index.mjs")).href);
   const { PROTOCOL_VERSION: installedProtocol } = installedSdk;
   const conversationNavigationAvailable = typeof installedSdk.conversationNavigation === "function";

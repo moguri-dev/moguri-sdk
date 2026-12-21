@@ -391,7 +391,7 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
   } finally { await fixture.close(); }
 });
 
-test("Claude Agent runs a group chat from its Moguri folder and each write is authorized as the repository it lands in", { skip: process.platform !== "darwin", timeout: ciTime(90_000) }, async () => {
+test("Claude Agent runs a group chat from its Moguri folder and each write is authorized as the repository it lands in", { timeout: ciTime(90_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "-c", "commit.gpgsign=false", ...args]);

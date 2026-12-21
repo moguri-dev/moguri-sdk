@@ -67,7 +67,7 @@ async function patchUpdate(answer: (attempt: number, response: Response, progres
   } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
 }
 
-test("a patch resumes after a dropped connection and an expired link instead of downloading the whole archive", { skip: process.platform !== "darwin" }, async () => {
+test("a patch resumes after a dropped connection and an expired link instead of downloading the whole archive", async () => {
   const progress: (UpdateProgress | undefined)[] = [];
   const { update, ranges, full } = await patchUpdate(async (attempt, response, current) => {
     progress.push(current);
@@ -84,7 +84,7 @@ test("a patch resumes after a dropped connection and an expired link instead of 
   assert.deepEqual([progress[0]?.phase, progress[0]?.totalBytes], ["patching", 0], "reading the index never shows 0% of the whole archive");
 });
 
-test("a patch whose connection stays quiet fails with the next step instead of starting a larger download", { skip: process.platform !== "darwin" }, async () => {
+test("a patch whose connection stays quiet fails with the next step instead of starting a larger download", async () => {
   const { update, full } = await patchUpdate(() => new Promise<Response>(() => undefined));
   assert.equal(update.status, "failed"); assert.match(update.diagnostic!, /GitHub stopped sending.*check your connection/i); assert.equal(full, 0);
 });

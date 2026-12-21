@@ -23,7 +23,7 @@ async function trustedFixture() {
   return { ...f, sdk, git, projectId, call, close: async () => { sdk.disconnect(); await f.close(); } };
 }
 
-test("actual-user repository trust runs an existing exact script without model assessment and remains separate from execution approval", { skip: process.platform !== "darwin" }, async () => {
+test("actual-user repository trust runs an existing exact script without model assessment and remains separate from execution approval", async () => {
   const f = await trustedFixture();
   try {
     const { preview } = await f.sdk.repositoryTrust.preview(f.projectId);
@@ -48,7 +48,7 @@ test("actual-user repository trust runs an existing exact script without model a
   } finally { await f.close(); }
 });
 
-test("new, changed, third-party and dependency-drifted scripts do not inherit an existing repository trust baseline", { skip: process.platform !== "darwin" }, async () => {
+test("new, changed, third-party and dependency-drifted scripts do not inherit an existing repository trust baseline", async () => {
   const f = await trustedFixture();
   try {
     const { preview } = await f.sdk.repositoryTrust.preview(f.projectId);
@@ -104,7 +104,7 @@ test("trust approval rejects stale previews and concurrent decisions; failed per
   } finally { second.disconnect(); await f.close(); }
 });
 
-test("repository trust follows exact existing source into a service-owned worktree without granting the base checkout", { skip: process.platform !== "darwin" }, async () => {
+test("repository trust follows exact existing source into a service-owned worktree without granting the base checkout", async () => {
   const f = await trustedFixture();
   try {
     const { preview } = await f.sdk.repositoryTrust.preview(f.projectId);
@@ -143,7 +143,7 @@ test("the actual TUI repo-trust command retains only its explicit original basel
   } finally { await f.close(); }
 });
 
-test("revoking a trusted baseline while Manual approval waits prevents that original script from starting", { skip: process.platform !== "darwin" }, async () => {
+test("revoking a trusted baseline while Manual approval waits prevents that original script from starting", async () => {
   const f = await trustedFixture();
   try {
     await f.sdk.repositoryTrust.trust((await f.sdk.repositoryTrust.preview(f.projectId)).preview);
@@ -158,7 +158,7 @@ test("revoking a trusted baseline while Manual approval waits prevents that orig
   } finally { await f.close(); }
 });
 
-test("trusted entrypoints cannot lift a hard execution denial even under explicitly selected Autopilot", { skip: process.platform !== "darwin" }, async () => {
+test("trusted entrypoints cannot lift a hard execution denial even under explicitly selected Autopilot", async () => {
   const f = await trustedFixture();
   try {
     await f.sdk.repositoryTrust.trust((await f.sdk.repositoryTrust.preview(f.projectId)).preview);
@@ -191,7 +191,7 @@ test("a trust preview or project identity from another profile cannot authorize 
   } finally { await f.close(); }
 });
 
-test("trusted attempts retain their original source through restart without execution replay or filesystem substitution", { skip: process.platform !== "darwin" }, async () => {
+test("trusted attempts retain their original source through restart without execution replay or filesystem substitution", async () => {
   const f = await trustedFixture();
   let service: Awaited<ReturnType<typeof startService>> | undefined, sdk: MoguriSdk | undefined;
   try {
@@ -211,7 +211,7 @@ test("trusted attempts retain their original source through restart without exec
   } finally { sdk?.disconnect(); await service?.close(); await f.close(); }
 });
 
-test("a trusted baseline cannot bypass a later exact unsafe assessment or fabricate its separate user force", { skip: process.platform !== "darwin" }, async () => {
+test("a trusted baseline cannot bypass a later exact unsafe assessment or fabricate its separate user force", async () => {
   const f = await scriptReviewFixture({ unsafe: true, attemptUnsafe: true, autopilot: true, trustAttemptAfterReview: true });
   try {
     initializeGeneratedRepository(f.project, ["fixture.txt", "generated-script.sh"]);

@@ -39,7 +39,7 @@ test("the complete shared slash catalog lists builtins first and every fresh con
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("side admission rolls back creation, queued prompt and main consumption together, then a lost receipt cannot replay after restart", { skip: process.platform !== "darwin" }, async () => {
+test("side admission rolls back creation, queued prompt and main consumption together, then a lost receipt cannot replay after restart", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -65,7 +65,7 @@ test("side admission rolls back creation, queued prompt and main consumption tog
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("side prompt admission preserves an existing side draft, consumes only the exact main slash draft and never runs the main model", { skip: process.platform !== "darwin" }, async () => {
+test("side prompt admission preserves an existing side draft, consumes only the exact main slash draft and never runs the main model", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();

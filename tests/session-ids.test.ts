@@ -13,7 +13,7 @@ test("short session IDs resolve only unique prefixes and prompt mentions keep fu
   assert.deepEqual(sessionReferences(`Compare :f85ac32b, ${sessions[2]!.id} and commit 0621f228 or a:0621f228.`), [":f85ac32b", sessions[2]!.id]);
 });
 
-test("slash commands report and accept the short session ID without attaching an ambiguous match", { skip: process.platform !== "darwin" }, async () => {
+test("slash commands report and accept the short session ID without attaching an ambiguous match", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const source = (await sdk.sessions.create(fixture.session().projectId, "Generated short-ID source")).id!;

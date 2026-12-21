@@ -13,7 +13,7 @@ import { ciTime } from "./fixtures/time-scale.ts";
 /** macOS assigns new device numbers at boot; a retained identity from before a reboot differs only in `device`. */
 const renumbered = <T extends { device: string }>(identity: T): T => ({ ...identity, device: String(BigInt(identity.device) + 7n) });
 
-test("a project-free chat's Home survives a reboot device renumbering but not a re-created directory", { skip: process.platform !== "darwin" }, async () => {
+test("a project-free chat's Home survives a reboot device renumbering but not a re-created directory", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-home-"))), home = join(directory, "home");
   try {
     await mkdir(home);
@@ -24,7 +24,7 @@ test("a project-free chat's Home survives a reboot device renumbering but not a 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a managed worktree recorded before a reboot stays usable after restart when only its device number changed", { skip: process.platform !== "darwin", timeout: ciTime(30_000) }, async () => {
+test("a managed worktree recorded before a reboot stays usable after restart when only its device number changed", { timeout: ciTime(30_000) }, async () => {
   const fixture = await setupFixture();
   let sdk = await new MoguriSdk(fixture.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

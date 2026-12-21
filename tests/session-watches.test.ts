@@ -280,7 +280,7 @@ test("prompts carry their own local clock and rebuild to the same text; slash co
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a timer's script runs under the approval rules of that moment", { skip: process.platform !== "darwin", timeout: ciTime(60_000) }, async () => {
+test("a timer's script runs under the approval rules of that moment", { timeout: ciTime(60_000) }, async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ responseMode: "text", platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready(), output = join(fixture.project, "generated-timer.txt");
   try {

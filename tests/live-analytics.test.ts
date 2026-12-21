@@ -90,7 +90,7 @@ test("live analytics forgets old, archived, deleted and over-cap data and only k
   assert.equal(analytics.overview().sessions.length, 1, "Only the still-active snapshot session reappears after close; its retained events are gone.");
 });
 
-test("live analytics reads a real generated turn through the SDK without appending durable events and drops it on archive", { skip: process.platform !== "darwin", timeout: ciTime(30_000) }, async () => {
+test("live analytics reads a real generated turn through the SDK without appending durable events and drops it on archive", { timeout: ciTime(30_000) }, async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();

@@ -59,7 +59,7 @@ test("Playwright refuses app path aliases before launching or typing into anothe
   } finally { await f.close(); }
 });
 
-test("actual owned Chromium acknowledges interaction and blocks unapproved HTTP and WebSocket endpoints", { skip: process.platform !== "darwin" }, async () => {
+test("actual owned Chromium acknowledges interaction and blocks unapproved HTTP and WebSocket endpoints", async () => {
   let forbiddenRequests = 0, forbiddenSockets = 0;
   const forbidden = createServer((_request, response) => { forbiddenRequests++; response.end("Generated blocked endpoint"); });
   const sockets = new WebSocketServer({ server: forbidden });
@@ -119,7 +119,7 @@ test("HTML output retains exact user/tool provenance and encrypted complete sour
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("real owned Playwright Electron actions produce actual retained screenshot bytes, not a desktop image or markup proxy", { skip: process.platform !== "darwin" }, async () => {
+test("real owned Playwright Electron actions produce actual retained screenshot bytes, not a desktop image or markup proxy", async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     await writeFile(`${f.project}/generated-app.mjs`, await readFile(new URL("./fixtures/owned-playwright-app.mjs", import.meta.url), "utf8"));
@@ -147,7 +147,7 @@ test("real owned Playwright Electron actions produce actual retained screenshot 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("a dispatched app selector failure preserves acknowledged actions, closes the known target and never reports batch success", { skip: process.platform !== "darwin" }, async () => {
+test("a dispatched app selector failure preserves acknowledged actions, closes the known target and never reports batch success", async () => {
   const f = await setupFixture(), temporary = `${f.directory}/generated-partial-app-profile`;
   try {
     await mkdir(temporary, { mode: 0o700 });

@@ -9,7 +9,7 @@ const generatedPid = 987654;
 const signalError = (code: string) => Object.assign(new Error(`Generated ${code}`), { code });
 
 test("completed macOS PTYs release their owned allocator descriptors across more than the default host capacity", {
-  skip: process.platform !== "darwin", timeout: ciTime(60000),
+  timeout: ciTime(60000),
 }, async () => {
   const completed = async () => {
     const terminal = pty.spawn("/usr/bin/true", [], { cwd: process.cwd(),

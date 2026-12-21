@@ -7,7 +7,7 @@ import { PROTOCOL_VERSION, projectEvents } from "../packages/protocol/src/index.
 import { ownedSequenceFixture } from "./fixtures/owned-sequence-api.ts";
 import { retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-state.ts";
 
-test("schema-32 role-proposal marker preserves actual owned-role inputs/results, ciphertext, plans, keys and receipts on failure and reopen", { skip: process.platform !== "darwin" }, async () => {
+test("schema-32 role-proposal marker preserves actual owned-role inputs/results, ciphertext, plans, keys and receipts on failure and reopen", async () => {
   const f = await ownedSequenceFixture({ legacyTurnCheckpointJournal: true }); let opened: EventStore | undefined;
   try {
     const created = await f.start(), sequence = await f.settled(created.id), path = f.service.store.path;
@@ -35,7 +35,7 @@ test("schema-32 role-proposal marker preserves actual owned-role inputs/results,
   } finally { opened?.close(); await f.close(); }
 });
 
-test("legacy fixtures reject new candidate role origin instead of relabeling it as schema 32", { skip: process.platform !== "darwin" }, async () => {
+test("legacy fixtures reject new candidate role origin instead of relabeling it as schema 32", async () => {
   const patch = { kind: "patch" as const, summary: "Generated immutable role source.", edits: [
     { path: "fixture.txt", baseDigest: digest("generated original\n"), text: "Generated role migration bytes.\n" },
   ] }, f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) });

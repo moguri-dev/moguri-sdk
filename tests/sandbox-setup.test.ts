@@ -13,7 +13,7 @@ import { readSandboxDistribution, distributionConfiguration } from "../apps/serv
 import { sandboxInstallerScript } from "../apps/service/src/sandbox-installer.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(20_000) };
+const native = { timeout: ciTime(20_000) };
 /** Generated stand-in for GitHub's public SendBox repository at sendbox-dev/sendbox and its immutable repository ID. */
 const repositoryPath = "https://api.github.com/repos/sendbox-dev/sendbox", movedBase = "https://api.github.com/repositories/1196009341";
 const currentRepository = (input: unknown): Response | null =>

@@ -52,7 +52,7 @@ test("versioned context contracts reject missing, duplicate, forward and router-
   } finally { await f.close(); }
 });
 
-test("the actual owned worker enforces exact role contracts and keeps router explanations out of every later selected context", { skip: process.platform !== "darwin" }, async () => {
+test("the actual owned worker enforces exact role contracts and keeps router explanations out of every later selected context", async () => {
   const f = await roleContractFixture();
   try {
     const created = await f.run(), record = await f.settled(created.id);
@@ -75,7 +75,7 @@ test("the actual owned worker enforces exact role contracts and keeps router exp
   } finally { await f.close(); }
 });
 
-test("a malformed router, foreign patch or explicit critic rejection is retained and charged before halting the real worker", { skip: process.platform !== "darwin" }, async () => {
+test("a malformed router, foreign patch or explicit critic rejection is retained and charged before halting the real worker", async () => {
   for (const failure of ["router", "patch", "critic"] as const) {
     const f = await roleContractFixture();
     try {
@@ -104,7 +104,7 @@ test("selected future context reserves the exact complete escaping of permitted 
   } finally { await f.close(); }
 });
 
-test("original version-1 owned roles remain uncontracted and keep their exact original retained input semantics", { skip: process.platform !== "darwin" }, async () => {
+test("original version-1 owned roles remain uncontracted and keep their exact original retained input semantics", async () => {
   const f = await ownedSequenceFixture();
   try {
     const created = await f.start(), record = await f.settled(created.id), read = await f.sdk.roleSequences.contract(record.id, 1);
@@ -114,7 +114,7 @@ test("original version-1 owned roles remain uncontracted and keep their exact or
   } finally { await f.close(); }
 });
 
-test("a failed atomic contracted-result journal retains unknown paid ownership and cannot prepare a later role", { skip: process.platform !== "darwin" }, async () => {
+test("a failed atomic contracted-result journal retains unknown paid ownership and cannot prepare a later role", async () => {
   const f = await roleContractFixture();
   try {
     let observations = 0;
