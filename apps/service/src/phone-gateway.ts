@@ -459,7 +459,7 @@ export class PhoneGateway {
    * sessions from GitHub items and cancelling such a change. The service rechecks the same revision, so a later change is a conflict.
    */
   private async commandTarget(device: PhoneDeviceRecord, command: CommandEnvelope["command"]): Promise<void> {
-    if (command.type === "session.create" && command.overrides) {
+    if (command.type === "session.create" && command.overrides && Object.keys(command.overrides).length) {
       if (!this.host.startup) throw new MoguriError("phone_scope", "A paired phone cannot choose a new session's options here. Use Moguri on your computer.", 403);
       await this.host.startup(device.profileId, command.projectId ?? null, command.overrides);
     } else if (command.type === "session.configure" || command.type === "message.send") {

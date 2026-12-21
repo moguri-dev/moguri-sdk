@@ -542,7 +542,30 @@ for a free chat), `queue.add` (without `client`), `queue.edit` (without
 panes: `PHONE_PANE_COMMAND_TYPES`, `PHONE_QUERY_TYPES` with `phoneQueryViolation`,
 `PHONE_GITHUB_RESOURCES` and `PHONE_GITHUB_ACTIONS`. `PhoneNotification` gains the
 kind `stopped` and, while `notifications.previewContent` is on, `title` and
-`body`; `phoneNotificationKind` now takes the attention entry. Routes, events and threat model:
+`body`; `phoneNotificationKind` now takes the attention entry.
+
+Protocol 137 (D113) widens the scope in three ways:
+
+- **Session options.** `session.create` accepts `overrides` and
+  `session.configure` is in scope, both limited to `PHONE_CONTROL_KEYS` (`env`,
+  `modelId`, `modelOptions`, `preferredThinkingEffort`, `budget`, `kupoMode`).
+  `phoneOverridesViolation(overrides)` and
+  `phoneControlsViolation(current, requested)` say why a choice is refused;
+  the second needs the session's controls, because `PHONE_LOCKED_CONTROL_KEYS`
+  (`autonomy`, `automaticApprovals`, `verbosity`) must keep their values.
+  `rememberModelSelection`, `session.autonomy`, `session.yolo` and prompt text
+  that is `/yolo` or `/autonomy` (`phoneSlashViolation`) stay refused.
+  `modelsForEnv(snapshot.provider.models, env)` lists the selectable models;
+  the reads `routing.options` and `routing.modes` cover a Kupo session.
+- **Ask Moguri.** `session.create` with `projectId: null` and
+  `reference: "moguri"`, the command behind `sessions.askMoguri()`.
+- **Attachments.** `PHONE_ATTACHMENT_COMMAND_TYPES`: `attachment.image.add`,
+  `attachment.paste.add`, `attachment.document.cancel` and the new
+  `attachment.upload.add`, plus the read `attachment.staged` and `queue.edit`
+  with `attachments`. Only `PHONE_UPLOAD_COMMAND_TYPES` may exceed 1 MiB, up
+  to `PHONE_UPLOAD_BODY_BYTES`.
+
+Routes, limits, error codes and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)
@@ -1688,7 +1711,17 @@ gives a queued prompt's editor the same behavior: `start(source, options)`
 returns the capture, whose `captured` promise holds the attachments to pass to
 `addCapture` and `prompts.edit`.
 
+`attachments.upload(sessionId, data, name)`, `attachments.queued.upload(...)` and
+the `DraftEditor` source `{ kind: "upload", data, name }` send a file as
+canonical base64 bytes with its own name (`attachment.upload.add`, protocol
+137). They are for a client that cannot name a path on the computer, such as the
+mobile client. The name's extension selects the kind as `attachments.file` does
+in `auto` mode: PDF, DOCX and XLSX become documents (8 MiB), PNG, JPEG and WebP
+become images (8 MiB), anything else is UTF-8 text (128 KiB). Videos and names
+with a folder are refused (`attachment_upload`).
+
 At protocol level, the capture commands (`attachment.file.add`,
+`attachment.upload.add`,
 `attachment.image.add`, `attachment.paste.add`, `attachment.folder.add`,
 `attachment.github.add`, `attachment.session.add` and `attachment.add`) accept
 `stage: "draft"`. The draft is then unchanged until a `draft.save` lists what

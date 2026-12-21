@@ -116,6 +116,10 @@ test("a paired phone chooses model, effort, Env and budget for new and running s
     assert.deepEqual(await refusal(await command(origin, device.token, { ...stale, sessionId: "generated-missing-session" })), [404, "not_found"]);
     assert.equal((await command(origin, device.token, { ...stale, expectedRevision: before.revision })).status, 200);
     assert.deepEqual([running().controls.modelId, running().controls.autonomy, running().controls.env], [model.id, before.controls.autonomy, "Local"]);
+    const pool = await (await query(origin, device.token, { type: "routing.options", sessionId: plain.id })).json() as { report: { available: boolean; diagnostic: string | null } };
+    assert.equal(pool.report.available, false, "pool options exist only for a Kupo session");
+    assert.match(String(pool.report.diagnostic), /Select Kupo/);
+    assert.equal((await query(origin, device.token, { type: "routing.modes", sessionId: plain.id })).status, 200);
     const tuned = running();
     assert.equal((await command(origin, device.token, { type: "session.configure", sessionId: plain.id, expectedRevision: tuned.revision,
       controls: { ...tuned.controls, modelOptions: { thinkingEffort: effort }, budget } })).status, 200);

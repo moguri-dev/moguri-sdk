@@ -1,7 +1,8 @@
 # Phone gateway
 
 Protocol 127, decision D86; terminals and notifications in D99, session panes
-and notification content in D109. The phone gateway lets the Moguri mobile client
+and notification content in D109, session options, Ask Moguri and attachments
+in D113 (protocol 137). The phone gateway lets the Moguri mobile client
 (moguri-dev/moguri-mobile-client) steer sessions from a phone without ever
 holding the main service token.
 
@@ -38,8 +39,8 @@ they also need `Authorization: Bearer <device token>` and
 | Route | Purpose |
 |---|---|
 | `POST /phone/v1/pair` | `{ code, deviceName, protocolVersion }` → `{ deviceId, token, profileId, protocolVersion }` |
-| `GET /phone/v1/snapshot` | The paired profile's snapshot |
-| `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope (`PHONE_COMMAND_TYPES`, below); anything else is refused with `phone_scope` before schema validation |
+| `GET /phone/v1/snapshot` | The paired profile's whole snapshot, unfiltered (see "Snapshot") |
+| `POST /phone/v1/commands` | A `CommandEnvelope` within the phone scope (`PHONE_COMMAND_TYPES`, below); anything else is refused with `phone_scope` before schema validation. The body is at most 1 MiB, or 12 MiB plus 64 KiB for `attachment.image.add` and `attachment.upload.add` (`body_limit`, 413) |
 | `POST /phone/v1/command-receipt` | The exact receipt of a phone-scope command |
 | `POST /phone/v1/device/revoke` | The phone unpairs itself |
 | `POST /phone/v1/query` | One allowlisted read (`PHONE_QUERY_TYPES`, below); anything else is refused with `phone_scope` before schema validation |
@@ -56,24 +57,127 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 
 | Command | Allowed fields and refusals |
 |---|---|
-| `session.create` | Only `projectId`: an existing project ID or `null` for a free chat. Any other field (title, workspace mode, overrides, groups, folders, `reference`) is refused, so the session gets the defaults set on the computer. |
-| `draft.save`, `message.send` | As on the computer. |
-| `queue.add` | Queue a prompt or slash command without the shared draft. `client` is refused; the gateway records the device as provenance. |
+| `session.create` | `projectId`: an existing project ID or `null` for a free chat. `overrides` with the session options below. `reference: "moguri"` with `projectId: null` starts Ask Moguri. Any other field (title, workspace mode, groups, folders) is refused. |
+| `session.configure` | The session options below, at the session's exact `expectedRevision`. `rememberModelSelection` is refused. |
+| `draft.save` | As on the computer, with attachments the service captured (see "Attachments"). |
+| `message.send` | As on the computer. A draft that is `/yolo` or `/autonomy` is refused. |
+| `queue.add` | Queue a prompt or slash command without the shared draft. `client` is refused; the gateway records the device as provenance. `/yolo` and `/autonomy` are refused. |
 | `queue.send-now`, `queue.reorder`, `queue.remove` | As on the computer, at the exact queue revision. |
-| `queue.edit` | Text only; `attachments` is refused. |
+| `queue.edit` | Text and `attachments` the service captured for that prompt. `/yolo` and `/autonomy` are refused. |
+| `attachment.image.add`, `attachment.paste.add`, `attachment.upload.add`, `attachment.document.cancel` | Content only; see "Attachments". |
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. |
-
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
 
 Everything else is refused, including settings, the settings file's export and
-import, permissions, policy, credentials, provider login, autonomy or Env
-changes and session deletion.
+import, permissions, policy, credentials, provider login, autonomy changes
+(`session.autonomy`, `session.yolo`), the model remembered for new chats and
+session deletion.
 
 Error codes: `identity_not_allowed`, `origin_denied`, `device_unknown`,
 `device_revoked`, `device_identity`, `device_profile`, `pairing_code`,
-`protocol_mismatch`, `phone_scope`, `phone_device_limit`.
+`protocol_mismatch`, `phone_scope`, `phone_device_limit`, `body_limit`. A
+command inside the scope fails with the same codes as on the computer.
+
+### Session options (protocol 137, D113)
+
+A phone may choose these controls for a new session (`session.create`
+`overrides`) and change them on a running one (`session.configure`
+`controls`):
+
+| Control | Checked by the service |
+|---|---|
+| `modelId` | Must be in `snapshot.provider.models` and offered in the session's Env, else `model_unavailable` or `model_env` (409). A disabled or missing model is never replaced by another one. `null` clears the model. |
+| `modelOptions.thinkingEffort`, `modelOptions.contextWindow`, `preferredThinkingEffort` | Must fit the selected model, else `model_thinking` or `model_context` (400). Choosing another model without an effort keeps the session's preferred effort where the new model supports it. |
+| `kupoMode` | Only with the `kupo` model. |
+| `env` | Must be in the profile's allowed-Env policy (`env_denied`, 403) and ready (`env_unavailable`, 409). |
+| `budget` | `{ kind: "unlimited" }`, or `{ kind: "limited", tokens?, usd?, basis: "estimate" }` with at least one limit (`budget_policy`, 409; `budget_limit`, 400). The profile's own budgets still apply on top. |
+
+`autonomy`, `automaticApprovals` and `verbosity` are refused in `overrides`.
+`session.configure` carries the whole controls, so the phone sends the
+session's current values for those three; a different value is refused with
+`phone_scope`. Autonomous and Autopilot approve tools without asking, so
+autonomy stays a choice made on the computer. For the same reason a phone
+cannot send `/yolo` or `/autonomy` as prompt text.
+
+`session.create` with `overrides` is checked before the session exists: a
+refused choice creates nothing. `session.configure` is refused with
+`turn_active` (409) while a turn runs and with `revision_conflict` (409) when
+`expectedRevision` is not the session's revision. The gateway compares the
+controls with the session at that revision, and the service applies the command
+only at the same revision.
+
+`rememberModelSelection` is refused on purpose. It saves the profile's
+last-used model, which new chats on the computer start with, so a phone's choice
+stays in its own session.
+
+**Where the choices come from.** `snapshot.provider.models` lists the models
+that are enabled and available now. `modelsForEnv(models, env)` keeps those a
+session in that Env can select. A model's `thinkingLevels` are its valid
+efforts and `modelContextWindows(model)` its valid context windows.
+`snapshot.provider.catalogue` also lists disabled and unavailable models, which
+cannot be selected. `snapshot.policy.allowedEnvs` and `snapshot.capabilities`
+say which Envs are allowed and ready. The synthetic `kupo` model has no fixed
+effort or window list: for a session that selected it, the reads
+`routing.options` and `routing.modes` return the pool's efforts, context
+windows and modes. For any other session the `routing.options` report has
+`available: false` and a diagnostic. `selectModelControls` and `supportedThinkingEffort` from
+the protocol package do the same clamping as the service.
+
+### Ask Moguri (protocol 137, D113)
+
+`session.create` with `projectId: null` and `reference: "moguri"` starts the
+same chat as the desktop's Ask Moguri: a free chat in the bundled Moguri docs
+and code. `overrides` may carry the session options above. It needs the Local
+Env (`moguri_reference_env`, 409) and a build that bundles the docs
+(`moguri_reference_missing`, 409). After that it is an ordinary session, used
+with the commands above. `isAskMoguriSession(session)` recognizes it, and
+`moguriReportDraft` and `moguriIssueUrl` turn a bug report the chat drafted
+into an issue link, as on the desktop.
+
+Nothing else was added for it. The `moguri.diagnostics` and `moguri.report`
+reads are the chat's own tools and stay refused for the phone, like every
+settings, permission and policy command.
+
+### Attachments (protocol 137, D113)
+
+A phone attaches content, never a path on the computer:
+
+| Command | Content and limits |
+|---|---|
+| `attachment.image.add` | `data` (canonical base64) and `name`. A single-frame PNG, JPEG or WebP up to 8 MiB and 16 million pixels, stored as PNG (`attachment_image`, `attachment_image_limit`). |
+| `attachment.upload.add` | `data` (canonical base64) and `name`, the file's own name without a folder (`attachment_upload`). The extension selects the kind: `.png`, `.jpg`, `.jpeg` and `.webp` are images with the limits above; `.pdf`, `.docx` and `.xlsx` are parsed documents up to 8 MiB, with an optional `captureId` for `attachment.document.cancel`; anything else is UTF-8 text without NUL up to 128 KiB (`file_limit`). Videos are refused. |
+| `attachment.paste.add` | `text` of more than 50 lines and up to 128 KiB, kept as a file. |
+| `attachment.document.cancel` | Stops a document capture by its `captureId`. |
+
+Each takes `sessionId`, `expectedRevision` and either `stage: "draft"` (the
+composer; `expectedRevision` is not checked) or `queueItemId` (a queued prompt;
+`expectedRevision` is the queue revision). The reply's `id` is the capture. The
+read `attachment.staged { sessionId, captureId, queueItemId? }` returns its
+attachments, and a `draft.save` or `queue.edit` that lists them keeps them.
+The service accepts only attachments it captured for that draft or prompt or
+that the session already holds (`attachment_denied`, 403). A message holds at
+most 16 attachments and 12 MiB (`attachment_limit`). The draft's attachments
+are in `snapshot.sessions[].draft.attachments`; saving the draft without one
+removes it. `message.send` then sends the draft with its attachments, and
+answers `document_pending` (409) while a document is still being parsed.
+
+Refused: `attachment.add` (a project path), `attachment.file.add` (a path on
+the computer), `attachment.folder.add`, `attachment.github.add`,
+`attachment.session.add`, their previews and path reads, and `attachment.read`
+and the document reads, which would return the content of attachments made on
+the computer.
+
+### Snapshot
+
+`GET /phone/v1/snapshot` and the event stream return what the main listener
+returns for the paired profile. Nothing is trimmed for a phone: it receives
+every session with its controls and transcript, the saved defaults, the provider
+state and model catalogue, the policy, the Env capabilities and the settings.
+The mobile client needs most of it to draw sessions and pickers, and a phone
+that can prompt an agent can read the same data through it. Credentials are
+never in a snapshot. Trimming it to a phone view is an open decision (D113).
 
 ## Events
 
@@ -112,7 +216,9 @@ with `terminal.read`, plus `activity.list` and `activity.read` limited to
 The mobile client shows a session's Code change, Files, Plan, Work item, Side
 chat and Insights panes. Their reads and changes are listed one by one in
 `packages/protocol/src/phone-panes.ts`. They do not need the `terminals` switch:
-pairing a phone already lets it prompt the agent in the same workspace.
+pairing a phone already lets it prompt the agent in the same workspace. The
+reads `attachment.staged`, `routing.options` and `routing.modes` (protocol 137)
+do not need it either; see "Attachments" and "Session options".
 
 Every read runs in the paired profile through the same service path as on the
 computer, with the same root containment, denied folders, size limits and
