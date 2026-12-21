@@ -405,6 +405,8 @@ export class MoguriSdk extends TransportClient {
       return this.command({ type: "session.retry", sessionId, failureId: failure.id, expectedRevision: expectedRevision ?? failure.revision });
     },
     /** Chats a quit, restart or crash interrupted (protocol 115). */
+    /** Cancels the running turn. Resolves once the request is recorded; the turn then finishes with outcome `stopped`. */
+    stop: (sessionId: string) => this.command({ type: "session.stop", sessionId }),
     interrupted: () => interruptedSessions(this.getState().snapshot?.sessions ?? []),
     /** Release the chat's waiting prompts and, when a turn was running, queue the continue workflow ahead of them. */
     continueInterrupted: (sessionId: string) => this.command({ type: "session.continue", sessionId }),

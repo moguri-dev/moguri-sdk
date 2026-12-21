@@ -18,7 +18,10 @@ export async function retentionKey(path: string, injected?: Buffer): Promise<{ k
   }
   const entry = new AsyncEntry("dev.moguri.profile.default.retention", id, { linux: { store: "secret-service" } });
   const signal = AbortSignal.timeout(15_000);
-  const existing = await entry.getPassword(signal);
+  const keychain = <T>(operation: Promise<T>) => operation.catch((error: unknown) => {
+    throw new Error(`Moguri could not use the OS keychain for its store key: ${error instanceof Error ? error.message : String(error)}. Unlock the login keychain on macOS; on Linux start and unlock a Secret Service provider such as GNOME Keyring on the session D-Bus. An embedded runtime that needs no durable credentials can start with createRuntime({ secrets: "memory" }). Local data was preserved.`, { cause: error });
+  });
+  const existing = await keychain(entry.getPassword(signal));
   if (existing) {
     const key = Buffer.from(existing, "base64");
     if (key.byteLength !== 32 || key.toString("base64") !== existing) throw new Error("Moguri's retention key is invalid. Restore its OS-keychain entry; do not delete local state.");
@@ -28,6 +31,6 @@ export async function retentionKey(path: string, injected?: Buffer): Promise<{ k
   try { if (Number(check.prepare("PRAGMA user_version").get()?.user_version) >= 4) throw new Error("Moguri's retention key is missing. Unlock or restore the OS keychain; local data was preserved."); }
   finally { check.close(); }
   const key = randomBytes(32);
-  await entry.setPassword(key.toString("base64"), signal);
+  await keychain(entry.setPassword(key.toString("base64"), signal));
   return { key, id };
 }
