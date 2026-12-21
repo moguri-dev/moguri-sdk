@@ -12,6 +12,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { readSandboxDistribution, distributionConfiguration } from "../apps/service/src/sandbox-distribution.ts";
 import { sandboxInstallerScript } from "../apps/service/src/sandbox-installer.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 const native = { timeout: ciTime(20_000) };
 /** Generated stand-in for GitHub's public SendBox repository at sendbox-dev/sendbox and its immutable repository ID. */
@@ -47,7 +48,7 @@ test("administrator installation uses a fixed side-by-side no-script package and
   assert.throws(() => sandboxInstallerScript({ ...request, version: "0.2.7; generated-command" }), /schema/);
 });
 
-test("SDK managed setup needs exact explicit review, preserves user defaults, and never imports or qualifies on stale approval", native, async (context) => {
+test("SDK managed setup needs exact explicit review, preserves user defaults, and never imports or qualifies on stale approval", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async (context) => {
   const generated = await generatedSandboxDistribution(); let imports = 0, installs = 0, probes = 0;
   const fixture = await setupFixture({ platform: { sandbox: { distribution: generated.directory, setup: {
     automatic: false, installed: async () => true, importImage: async () => { imports++; }, install: async () => { installs++; },
@@ -79,7 +80,7 @@ test("SDK managed setup needs exact explicit review, preserves user defaults, an
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
 });
 
-test("cancelled image admission retains a partial owned operation and does not change settings or replay installation", native, async () => {
+test("cancelled image admission retains a partial owned operation and does not change settings or replay installation", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async () => {
   const generated = await generatedSandboxDistribution(), entered = Promise.withResolvers<void>(); let imports = 0;
   const fixture = await setupFixture({ platform: { sandbox: { distribution: generated.directory, setup: { automatic: false,
     installed: async () => true, importImage: async (_path, signal) => {
@@ -98,7 +99,7 @@ test("cancelled image admission retains a partial owned operation and does not c
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
 });
 
-test("an explicitly saved unsupported older release is blocked, never upgraded or enabled without exact bundled review", native, async () => {
+test("an explicitly saved unsupported older release is blocked, never upgraded or enabled without exact bundled review", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async () => {
   const generated = await generatedSandboxDistribution(); let imports = 0, installs = 0;
   const fixture = await setupFixture({ platform: { sandbox: { distribution: generated.directory, setup: { automatic: false,
     installed: async () => true, importImage: async () => { imports++; }, install: async () => { installs++; },
@@ -120,7 +121,7 @@ test("an explicitly saved unsupported older release is blocked, never upgraded o
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
 });
 
-test("public release checks use no private credential and never replace the user's configured version", native, async () => {
+test("public release checks use no private credential and never replace the user's configured version", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async () => {
   const generated = await generatedSandboxDistribution(), requested: string[] = [];
   const fixture = await setupFixture({ platform: { sandbox: { distribution: generated.directory, setup: { automatic: false,
     fetch: async (input, init) => {
@@ -140,7 +141,7 @@ test("public release checks use no private credential and never replace the user
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
 });
 
-test("an eligible release without a digest fails visibly rather than reporting a clean update check", native, async () => {
+test("an eligible release without a digest fails visibly rather than reporting a clean update check", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async () => {
   const generated = await generatedSandboxDistribution();
   const fixture = await setupFixture({ platform: { sandbox: { distribution: generated.directory, setup: { automatic: false,
     fetch: async (input) => movedRepository(input) ?? Response.json([{ id: 101, tag_name: "v0.2.8", draft: false, prerelease: false, published_at: "2026-01-01T00:00:00.000Z",
@@ -153,7 +154,7 @@ test("an eligible release without a digest fails visibly rather than reporting a
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
 });
 
-test("a public runtime update is unpacked, signature-checked and prepared for separate review without changing the selected version", native, async () => {
+test("a public runtime update is unpacked, signature-checked and prepared for separate review without changing the selected version", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async () => {
   const generated = await generatedSandboxDistribution(), pair = generateKeyPairSync("ed25519");
   const key = pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32), sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
   generated.distribution.vendor.keySha256 = sha(key);

@@ -8,6 +8,7 @@ import { pinnedInstalledApplication, translocationOrigin, verifyBundleIdentity }
 import { stageUpdateArchive } from "../apps/service/src/update-archive.ts";
 import { generatedZip } from "./fixtures/documents.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 test("update extraction rejects traversal, collisions, links to outside bytes and symlink parents before writing application code", async () => {
   for (const entries of [
@@ -27,7 +28,7 @@ test("update extraction rejects traversal, collisions, links to outside bytes an
   }
 });
 
-test("verified bundle staging preserves actual internal framework links without running downloaded code", async () => {
+test("verified bundle staging preserves actual internal framework links without running downloaded code", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-update-"));
   try {
     const generated = await generatedApplication(join(directory, "source")), archive = join(directory, "generated.zip"); await writeFile(archive, generated.archive);
@@ -43,7 +44,7 @@ test("verified bundle staging preserves actual internal framework links without 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("bundle identity accepts the embedded and installed-SDK service layouts and pins the app's own version", async () => {
+test("bundle identity accepts the embedded and installed-SDK service layouts and pins the app's own version", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-layout-"));
   try {
     const arch = process.arch === "x64" ? "x64" : "arm64";
@@ -75,7 +76,7 @@ test("a translocated app resolves to its original location from the nullfs mount
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("the pinned app is the original location of a translocated bundle, and stays translocated when that original doesn't verify", async () => {
+test("the pinned app is the original location of a translocated bundle, and stays translocated when that original doesn't verify", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-pinned-translocation-")));
   try {
     const arch = process.arch === "x64" ? "x64" : "arm64", mount = join(directory, "AppTranslocation", "A23EB23D-C0AB-4A2E-80CB-FDE8F813D91D");

@@ -14,8 +14,9 @@ import { startService } from "../apps/service/src/server.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
 import { performBundleReplacement } from "../apps/service/src/update-installer.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
-test("the actual pinned helper waits for shutdown, preserves the old bundle and recovers verified new bytes without replay or OS launch", { timeout: ciTime(30_000) }, async () => {
+test("the actual pinned helper waits for shutdown, preserves the old bundle and recovers verified new bytes without replay or OS launch", { ...macOnly("updates replace a packaged macOS app"), timeout: ciTime(30_000) }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-installer-"));
   let worker: ChildProcess | undefined, desktop: ChildProcess | undefined, sdk: MoguriSdk | undefined, restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -77,7 +78,7 @@ test("the actual pinned helper waits for shutdown, preserves the old bundle and 
   }
 });
 
-test("interruption after preserving the old app retains exact backup/candidate and never claims a completed replacement", async () => {
+test("interruption after preserving the old app retains exact backup/candidate and never claims a completed replacement", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-partial-installer-")));
   try {
     await mkdir(join(directory, "Applications"));

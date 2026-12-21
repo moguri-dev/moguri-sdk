@@ -13,6 +13,7 @@ import { GENERATED_RETENTION_KEY, setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { generatedIssueRevisions, generatedResponsiveHistory } from "./fixtures/responsive-history.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 const MiB = 1024 ** 2, GiB = 1024 ** 3;
 const run = (cwd: string, args: string[]) => execFileSync("git", ["--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Generated fixture",
@@ -27,7 +28,7 @@ async function until<T>(read: () => Promise<T | false | null | undefined>, timeo
   }
 }
 
-test("the virtual disk holds new worktrees, pauses work when full, reclaims archived pushed worktrees, resizes and turns off only when empty", async () => {
+test("the virtual disk holds new worktrees, pauses work when full, reclaims archived pushed worktrees, resizes and turns off only when empty", macOnly("virtual disks are hdiutil disk images"), async () => {
   const f = await setupFixture({ virtualDisk: { intervalMs: 100, reserve: (total) => total - 48 * MiB, resume: (total) => total - 24 * MiB } });
   const git = initializeGeneratedRepository(f.project), remote = await mkdtemp(join(tmpdir(), "moguri-generated-remote-"));
   run(remote, ["init", "--bare", "--initial-branch=main"]); git(["remote", "add", "origin", remote]); git(["push", "--quiet", "origin", "main"]);
