@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import WebSocket from "ws";
-import { GLOBAL_PROFILE_ID, PROTOCOL_VERSION, type Snapshot } from "../packages/protocol/src/index.ts";
+import { GLOBAL_PROFILE_ID, PROTOCOL_VERSION, SDK_BUILD, type Snapshot } from "../packages/protocol/src/index.ts";
 import { MoguriSdk, phoneSlash } from "../packages/sdk/src/index.ts";
 import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, harnessLimitsSchemaMarker, workspacePreferencesSchemaMarker, groupRepositoriesSchemaMarker, settingsFileSchemaMarker, groupWorkSchemaMarker, tokenlessUpdatesSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
@@ -214,4 +214,24 @@ test("protocol 127 adds the phone gateway marker and refuses phone history relab
     raw = new DatabaseSync(path); raw.exec(`PRAGMA user_version=${PROTOCOL_VERSION};`); raw.close();
     assert.throws(() => new EventStore(path, key), /Missing or invalid phone gateway schema marker/);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a paired phone reads the computer's Moguri versions with its snapshot, and nothing else about the host", async () => {
+  for (const [appVersion, app] of [["9.8.7-rc.1", "9.8.7-rc.1"], ["/Applications/Generated.app", null], [undefined, null]] as const) {
+    const fixture = await setupFixture({ responseMode: "text", phone: { port: 0, ...(appVersion ? { appVersion } : {}) } });
+    const sdk = await new MoguriSdk(fixture.service.connection).ready();
+    try {
+      const origin = await enable(sdk), device = await pair(sdk, origin), expected = { sdk: SDK_BUILD.version, app };
+      const read = await (await call(origin, "/phone/v1/snapshot", { token: device.token })).json() as Snapshot;
+      assert.deepEqual(read.hostVersions, expected);
+      const stream = events(origin, device.token);
+      try {
+        await waitFor(() => stream.frames.some((frame) => frame.type === "ready"), ciTime(5000));
+        const ready = stream.frames.find((frame) => frame.type === "ready") as { type: string; snapshot: Snapshot };
+        assert.deepEqual(ready.snapshot.hostVersions, expected, "the event stream's snapshot carries the same versions");
+      } finally { stream.socket.close(); await stream.closed; }
+      assert.equal(sdk.getState().snapshot?.hostVersions, undefined, "the computer's own snapshot is unchanged");
+      assert.equal((await call(origin, "/phone/v1/snapshot", { login: stranger, token: device.token })).status, 403);
+    } finally { sdk.disconnect(); await fixture.close(); }
+  }
 });

@@ -116,7 +116,7 @@ export * from "./git-push.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
-import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads } from "./phone-gateway.ts";
+import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 export * from "./personas.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
 export * from "./model-recovery.ts";
@@ -446,6 +446,8 @@ export interface ProviderState {
 }
 export interface Policy { revision: number; allowedEnvs: Controls["env"][] }
 export interface Snapshot extends PlatformSnapshot {
+  /** Set only on the snapshot a paired phone reads (D113). */
+  hostVersions?: PhoneHostVersions;
   chatTitles?: ChatTitleRecord[];
   sessionTelemetry: Record<string, SessionTelemetry>;
   protocolVersion: number;

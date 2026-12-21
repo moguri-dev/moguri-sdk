@@ -179,6 +179,19 @@ The mobile client needs most of it to draw sessions and pickers, and a phone
 that can prompt an agent can read the same data through it. Credentials are
 never in a snapshot. Trimming it to a phone view is an open decision (D113).
 
+The gateway adds one field, on the route and on the event stream's `ready`
+frame, so a phone can show which Moguri the computer runs:
+
+```ts
+snapshot.hostVersions: { sdk: string; app: string | null }
+```
+
+`sdk` is the service's SDK version (`source` when it runs from unbuilt
+sources). `app` is the installed Moguri app's version, or null when the service
+does not run inside the app. Anything that is not a SemVer version is withheld,
+and the computer's own snapshot does not carry the field. No path, host name,
+commit or operating system detail is included.
+
 ## Events
 
 All root-owned (`_global` profile):

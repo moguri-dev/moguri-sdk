@@ -134,6 +134,13 @@ export interface PhoneDevice {
 /** The durable device record. Only the SHA-256 digest of its bearer token is retained, never the token. */
 export interface PhoneDeviceRecord extends PhoneDevice { tokenDigest: string }
 
+/** What a paired phone learns about the computer's Moguri: version strings and nothing else (D113). */
+export interface PhoneHostVersions {
+  /** The service's SDK version, or `source` when it runs from unbuilt sources. */
+  sdk: string;
+  /** The installed Moguri app's version, or null when the service does not run inside one. */
+  app: string | null;
+}
 export interface PhoneGatewayStatus {
   revision: number;
   settings: PhoneGatewaySettings;

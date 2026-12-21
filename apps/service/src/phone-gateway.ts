@@ -2,12 +2,13 @@ import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
+import semver from "semver";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CommandSchema, defaultPhoneGatewaySettings, GithubProjectResponseSchema, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  isRecord, phoneControlsViolation, phoneSlashViolation, PHONE_UPLOAD_BODY_BYTES, PHONE_UPLOAD_COMMAND_TYPES, phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
+  isRecord, SDK_BUILD, phoneControlsViolation, phoneSlashViolation, PHONE_UPLOAD_BODY_BYTES, PHONE_UPLOAD_COMMAND_TYPES, phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
   type ControlDefaults, type PhoneNotification, type PlatformQuery, type GithubScope, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -34,6 +35,8 @@ export interface PhoneGatewayOptions {
   port?: number;
   /** The built mobile client served at `/`. Without it, `/` explains how to install one. */
   staticDir?: string;
+  /** The installed app's version, shown to paired phones. Anything but a SemVer version is withheld. */
+  appVersion?: string;
   /** Sends Web Push requests; tests supply generated responses. */
   fetch?: typeof fetch;
 }
@@ -347,7 +350,7 @@ export class PhoneGateway {
       if (!this.allowedLogin(requestLogin)) throw new MoguriError("identity_not_allowed", "This Tailscale user may not use Moguri's phone gateway. Add the login in Settings → Integrations → Phone.", 403);
       if (path === "/phone/v1/pair" && request.method === "POST") { json(200, this.pair(parse(PairSchema, await this.body(request)), requestLogin)); return; }
       const device = this.device(bearer(request), requestLogin, request.headers["x-moguri-profile"]);
-      if (path === "/phone/v1/snapshot" && request.method === "GET") { json(200, await this.host.snapshot(device.profileId)); return; }
+      if (path === "/phone/v1/snapshot" && request.method === "GET") { json(200, await this.snapshot(device)); return; }
       if (path === "/phone/v1/device/revoke" && request.method === "POST") { this.revoke(device, "device"); json(200, { revoked: true }); return; }
       if (path.startsWith("/phone/v1/push/")) {
         if (!this.settings.notifications) throw new MoguriError("phone_notifications_off", "Phone notifications are off. Turn them on in Settings → Integrations → Phone.", 403);
@@ -397,6 +400,10 @@ export class PhoneGateway {
     }
   }
 
+  /** The profile's snapshot as a phone reads it: unfiltered, plus the computer's Moguri versions. */
+  private async snapshot(device: PhoneDevice): Promise<Snapshot> {
+    return { ...await this.host.snapshot(device.profileId), hostVersions: { sdk: SDK_BUILD.version, app: semver.valid(this.options.appVersion) } };
+  }
   private pair(input: { code: string; deviceName: string; protocolVersion: number }, requestLogin: string) {
     if (input.protocolVersion !== PROTOCOL_VERSION) throw new MoguriError("protocol_mismatch", `This phone app speaks protocol ${input.protocolVersion}; Moguri speaks ${PROTOCOL_VERSION}. Update the older one.`, 409);
     const code = normalizeCode(input.code);
@@ -519,7 +526,7 @@ export class PhoneGateway {
           clearTimeout(timer);
           for (const event of replay) this.send(socket, { type: "event", event });
           this.sockets.set(socket, device);
-          this.send(socket, { type: "ready", snapshot: await this.host.snapshot(device.profileId) });
+          this.send(socket, { type: "ready", snapshot: await this.snapshot(device) });
           socket.on("message", () => socket.close(1008, "Unexpected client event."));
         } catch {
           socket.close(1008, "Authentication, profile or protocol negotiation failed.");

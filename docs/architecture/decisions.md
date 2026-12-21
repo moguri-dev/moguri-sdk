@@ -3842,6 +3842,14 @@ phone scope; D99 and D109 are unchanged.
   references and other sessions stay refused, and so does `attachment.read`.
 - **Body size.** Only the two commands that carry bytes may exceed 1 MiB, up to
   12 MiB plus 64 KiB, after the device is authenticated.
+- **Versions.** The snapshot a phone reads carries `hostVersions`: the SDK
+  version and the installed app's version or null. Version strings only, and the
+  computer's own snapshot is unchanged.
+- **First connection.** `MoguriClient.connect({ retry: true })` keeps trying
+  when the first snapshot read misses its deadline, through the event stream's
+  existing reconnect loop. Without it `connect()` rejects as before, and the
+  `request_timeout` message no longer promises a retry that only an open event
+  stream makes.
 - **Open.** The phone snapshot stays unfiltered; trimming it is a separate
   decision. Other slash commands a phone sends as text still run as they do on
   the computer (D86); limiting them to the phone scope is a separate decision.

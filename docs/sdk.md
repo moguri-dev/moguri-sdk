@@ -559,6 +559,9 @@ Protocol 137 (D113) widens the scope in three ways:
   the reads `routing.options` and `routing.modes` cover a Kupo session.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
+- **Versions.** The snapshot a phone reads carries
+  `hostVersions: { sdk, app }` (`PhoneHostVersions`): the service's SDK version
+  and the installed app's version or null. Version strings only.
 - **Attachments.** `PHONE_ATTACHMENT_COMMAND_TYPES`: `attachment.image.add`,
   `attachment.paste.add`, `attachment.document.cancel` and the new
   `attachment.upload.add`, plus the read `attachment.staged` and `queue.edit`
@@ -1492,6 +1495,14 @@ when it commits; it never sends the command again. While disconnected,
 `command()` waits up to `commandReconnectWaitMs` (default 30 seconds) for the
 event connection before refusing with `disconnected`. A missed deadline is
 `request_timeout` (D98).
+
+`connect()` rejects when its first snapshot read is refused or misses its
+deadline, and then nothing reconnects. `connect({ retry: true })` treats a
+missed deadline like a busy service instead: it resolves, the event stream
+opens and reconnects with its usual backoff until `disconnect()`, and the
+stream delivers the snapshot when the service answers. A refusal such as a
+missing profile or a revoked device still rejects. It is meant for a client
+whose computer may still be waking up, such as the mobile client.
 
 Reads use the service's deadline from `queryTimeoutMs(type)`: 30 seconds, or
 `NETWORK_QUERY_TIMEOUT_MS` (90 seconds) for `github.*`, `linear.*`, `kanban.*`

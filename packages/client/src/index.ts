@@ -58,13 +58,18 @@ export class MoguriClient {
   getState = () => this.state;
   getRequestTimings = (): ClientRequestTiming[] => structuredClone(this.requestTimings);
   private update(change: Partial<ClientState>): void { this.state = { ...this.state, ...change }; for (const listener of this.listeners) listener(); }
-  async connect(): Promise<void> {
+  /**
+   * Reads the first snapshot, then opens the event stream. With `retry`, a first read that misses its deadline is treated like
+   * a busy service: the event stream opens anyway, reconnects with its usual backoff until `disconnect()`, and delivers the snapshot.
+   */
+  async connect(options: { retry?: boolean } = {}): Promise<void> {
     this.disposed = false;
     const generation = ++this.generation;
     await this.refresh();
     if (this.disposed || generation !== this.generation) throw new ClientError("connection_cancelled", "This original client opening was cancelled. No replacement connection or input was used.");
-    if (!this.state.snapshot && this.refreshError instanceof ClientError && !(this.refreshError.status !== undefined &&
-      (this.refreshError.status >= 500 || [408, 429].includes(this.refreshError.status)))) throw this.refreshError;
+    const failure = this.refreshError;
+    if (!this.state.snapshot && failure instanceof ClientError && !(options.retry && failure.code === "request_timeout") && !(failure.status !== undefined &&
+      (failure.status >= 500 || [408, 429].includes(failure.status)))) throw failure;
     this.openSocket();
   }
   protected async request(path: string, body?: unknown, signal?: AbortSignal, connection = this.connection, timeoutMs = path === "/v1/commands" ? COMMAND_TIMEOUT_MS : 60_000): Promise<unknown> {
@@ -121,7 +126,7 @@ export class MoguriClient {
       // Chromium reports a deadline that passes while the body is read as "The user aborted a request."; name what happened instead.
       if (deadline.aborted && !(error instanceof ClientError)) throw new ClientError("request_timeout", path === "/v1/commands" ?
         "Moguri's service did not answer this change in time. Nothing was resent; its outcome is read from the command receipt." :
-        "Moguri's service took too long to answer. Nothing was changed; the request is retried when the connection is healthy.");
+        "Moguri's service took too long to answer. Nothing was changed.");
       throw error;
     } finally {
       requested.removeEventListener("abort", cancel);
