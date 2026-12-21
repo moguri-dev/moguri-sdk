@@ -1342,18 +1342,18 @@ export class EventStore {
         json_extract(data,'$.event_type') IN ('session.pr_detected','session.pr_associated') AND json_extract(data,'$.project_id') IS NULL LIMIT 1`).get()) {
         throw new Error("Actual orchestrators or group chat pull requests cannot become a pre-135 lineage. Original state was preserved.");
       }
-      if (version < 137 && marker(phoneSessionSchemaMarker) !== undefined) throw new Error("Premature phone session schema marker. Original state was preserved.");
-      if (version >= 137) require(phoneSessionSchemaMarker, "phone session");
-      if (version >= 4 && version < 137 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)
-        .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType))) {
-        throw new Error("A phone's session option or attachment commands cannot become a pre-137 lineage. Original state was preserved.");
-      }
       if (version < 136 && marker(lazyGroupSchemaMarker) !== undefined) throw new Error("Premature lazy group schema marker. Original state was preserved.");
       if (version >= 136) require(lazyGroupSchemaMarker, "lazy group");
       if (version >= 4 && version < 136 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('session.created','session.repositories_changed') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "session.created" && event.payload.pendingRepositories !== undefined ||
           event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
         throw new Error("Actual lazy group chats cannot become a pre-136 lineage. Original state was preserved.");
+      }
+      if (version < 137 && marker(phoneSessionSchemaMarker) !== undefined) throw new Error("Premature phone session schema marker. Original state was preserved.");
+      if (version >= 137) require(phoneSessionSchemaMarker, "phone session");
+      if (version >= 4 && version < 137 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType))) {
+        throw new Error("A phone's session option or attachment commands cannot become a pre-137 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)
