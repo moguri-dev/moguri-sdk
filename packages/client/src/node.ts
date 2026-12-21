@@ -1,20 +1,19 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, lstat, mkdir, open, realpath } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecord, PROTOCOL_VERSION, type Connection } from "../../protocol/src/index.ts";
-import { processMayExist, readDefaultStateLocation } from "./state-location.ts";
+import { defaultStateHome, processMayExist, readDefaultStateLocation } from "./state-location.ts";
 import { hostExecutablePath } from "./host-environment.ts";
 import { readPrivateServiceFile, readServiceGeneration, readServiceLock, SERVICE_LAUNCH_GENERATION_ENV, ServiceFileChanged, serviceFileInTransition, type PrivateServiceFile } from "./service-files.ts";
 
 export function stateDirectory(): string {
   if (process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0") return resolve(process.env.MOGURI_STATE_DIR);
   return readDefaultStateLocation()?.dataDir ?? (process.env.MOGURI_STATE_DIR ? resolve(process.env.MOGURI_STATE_DIR) :
-    process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Moguri") : join(homedir(), ".local", "state", "moguri"));
+    defaultStateHome({ mac: "Moguri", xdg: "moguri" }));
 }
 export interface ServiceUpgradeReview {
   stateDir: string; pid: number; observedProtocol: number; requiredProtocol: number; fingerprint: string; canRestart: boolean;

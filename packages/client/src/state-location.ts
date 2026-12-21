@@ -6,8 +6,17 @@ import { isAbsolute, join, resolve } from "node:path";
 import { isRecord, parse, StateLocationSchema, type StateLocation } from "../../protocol/src/index.ts";
 
 const safeId = /^[A-Za-z0-9_-]{1,128}$/;
+/**
+ * Where private state goes by default: Application Support on macOS; elsewhere the XDG state home, which is XDG_STATE_HOME when it is
+ * an absolute path and ~/.local/state otherwise. Every caller still applies the same owner and mode checks to what it finds there.
+ */
+export function defaultStateHome(name: { mac: string; xdg: string }, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform === "darwin") return join(homedir(), "Library", "Application Support", name.mac);
+  const configured = env.XDG_STATE_HOME;
+  return join(configured && isAbsolute(configured) ? configured : join(homedir(), ".local", "state"), name.xdg);
+}
 export const stateLocationDirectory = () => process.env.MOGURI_LOCATION_DIR ? resolve(process.env.MOGURI_LOCATION_DIR) :
-  process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Moguri Location") : join(homedir(), ".local", "state", "moguri-location");
+  defaultStateHome({ mac: "Moguri Location", xdg: "moguri-location" });
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
 function readPrivateJson(path: string): unknown {
   const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
