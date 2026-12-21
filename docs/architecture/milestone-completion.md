@@ -244,14 +244,12 @@ silent for 355.18 minutes. The macOS logs also retain earlier Git cleanup
 warnings; their underlying signal failure is not proven by a local pass.
 Hosted macOS capacity and Ubuntu image-transition notices remain distinct.
 
-A bounded actual Linux SDK/runtime probe reports `env_unavailable` before
-inference, with zero provider preparations: production Local supervision is
-still macOS-only. The shared generated Node fixture now supplies its explicit,
-per-controller primitive-supervision fact by default; real-platform cases
-select `nodePrimitives: false`. This is not a change
-to the production guard, Linux release support or native physical
-qualification. A separate case verifies the real platform-bound guard and
-that the generated fact cannot leak to another service.
+Local supervision is qualified on macOS and Linux (D08,
+[platform support](../platform-support.md)), so the generated fixtures run
+against the real readiness guard on both and no longer substitute a
+primitive-supervision fact on Linux. Any other platform still reports
+`env_unavailable` before inference, with zero provider preparations; a
+separate case verifies that guard.
 
 The coupled harness failures had missing acquisition cleanup and an unbounded
 public-controller readiness wait. Generated child bootstrap failure now

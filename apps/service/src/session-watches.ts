@@ -8,6 +8,7 @@ import { pullRequestLink } from "./project-integrations.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { digest } from "./store.ts";
 import { readWatch, type WatchAccess, type WatchReading } from "./watch-reads.ts";
+import { hostNoun } from "./host-platform.ts";
 
 export interface WatchScope { repository: string; head: string; root: string; access: WatchAccess }
 interface Host {
@@ -249,7 +250,7 @@ export class SessionWatchRuntime {
     if (!session) throw new MoguriError("not_found", "Session not found in the active profile.", 404);
     if (session.kind !== "agent" || session.status === "archived" || this.host.closed()) throw new MoguriError("watch_session", "Only an open chat can wait for something. Nothing was registered.", 409);
     if (this.active().filter((watch) => watch.sessionId === sessionId).length >= WATCH_LIMITS.perSession) throw new MoguriError("watch_limit", `A chat can wait for at most ${WATCH_LIMITS.perSession} things at once. Cancel one first.`, 409);
-    if (request.kind !== "timer" && session.controls.env !== "Local") throw new MoguriError("watch_env", "Waiting for GitHub works in Local chats only: Sandbox and Remote chats never use this Mac's GitHub access. Timers work everywhere.", 409);
+    if (request.kind !== "timer" && session.controls.env !== "Local") throw new MoguriError("watch_env", `Waiting for GitHub works in Local chats only: Sandbox and Remote chats never use ${hostNoun()}'s GitHub access. Timers work everywhere.`, 409);
     if (request.kind === "timer" && request.script) {
       if (session.controls.env !== "Local") throw new MoguriError("watch_script_env", "Timer scripts run in Local chats only. Nothing was registered.", 409);
       if (session.mode === "read-only" || session.readOnly || !session.projectId) throw new MoguriError("watch_script", "A timer script needs a chat that may run commands in a project. Nothing was registered.", 403);

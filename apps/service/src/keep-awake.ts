@@ -23,7 +23,7 @@ export class NativePowerDriver implements PowerDriver {
     switch (this.platform) {
       case "darwin": return this.hold("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } }, false, exited);
       case "linux": {
-        // D113. A logind idle lock, the counterpart of `caffeinate -i`. It is granted to any user, including one with no local session.
+        // D08. A logind idle lock, the counterpart of `caffeinate -i`. It is granted to any user, including one with no local session.
         const inhibit = this.inhibitPath();
         if (!inhibit) return Promise.reject(new Error(`Keeping this computer awake needs systemd-inhibit (systemd-logind), which was not found. ${NOT_AWAKE}`));
         return this.hold(inhibit, ["--what=idle", "--who=Moguri", "--why=Agents are working", "--mode=block", "/bin/sh", "-c", HOLD_WHILE_ALIVE, "sh", String(process.pid)],
