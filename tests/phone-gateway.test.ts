@@ -10,38 +10,11 @@ import { MoguriSdk, phoneSlash } from "../packages/sdk/src/index.ts";
 import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, harnessLimitsSchemaMarker, workspacePreferencesSchemaMarker, groupRepositoriesSchemaMarker, settingsFileSchemaMarker, groupWorkSchemaMarker, tokenlessUpdatesSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
+import { call, command, enable, errorCode, owner, pair } from "./fixtures/phone.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-const owner = "owner@generated.invalid", stranger = "stranger@generated.invalid";
+const stranger = "stranger@generated.invalid";
 
-async function enable(sdk: MoguriSdk, logins = [owner]) {
-  const status = (await sdk.application.phone.status()).gateway;
-  await sdk.application.phone.configure({ enabled: true, allowedLogins: logins }, status.revision);
-  const live = (await sdk.application.phone.status()).gateway;
-  assert.ok(live.listening, live.diagnostic ?? "the gateway should listen");
-  return `http://127.0.0.1:${live.listening.port}`;
-}
-const call = (origin: string, path: string, init: { method?: string; login?: string | null; token?: string; profile?: string; body?: unknown; origin?: string } = {}) =>
-  fetch(`${origin}${path}`, {
-    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-    headers: {
-      ...(init.login === null ? {} : { "Tailscale-User-Login": init.login ?? owner }),
-      ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...(init.profile ?? init.token ? { "X-Moguri-Profile": init.profile ?? "default" } : {}),
-      ...(init.origin ? { Origin: init.origin } : {}),
-      ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-  });
-const errorCode = async (response: Response) => ((await response.json()) as { error?: { code?: string } }).error?.code;
-async function pair(sdk: MoguriSdk, origin: string, name = "Generated phone", login = owner) {
-  const { code } = await sdk.application.phone.pair();
-  const response = await call(origin, "/phone/v1/pair", { login, body: { code: code.toLowerCase(), deviceName: name, protocolVersion: PROTOCOL_VERSION } });
-  assert.equal(response.status, 200);
-  return await response.json() as { deviceId: string; token: string; profileId: string; protocolVersion: number };
-}
-const command = (origin: string, token: string, value: Record<string, unknown>, id: string = crypto.randomUUID()) =>
-  call(origin, "/phone/v1/commands", { token, body: { id, profileId: "default", command: value } });
 function events(origin: string, token: string) {
   const socket = new WebSocket(`${origin.replace("http", "ws")}/phone/v1/events`, { headers: { "Tailscale-User-Login": owner } });
   const frames: { type: string }[] = [];
@@ -115,7 +88,6 @@ test("a paired phone reads and steers within its scope only, with device provena
       { type: "session.create", projectId: fixture.session().projectId, overrides: { autonomy: "Autopilot" } },
       { type: "session.create", projectId: fixture.session().projectId, reference: "moguri" },
       { type: "session.create", projectId: fixture.session().projectId, title: "Generated phone chat" }, { type: "session.create" },
-      { type: "queue.edit", sessionId: fixture.sessionId, messageId: "generated", expectedRevision: 0, text: "x", attachments: [] },
       { type: "queue.add", sessionId: fixture.sessionId, expectedRevision: 0, text: "x", client: "desktop" }]) {
       const response = await command(origin, device.token, refused);
       assert.equal(response.status, 403); assert.equal(await errorCode(response), "phone_scope");
@@ -229,13 +201,13 @@ test("protocol 127 adds the phone gateway marker and refuses phone history relab
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema'); PRAGMA user_version=126;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema','phone_session_schema'); PRAGMA user_version=126;`); raw.close();
     const store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(phoneGatewaySchemaMarker)?.value, "1");
     store.commit([{ event_type: "application.phone_configured", profile_id: GLOBAL_PROFILE_ID, payload: { revision: 1, settings: { enabled: true, port: 47_821, allowedLogins: [owner] } } }]);
     store.close();
-    raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema'); PRAGMA user_version=126;`); raw.close();
+    raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema','phone_session_schema'); PRAGMA user_version=126;`); raw.close();
     assert.throws(() => new EventStore(path, key), /Premature phone gateway schema marker/);
     raw = new DatabaseSync(path); raw.exec(`DELETE FROM retention_metadata WHERE id='${phoneGatewaySchemaMarker}';`); raw.close();
     assert.throws(() => new EventStore(path, key), /pre-127 lineage/);

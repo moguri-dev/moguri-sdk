@@ -286,6 +286,7 @@ export async function startService(options: ServiceOptions) {
       receipt: readReceipt,
       query: async (profileId, query, signal) => (await rootProfiles.control(profileId)).platform.query(query, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(queryTimeoutMs(query.type))])),
       terminalInput: async (profileId, input) => (await rootProfiles.control(profileId)).platform.sessions.input(input),
+      startup: async (profileId, projectId, overrides) => (await rootProfiles.control(profileId)).assertStartup(projectId, overrides),
     }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
     const phoneGateway = phone;
     application = new ApplicationRuntime(store, () => changed(GLOBAL_PROFILE_ID, []), {

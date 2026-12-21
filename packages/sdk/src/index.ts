@@ -339,6 +339,9 @@ export class MoguriSdk extends TransportClient {
     searchDocument: (sessionId: string, attachmentId: string, options: DocumentSearchOptions) => this.query({ ...options, type: "attachment.document.search", sessionId, attachmentId }),
     original: (sessionId: string, attachmentId: string) => this.query({ type: "attachment.document.original", sessionId, attachmentId }),
     image: (sessionId: string, data: string, name = "Clipboard image", expectedRevision = this.draftRevision(sessionId)) => this.command({ type: "attachment.image.add", sessionId, data, name, expectedRevision }),
+    /** Protocol 137 (D113): a file sent as canonical base64 bytes with its own name, for a client that cannot name a path on the computer. */
+    upload: (sessionId: string, data: string, name: string, options: { captureId?: string; expectedRevision?: number } = {}) => this.command({ type: "attachment.upload.add", sessionId, data, name,
+      ...(options.captureId ? { captureId: options.captureId } : {}), expectedRevision: options.expectedRevision ?? this.draftRevision(sessionId) }),
     folderPreview: (sessionId: string, path: string) => this.query({ type: "attachment.folder.preview", sessionId, path }),
     folder: (sessionId: string, path: string, expectedDigest: string, confirm: true, expectedRevision = this.draftRevision(sessionId)) => this.command({ type: "attachment.folder.add", sessionId, path, expectedDigest, confirm, expectedRevision }),
     githubPreview: (sessionId: string, url: string, access: AttachmentAccess = "public") => this.query({ type: "attachment.github.preview", sessionId, url, access }),
@@ -354,6 +357,8 @@ export class MoguriSdk extends TransportClient {
         this.stageQueued(sessionId, queueItemId, { type: "attachment.file.add", sessionId, queueItemId, path, mode: "document", captureId, expectedRevision: this.queueRevision(sessionId) }),
       image: (sessionId: string, queueItemId: string, data: string, name = "Clipboard image") =>
         this.stageQueued(sessionId, queueItemId, { type: "attachment.image.add", sessionId, queueItemId, data, name, expectedRevision: this.queueRevision(sessionId) }),
+      upload: (sessionId: string, queueItemId: string, data: string, name: string, captureId?: string) =>
+        this.stageQueued(sessionId, queueItemId, { type: "attachment.upload.add", sessionId, queueItemId, data, name, ...(captureId ? { captureId } : {}), expectedRevision: this.queueRevision(sessionId) }),
       folder: (sessionId: string, queueItemId: string, path: string, expectedDigest: string, confirm: true) =>
         this.stageQueued(sessionId, queueItemId, { type: "attachment.folder.add", sessionId, queueItemId, path, expectedDigest, confirm, expectedRevision: this.queueRevision(sessionId) }),
       github: (sessionId: string, queueItemId: string, url: string, access: AttachmentAccess, expectedDigest: string, confirm: true) =>

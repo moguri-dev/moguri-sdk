@@ -141,7 +141,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
 /** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
 /** Protocol 136 (D112): a Local group chat prepares a member's worktree only when a prompt needs it (`Session.pendingRepositories`, reason `prepared`). */
-export const PROTOCOL_VERSION = 136;
+/** Protocol 137 (D113): a paired phone chooses a session's model, effort, Env and budget, starts Ask Moguri and attaches content; `attachment.upload.add`. */
+export const PROTOCOL_VERSION = 137;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */

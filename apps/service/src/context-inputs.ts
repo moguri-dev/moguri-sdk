@@ -9,10 +9,10 @@ import { DEFAULT_VIDEO_FPS, DEFAULT_VIDEO_MAX_FRAMES } from "../../../packages/p
 import { Value } from "typebox/value";
 import { attachmentDigests,
   ATTACHMENT_LIMITS, attachmentBytes, mergeAttachments, documentDescriptor, DocumentDataSchema, DOCUMENT_LIMITS, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, parse,
-  InputCommandSchema, InputQuerySchema, isRecord, MoguriError, pasteFilePath, pasteLineCount, type Attachment, type ContextPreview, type InputCommand, type InputQuery, type InputResponse, type Session, type Snapshot, type StoredEvent,
+  InputCommandSchema, InputQuerySchema, isRecord, MAX_TEXT, MoguriError, pasteFilePath, pasteLineCount, type Attachment, type ContextPreview, type InputCommand, type InputQuery, type InputResponse, type Session, type Snapshot, type StoredEvent,
   type CommandResult, type DocumentAttachment, type DocumentReadOptions, type DocumentSearchOptions, type DocumentListOptions, type DocumentList, type ToolCall, type AttachmentAccess, type Project,
 } from "../../../packages/protocol/src/index.ts";
-import { isProtectedProjectPath, readProjectFile, readRegularFile, scopedPath, textFilePage } from "./files.ts";
+import { bytesDigest, isProtectedProjectPath, readProjectFile, readRegularFile, scopedPath, textFilePage } from "./files.ts";
 import { digest, type EventStore } from "./store.ts";
 import { ignoredPath, readIgnoreScope, type IgnoreScope } from "./ignore-rules.ts";
 import { matchesFolder } from "./project-policy.ts";
@@ -39,6 +39,14 @@ interface StagedCapture { attachment: Attachment; blobs: Map<string, string>; ca
 /** The staging owner of composer captures; queued items own theirs by their non-empty ID. */
 export const DRAFT_STAGE = "";
 const MAX_STAGED_BYTES = 48 * 1024 * 1024;
+const DOCUMENT_EXTENSIONS = [".pdf", ".docx", ".xlsx"], IMAGE_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
+/** The bytes of an `attachment.upload.add`, which arrive as canonical base64. */
+function uploadedBytes(data: string, maxBytes: number): Buffer {
+  const bytes = Buffer.from(data, "base64");
+  if (bytes.toString("base64") !== data) throw new MoguriError("attachment_upload", "File data must be canonical base64.");
+  if (bytes.length > maxBytes) throw new MoguriError("file_limit", `This kind of file is limited to ${Math.ceil(maxBytes / 1024)} KiB.`);
+  return bytes;
+}
 const attachedFrom = (attachment: Attachment, command: Exclude<InputCommand, { type: "attachment.document.cancel" }>, path: string): boolean => {
   if (!("source" in attachment)) return false;
   const { kind, location } = attachment.source;
@@ -464,7 +472,11 @@ export class ContextInputs {
       if (attached) return finish([], { id: attached.id, revision: session.draft.revision });
       throw new MoguriError("revision_conflict", "The destination draft changed. Your selection is preserved; review the current draft.", 409);
     }
-    if (command.type === "attachment.file.add" && command.mode !== "image" && (command.mode === "document" || [".pdf", ".docx", ".xlsx"].includes(extname(command.path).toLowerCase()))) return this.captureDocument(command, finish, owner);
+    if (command.type === "attachment.upload.add" && (!command.name.trim() || /[\0-\x1f\\/]/.test(command.name) || command.name === "." || command.name === "..")) {
+      throw new MoguriError("attachment_upload", "Send the file's own name without a folder. An upload never names a path on this computer.");
+    }
+    if (command.type === "attachment.upload.add" && DOCUMENT_EXTENSIONS.includes(extname(command.name).toLowerCase())) return this.captureDocument(command, finish, owner);
+    if (command.type === "attachment.file.add" && command.mode !== "image" && (command.mode === "document" || DOCUMENT_EXTENSIONS.includes(extname(command.path).toLowerCase()))) return this.captureDocument(command, finish, owner);
     if (command.type === "attachment.file.add" && (command.mode === "video" || command.mode === "auto" && VIDEO_EXTENSIONS.test(command.path))) {
       return this.attach(session.id, command.expectedRevision, await this.video(await this.clientPath(command.path)), finish, owner);
     }
@@ -473,13 +485,22 @@ export class ContextInputs {
       const data = Buffer.from(command.data, "base64");
       if (data.toString("base64") !== command.data) throw new MoguriError("attachment_image", "Image data must be canonical base64.");
       attachment = await this.image(data, command.name, { kind: "clipboard", location: "explicit clipboard image" });
+    } else if (command.type === "attachment.upload.add") {
+      const source = { kind: "upload", location: command.name };
+      if (VIDEO_EXTENSIONS.test(command.name)) throw new MoguriError("attachment_upload", "A video can be attached only from its file on the computer. Send an image, a document or a text file.");
+      if (IMAGE_EXTENSIONS.test(command.name)) attachment = await this.image(uploadedBytes(command.data, MAX_IMAGE_BYTES), command.name, source);
+      else {
+        const content = uploadedBytes(command.data, MAX_TEXT);
+        if (content.includes(0) || !isUtf8(content)) throw new MoguriError("file_limit", "The file is binary or not valid UTF-8. Send text, a PNG, JPEG or WebP image, or a PDF, DOCX or XLSX document.");
+        attachment = { id: randomUUID(), kind: "local_file", path: command.name, digest: this.store.putBlob(content.toString("utf8")), bytes: content.length, source: { ...source, revision: bytesDigest(content) } };
+      }
     } else if (command.type === "attachment.paste.add") {
       const pasted = this.normalizePaste(command.text, []).attachments[0];
       if (!pasted) throw new MoguriError("attachment_text", "Text of 50 lines or fewer stays inline. Add it to the message instead.");
       attachment = pasted;
     } else if (command.type === "attachment.file.add") {
       const path = await this.clientPath(command.path);
-      if (command.mode === "image" || command.mode === "auto" && /\.(png|jpe?g|webp)$/i.test(path)) attachment = await this.image(await readRegularFile(path, MAX_IMAGE_BYTES), basename(path), { kind: "client-file", location: path });
+      if (command.mode === "image" || command.mode === "auto" && IMAGE_EXTENSIONS.test(path)) attachment = await this.image(await readRegularFile(path, MAX_IMAGE_BYTES), basename(path), { kind: "client-file", location: path });
       else {
         const file = await readProjectFile(dirname(path), basename(path));
         attachment = { id: randomUUID(), kind: "local_file", path: basename(path), digest: this.store.putBlob(file.text), bytes: file.bytes, source: { kind: "client-file", location: path, revision: file.digest } };
@@ -529,18 +550,22 @@ export class ContextInputs {
       "Use at most 16 attachments and 12 MiB of original plus extracted content. The draft was preserved.");
     return finish([{ event_type: "draft.saved", profile_id: this.host.snapshot().profileId, project_id: current.projectId, session_id: current.id, payload: { text: current.draft.text, attachments } }], { id, revision: current.draft.revision + 1 });
   }
-  private captureDocument(command: Extract<InputCommand, { type: "attachment.file.add" }>, finish: WorkspaceFinish, owner?: string): Promise<CommandResult> {
-    const format = extname(command.path).slice(1).toLowerCase();
+  private captureDocument(command: Extract<InputCommand, { type: "attachment.file.add" | "attachment.upload.add" }>, finish: WorkspaceFinish, owner?: string): Promise<CommandResult> {
+    const format = extname(command.type === "attachment.upload.add" ? command.name : command.path).slice(1).toLowerCase();
     if (format !== "pdf" && format !== "docx" && format !== "xlsx") throw new MoguriError("document_format", "Select a .pdf, .docx or .xlsx document; content validation is also required.");
     const key = `${command.sessionId}\0${command.captureId ?? randomUUID()}`, abort = new AbortController();
     if (this.closing || this.captures.has(key)) throw new MoguriError("document_capture", "This capture is already active or the service is stopping. The draft was preserved.", 409);
     const done = Promise.resolve().then(async () => {
       abort.signal.throwIfAborted();
-      let source: { path: string; bytes: Buffer } | undefined;
+      let source: { kind: "client-file" | "upload"; path: string; bytes: Buffer } | undefined;
       const { document } = await this.parsers.capture(key, async () => {
+        if (command.type === "attachment.upload.add") {
+          const bytes = uploadedBytes(command.data, DOCUMENT_LIMITS.originalBytes);
+          source = { kind: "upload", path: command.name, bytes }; return bytes;
+        }
         try {
           const path = await this.clientPath(command.path), bytes = await readRegularFile(path, DOCUMENT_LIMITS.originalBytes);
-          source = { path, bytes }; return bytes;
+          source = { kind: "client-file", path, bytes }; return bytes;
         } catch (error) {
           if (error instanceof MoguriError) throw error;
           const code = error instanceof Error && "code" in error ? String(error.code) : "read_failed";
@@ -549,12 +574,12 @@ export class ContextInputs {
       }, format, abort.signal);
       abort.signal.throwIfAborted();
       if (!source) throw new MoguriError("document_read", "The exact source snapshot was not retained by its bounded capture. No substitute file was read.");
-      const { path, bytes } = source;
-      this.sourcePolicy(path);
+      const { kind, path, bytes } = source;
+      if (kind === "client-file") this.sourcePolicy(path);
       const current = this.session(command.sessionId), extraction = JSON.stringify(document), original = bytes.toString("base64");
       if (owner === undefined && current.draft.revision !== command.expectedRevision) throw new MoguriError("revision_conflict", "The draft changed during document extraction. No attachment or text was substituted.", 409);
       const attachment: DocumentAttachment = { id: randomUUID(), path: basename(path), kind: "document", format, bytes: bytes.length, extractedBytes: Buffer.byteLength(extraction),
-        digest: digest(extraction), originalDigest: digest(original), summary: document.summary, source: { kind: "client-file", location: path, revision: digest(original) } };
+        digest: digest(extraction), originalDigest: digest(original), summary: document.summary, source: { kind, location: path, revision: digest(original) } };
       if (owner === undefined && (current.draft.attachments.length >= 16 || current.draft.attachments.reduce((total, item) => total + attachmentBytes(item), attachmentBytes(attachment)) > 12 * 1024 * 1024)) throw new MoguriError("attachment_limit", "Use at most 16 attachments and 12 MiB of originals plus extraction. The draft was preserved.");
       this.store.putBlob(extraction); this.store.putBlob(original);
       return this.attach(command.sessionId, command.expectedRevision, [attachment], finish, owner);

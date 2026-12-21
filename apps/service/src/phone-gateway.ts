@@ -7,8 +7,8 @@ import { Value } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CommandSchema, defaultPhoneGatewaySettings, GithubProjectResponseSchema, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
-  type PhoneNotification, type PlatformQuery, type GithubScope, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
+  isRecord, phoneControlsViolation, phoneSlashViolation, PHONE_UPLOAD_BODY_BYTES, PHONE_UPLOAD_COMMAND_TYPES, phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
+  type ControlDefaults, type PhoneNotification, type PlatformQuery, type GithubScope, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { missedNotices, phoneNotices } from "./phone-notifications.ts";
@@ -22,6 +22,8 @@ export interface PhoneGatewayHost {
   events(profileId: string, after: number): Promise<StoredEvent[]>;
   execute(envelope: CommandEnvelope): Promise<CommandResult>;
   receipt(envelope: CommandEnvelope): Promise<{ status: "committed"; result: CommandResult } | { status: "pending" | "unknown" }>;
+  /** D113: refuses the controls a phone chose for a new session when the Env policy, budget rules or offered models exclude them. */
+  startup?(profileId: string, projectId: string | null, overrides: ControlDefaults): Promise<void>;
   /** D99, D109: a read on behalf of a paired phone; the gateway admits only what `phoneQueryViolation` allows. */
   query?(profileId: string, query: PlatformQuery, signal?: AbortSignal): Promise<unknown>;
   /** D99: keystrokes or a resize for a terminal of the phone's profile. */
@@ -41,6 +43,7 @@ const PushSubscriptionSchema = Type.Object({ endpoint: Type.String({ minLength: 
 const SubscribeSchema = Type.Object({ subscription: PushSubscriptionSchema }, { additionalProperties: false });
 type Finish = (events: EventInput[], result?: CommandResult) => CommandResult;
 
+const bodyLimit = (limit: number) => new MoguriError("body_limit", `Request body exceeds ${Math.round(limit / (1024 * 1024))} MiB.`, 413);
 const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10, REPOSITORY_TTL_MS = 5 * 60_000, MAX_READS = 64;
 /** Events that can add or withdraw a notification; every other event skips the snapshot read. */
 const NOTICE_EVENTS = new Set<string>(["attention.raised", "attention.cleared", "attention.acknowledged", "attention.deleted", "turn.started", "turn.finished"]);
@@ -312,16 +315,21 @@ export class PhoneGateway {
     return device;
   }
 
-  private async body(request: IncomingMessage): Promise<unknown> {
+  private async body(request: IncomingMessage, limit = MAX_BODY): Promise<unknown> {
     if (!request.headers["content-type"]?.startsWith("application/json")) throw new MoguriError("content_type", "Requests require application/json.", 415);
     const chunks: Buffer[] = []; let bytes = 0;
     for await (const chunk of request) {
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += data.length;
-      if (bytes > MAX_BODY) throw new MoguriError("body_limit", "Request body exceeds 1 MiB.", 413);
+      if (bytes > limit) throw bodyLimit(limit);
       chunks.push(data);
     }
-    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new MoguriError("invalid_json", "Request body is not valid JSON."); }
+    let body: unknown;
+    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new MoguriError("invalid_json", "Request body is not valid JSON."); }
+    // Only an image or file a phone attaches may be larger than every other request (D113).
+    const command = isRecord(body) && isRecord(body.command) ? body.command.type : undefined;
+    if (bytes > MAX_BODY && !(typeof command === "string" && PHONE_UPLOAD_COMMAND_TYPES.includes(command))) throw bodyLimit(MAX_BODY);
+    return body;
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -372,7 +380,7 @@ export class PhoneGateway {
         json(200, { requested: true }); return;
       }
       if (request.method !== "POST" || (path !== "/phone/v1/commands" && path !== "/phone/v1/command-receipt")) throw new MoguriError("not_found", "Unknown phone gateway route.", 404);
-      const body = await this.body(request);
+      const body = await this.body(request, PHONE_UPLOAD_BODY_BYTES);
       // Scope comes before schema validation, so an out-of-scope command never gets shape feedback.
       const requested = typeof body === "object" && body !== null && "command" in body && typeof body.command === "object" && body.command !== null ? body.command as Record<string, unknown> : null;
       const violation = typeof requested?.type === "string" ? phoneScopeViolation({ ...requested, type: requested.type }) : null;
@@ -446,9 +454,23 @@ export class PhoneGateway {
     if (!own) throw new MoguriError("phone_scope", "A paired phone uses only the GitHub repository of the session's project.", 403);
   }
 
-  /** The commands whose target depends on the profile's state: GitHub changes, sessions from GitHub items and cancelling such a change. */
+  /**
+   * The commands whose scope depends on the profile's state: a session's options, a draft sent as a slash command, GitHub changes,
+   * sessions from GitHub items and cancelling such a change. The service rechecks the same revision, so a later change is a conflict.
+   */
   private async commandTarget(device: PhoneDeviceRecord, command: CommandEnvelope["command"]): Promise<void> {
-    if (command.type === "github.execute") await this.ownTarget(device, command.scope, command);
+    if (command.type === "session.create" && command.overrides) {
+      if (!this.host.startup) throw new MoguriError("phone_scope", "A paired phone cannot choose a new session's options here. Use Moguri on your computer.", 403);
+      await this.host.startup(device.profileId, command.projectId ?? null, command.overrides);
+    } else if (command.type === "session.configure" || command.type === "message.send") {
+      const session = (await this.host.snapshot(device.profileId)).sessions.find((session) => session.id === command.sessionId);
+      if (!session) throw new MoguriError("not_found", "Session not found in the active profile.", 404);
+      if ((command.type === "message.send" ? session.draft.revision : session.revision) !== command.expectedRevision) {
+        throw new MoguriError("revision_conflict", "Another client changed this data. Reload the current version before editing.", 409);
+      }
+      const violation = command.type === "message.send" ? phoneSlashViolation(session.draft.text) : phoneControlsViolation(session.controls, command.controls);
+      if (violation) throw new MoguriError("phone_scope", violation, 403);
+    } else if (command.type === "github.execute") await this.ownTarget(device, command.scope, command);
     else if (command.type === "session.from-work") {
       await this.ownTarget(device, { env: "Local", projectId: command.projectId, ...(command.workspaceId ? { workspaceId: command.workspaceId } : {}) }, command);
     } else if (command.type === "job.cancel") {

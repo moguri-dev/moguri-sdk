@@ -9,6 +9,8 @@ export type AttachmentSource =
   | { kind: "file"; path: string; mode?: "text" | "image" | "document" | "video" | "auto" }
   | { kind: "project_file"; path: string }
   | { kind: "image"; data: string | Promise<string>; name: string }
+  /** A file as canonical base64 bytes with its own name (protocol 137), for a client that cannot name a path on the computer. */
+  | { kind: "upload"; data: string | Promise<string>; name: string }
   | { kind: "paste"; text: string };
 /** `reading` takes the snapshot, `review` waits for the user to approve it, `attaching` keeps it. */
 export interface PendingAttachment { id: string; kind: AttachmentSource["kind"]; label: string; status: "reading" | "review" | "attaching" }
@@ -29,8 +31,9 @@ const fileName = (path: string): string => path.split(/[\\/]/).filter(Boolean).a
 const isDocument = (path: string): boolean => /\.(pdf|docx|xlsx)$/i.test(path);
 const sourceKey = (source: AttachmentSource): string | undefined => source.kind === "session" ? `session\0${source.sourceSessionId}` :
   source.kind === "github" ? `github\0${source.url}` : source.kind === "image" ? typeof source.data === "string" ? `image\0${source.data}` : undefined :
+    source.kind === "upload" ? typeof source.data === "string" ? `upload\0${source.name}\0${source.data}` : undefined :
     source.kind === "paste" ? undefined : `${source.kind}\0${source.path}`;
-const sourceLabel = (source: AttachmentSource): string => source.kind === "session" ? "Session" : source.kind === "image" ? source.name :
+const sourceLabel = (source: AttachmentSource): string => source.kind === "session" ? "Session" : source.kind === "image" || source.kind === "upload" ? source.name :
   source.kind === "paste" ? "Pasted text" : source.kind === "github" ? source.url.replace(/^https:\/\/github\.com\//, "") : fileName(source.path);
 
 /** The attachments with one capture added, or an error that leaves the message as it was. */
@@ -92,6 +95,10 @@ export class AttachmentCaptures {
     if (source.kind === "image") {
       const data = await source.data;
       return capture.cancelled ? [] : this.stage(capture, { type: "attachment.image.add", data, name: source.name });
+    }
+    if (source.kind === "upload") {
+      const data = await source.data;
+      return capture.cancelled ? [] : this.stage(capture, { type: "attachment.upload.add", data, name: source.name, ...(isDocument(source.name) ? { captureId: capture.id } : {}) });
     }
     if (source.kind === "paste") return this.stage(capture, { type: "attachment.paste.add", text: source.text });
     if (source.kind === "project_file") {

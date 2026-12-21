@@ -12,6 +12,7 @@ export * from "./application-updates.ts";
 export * from "./virtual-disk.ts";
 export * from "./phone-gateway.ts";
 export * from "./phone-panes.ts";
+export * from "./phone-controls.ts";
 export * from "./instructions-source.ts";
 export * from "./settings-file.ts";
 
