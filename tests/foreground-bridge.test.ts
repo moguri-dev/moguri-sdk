@@ -65,6 +65,8 @@ for (const journaled of [false, true]) for (const acknowledged of [true, false])
       } else if (message.kind === "query-result") {
         assert.equal(message.runId, runId);
         if (message.result.type === "context") assert.match(message.result.text, /Generated guest-side instruction context/);
+        // A Linux foreground bridge is the Sandbox guest worker itself, so a sealed journaled run may read its own readiness binding.
+        else if (message.result.type === "model.readiness.binding") assert.ok(process.platform === "linux" && journaled, "only a sealed Linux guest may read its readiness binding");
         else {
           assert.equal(message.result.type, "catalog");
           if (message.result.type !== "catalog") throw new Error("The generated catalog read returned an unrelated result.");

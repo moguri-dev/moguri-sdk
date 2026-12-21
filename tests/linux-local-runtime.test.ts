@@ -24,7 +24,7 @@ const qualify = async (mode: "session" | "no-keyring") => {
 };
 test.after(async () => { if (installed) await rm((await installed).temporary, { recursive: true, force: true }); });
 
-test("an installed SDK on real Linux runs an approved edit and command, stops a whole command tree, serves a phone and resumes after a restart",
+test("an installed SDK on real Linux runs an edit and an approved command, stops a whole command tree, serves a phone and resumes after a restart",
   { ...qualification, timeout: ciTime(600_000) }, () => qualify("session"));
 
 test("without a Secret Service keyring the installed Linux service refuses to start and says how to fix it",

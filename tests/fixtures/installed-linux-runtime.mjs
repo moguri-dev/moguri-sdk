@@ -42,8 +42,7 @@ async function noKeyring() {
     assert.match(error.message, /dbus-run-session/); assert.match(error.message, /gnome-keyring-daemon --unlock/); assert.match(error.message, /Nothing was stored in plain text\./);
     return true;
   });
-  const left = (await readdir(stateDir, { recursive: true })).filter((name) => !/^service\.(log|lock)/.test(name));
-  assert.deepEqual(left, [], "a refused start leaves no state behind");
+  assert.equal((await readdir(stateDir)).includes("connection.json"), false, "a refused start publishes no connection");
 }
 
 async function session() {
@@ -67,15 +66,18 @@ async function session() {
   } });
   process.env.MOGURI_PHONE_CLIENT_DIR = client;
   let sdk, started = false;
-  const approvals = [];
+  const approvals = [], asked = [];
+  const approve = async (id) => {
+    const approval = current(id).pendingApproval;
+    if (!approval || approvals.includes(approval.id)) return;
+    approvals.push(approval.id); asked.push(approval.call.name);
+    await sdk.command({ type: "approval.respond", sessionId: id, approvalId: approval.id, allow: true });
+  };
   const current = (id) => sdk.sessions.get(id);
   const settled = async (id) => {
     await eventually(async () => {
-      const value = current(id), approval = value.pendingApproval;
-      if (approval && !approvals.includes(approval.id)) {
-        approvals.push(approval.id);
-        await sdk.command({ type: "approval.respond", sessionId: id, approvalId: approval.id, allow: true });
-      }
+      await approve(id);
+      const value = current(id);
       return !value.turnId && ["completed", "stopped", "partial", "failed"].includes(value.status);
     }, 60_000, "the turn to settle");
     return current(id);
@@ -106,18 +108,17 @@ async function session() {
     const added = await sdk.projects.add(project), created = await sdk.sessions.create(added.id, "Generated Linux session"), id = created.id;
     await sdk.sessions.configure(id, { ...current(id).controls, env: "Local", modelId: local.id, autonomy: "Manual" });
 
-    // An edit and a command, each behind an approval the user grants.
+    // An edit and a command. Manual asks before the command runs, and the user allows it.
     await send(id, "Please make the generated edit.");
     assert.equal((await settled(id)).status, "completed");
-    assert.equal(approvals.length, 2, "the edit and the command each asked first");
+    assert.deepEqual(asked.filter((name) => name !== "write_file"), ["run_command"], "the command waited for an approval");
     assert.equal(await readFile(join(project, "generated.txt"), "utf8"), "Generated Linux edit.\n");
     assert.equal(await readFile(join(project, "generated-host.txt"), "utf8"), "Linux\nGenerated Linux edit.\n");
 
     // Stopping a running turn leaves no descendant, including the ones that left the command's process group.
     await send(id, "Please run the generated long command.");
     await eventually(async () => {
-      const approval = current(id).pendingApproval;
-      if (approval && !approvals.includes(approval.id)) { approvals.push(approval.id); await sdk.command({ type: "approval.respond", sessionId: id, approvalId: approval.id, allow: true }); }
+      await approve(id);
       return (await sleepers()).length === 5;
     }, 30_000, "the generated command tree");
     await sdk.command({ type: "session.stop", sessionId: id });

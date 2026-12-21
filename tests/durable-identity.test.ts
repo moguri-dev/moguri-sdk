@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -19,7 +19,8 @@ test("a project-free chat's Home survives a reboot device renumbering but not a 
     await mkdir(home);
     const captured = captureChatHome(home);
     assert.equal(assertChatHome(renumbered(captured)), home);
-    await rm(home, { recursive: true }); await mkdir(home);
+    // Moved aside, not deleted: Linux file systems hand a freed inode number straight to the next directory.
+    await rename(home, join(directory, "previous-home")); await mkdir(home);
     assert.throws(() => assertChatHome(renumbered(captured)), (error: unknown) => (error as { code?: string }).code === "chat_home_changed");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

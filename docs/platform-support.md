@@ -61,7 +61,7 @@ import or type checks:
   their reason.
 - The `Linux Local runtime` CI job packs the SDK, installs it into a separate
   consumer project and drives the installed service with a scripted model:
-  an edit and a command behind approvals, a stopped turn that leaves no
+  an edit, a command that waits for approval, a stopped turn that leaves no
   descendant process, a terminal, a paired phone, a service restart that
   resumes the same session, and a refused start when there is no keyring. It
   runs in a D-Bus session with a real, unlocked GNOME Keyring, and takes a
