@@ -107,8 +107,9 @@ dbus-run-session -- sh -c '
 
 `gnome-keyring-daemon --unlock` reads the keyring password from standard
 input until end of input. Type it and press Ctrl-D, or pipe it from wherever
-you already keep secrets; do not put it on a command line. The keyring file lives in `~/.local/share/keyrings`, so
-the same password unlocks the same data key next time.
+you already keep secrets; do not put it on a command line. The keyring file
+lives in `~/.local/share/keyrings`, so the same password unlocks the same
+data key next time.
 
 Clients start the service with a minimal environment. On Linux it also gets
 `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` from the
@@ -182,6 +183,14 @@ logins work the same on both hosts.
 - No packaged app, no start at login, and no bundled phone client or
   reference (see above).
 - Keep awake is an idle lock only.
+- App automation of an Electron app is not qualified: it opens a window and
+  needs a display server. Browser automation with a headless Chromium is
+  tested.
+- Moguri recognizes a tracked folder, a worktree or a chat's Home by its path
+  and inode number. Linux file systems can give a deleted folder's inode
+  number to the next folder created, so a folder that is deleted and
+  re-created at the same path right away can pass for the original. APFS does
+  not reuse inode numbers.
 - The script guard knows `sudo`, the common package managers and
   `systemctl enable`; it does not know every distribution's tools.
 - Model readiness knows where Ollama, llama.cpp and DS4 are installed on macOS
