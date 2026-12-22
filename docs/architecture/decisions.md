@@ -2822,7 +2822,11 @@ entrypoints is not executable by a standalone Node process.
   `scripts/release.mjs`, which runs the full checks and merges the release PR.
 - **Build identity.** `SDK_BUILD` carries the exact version and full commit,
   and `/about` shows it with the protocol version.
-
+- **npmjs, 2026-12-22.** The owner approved publishing the SDK to npmjs, so
+  third-party apps install it without a token (#15). The first publish is by
+  hand; then `release.yml` publishes the same tarball through npm trusted
+  publishing, with no stored token. GitHub Packages stays for Moguri's own
+  clients.
 
 ## D86. Phone gateway over Tailscale Serve
 

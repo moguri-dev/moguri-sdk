@@ -2,8 +2,9 @@
 
 `@moguri-dev/sdk` is published to the GitHub Packages npm registry
 (`https://npm.pkg.github.com`) and as a GitHub release with the packed tarball
-and its SHA-512. The repository, its releases and the package are public; a
-public package cannot be made private again.
+and its SHA-512. After the [first publish to npmjs](#first-publish-to-npmjs),
+each release also goes to the public npm registry. The repository, its releases
+and the package are public; a public package cannot be made private again.
 
 ## Versions
 
@@ -35,7 +36,8 @@ Every merge to `main` ships a release
    `check:prices`, the audit, typecheck and build on macOS, verifies the packed
    tarball in an external consumer, publishes it to GitHub Packages with the
    matching dist-tag (`latest` for stable versions) and creates the GitHub
-   release with the tarball and `SHA512SUMS`. It does not rerun the full
+   release with the tarball and `SHA512SUMS`. Last, it publishes the same
+   tarball to npmjs. It does not rerun the full
    suite: that runs on every branch push before merging, and macOS Actions
    minutes are scarce. The shared runner only reports the product latency
    budgets ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)).
@@ -61,6 +63,42 @@ untouched), runs `npm ci`, `npm audit --audit-level=moderate`,
 GitHub login. Auto release tags it, and the script waits for `release.yml` to
 publish. It refuses a version that is not greater than `main`'s or already
 tagged.
+
+### First publish to npmjs
+
+The owner approved publishing to npmjs on 2026-12-22 (D85). npm lets a workflow
+publish without a stored token
+([trusted publishing](https://docs.npmjs.com/trusted-publishers)), but only for
+a package that already exists. Until then `release.yml` skips npmjs with a
+warning. The owner does this once:
+
+1. On [npmjs.com](https://www.npmjs.com), turn on two-factor authentication and
+   create the free organization `moguri-dev` ("Unlimited public packages").
+2. Publish the newest release by hand. This makes the package public for good:
+
+   ```sh
+   npm install -g npm@latest
+   npm login --registry=https://registry.npmjs.org
+   cd "$(mktemp -d)"
+   gh release download --repo moguri-dev/moguri-sdk --pattern '*.tgz' --pattern SHA512SUMS
+   shasum -a 512 -c SHA512SUMS
+   npm publish ./moguri-dev-sdk-*.tgz --access public --@moguri-dev:registry=https://registry.npmjs.org
+   ```
+
+3. Let `release.yml`, and nothing else, publish from now on:
+
+   ```sh
+   npm trust github @moguri-dev/sdk --repo moguri-dev/moguri-sdk --file release.yml --allow-publish --@moguri-dev:registry=https://registry.npmjs.org
+   ```
+
+   The first automatic publish must succeed within two days, or npm drops the
+   setting and this step has to be repeated. Any merge to `main` releases.
+4. After that publish, open the package's settings on npmjs.com and choose
+   "Require two-factor authentication and disallow tokens".
+
+The package carries `@moguri-dev/decision`, so that one does not have to be on
+npmjs. If only the npmjs step of a release fails, rerun `release.yml` for the
+tag: published versions are skipped.
 
 ### Build identity
 
@@ -98,4 +136,4 @@ image must be built from the same SDK version. See
 Clients pin the exact version and keep lockfile `sha512` integrity. Their
 project `.npmrc` maps `@moguri-dev` to `https://npm.pkg.github.com`; the token
 stays in the user `~/.npmrc` or `NODE_AUTH_TOKEN`. GitHub Packages requires a
-token even for public packages, so public installs will need npmjs.
+token even for public packages; npmjs does not.

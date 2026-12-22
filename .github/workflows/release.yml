@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
@@ -83,4 +84,20 @@ jobs:
             echo "::notice::Release $TAG already exists; it was not replaced."
           else
             gh release create "$TAG" "${{ steps.pack.outputs.file }}" SHA512SUMS --title "Moguri SDK $version" --generate-notes $prerelease
+          fi
+      # Last, so a problem on npmjs never holds back the other two. npm trusts this workflow file by name (OIDC), so no token is stored.
+      - name: Publish to npmjs
+        env:
+          NPMJS: --@moguri-dev:registry=https://registry.npmjs.org
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          tag="$(node -p 'require("semver").prerelease(require("./package.json").version)?.[0] ?? "latest"')"
+          if ! versions="$(npm view @moguri-dev/sdk versions --json "$NPMJS" 2>npmjs-error.txt)"; then
+            cat npmjs-error.txt >&2
+            grep -q E404 npmjs-error.txt || { echo "::error::npmjs could not be read, so $version was not published there. Rerun this workflow for $TAG."; exit 1; }
+            echo "::warning::@moguri-dev/sdk is not on npmjs yet, so $version was not published there. See 'First publish to npmjs' in docs/releasing.md."
+          elif VERSIONS="$versions" VERSION="$version" node -e 'process.exit([JSON.parse(process.env.VERSIONS)].flat().includes(process.env.VERSION) ? 0 : 1)'; then
+            echo "::notice::@moguri-dev/sdk@$version is already on npmjs."
+          else
+            npm publish "./${{ steps.pack.outputs.file }}" --access public --tag "$tag" "$NPMJS"
           fi

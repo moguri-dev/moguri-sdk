@@ -67,7 +67,7 @@
 - CI runs on pushes to every branch (pull request events and tags do not trigger it); a `main` commit whose exact tree already passed on a branch skips the repeat suite, so keep branches up to date with main before merging. Still run required verification locally before pushing, then watch the branch's CI.
 - Focused checks use `node --import tsx --test tests/<name>.test.ts`; combine related selectors in one invocation.
 - Wrap per-test timeouts and local polling deadlines in `ciTime()` from `tests/fixtures/time-scale.ts`; CI sets `MOGURI_TEST_TIME_SCALE` for slower runners. Product latency budgets go through `tests/fixtures/latency-budgets.ts` (enforced locally, including pre-tag `verify:sdk`; reported in CI and the release workflow); never scale them, retry samples or add blanket retries.
-- Releases follow `docs/releasing.md`: tag `v<version>` and let `.github/workflows/release.yml` publish to GitHub Packages and create the GitHub release. Never publish to npmjs.
+- Releases follow `docs/releasing.md`: tag `v<version>` and let `.github/workflows/release.yml` publish to GitHub Packages and npmjs and create the GitHub release. Never publish to npmjs from anywhere else; only the owner's first publish is by hand.
 - Developer setup, layout and checks: `docs/development.md`. Contributor policy: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`.
 - Local sessions are qualified on macOS and Linux (D08, `docs/platform-support.md`). Linux CI runs the suite without macOS-only skips, and the `Linux Local runtime` job qualifies the packed SDK with a real keyring; a test that stays macOS-only names its reason with `macOnly()`. Every platform switch is explicit, and an unknown platform reports not ready with a reason. There is no packaged Linux app.
 
