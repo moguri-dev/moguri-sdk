@@ -11,7 +11,7 @@ import { profileFixture } from "./fixtures/profiles.ts";
 import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { waitFor } from "./fixture.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(30_000) };
+const native = { timeout: ciTime(30_000) };
 const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_CONCURRENT_REMOTE_CONSOLE\\n'; exec cat"] };
 
 test("concurrent Remote admissions create one profile/peer broker and preserve exact per-session capacity", native, async () => {

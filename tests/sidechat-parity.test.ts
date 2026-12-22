@@ -3,7 +3,7 @@ import test from "node:test";
 import { defaultKupoSettings, DraftEditor, KUPO_MODEL_ID, MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
-test("opening a side chat is atomic, inherits model parameters and captures real parent context without acquiring write authority", { skip: process.platform !== "darwin" }, async () => {
+test("opening a side chat is atomic, inherits model parameters and captures real parent context without acquiring write authority", async () => {
   const fixture = await setupFixture({ responseMode: "text", reasoning: true, contextWindow: 32768 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -26,7 +26,7 @@ test("opening a side chat is atomic, inherits model parameters and captures real
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("the inherited Kupo model runs in a read-only side chat through the same actual owned worker and accounting", { skip: process.platform !== "darwin" }, async () => {
+test("the inherited Kupo model runs in a read-only side chat through the same actual owned worker and accounting", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await sdk.routing.configure({ ...defaultKupoSettings(), enabled: true, classifierModelId: fixture.modelId, approvedModelIds: [fixture.modelId], allowHosted: true }, sdk.settings.get()!.revision);

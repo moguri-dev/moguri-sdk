@@ -49,7 +49,7 @@ test("profile setup cannot overwrite a concurrent rename, and explicit setup sto
   } finally { await fixture.close(); }
 });
 
-test("global capacity changes refresh another live profile through content-free metadata, never foreign model events", { skip: process.platform !== "darwin" }, async () => {
+test("global capacity changes refresh another live profile through content-free metadata, never foreign model events", async () => {
   const fixture = await profileFixture();
   try {
     const { client: beta } = await fixture.create("Generated capacity Beta");
@@ -73,7 +73,7 @@ test("global capacity changes refresh another live profile through content-free 
   } finally { await fixture.close(); }
 });
 
-test("foreign tool attempts and retained ciphertext do not leak into another live SDK profile or its storage projection", { skip: process.platform !== "darwin" }, async () => {
+test("foreign tool attempts and retained ciphertext do not leak into another live SDK profile or its storage projection", async () => {
   const fixture = await profileFixture();
   try {
     const root = join(fixture.directory, "generated-outcome-root"); await mkdir(root); await writeFile(join(root, "fixture.txt"), "Generated private outcome source.\n");
@@ -92,7 +92,7 @@ test("foreign tool attempts and retained ciphertext do not leak into another liv
   } finally { await fixture.close(); }
 });
 
-test("repository observations and attributed charges stay private to the exact SDK profile", { skip: process.platform !== "darwin" }, async () => {
+test("repository observations and attributed charges stay private to the exact SDK profile", async () => {
   const fixture = await profileFixture(() => ({ integrations: { fetch: async () => Response.json(generatedRepositoryMetadata()) } }));
   try {
     const root = join(fixture.directory, "generated-repository-attribution"); await mkdir(root); await writeFile(join(root, "fixture.txt"), "Generated profile repository.\n");
@@ -140,7 +140,7 @@ test("style registry and vector/graph data stay private even when both profiles 
   } finally { await fixture.close(); }
 });
 
-test("a global policy edit invalidates an actual foreign-profile approval without treating the old user response as authority", { skip: process.platform !== "darwin" }, async () => {
+test("a global policy edit invalidates an actual foreign-profile approval without treating the old user response as authority", async () => {
   const fixture = await profileFixture();
   try {
     const root = join(fixture.directory, "generated-approval-root"); await mkdir(root); await writeFile(join(root, "fixture.txt"), "Generated private approval fixture.\n");
@@ -211,7 +211,7 @@ test("real immutable SDK scopes isolate snapshots, drafts, same-ID receipts, art
   } finally { await fixture.close(); }
 });
 
-test("global environment policy is atomic across profiles, lets only actual running Local work finish and has no new-profile permissive window", { skip: process.platform !== "darwin" }, async () => {
+test("global environment policy is atomic across profiles, lets only actual running Local work finish and has no new-profile permissive window", async () => {
   const fixture = await profileFixture();
   try {
     const { client: beta } = await fixture.create("Generated policy Beta");
@@ -231,7 +231,7 @@ test("global environment policy is atomic across profiles, lets only actual runn
   } finally { await fixture.close(); }
 });
 
-test("global reservations cannot be escaped by another profile, source deletion or a fresh profile", { skip: process.platform !== "darwin" }, async () => {
+test("global reservations cannot be escaped by another profile, source deletion or a fresh profile", async () => {
   const fixture = await profileFixture();
   try {
     const { client: beta } = await fixture.create("Generated budget Beta");
@@ -293,7 +293,7 @@ test("interrupted profile creation is retained as partial on restart and never c
   } finally { await restarted?.close(); await fixture.close(); }
 });
 
-test("shared physical roots serialize writers across profiles and keep another profile's unconfirmed quarantine authoritative", { skip: process.platform !== "darwin" }, async () => {
+test("shared physical roots serialize writers across profiles and keep another profile's unconfirmed quarantine authoritative", async () => {
   const fixture = await profileFixture();
   try {
     const root = join(fixture.directory, "generated-shared-root"); await mkdir(root);

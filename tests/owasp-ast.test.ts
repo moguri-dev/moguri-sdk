@@ -205,7 +205,7 @@ test("permanent trust blocks survive a service restart and keep refusing loads w
 });
 
 const indicatorScript = "printf 'GENERATED_FORCED_INDICATOR_RUN' > generated-script-result.txt\n# npm install generated-package\n";
-test("AST05/AST08: run-time install indicators refuse an agent's safe verdict until the actual user forces the exact script", { skip: process.platform !== "darwin" }, async () => {
+test("AST05/AST08: run-time install indicators refuse an agent's safe verdict until the actual user forces the exact script", async () => {
   const f = await scriptReviewFixture({ source: indicatorScript, retryUnsafeOnIndicators: true });
   try {
     await f.send("Generated review of a script with an indicator."); await f.terminal();
@@ -228,7 +228,7 @@ test("AST05/AST08: run-time install indicators refuse an agent's safe verdict un
   } finally { await f.close(); }
 });
 
-test("AST05/AST08: the user's explicit risk acceptance lets the agent's safe verdict stand under normal approval", { skip: process.platform !== "darwin" }, async () => {
+test("AST05/AST08: the user's explicit risk acceptance lets the agent's safe verdict stand under normal approval", async () => {
   const f = await scriptReviewFixture({ source: indicatorScript, retryUnsafeOnIndicators: true });
   try {
     const settings = f.sdk.settings.get()!;

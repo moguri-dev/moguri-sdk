@@ -1,0 +1,221 @@
+# Platform support
+
+Two different questions decide whether Moguri works on a machine, and they
+have different answers:
+
+1. **Client imports.** Can this machine load the SDK and talk to a Moguri
+   service that already runs somewhere?
+2. **Local runtime.** Can this machine run the service itself: own sessions,
+   supervise commands and terminals, keep credentials and recover after a
+   restart?
+
+A portable import is not a qualified runtime. This page keeps the two apart
+([moguri-sdk#15](https://github.com/moguri-dev/moguri-sdk/issues/15) R4,
+decision [D08](architecture/decisions.md#d08-platforms)).
+
+## Client imports
+
+| Import | Where it loads | What it needs |
+| --- | --- | --- |
+| `@moguri-dev/sdk` | Any modern JavaScript runtime, browsers and phone web views included | No Node API. It needs a reachable service: the loopback API, or the phone gateway from another device. |
+| `@moguri-dev/sdk/react` | Same as above, with React | Same. |
+| `@moguri-dev/sdk/node` | Node.js 26 on macOS and Linux | Finds, starts and stops the local service, so it is only useful where the Local runtime below is supported. |
+| `@moguri-dev/sdk/mcp` | Node.js 26 on macOS and Linux | A local service to connect to. |
+| `@moguri-dev/sdk/remote-bridge`, `moguri-worker` | Node.js 26 on macOS and Linux | Runs on an SSH host as the Remote worker. It refuses other platforms. |
+| `@moguri-dev/sdk/testing` | Node.js 26 on macOS and Linux | Unstable; for client repositories' own suites. |
+| `@moguri-dev/sdk/sandbox-distribution` | macOS on Apple silicon | Assembles the Sandbox distribution. |
+
+Windows is not supported for any Node entry. Nothing checks the browser-safe
+client on Windows either.
+
+## Local runtime
+
+| Capability | macOS (Apple silicon) | Linux | Anything else |
+| --- | --- | --- | --- |
+| Local sessions: agent turns, file edits, commands | Supported | Supported | Not ready. The capability says so and nothing runs locally. |
+| Stopping a command | Its process group | Its process group, plus descendants that left the group (see below) | n/a |
+| User and agent terminals | Supported | Supported | n/a |
+| Restart recovery | Supported | Supported | n/a |
+| Credentials and the data key | Keychain | Secret Service keyring over D-Bus. No keyring, no start. | n/a |
+| Private state location | `~/Library/Application Support/Moguri` | `$XDG_STATE_HOME/moguri`, or `~/.local/state/moguri` | n/a |
+| Remote env (SSH) | Supported | Supported | n/a |
+| Phone gateway behind Tailscale Serve | Supported | Supported | n/a |
+| Keep awake while agents work | `caffeinate` | `systemd-inhibit` idle lock, when logind is there | Unsupported, with the reason |
+| Sandbox env (SendBox) | Supported | Unsupported, with the reason. Never falls back to Local. | Unsupported |
+| Virtual disks | `hdiutil` disk images | Unsupported, with the reason | Unsupported |
+| Stainless browser | Supported | Unsupported, with the reason | Unsupported |
+| App updates | Packaged app only | Unsupported, with the reason | Unsupported |
+| Speech and transcription runtimes | Supported | Not qualified | Unsupported |
+
+"Unsupported, with the reason" means the status the SDK returns carries a
+sentence a client can show, and the matching command is refused with the same
+sentence. Nothing throws on a missing macOS tool and nothing pretends to work.
+
+### What "supported on Linux" was checked against
+
+The Linux column is backed by checks that run on a real Linux host, not by
+import or type checks:
+
+- The whole `npm test` suite runs on `ubuntu-latest` in CI without the
+  macOS-only skips it used to carry. The tests that stay macOS-only name
+  their reason.
+- The `Linux Local runtime` CI job packs the SDK, installs it into a separate
+  consumer project and drives the installed service with a scripted model:
+  an edit, a command that waits for approval, a stopped turn that leaves no
+  descendant process, a terminal, a paired phone, a service restart that
+  resumes the same session, and a refused start when there is no keyring. It
+  runs in a D-Bus session with a real, unlocked GNOME Keyring, and takes a
+  real logind idle lock. A skipped check fails that job.
+
+Not verified: a real desktop login (GNOME Keyring or KWallet unlocked by the
+display manager), distributions other than Debian 12 and Ubuntu, and the
+speech runtimes.
+
+## Linux prerequisites
+
+- Node.js 26 (`.node-version` pins the exact release), Git and `rg`.
+- A build toolchain for the native modules npm compiles when no prebuilt
+  binary matches (`python3`, `make`, a C++ compiler).
+- **A Secret Service keyring on the session D-Bus**: GNOME Keyring, KWallet
+  with its Secret Service interface, or KeePassXC. Moguri stores its data key
+  and every credential there and has no plain-text fallback.
+- `systemd-inhibit` (systemd-logind) if agents should keep the computer awake.
+- OpenSSH for the Remote env, and the Tailscale client for the phone gateway.
+
+### The keyring is required
+
+The service reads its data key from the keyring before it opens any state, so
+it does not start without one. The client that tried to start it gets the
+reason, for example:
+
+```
+Moguri service exited with code 1 before becoming ready: Moguri could not use
+a Secret Service keyring on this Linux host (...). ... Nothing was stored in
+plain text.
+```
+
+On a desktop, sign in normally so the keyring is unlocked. On a headless
+machine, in a container or over SSH there is no session bus and no keyring.
+Start one, unlock it, and run Moguri inside it:
+
+```sh
+dbus-run-session -- sh -c '
+  gnome-keyring-daemon --unlock --components=secrets
+  exec your-moguri-client
+'
+```
+
+`gnome-keyring-daemon --unlock` reads the keyring password from standard
+input until end of input. Type it and press Ctrl-D, or pipe it from wherever
+you already keep secrets; do not put it on a command line. The keyring file
+lives in `~/.local/share/keyrings`, so the same password unlocks the same
+data key next time.
+
+Clients start the service with a minimal environment. On Linux it also gets
+`DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` from the
+client, and nothing else from the session.
+
+### State and configuration
+
+- Private state: `$XDG_STATE_HOME/moguri` when that variable is an absolute
+  path, otherwise `~/.local/state/moguri`. The relocation locator sits beside
+  it in `moguri-location`. `MOGURI_STATE_DIR` and `MOGURI_LOCATION_DIR` still
+  override both.
+- Settings and the main instructions file stay in `~/.moguri` on every
+  platform (D102), and worktrees in `~/.moguri/worktrees` (D99).
+- The owner and mode rules are the same as on macOS: state folders and files
+  must belong to the user and be closed to group and others, and a file that
+  is not is refused rather than repaired.
+
+### Starting the service
+
+macOS does not use launchd for the service, and Linux does not use systemd:
+the first client starts it and it keeps running after that client exits. There
+is no unit to start it at login. A systemd user unit that runs the service
+inside the graphical session would be the equivalent; it is not shipped or
+tested.
+
+Without a packaged Linux app, the service cannot find the bundled phone
+client or the "ask Moguri" reference on its own. A client that wants them sets
+`MOGURI_PHONE_CLIENT_DIR` and `MOGURI_REFERENCE_DIR` before it starts the
+service.
+
+### Stopping commands
+
+A command runs in its own process group, and stopping it stops the group. A
+process that moved to another session (`setsid`, `nohup`, a double fork) is
+outside the group. On Linux the supervisor marks each command's environment
+and, when a command is stopped or times out, also stops every process of the
+user that still carries the mark. A process that replaced its whole
+environment is not found, so a stopped command still reports that containment
+is not proven. A command that finishes on its own is handled as on macOS:
+only what is left in its group is stopped.
+
+### Keep awake
+
+Moguri holds a logind idle lock (`systemd-inhibit --what=idle`) while agents
+work. logind grants that lock to any user, with or without a local session.
+It does not ask for a sleep lock, because polkit refuses those outside an
+active local session. What this does not cover: a desktop that runs its own
+idle timer may still suspend, and closing a laptop lid still suspends. When
+`systemd-inhibit` is missing or logind refuses, the power status says so and
+nothing is kept awake.
+
+### Phone gateway on a Linux host
+
+The gateway is the same loopback listener as on macOS, and the phone reaches
+it through Tailscale Serve with the command the gateway status shows:
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:<port>
+```
+
+On Linux, `tailscaled` accepts Serve changes from root or from its operator
+user. If the command is refused, run it with `sudo`, or make your user the
+operator once with `sudo tailscale set --operator=$USER`
+([Tailscale CLI](https://tailscale.com/kb/1080/cli)). Moguri never runs
+Tailscale itself. Pairing, device tokens and the allowlist of Tailscale
+logins work the same on both hosts.
+
+## Known gaps on Linux
+
+- No Sandbox env, virtual disks, Stainless or in-app updates.
+- No packaged app, no start at login, and no bundled phone client or
+  reference (see above).
+- Keep awake is an idle lock only.
+- App automation of an Electron app is not qualified: it opens a window and
+  needs a display server. Browser automation with a headless Chromium is
+  tested.
+- Moguri recognizes a tracked folder, a worktree or a chat's Home by its path
+  and inode number. Linux file systems can give a deleted folder's inode
+  number to the next folder created, so a folder that is deleted and
+  re-created at the same path right away can pass for the original. APFS does
+  not reuse inode numbers.
+- The script guard knows `sudo`, the common package managers and
+  `systemctl enable`; it does not know every distribution's tools.
+- Model readiness knows where Ollama, llama.cpp and DS4 are installed on macOS
+  only. It does not look in Linux install locations.
+- Not verified on a real desktop session, on x64 outside CI, or on
+  distributions other than Debian 12 and Ubuntu.
+
+## What Windows will need
+
+Windows is the next phase
+([moguri#161](https://github.com/moguri-dev/moguri/issues/161)) and none of
+it is done. The Local runtime assumes POSIX in these places:
+
+- **Process supervision.** Commands run under `/bin/sh` in a `node-pty`
+  process group and are stopped with signals to the group. Windows needs
+  ConPTY, a shell choice and Job Objects to contain and stop a process tree.
+- **Credentials.** The keyring wrapper needs a Windows Credential Manager
+  path with the same no-plain-text rule.
+- **Private state.** Owner and mode checks use POSIX uid and permission bits;
+  Windows needs ACL checks and a `%LOCALAPPDATA%` location.
+- **Terminals and the SSH bridge.** Both use POSIX PTYs and OpenSSH control
+  sockets.
+- **Keep awake.** `SetThreadExecutionState` or `powercfg` requests.
+- **Paths.** Path policy, case folding and the script guard are written for
+  POSIX paths and shells.
+
+Until that work lands, every platform other than macOS and Linux reports
+Local as not ready, with the reason.

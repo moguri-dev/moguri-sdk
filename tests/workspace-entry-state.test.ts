@@ -51,7 +51,7 @@ test("migration 44 rolls back its marker atomically and preserves exact encrypte
   } finally { store?.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a schema-43 session console survives upgrade without changing its owner, process or bound project", { skip: process.platform !== "darwin" }, async () => {
+test("a schema-43 session console survives upgrade without changing its owner, process or bound project", async () => {
   const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_ENTRY_UPGRADE\\n'; exec cat"] };
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let service: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
@@ -67,7 +67,7 @@ test("a schema-43 session console survives upgrade without changing its owner, p
   } finally { sdk.disconnect(); peer?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
-test("global consoles and their authentication remain profile-owned rather than cross-profile null-session singletons", { skip: process.platform !== "darwin" }, async () => {
+test("global consoles and their authentication remain profile-owned rather than cross-profile null-session singletons", async () => {
   const fixture = await profileFixture(() => ({ terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_PROFILE_GLOBAL\\n'; exec cat"] } }));
   try {
     const other = await fixture.create("Generated console profile");

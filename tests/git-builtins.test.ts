@@ -150,7 +150,7 @@ test("new-branch push binds exact remote absence and stale source/index reviews 
   } finally { await f.close(); }
 });
 
-test("the actual model uses declared Git tools with exact automatic approval and root handoff, not shell scripts", { skip: process.platform !== "darwin" }, async () => {
+test("the actual model uses declared Git tools with exact automatic approval and root handoff, not shell scripts", async () => {
   const input: GitAction = { kind: "git.branch.create", branch: "generated/model-builtin", start: "main", checkout: false };
   const provider = await fixtureProvider({ respond: (request, index) => {
     if (index === 1) return { tool: { name: "git_write", args: { action: "preview", input } } };
@@ -200,7 +200,7 @@ test("late branch effects after cancellation stay partial and are never reported
   } finally { release.resolve(); await f.close(); }
 });
 
-test("hard denials, read-only mode and disallowed execution environments defeat Autopilot and copied confirmations", { skip: process.platform !== "darwin" }, async () => {
+test("hard denials, read-only mode and disallowed execution environments defeat Autopilot and copied confirmations", async () => {
   const f = await githubServiceFixture();
   try {
     await f.sdk.sessions.autonomy(f.sessionId, "Autopilot");
@@ -224,7 +224,7 @@ test("hard denials, read-only mode and disallowed execution environments defeat 
   } finally { await f.close(); }
 });
 
-test("a model-supplied execute confirmation still requires the actual Manual approval and denial creates no Git intent", { skip: process.platform !== "darwin" }, async () => {
+test("a model-supplied execute confirmation still requires the actual Manual approval and denial creates no Git intent", async () => {
   const input: GitAction = { kind: "git.branch.create", branch: "generated/not-approved", start: "main", checkout: false };
   const provider = await fixtureProvider({ respond: (request, index) => {
     if (index === 1) return { tool: { name: "git_write", args: { action: "preview", input } } };

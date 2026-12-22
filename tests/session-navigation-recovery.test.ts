@@ -53,7 +53,7 @@ test("a failed schema-60 migration preserves ciphertext, receipts and schema-59 
   } finally { await fixture.close(); }
 });
 
-test("schema-59 upgrade reattaches retained legacy consoles without creating or replaying a global UI intent", { skip: process.platform !== "darwin" }, async () => {
+test("schema-59 upgrade reattaches retained legacy consoles without creating or replaying a global UI intent", async () => {
   const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_RETAINED_CONSOLE\\n'; exec cat"] };
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;

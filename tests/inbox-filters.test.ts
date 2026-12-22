@@ -5,7 +5,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { scriptReviewFixture } from "./fixtures/script-review.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 
-test("notification search uses original question/error sources and type/read filters never answer or approve", { skip: process.platform !== "darwin" }, async () => {
+test("notification search uses original question/error sources and type/read filters never answer or approve", async () => {
   const f = await setupFixture({ respond: (request) => {
     const messages = Array.isArray(request.messages) ? request.messages.filter(isRecord) : [];
     const prompt = String(messages.findLast((message) => message.role === "user")?.content ?? "");
@@ -44,7 +44,7 @@ test("notification search uses original question/error sources and type/read fil
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("notification filters never select another profile's actual question source", { skip: process.platform !== "darwin" }, async () => {
+test("notification filters never select another profile's actual question source", async () => {
   const f = await profileFixture();
   try {
     const own = await f.sdk.sessions.create(null, "Generated scoped harbor question", { modelId: f.providers[0]!.modelId });
@@ -56,7 +56,7 @@ test("notification filters never select another profile's actual question source
   } finally { await f.close(); }
 });
 
-test("script review filters match original paths and findings without approving or losing pending source records", { skip: process.platform !== "darwin" }, async () => {
+test("script review filters match original paths and findings without approving or losing pending source records", async () => {
   const f = await scriptReviewFixture({ autopilot: true, findings: ["Generated harbor marker only."] });
   try {
     await f.send("Generated notification source."); await f.terminal(); await f.sdk.refresh();

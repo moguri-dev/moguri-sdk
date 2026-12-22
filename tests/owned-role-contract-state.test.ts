@@ -7,7 +7,7 @@ import { roleProposalFixture } from "./fixtures/role-proposal-api.ts";
 import { roleContractFixture } from "./fixtures/role-contract-api.ts";
 import { retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-state.ts";
 
-test("schema-34 contract marker rollback preserves actual version-1 role/candidate evidence, ciphertext and explicit model marker", { skip: process.platform !== "darwin" }, async () => {
+test("schema-34 contract marker rollback preserves actual version-1 role/candidate evidence, ciphertext and explicit model marker", async () => {
   const f = await roleProposalFixture({ legacyCandidateJournal: true }); let reopened: EventStore | undefined;
   try {
     const preview = (await f.sdk.candidates.preview(f.sessionId, f.workspace.id, f.patch, f.reference)).preview;
@@ -37,7 +37,7 @@ test("schema-34 contract marker rollback preserves actual version-1 role/candida
   } finally { reopened?.close(); await f.close(); }
 });
 
-test("new version-2 context/contract semantics cannot be relabeled as legacy schema 34", { skip: process.platform !== "darwin" }, async () => {
+test("new version-2 context/contract semantics cannot be relabeled as legacy schema 34", async () => {
   const f = await roleContractFixture();
   try {
     const created = await f.run(); await f.settled(created.id);

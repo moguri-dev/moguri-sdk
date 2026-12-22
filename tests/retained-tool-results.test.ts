@@ -9,7 +9,7 @@ import { publicToolResults } from "../apps/service/src/retained-tool-results.ts"
 import { operationProjection } from "../apps/service/src/operation-telemetry.ts";
 import type { StoredEvent } from "../packages/sdk/src/index.ts";
 
-test("the public activity identity resolves its original tool result instead of being mistaken for a model step", { skip: process.platform !== "darwin" }, async () => {
+test("the public activity identity resolves its original tool result instead of being mistaken for a model step", async () => {
   const f = await setupFixture({ toolCall: { name: "read_file", args: { path: "fixture.txt" } } });
   const sdk = await new MoguriSdk(f.service.connection).ready();
   try {
@@ -21,7 +21,7 @@ test("the public activity identity resolves its original tool result instead of 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("public results use digest-pinned UTF-8 pages and original grants after source edits, paging, reopen and restart", { skip: process.platform !== "darwin" }, async () => {
+test("public results use digest-pinned UTF-8 pages and original grants after source edits, paging, reopen and restart", async () => {
   const f = await setupFixture({ toolCall: { name: "read_file", args: { path: "fixture.txt" } } });
   let sdk = await new MoguriSdk(f.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   const original = "Generated original \u{1f9ea} source.\n".repeat(1500);
@@ -53,7 +53,7 @@ test("public results use digest-pinned UTF-8 pages and original grants after sou
   } finally { sdk.disconnect(); await restarted?.close(); await f.close(); }
 });
 
-test("retained public-source filtering excludes hooks, private control turns, foreign profiles and ambiguous reused identities", { skip: process.platform !== "darwin" }, async () => {
+test("retained public-source filtering excludes hooks, private control turns, foreign profiles and ambiguous reused identities", async () => {
   const f = await setupFixture({ toolCall: { name: "clock", args: { action: "now" } } });
   try {
     await f.configure(); await f.send("Generated source-filter fixture."); await f.terminal();
@@ -75,7 +75,7 @@ test("retained public-source filtering excludes hooks, private control turns, fo
   } finally { await f.close(); }
 });
 
-test("even compact non-raw results give the model their actual retained source identity", { skip: process.platform !== "darwin" }, async () => {
+test("even compact non-raw results give the model their actual retained source identity", async () => {
   let observed = false;
   const f = await setupFixture({ respond: (request, index) => {
     if (index === 1) return { tool: { name: "clock", args: { action: "now" } } };

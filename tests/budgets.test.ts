@@ -34,7 +34,7 @@ test("exact token/USD reservations share one owner across internal roles and can
   } finally { await fixture.close(); }
 });
 
-test("a finite estimate policy forwards the reduced output bound and preserves cumulative reported usage across turns", { skip: process.platform !== "darwin" }, async () => {
+test("a finite estimate policy forwards the reduced output bound and preserves cumulative reported usage across turns", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128, contextWindow: 16384 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();
@@ -58,7 +58,7 @@ test("a finite estimate policy forwards the reduced output bound and preserves c
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("actual concurrent project-free calls cannot overbook profile capacity, and deletion/reset do not refund unknown work", { skip: process.platform !== "darwin" }, async () => {
+test("actual concurrent project-free calls cannot overbook profile capacity, and deletion/reset do not refund unknown work", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const first = await sdk.sessions.create(null, "Generated budget race A", { modelId: fixture.modelId });
@@ -83,7 +83,7 @@ test("actual concurrent project-free calls cannot overbook profile capacity, and
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a large model output ceiling still forwards only the exact remaining finite token allowance", { skip: process.platform !== "darwin" }, async () => {
+test("a large model output ceiling still forwards only the exact remaining finite token allowance", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 32768, contextWindow: 262144 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();
@@ -100,7 +100,7 @@ test("a large model output ceiling still forwards only the exact remaining finit
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("stale/unknown USD prices fail closed, while explicit zero prices stay labeled estimates and never billed costs", { skip: process.platform !== "darwin" }, async () => {
+test("stale/unknown USD prices fail closed, while explicit zero prices stay labeled estimates and never billed costs", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();
@@ -124,7 +124,7 @@ test("stale/unknown USD prices fail closed, while explicit zero prices stay labe
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("stopped provider work keeps its full unknown reservation through a real service restart without replay", { skip: process.platform !== "darwin" }, async () => {
+test("stopped provider work keeps its full unknown reservation through a real service restart without replay", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -145,7 +145,7 @@ test("stopped provider work keeps its full unknown reservation through a real se
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("model-created subagent usage charges its real parent cap even after its source conversation is deleted", { skip: process.platform !== "darwin" }, async () => {
+test("model-created subagent usage charges its real parent cap even after its source conversation is deleted", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();
@@ -164,7 +164,7 @@ test("model-created subagent usage charges its real parent cap even after its so
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a provider that ignores the actual output bound is partial and cannot silently qualify finite retries", { skip: process.platform !== "darwin" }, async () => {
+test("a provider that ignores the actual output bound is partial and cannot silently qualify finite retries", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 1 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated output-limit violation."); await fixture.terminal();
@@ -177,7 +177,7 @@ test("a provider that ignores the actual output bound is partial and cannot sile
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("schema-12 accounting imports exact legacy usage without rewriting identities, inventing historical USD or double charging restart", { skip: process.platform !== "darwin" }, async () => {
+test("schema-12 accounting imports exact legacy usage without rewriting identities, inventing historical USD or double charging restart", async () => {
   const fixture = await setupFixture({ workerPath: fileURLToPath(new URL("./fixtures/legacy-worker-83.ts", import.meta.url)), legacyTurnCheckpointJournal: true });
   let upgraded: Awaited<ReturnType<typeof startService>> | undefined, restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -211,7 +211,7 @@ test("schema-12 accounting imports exact legacy usage without rewriting identiti
   } finally { await upgraded?.close(); await restarted?.close(); await fixture.close(); }
 });
 
-test("explicit dated USD estimates count cached input once and remain separate from unreported provider/billed prices", { skip: process.platform !== "darwin" }, async () => {
+test("explicit dated USD estimates count cached input once and remain separate from unreported provider/billed prices", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128, usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -230,7 +230,7 @@ test("explicit dated USD estimates count cached input once and remain separate f
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a failed accounting settlement rolls back primary completion and retains an unknown hold instead of free usage", { skip: process.platform !== "darwin" }, async () => {
+test("a failed accounting settlement rolls back primary completion and retains an unknown hold instead of free usage", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();

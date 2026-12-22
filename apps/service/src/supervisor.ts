@@ -4,6 +4,8 @@ import { MAX_TEXT, MoguriError } from "../../../packages/protocol/src/core.ts";
 import { stripVTControlCharacters } from "node:util";
 import { performance } from "node:perf_hooks";
 import { textFilePage } from "./files.ts";
+import { randomUUID } from "node:crypto";
+import { COMMAND_MARK, stopMarked } from "./process-tree.ts";
 
 export function commandTail(text: string, maximum = MAX_TEXT): string {
   const bytes = Buffer.from(text);
@@ -34,9 +36,11 @@ export async function stopGroup(pid: number): Promise<boolean> {
 export async function runCommand(root: string, command: string, timeoutMs: number, signal: AbortSignal, output: (text: string) => void, started: (pid: number) => void, environment: Record<string, string> = {}) {
   signal.throwIfAborted();
   const beginning = performance.now();
+  // Linux can find descendants that left the process group by the mark they inherit; macOS has no equivalent of /proc/<pid>/environ.
+  const mark = process.platform === "linux" ? randomUUID() : undefined;
   const terminal = pty.spawn("/bin/sh", ["-c", command], {
     cwd: root, cols: 120, rows: 30,
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1", ...environment },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1", ...environment, ...(mark ? { [COMMAND_MARK]: mark } : {}) },
   });
   started(terminal.pid);
   let text = "";
@@ -61,15 +65,19 @@ export async function runCommand(root: string, command: string, timeoutMs: numbe
     if (signal.aborted) stop();
     const exit = await new Promise<{ exitCode: number; signal?: number }>((resolve) => terminal.onExit(resolve));
     const hadBackgroundSurvivors = !stopped && signalGroup(terminal.pid, 0) === "present";
-    const clean = stopped ? await stopped : await stopGroup(terminal.pid);
+    const groupClean = stopped ? await stopped : await stopGroup(terminal.pid);
+    const cancelled = signal.aborted || timedOut;
+    // A stopped or timed-out command must leave nothing running. A command that finished keeps the same rule as on macOS: its group.
+    const detached = mark && cancelled ? await stopMarked(mark) : { stopped: 0, clean: true };
+    const clean = groupClean && detached.clean;
     const observed = { exitCode: exit.exitCode, signal: exit.signal || null, elapsedMs: performance.now() - beginning, outputBytes,
       retainedBytes: Buffer.byteLength(text), outputComplete: !clipped, cleanup: clean ? "known-group-stopped" : "unconfirmed", statisticsBasis: "Observed wall time and normalized UTF-8 output; child CPU/RSS are unavailable." };
-    const cancelled = signal.aborted || timedOut;
     const suffix = `${clipped ? "\n[Output truncated to 128 KiB.]" : ""}${timedOut ? "\n[Command deadline exceeded.]" : ""}`;
-    if (!clean) return { ...observed, text: text + suffix + `\n[Process group ${terminal.pid} cleanup is unconfirmed.]`, isError: true, outcome: "partial" };
+    if (!groupClean) return { ...observed, text: text + suffix + `\n[Process group ${terminal.pid} cleanup is unconfirmed.]`, isError: true, outcome: "partial" };
+    if (!detached.clean) return { ...observed, text: text + suffix + `\n[Process group ${terminal.pid} stopped, but descendants that left it are still running. Cleanup is unconfirmed.]`, isError: true, outcome: "partial" };
     if (hadBackgroundSurvivors) return { ...observed, cleanupConfirmed: true as const, text: text + suffix + "\n[Background descendants survived their shell and were stopped. Background execution is unsupported.]", isError: true, outcome: "partial" };
     if (cancelled) return {
-      text: text + suffix + `\n[Process group ${terminal.pid} stopped. Detached/reparented descendants cannot be fully verified by this checkpoint's supervisor. Inspect processes before resuming.]`,
+      text: text + suffix + `\n[Process group ${terminal.pid} stopped.${detached.stopped ? ` ${detached.stopped} descendant${detached.stopped === 1 ? "" : "s"} that left the group ${detached.stopped === 1 ? "was" : "were"} also stopped.` : ""} Detached/reparented descendants cannot be fully verified by this checkpoint's supervisor. Inspect processes before resuming.]`,
       ...observed, isError: true, outcome: "partial",
       cleanupConfirmed: true as const,
     };

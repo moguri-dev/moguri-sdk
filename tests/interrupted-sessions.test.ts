@@ -27,7 +27,7 @@ async function interruptedFixture() {
   return { fixture, turnId, waiting: waiting!, held: held! };
 }
 
-test("a quit records the running turn and waiting prompts, and Continue resumes them ahead of user-held prompts without replay", { skip: process.platform !== "darwin" }, async () => {
+test("a quit records the running turn and waiting prompts, and Continue resumes them ahead of user-held prompts without replay", async () => {
   const { fixture, turnId, waiting, held } = await interruptedFixture();
   let service: Awaited<ReturnType<typeof reopen>> | undefined, sdk: MoguriSdk | undefined;
   try {
@@ -62,7 +62,7 @@ test("a quit records the running turn and waiting prompts, and Continue resumes 
   } finally { sdk?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
-test("a crash restart records the unfinished turn, Dismiss forgets it, and an explicit Resume also settles a later one", { skip: process.platform !== "darwin" }, async () => {
+test("a crash restart records the unfinished turn, Dismiss forgets it, and an explicit Resume also settles a later one", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   let service: Awaited<ReturnType<typeof reopen>> | undefined, sdk: MoguriSdk | undefined;
   try {
@@ -98,7 +98,7 @@ test("a crash restart records the unfinished turn, Dismiss forgets it, and an ex
   } finally { sdk?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
-test("with Continue all automatically saved, a restart continues interrupted chats once without asking", { skip: process.platform !== "darwin" }, async () => {
+test("with Continue all automatically saved, a restart continues interrupted chats once without asking", async () => {
   const { fixture, waiting } = await interruptedFixture();
   let service: Awaited<ReturnType<typeof reopen>> | undefined, sdk: MoguriSdk | undefined;
   try {
@@ -119,7 +119,7 @@ test("with Continue all automatically saved, a restart continues interrupted cha
   } finally { sdk?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
-test("a workspace block from another chat's failed turn is never recorded as interrupted or cleared by Continue", { skip: process.platform !== "darwin" }, async () => {
+test("a workspace block from another chat's failed turn is never recorded as interrupted or cleared by Continue", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   let service: Awaited<ReturnType<typeof reopen>> | undefined, sdk: MoguriSdk | undefined;
   try {

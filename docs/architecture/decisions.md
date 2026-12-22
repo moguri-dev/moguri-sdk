@@ -29,7 +29,7 @@ These decisions define the implementation stack and constraints for the [impleme
 | D05 | Moguri owns a thin agent loop and uses `pi-ai` for providers and authentication. | `pi-ai` stops supporting a required provider, or its API churn costs more than an own adapter. |
 | D06 | Rust helpers handle process control, PTYs, file search and Git reads. | A spike shows Node equivalents meet the budgets with less complexity. |
 | D07 | The local client API is HTTP on loopback plus WebSocket events, protected by a token; Remote workers use a separate scoped SSH channel. | Non-SSH network clients require a different authenticated transport. |
-| D08 | macOS ships first, Linux next, Windows later. | Windows users become a priority. |
+| D08 | macOS ships first, Linux next, Windows later. The Local runtime is qualified on macOS and Linux (revised 2026-12-21, below). | Windows users become a priority. |
 | D09 | The VS Code and `vslocal` extension follows a stable TUI and desktop protocol. | The protocol stays unstable after the first release. |
 | D10 | Env defaults to Local; Sandbox uses native SendBox. User-only allowed-env policy may permit only Sandbox or Remote for new turns. | Phase 0 cannot prove the worker boundary, transport, or required containment on a supported host. |
 | D11 | Users choose a fixed model or `kupo`, a synthetic router/orchestrator spanning approved local and hosted models with single, cascade, and critique/revision workflows. | Evaluation cannot meet the chosen quality, cost, latency, or isolation budgets. |
@@ -290,13 +290,17 @@ cancellation passed the recorded macOS budgets. The development checkpoint uses
 a separate Node worker, `node-pty`, and explicit process-group escalation instead
 of claiming that unbuilt Rust helpers work. Workers stop owned commands on parent
 disconnect. A service restart marks interrupted work partial and does not replay
-effects or assume that cleanup succeeded. Large-repository native search,
-Linux supervision and the Rust implementation
-remain unvalidated. Revisit this exception before release.
+effects or assume that cleanup succeeded. Large-repository native search and
+the Rust implementation remain unvalidated; Linux supervision was qualified
+with the same Node worker and `node-pty` (D08, revised 2026-12-21). Revisit
+this exception before release.
 Because process groups do not contain arbitrarily detached descendants, shell
 cancellation/deadlines remain partial and pause admission even after the known
 group exits. Do not treat the measured nested-process fixture as proof of
-complete containment or enable background execution.
+complete containment or enable background execution. On Linux a stopped or
+timed-out command also stops the user's processes that still carry the
+command's environment mark, wherever they were reparented; a process that
+replaced its environment escapes, so the result stays partial there too.
 
 The later [user-terminal reattachment prerequisite](terminal-reattachment-primitives.md)
 qualifies a separate generated Node/Node-PTY broker on macOS: a controller
@@ -343,6 +347,42 @@ qualification gates; old passing package/image receipts cannot qualify it.
 **Decision.** macOS ships first, signed and notarized. Linux follows. Windows is deferred.
 
 **Consequences.** Avoid Unix-only assumptions where they are cheap to avoid, because the D06 Rust libraries already support Windows. The first release has no Windows acceptance checks.
+
+**Revision, 2026-12-21 (no protocol change).** Linux is
+phase 1 of [moguri#161](https://github.com/moguri-dev/moguri/issues/161), and
+the Local runtime is now qualified there
+([moguri-sdk#30](https://github.com/moguri-dev/moguri-sdk/issues/30),
+[moguri-sdk#15](https://github.com/moguri-dev/moguri-sdk/issues/15) R4).
+[Platform support](../platform-support.md) is the support matrix; it keeps
+client imports apart from the local runtime.
+
+- **One explicit switch.** `apps/service/src/host-platform.ts` names the
+  qualified hosts. Local reports ready on macOS and Linux; any other platform
+  reports not ready with a reason and starts nothing locally.
+- **Credentials.** Linux uses the Secret Service over D-Bus through the same
+  keyring module as the macOS Keychain. There is no plain-text fallback: with
+  no keyring the service does not start, and the client that launched it
+  gets the service's own reason and the fix. The client passes the service
+  the session bus address and the XDG runtime and state bases, and nothing
+  else from its environment.
+- **State.** Private state follows `XDG_STATE_HOME`, with the macOS owner and
+  mode rules unchanged. `~/.moguri` stays where it is on every platform.
+- **Process trees.** A stopped or timed-out command also stops descendants
+  that left its process group, found by an environment mark in `/proc`. A
+  command that finishes keeps the macOS rule.
+- **No port, said plainly.** Sandbox, virtual disks, Stainless and updates
+  report that they are unsupported on the host with a reason, and Sandbox
+  never falls back to Local. Keep awake holds a logind idle lock where
+  `systemd-inhibit` exists and reports why not otherwise.
+- **Proof.** The suite runs on Linux without its macOS-only skips, and a CI
+  job drives the packed, installed SDK on a Linux runner with a real keyring.
+
+Considered and not done: a systemd user unit (macOS does not use launchd
+either, so clients start the service on both), a sleep lock for keep awake
+(polkit refuses it outside an active local session), a file-backed key store
+for headless hosts (it would be plain text at rest), and any Windows work
+(phase 2). Revisit when a packaged Linux app exists, when a desktop is found
+that ignores the idle lock, or when Windows starts.
 
 ## D09. VS Code and `vslocal` extension
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hostExecutablePath } from "../packages/client/src/host-environment.ts";
+import { hostExecutablePath, hostSessionEnvironment } from "../packages/client/src/host-environment.ts";
 
 test("macOS executable discovery preserves the inherited path, including explicit empty segments and repeated directories", () => {
   const inherited = "/generated/preferred-bin::/usr/bin:/generated/preferred-bin:";
@@ -23,4 +23,13 @@ test("an absent macOS PATH gets system defaults but an explicitly empty PATH sta
 test("other execution platforms keep their exact PATH instead of acquiring macOS tool locations", () => {
   for (const path of [undefined, "", "/generated/preferred-bin:/usr/bin"]) assert.equal(hostExecutablePath(path, "linux"), path);
   assert.equal(hostExecutablePath("C:\\generated;C:\\Windows", "win32"), "C:\\generated;C:\\Windows");
+});
+
+test("a Linux service inherits only the session bus, runtime directory and state base it needs to reach the keyring and its state", () => {
+  const ambient = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/generated/bus", XDG_RUNTIME_DIR: "/generated/runtime", XDG_STATE_HOME: "/generated/state",
+    XDG_CONFIG_HOME: "/generated/config", MOGURI_GENERATED_UNFORWARDED: "generated-not-a-credential", SSH_AUTH_SOCK: "/generated/agent" };
+  assert.deepEqual(hostSessionEnvironment(ambient, "linux"), { DBUS_SESSION_BUS_ADDRESS: "unix:path=/generated/bus", XDG_RUNTIME_DIR: "/generated/runtime", XDG_STATE_HOME: "/generated/state" });
+  assert.deepEqual(hostSessionEnvironment({ XDG_RUNTIME_DIR: "/generated/runtime", DBUS_SESSION_BUS_ADDRESS: "" }, "linux"), { XDG_RUNTIME_DIR: "/generated/runtime" });
+  assert.deepEqual(hostSessionEnvironment({}, "linux"), {});
+  for (const platform of ["darwin", "win32", "freebsd"] as const) assert.deepEqual(hostSessionEnvironment(ambient, platform), {});
 });

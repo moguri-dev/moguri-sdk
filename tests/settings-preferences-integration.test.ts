@@ -98,7 +98,7 @@ test("global and project templates enter the actual SDK prompt with explicit ove
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("automatic archive and delete use distinct canonical seven-day ages and retain independent content", { skip: process.platform !== "darwin" }, async (context) => {
+test("automatic archive and delete use distinct canonical seven-day ages and retain independent content", async (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

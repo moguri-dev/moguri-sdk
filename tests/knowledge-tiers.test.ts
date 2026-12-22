@@ -49,7 +49,7 @@ test("Terra revisions reject stale edits and Glacier keeps separately reviewed c
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("turn-lifetime Sky follows the actual owner and expires after cancellation", { skip: process.platform !== "darwin" }, async () => {
+test("turn-lifetime Sky follows the actual owner and expires after cancellation", async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

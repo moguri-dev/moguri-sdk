@@ -157,7 +157,7 @@ test("current workflow schemas reject missing or corrupted consent metadata with
   });
 });
 
-test("remembered approvals and explicit automatic consent survive an actual service restart without replay", { skip: process.platform !== "darwin" }, async () => {
+test("remembered approvals and explicit automatic consent survive an actual service restart without replay", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, restored: MoguriSdk | undefined;
   try {

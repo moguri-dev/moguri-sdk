@@ -22,6 +22,7 @@ import type { WorkspaceFinish } from "./session-workspace.ts";
 import { bundleTreeSha512, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
 import { readInstallJournal, writeInstallJournal } from "./update-installation.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
+import { updatesHostUnsupported } from "./host-platform.ts";
 
 declare const __MOGURI_BUILD_VERSION__: string | undefined;
 export const runtimeBuildVersion = () => typeof __MOGURI_BUILD_VERSION__ === "string" ? __MOGURI_BUILD_VERSION__ : "development";
@@ -169,7 +170,7 @@ export class ApplicationUpdates {
       installable: Boolean(enabled && this.options?.installationRoot && !this.manager), manager: this.manager,
       operation: structuredClone([...this.records.values()].at(-1) ?? null),
       ...(this.progress ? { progress: { ...this.progress } } : {}),
-      diagnostic: !enabled ? "Updates are available only in the packaged macOS app. This development build can't check for or install them." : this.manager ? homebrewDiagnostic : null };
+      diagnostic: !enabled ? updatesHostUnsupported() ?? "Updates are available only in the packaged macOS app. This development build can't check for or install them." : this.manager ? homebrewDiagnostic : null };
   }
   read(id: string): ApplicationUpdate {
     const value = this.records.get(id); if (!value) throw new MoguriError("update_missing", "This exact retained update does not exist. No newer operation was substituted.", 404);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MoguriSdk, defaultModelPreferences, type LocalEndpoint } from "../packages/sdk/src/index.ts";
-import { generatedNodeSupervision, setupFixture, waitFor } from "./fixture.ts";
+import { setupFixture, waitFor } from "./fixture.ts";
 import { localModelId, ModelRegistry } from "../apps/service/src/model-registry.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { join } from "node:path";
@@ -79,7 +79,6 @@ test("cleared model selection and its retained effort survive actual restart and
     assert.equal(fixture.session().controls.modelId, null);
     sdk.disconnect(); await fixture.service.close();
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
-    generatedNodeSupervision(restarted);
     peer = await new MoguriSdk(restarted.connection).ready();
     const current = () => peer!.getState().snapshot!.sessions.find((session) => session.id === fixture.sessionId)!;
     assert.equal(current().controls.modelId, null);
@@ -241,7 +240,7 @@ test("disabled IDs and exact provider choices survive a real service restart wit
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-for (const cached of [false, true]) test(`disabling a model while ${cached ? "an already prepared result" : "provider preparation"} is held blocks admission without a paid request`, { skip: process.platform !== "darwin" }, async () => {
+for (const cached of [false, true]) test(`disabling a model while ${cached ? "an already prepared result" : "provider preparation"} is held blocks admission without a paid request`, async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let release!: () => void, preparing = false;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -257,7 +256,7 @@ for (const cached of [false, true]) test(`disabling a model while ${cached ? "an
   } finally { release(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("losing the exact source during repository attribution cannot dispatch previously prepared credentials", { skip: process.platform !== "darwin" }, async (t) => {
+test("losing the exact source during repository attribution cannot dispatch previously prepared credentials", async (t) => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let release!: () => void, capturing = false;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -272,7 +271,7 @@ test("losing the exact source during repository attribution cannot dispatch prev
   } finally { release(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("disabling a model after admission retains the actual completion and charges without replay", { skip: process.platform !== "darwin" }, async () => {
+test("disabling a model after admission retains the actual completion and charges without replay", async () => {
   const fixture = await setupFixture({ stream: { chunks: ["Generated admitted ", "model result."], delayMs: 180 } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated already admitted availability.");

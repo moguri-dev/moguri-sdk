@@ -33,7 +33,7 @@ test("each project has one shared lazily opened Kanban chat and hiding it preser
   } finally { other.disconnect(); await fixture.close(); }
 });
 
-test("read-only chats can inspect their board with a read-only schema but cannot acquire publication authority", { skip: process.platform !== "darwin" }, async () => {
+test("read-only chats can inspect their board with a read-only schema but cannot acquire publication authority", async () => {
   const fixture = await setupFixture({ toolCall: { name: "project_work", args: { action: "read" } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -66,7 +66,7 @@ test("a continuation cannot exceed the existing eight-level navigation bound bef
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-for (const mergedColumnId of ["done", "review"] as const) test(`one captured card ends at its draft PR without moving to the configured ${mergedColumnId} merged phase`, { skip: process.platform !== "darwin" }, async () => {
+for (const mergedColumnId of ["done", "review"] as const) test(`one captured card ends at its draft PR without moving to the configured ${mergedColumnId} merged phase`, async () => {
   const provider = await fixtureProvider({ toolCalls: [
     { name: "run_command", args: { command: "printf 'generated task change\\n' > task.txt && git add -- task.txt && git -c commit.gpgsign=false commit --no-gpg-sign -m 'Generated task change'", timeoutMs: 15000 } },
     { name: "project_work", args: { action: "publish", title: "Generated task PR", body: "Generated implementation details and fixture validation." } },
@@ -115,7 +115,7 @@ for (const mergedColumnId of ["done", "review"] as const) test(`one captured car
   } finally { await fixture.close(); await provider.close(); }
 });
 
-test("concurrent clients claim one card once; acknowledged stop retains unknown usage and requires inspection before another task", { skip: process.platform !== "darwin" }, async () => {
+test("concurrent clients claim one card once; acknowledged stop retains unknown usage and requires inspection before another task", async () => {
   const provider = await fixtureProvider();
   const fixture = await githubApplicationFixture({ provider: provider.provider, ownedNetwork: true });
   const other = await new MoguriSdk(fixture.service.connection).ready();
@@ -146,7 +146,7 @@ test("concurrent clients claim one card once; acknowledged stop retains unknown 
 });
 
 for (const source of ["github-issues", "github-prs"] as const) {
-  test(`configured ${source} uses the actual open source and ${source === "github-prs" ? "updates its exact PR instead of creating another" : "opens one draft PR"}`, { skip: process.platform !== "darwin" }, async () => {
+  test(`configured ${source} uses the actual open source and ${source === "github-prs" ? "updates its exact PR instead of creating another" : "opens one draft PR"}`, async () => {
     const provider = await fixtureProvider({ toolCalls: [
       { name: "run_command", args: { command: "printf 'generated source task\\n' > source-task.txt && git add -- source-task.txt && git -c commit.gpgsign=false commit --no-gpg-sign -m 'Generated source task'", timeoutMs: 15000 } },
       { name: "project_work", args: { action: "publish", title: "Generated source implementation", body: "Generated source implementation details." } },
@@ -174,7 +174,7 @@ for (const source of ["github-issues", "github-prs"] as const) {
   });
 }
 
-test("actual-user continue work starts a task, while a held prompt stays inert and cannot grant publication from a normal chat", { skip: process.platform !== "darwin" }, async () => {
+test("actual-user continue work starts a task, while a held prompt stays inert and cannot grant publication from a normal chat", async () => {
   const provider = await fixtureProvider({ responseMode: "text" });
   const fixture = await githubApplicationFixture({ provider: provider.provider, ownedNetwork: true });
   try {
@@ -196,7 +196,7 @@ test("actual-user continue work starts a task, while a held prompt stays inert a
   } finally { await fixture.close(); await provider.close(); }
 });
 
-test("a successful publication denies remaining same-response calls without another paid step or malformed dangling tool history", { skip: process.platform !== "darwin" }, async () => {
+test("a successful publication denies remaining same-response calls without another paid step or malformed dangling tool history", async () => {
   const provider = await fixtureProvider({ toolBatches: [
     [{ name: "run_command", args: { command: "printf 'generated batched task\\n' > batch.txt && git add -- batch.txt && git -c commit.gpgsign=false commit --no-gpg-sign -m 'Generated batched task'", timeoutMs: 15000 } }],
     [{ name: "project_work", args: { action: "publish", title: "Generated bounded endpoint", body: "Generated endpoint details" } },
@@ -218,7 +218,7 @@ test("a successful publication denies remaining same-response calls without anot
   } finally { await fixture.close(); await provider.close(); }
 });
 
-test("automatic Kupo publishes only its selected original task response and stops before remaining tools or another model call", { skip: process.platform !== "darwin", timeout: ciTime(60000) }, async () => {
+test("automatic Kupo publishes only its selected original task response and stops before remaining tools or another model call", { timeout: ciTime(60000) }, async () => {
   let solverId = "";
   const router = await fixtureProvider({ maxOutputTokens: 128, respond: (_request, index) => ({ text: JSON.stringify(index === 1 ?
     { pattern: "cascade", modelId: solverId, escalationId: router.modelId, complexity: "moderate", confidence: 0.95, reason: "Generated task route, not publication authority." } :
@@ -264,7 +264,7 @@ test("automatic Kupo publishes only its selected original task response and stop
   } finally { await fixture.close(); await solver.close(); await router.close(); }
 });
 
-test("a changed same-repository push URL cannot inherit the original autonomous publication grant", { skip: process.platform !== "darwin" }, async () => {
+test("a changed same-repository push URL cannot inherit the original autonomous publication grant", async () => {
   const provider = await fixtureProvider({ toolCalls: [
     { name: "run_command", args: { command: "printf 'generated destination task\\n' > destination.txt && git add -- destination.txt && git -c commit.gpgsign=false commit --no-gpg-sign -m 'Generated destination task' && git remote set-url --push origin https://github.com/generated-owner/fixture.git", timeoutMs: 15000 } },
     { name: "project_work", args: { action: "publish", title: "Generated must-not-publish", body: "Generated stale destination." } },

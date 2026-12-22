@@ -18,7 +18,7 @@ const configuration = await nativeConfiguration();
 const legacyConfiguration = configuration && process.env.MOGURI_NATIVE_LEGACY_CONFIGURATION ?
   parse(SandboxConfigurationSchema, JSON.parse(await readFile(process.env.MOGURI_NATIVE_LEGACY_CONFIGURATION, "utf8"))) : null;
 test("the private native PTY never reflects parent control after child raw-mode restoration and preserves exact argv", {
-  skip: process.platform !== "darwin", timeout: ciTime(10000),
+  timeout: ciTime(10000),
 }, async (t) => {
   const marker = "GENERATED_PARENT_CONTROL_FRAME", argument = "Generated exact argument; not shell code.";
   const script = `process.stdin.setRawMode(true);process.stdout.write(JSON.stringify(process.argv[1])+"\\n");
@@ -41,7 +41,7 @@ setImmediate(()=>{process.stdin.setRawMode(false);process.stdout.write("GENERATE
   assert.equal(output.includes(marker), false, "A reflected parent packet cannot be mistaken for an authenticated worker frame.");
 });
 test("the nested private guest PTY never reflects late parent control after the guest restores raw mode", {
-  skip: process.platform !== "darwin", timeout: ciTime(10000),
+  timeout: ciTime(10000),
 }, async (t) => {
   const marker = "GENERATED_LATE_PARENT_CONTROL", argument = "Generated nested argument; not shell code.";
   const guest = `import {preparePrivateControlTty} from "./apps/service/src/private-control.ts";

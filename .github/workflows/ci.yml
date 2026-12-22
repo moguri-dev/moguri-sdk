@@ -106,6 +106,8 @@ jobs:
       - run: npm run build
       - if: runner.os == 'macOS'
         run: npm exec -- playwright install chromium
+      - if: runner.os == 'Linux'
+        run: npm exec -- playwright install --with-deps chromium
       # Shared runners are several times slower than a developer Mac: stretch harness deadlines (ciTime), never product budgets.
       # Product latency budgets run in the latency job below instead.
       - run: npm test
@@ -122,8 +124,46 @@ jobs:
             test-results/
             .moguri/artifacts/
           if-no-files-found: ignore
-  # The packed-consumer checks start Local sessions, which are validated on macOS only (D06). This job also measures the product
-  # latency budgets, which are hard gates locally (including verify:sdk before tagging). On shared runners every sample is only
+  # D08: Local sessions on Linux are qualified on a real host, not by imports. This job packs the SDK, installs it into a separate
+  # consumer and drives the installed service with a scripted model, in a D-Bus session with an unlocked GNOME Keyring, plus the real
+  # Secret Service, logind and process-tree checks. They skip themselves everywhere else, so a skip here fails the job.
+  linux-runtime:
+    name: Linux Local runtime (ubuntu-latest)
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install ripgrep, a Secret Service keyring and its command-line client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ripgrep dbus-user-session gnome-keyring libsecret-tools polkitd
+          rg --version
+      - run: npm ci --no-fund --no-progress
+      - run: npm run build
+      # The keyring is new and empty, and its password is generated here and never leaves this step.
+      - name: Qualify the installed Local runtime with a real keyring
+        env:
+          MOGURI_LINUX_QUALIFICATION: "1"
+          MOGURI_TEST_TIME_SCALE: "4"
+          MOGURI_LATENCY_BUDGETS: skip
+        run: |
+          set -o pipefail
+          dbus-run-session -- bash -c '
+            set -euo pipefail
+            head -c 32 /dev/urandom | base64 | tr -d "\n" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            node --import tsx --test --test-concurrency=1 --test-force-exit --test-reporter=tap \
+              tests/os-keychain.test.ts tests/keep-awake.test.ts tests/process-tree.test.ts tests/state-home.test.ts tests/linux-local-runtime.test.ts
+          ' | tee "$RUNNER_TEMP/linux-runtime.tap"
+          if grep -E "^(not )?ok .* # SKIP" "$RUNNER_TEMP/linux-runtime.tap"; then
+            echo "::error::A Linux host qualification was skipped. Every check in this job must run."; exit 1
+          fi
+  # The full packed-consumer checks run on macOS, the reference host; the job above qualifies the packed SDK on Linux. This job also
+  # measures the product latency budgets, which are hard gates locally (including verify:sdk before tagging). On shared runners every sample is only
   # reported: a miss is a warning to investigate, never a failed main build or a reason to raise a budget. Sharing one runner
   # keeps CI at four macOS jobs; GitHub sometimes fails to acquire a fifth macOS arm64 runner.
   verify-sdk:

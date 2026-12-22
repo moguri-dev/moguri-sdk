@@ -1,20 +1,19 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, lstat, mkdir, open, realpath } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecord, PROTOCOL_VERSION, type Connection } from "../../protocol/src/index.ts";
-import { processMayExist, readDefaultStateLocation } from "./state-location.ts";
-import { hostExecutablePath } from "./host-environment.ts";
+import { defaultStateHome, processMayExist, readDefaultStateLocation } from "./state-location.ts";
+import { hostExecutablePath, hostSessionEnvironment } from "./host-environment.ts";
 import { readPrivateServiceFile, readServiceGeneration, readServiceLock, SERVICE_LAUNCH_GENERATION_ENV, ServiceFileChanged, serviceFileInTransition, type PrivateServiceFile } from "./service-files.ts";
 
 export function stateDirectory(): string {
   if (process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0") return resolve(process.env.MOGURI_STATE_DIR);
   return readDefaultStateLocation()?.dataDir ?? (process.env.MOGURI_STATE_DIR ? resolve(process.env.MOGURI_STATE_DIR) :
-    process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Moguri") : join(homedir(), ".local", "state", "moguri"));
+    defaultStateHome({ mac: "Moguri", xdg: "moguri" }));
 }
 export interface ServiceUpgradeReview {
   stateDir: string; pid: number; observedProtocol: number; requiredProtocol: number; fingerprint: string; canRestart: boolean;
@@ -203,6 +202,21 @@ export async function verifyServiceInstallation(options: ConnectionOptions): Pro
   }
   return { servicePath, runtime };
 }
+/** The last line this launch wrote to the private service log, without its timestamp: the service's own reason for stopping. */
+async function lastLogLine(path: string, start: number): Promise<string | undefined> {
+  try {
+    const log = await open(path, "r");
+    try {
+      const size = (await log.stat()).size, length = Math.min(4096, Math.max(0, size - start));
+      const { buffer, bytesRead } = await log.read(Buffer.alloc(length), 0, length, size - length);
+      const line = buffer.subarray(0, bytesRead).toString("utf8").split("\n").map((text) => text.trim()).filter(Boolean).at(-1);
+      return line?.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /, "");
+    } finally { await log.close(); }
+  } catch (error) {
+    console.error(`Could not read the service log at ${path}:`, error instanceof Error ? error.message : error);
+    return undefined;
+  }
+}
 export async function ensureConnection(options: ConnectionOptions = {}): Promise<Connection> {
   const stateDir = options.stateDir ?? options.startupReview?.stateDir ?? stateDirectory(), deadline = performance.now() + 60_000;
   options.signal?.throwIfAborted();
@@ -278,16 +292,17 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
   const { launchGeneration, launching } = inspected;
   let launchError: Error | undefined;
   let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
-  let launchedPid: number | undefined;
+  let launchedPid: number | undefined, logStart = 0;
   if (launching) {
     const { servicePath, runtime } = await verifyServiceInstallation(options);
     await captureRoot();
     const log = await open(join(stateDir, "service.log"), "a", 0o600);
     try {
+      logStart = (await log.stat()).size;
       options.signal?.throwIfAborted(); await captureRoot();
       const child = spawn(runtime, [...(servicePath.endsWith(".ts") ? ["--import", "tsx"] : []), servicePath], {
         detached: true, stdio: ["ignore", log.fd, log.fd],
-        env: { PATH: hostExecutablePath(process.env.PATH), HOME: process.env.HOME, MOGURI_STATE_DIR: stateDir,
+        env: { PATH: hostExecutablePath(process.env.PATH), HOME: process.env.HOME, ...hostSessionEnvironment(), MOGURI_STATE_DIR: stateDir,
           MOGURI_STATE_DIR_EXPLICIT: (options.explicitStateDir ?? Boolean(options.stateDir || process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0")) ? "1" : "0",
           [SERVICE_LAUNCH_GENERATION_ENV]: launchGeneration ?? "none",
           ...(process.env.MOGURI_LOCATION_DIR ? { MOGURI_LOCATION_DIR: process.env.MOGURI_LOCATION_DIR } : {}),
@@ -308,7 +323,8 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
       const recovery = await readServiceLock(join(stateDir, "service.lock.recovery"));
       if (recovery && (recovery.pid === null || !processMayExist(recovery.pid))) throw new Error(`The launched service exited and its original lock recovery is unconfirmed. Inspect ${logPath} and service.lock.recovery; no metadata was removed or startup retried.`);
       if (!lock || lock.pid === launchedPid) {
-        throw new Error(`Moguri service exited with ${exited.signal ? `signal ${exited.signal}` : `code ${exited.code ?? "unknown"}`} before becoming ready. Inspect ${logPath}.${lock ? " Its original writer lock remains; cleanup is unconfirmed." : ""} No state was deleted or service automatically retried.`);
+        const reason = await lastLogLine(logPath, logStart);
+        throw new Error(`Moguri service exited with ${exited.signal ? `signal ${exited.signal}` : `code ${exited.code ?? "unknown"}`} before becoming ready${reason ? `: ${reason}` : "."} Inspect ${logPath}.${lock ? " Its original writer lock remains; cleanup is unconfirmed." : ""} No state was deleted or service automatically retried.`);
       }
     }
   };

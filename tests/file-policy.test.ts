@@ -8,6 +8,7 @@ import { defaultSettings, MoguriSdk } from "../packages/sdk/src/index.ts";
 import { listProjectFiles, readProjectFile, writeProjectFile } from "../apps/service/src/files.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { startService } from "../apps/service/src/server.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 test("path-prefix denials cover normalized request and rule aliases before native or automatic approval", () => {
   const root = "/generated-project", settings = defaultSettings();
@@ -30,7 +31,7 @@ test("path-prefix denials cover normalized request and rule aliases before nativ
   }
 });
 
-test("macOS case and Unicode aliases cannot skip a denial or required review, but case folding never broadens an allow rule", { skip: process.platform !== "darwin" }, () => {
+test("macOS case and Unicode aliases cannot skip a denial or required review, but case folding never broadens an allow rule", macOnly("its file system folds case and normalizes Unicode; Linux paths are compared exactly"), () => {
   const settings = defaultSettings(), root = "/generated-project";
   for (const decision of ["deny", "ask"] as const) {
     settings.permissions.tools = [{ id: "generated-case-rule", tool: "read_file", pathPrefix: "./Restricted/caf\u00e9", decision }];
@@ -88,7 +89,7 @@ test("native file guards reject internal parent symlinks as well as symlink leav
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("an allowed macOS case alias returns the actual canonical file identity rather than inventing a second source", { skip: process.platform !== "darwin" }, async (t) => {
+test("an allowed macOS case alias returns the actual canonical file identity rather than inventing a second source", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-canonical-case-")));
   try {
     await writeFile(join(root, "Generated.txt"), "Generated canonical source.");
@@ -101,7 +102,7 @@ test("an allowed macOS case alias returns the actual canonical file identity rat
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("SDK file jobs enforce normalized denials in the actual project and captured Home, including after restart", { skip: process.platform !== "darwin" }, async () => {
+test("SDK file jobs enforce normalized denials in the actual project and captured Home, including after restart", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
   try {
@@ -117,13 +118,15 @@ test("SDK file jobs enforce normalized denials in the actual project and capture
     const current = sdk.settings.get()!;
     const permissions = { ...current.values.permissions, tools: [{ id: "generated-sdk-path-denial", tool: "*", pathPrefix: "./restricted//", decision: "deny" as const }] };
     await sdk.settings.update({ ...current.values, permissions }, current.revision);
+    // Only a case-insensitive file system makes a differently cased path an alias of the denied folder.
+    const caseAliases = process.platform === "darwin" ? ["RESTRICTED/generated.txt"] : [];
     const check = async (client: MoguriSdk) => {
       for (const { id, root } of roots) {
         const tools = (await client.tools.catalog(id, "file")).tools;
         const read = tools.find((tool) => tool.name === "read_file"), write = tools.find((tool) => tool.name === "write_file");
         assert.ok(read); assert.ok(write);
         const controller = restarted?.controller ?? fixture.service.controller, before = controller.snapshot().jobs.length;
-        for (const path of ["./restricted/generated.txt", "other/../restricted/generated.txt", "restricted//generated.txt", `../${basename(root)}/restricted/generated.txt`, "RESTRICTED/generated.txt"]) {
+        for (const path of ["./restricted/generated.txt", "other/../restricted/generated.txt", "restricted//generated.txt", `../${basename(root)}/restricted/generated.txt`, ...caseAliases]) {
           await assert.rejects(() => client.tools.execute(id, read.name, { path }, read.schemaDigest), { code: "tool_denied" }, path);
           await assert.rejects(() => client.tools.execute(id, write.name, { path, text: "Generated forbidden replacement.", expectedDigest: "absent" }, write.schemaDigest), { code: "tool_denied" }, path);
         }
@@ -153,7 +156,7 @@ test("SDK file jobs enforce normalized denials in the actual project and capture
   } finally { peer?.disconnect(); sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("actual Manual/read-only and Autopilot workers cannot place denied, protected or symlinked bytes into subsequent model context", { skip: process.platform !== "darwin" }, async () => {
+test("actual Manual/read-only and Autopilot workers cannot place denied, protected or symlinked bytes into subsequent model context", async () => {
   for (const scenario of [
     { path: "./restricted/generated.txt", autonomy: "Manual", mode: "read-only", home: false },
     { path: ".NPMRC", autonomy: "Manual", mode: "agent", home: false },

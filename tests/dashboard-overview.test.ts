@@ -55,7 +55,7 @@ test("dashboard projects and models retain all-role known/unknown accounting whi
   } finally { await fixture.close(); }
 });
 
-test("a completed standalone MCP control job is not a completed agent task or an agent intervention", { skip: process.platform !== "darwin" }, async () => {
+test("a completed standalone MCP control job is not a completed agent task or an agent intervention", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const tool = (await sdk.mcp.tools("builtin", "grep", 0, fixture.sessionId)).tools[0]!;

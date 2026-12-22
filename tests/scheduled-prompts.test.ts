@@ -18,7 +18,7 @@ test("custom local schedules preserve the reviewed DST occurrence and reject non
   assert.throws(() => scheduledInstant({ kind: "at", at: "2029-01-01T00:00:00Z", timeZone: "UTC", localTime: "2029-01-01T00:00", offsetMinutes: 0 }, now), /future/);
 });
 
-test("overdue schedules reopen once under their original profile, saved input and retained attachment grants", { skip: process.platform !== "darwin" }, async () => {
+test("overdue schedules reopen once under their original profile, saved input and retained attachment grants", async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let reopened: Awaited<ReturnType<typeof startService>> | undefined, consumer: MoguriSdk | undefined;
@@ -62,7 +62,7 @@ test("explicit Stop pauses scheduled input and archive cancels it without anothe
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a scheduled prompt stays outside history and admission until its exact service-owned deadline", { skip: process.platform !== "darwin" }, async () => {
+test("a scheduled prompt stays outside history and admission until its exact service-owned deadline", async () => {
   const clock = new GeneratedIntakeClock();
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -86,7 +86,7 @@ test("a scheduled prompt stays outside history and admission until its exact ser
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("timer and concurrent Send now claim only one original prompt without consuming a newer draft", { skip: process.platform !== "darwin" }, async () => {
+test("timer and concurrent Send now claim only one original prompt without consuming a newer draft", async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

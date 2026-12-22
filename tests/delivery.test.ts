@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { envelope } from "../apps/service/src/controller.ts";
 import { reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(20_000) };
+const mac = { timeout: ciTime(20_000) };
 test("a steer is applied only at the next boundary of its owning turn", mac, async () => {
   const fixture = await setupFixture();
   try {

@@ -15,8 +15,9 @@ import { setupFixture } from "./fixture.ts";
 import { generatedStainless } from "./fixtures/stainless.ts";
 import { removeStainlessIntegrationFixtureMarker } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
-const skip = process.platform !== "darwin";
+const { skip } = macOnly("Stainless is a macOS app bundle");
 const session = (env: Session["controls"]["env"]) => ({ id: "generated-session", controls: { env } }) as Session;
 async function folder() { return realpath(await mkdtemp(join(tmpdir(), "moguri-stainless-test-"))); }
 async function page(body = "Generated Stainless page"): Promise<{ url: string; server: Server }> {

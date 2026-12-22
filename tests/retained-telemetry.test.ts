@@ -6,7 +6,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { recoverCachedUsage, RetainedTelemetry, retainedSessionTelemetry } from "../apps/service/src/retained-telemetry.ts";
 
-test("the chat snapshot already contains original turn, cache, context and cost information without a detail query", { skip: process.platform !== "darwin" }, async () => {
+test("the chat snapshot already contains original turn, cache, context and cost information without a detail query", async () => {
   const fixture = await setupFixture({ responseMode: "text", usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -26,7 +26,7 @@ test("the chat snapshot already contains original turn, cache, context and cost 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("saved turn, cache and context data survive disconnect, chat reopen and an actual service restart without another model call", { skip: process.platform !== "darwin" }, async () => {
+test("saved turn, cache and context data survive disconnect, chat reopen and an actual service restart without another model call", async () => {
   const fixture = await setupFixture({ responseMode: "text", usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let reopened: MoguriSdk | undefined, restarted: Awaited<ReturnType<typeof startService>> | undefined;
@@ -49,7 +49,7 @@ test("saved turn, cache and context data survive disconnect, chat reopen and an 
   } finally { sdk.disconnect(); reopened?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("a running call does not hide cached tokens already reported by earlier calls", { skip: process.platform !== "darwin" }, async () => {
+test("a running call does not hide cached tokens already reported by earlier calls", async () => {
   const fixture = await setupFixture({ respond: (_request, index) => index === 1 ? { text: "Generated completed cached call." } : { hold: true },
     usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   try {
@@ -62,7 +62,7 @@ test("a running call does not hide cached tokens already reported by earlier cal
   } finally { await fixture.close(); }
 });
 
-test("positive provider-normalized cached tokens survive missing transport presence metadata", { skip: process.platform !== "darwin" }, async () => {
+test("positive provider-normalized cached tokens survive missing transport presence metadata", async () => {
   const fixture = await setupFixture({ workerPath: resolve("tests/fixtures/cache-presence-worker.ts"), responseMode: "text",
     usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   try {
@@ -73,7 +73,7 @@ test("positive provider-normalized cached tokens survive missing transport prese
   } finally { await fixture.close(); }
 });
 
-test("streaming output and captured-rate estimates are saved while reported usage and reservations remain distinct", { skip: process.platform !== "darwin" }, async () => {
+test("streaming output and captured-rate estimates are saved while reported usage and reservations remain distinct", async () => {
   const fixture = await setupFixture({ stream: { chunks: ["Generated first saved fragment. ", "Generated second saved fragment. ", "Generated final saved fragment."], delayMs: 180 } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -98,7 +98,7 @@ test("streaming output and captured-rate estimates are saved while reported usag
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("restart recovers a legacy discarded positive cache count only from its exact retained model result and never repeats recovery", { skip: process.platform !== "darwin" }, async () => {
+test("restart recovers a legacy discarded positive cache count only from its exact retained model result and never repeats recovery", async () => {
   const fixture = await setupFixture({ workerPath: resolve("tests/fixtures/cache-presence-worker.ts"), responseMode: "text",
     usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   const originalCommit = fixture.service.store.commit.bind(fixture.service.store);
@@ -124,7 +124,7 @@ test("restart recovers a legacy discarded positive cache count only from its exa
   } finally { fixture.service.store.commit = originalCommit; sdk?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("reported zero cache and absent cache remain distinct in saved chat and owning-turn totals", { skip: process.platform !== "darwin" }, async (t) => {
+test("reported zero cache and absent cache remain distinct in saved chat and owning-turn totals", async (t) => {
   for (const reported of [true, false]) await t.test(reported ? "explicit zero" : "not reported", async () => {
     const fixture = await setupFixture({ responseMode: "text", usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42,
       ...(reported ? { prompt_tokens_details: { cached_tokens: 0 } } : {}) } });
@@ -139,7 +139,7 @@ test("reported zero cache and absent cache remain distinct in saved chat and own
   });
 });
 
-test("stopping an unreported stream preserves the last saved estimate and unknown reservation through restart without replay", { skip: process.platform !== "darwin" }, async () => {
+test("stopping an unreported stream preserves the last saved estimate and unknown reservation through restart without replay", async () => {
   const fixture = await setupFixture({ respond: () => ({ hold: true, text: "Generated retained partial output." }) });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
@@ -167,7 +167,7 @@ test("stopping an unreported stream preserves the last saved estimate and unknow
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("cache recovery refuses mismatched model evidence, absent reports, changed totals and deleted source sessions", { skip: process.platform !== "darwin" }, async () => {
+test("cache recovery refuses mismatched model evidence, absent reports, changed totals and deleted source sessions", async () => {
   const fixture = await setupFixture({ responseMode: "text",
     usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   try {
@@ -191,7 +191,7 @@ test("cache recovery refuses mismatched model evidence, absent reports, changed 
   } finally { await fixture.close(); }
 });
 
-test("saved turns retain every model group beyond dashboard pagination and reuse unchanged snapshot views", { skip: process.platform !== "darwin" }, async () => {
+test("saved turns retain every model group beyond dashboard pagination and reuse unchanged snapshot views", async () => {
   const fixture = await setupFixture({ responseMode: "text" });
   try {
     await fixture.configure(); await fixture.send("Generated complete owning-turn groups."); await fixture.terminal();
@@ -219,7 +219,7 @@ test("a missing original accounting owner is visible as a diagnostic without bre
   } finally { await fixture.close(); }
 });
 
-test("long retained histories rebuild every original turn without model calls or per-turn dashboard pagination", { skip: process.platform !== "darwin" }, async (t) => {
+test("long retained histories rebuild every original turn without model calls or per-turn dashboard pagination", async (t) => {
   const fixture = await setupFixture({ responseMode: "text" });
   try {
     await fixture.configure(); await fixture.send("Generated long retained history."); await fixture.terminal();
@@ -243,7 +243,7 @@ test("long retained histories rebuild every original turn without model calls or
   } finally { await fixture.close(); }
 });
 
-test("closed-service snapshots preserve the exact last global limit and charge without reading a closed store", { skip: process.platform !== "darwin" }, async () => {
+test("closed-service snapshots preserve the exact last global limit and charge without reading a closed store", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await sdk.profiles.globalBudget({ basis: "estimate", tokens: 100_000 }, 0, true);
@@ -260,7 +260,7 @@ test("closed-service snapshots preserve the exact last global limit and charge w
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("unqualified legacy retained result formats are diagnosed without blocking chat recovery or inventing cache counts", { skip: process.platform !== "darwin" }, async (t) => {
+test("unqualified legacy retained result formats are diagnosed without blocking chat recovery or inventing cache counts", async (t) => {
   const fixture = await setupFixture({ responseMode: "text" });
   try {
     await fixture.configure(); await fixture.send("Generated legacy cache source format."); await fixture.terminal();

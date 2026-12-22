@@ -9,7 +9,7 @@ import {
   MoguriError, projectSessionWatch, watchGuidance, watchNotice, watchState, watchVerdict, type EventInput, type SessionWatch, type Snapshot, type WatchRequest,
 } from "../packages/protocol/src/index.ts";
 import { executeAutomationsCommand, executeSlash, MoguriSdk } from "../packages/sdk/src/index.ts";
-import { setupFixture, waitFor, generatedNodeSupervision } from "./fixture.ts";
+import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { harnessFixture } from "./fixtures/harness.ts";
 import { GeneratedIntakeClock } from "./fixtures/intake-clock.ts";
@@ -228,7 +228,7 @@ test("an agent's wait on its own commit resumes the chat after a restart with Gi
   const clock = new GeneratedIntakeClock(), { github, answer } = generatedGitHub();
   const platform = { intakeClock: clock, integrations: { githubCliRead: async (endpoint: string) => answer(endpoint), fetch: async () => { throw new Error("Generated fixture forbids network reads."); } } };
   const fixture = await setupFixture({ platform, toolBatches: [[{ name: "session_watch", args: { action: "checks", note: "Report the result." } }]] });
-  let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined, restoreSupervision = () => {};
+  let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
   try {
     const git = initializeGeneratedRepository(fixture.project); git(["remote", "add", "origin", GIT_REMOTE]);
     const head = execFileSync("git", ["-C", fixture.project, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -239,7 +239,6 @@ test("an agent's wait on its own commit resumes the chat after a restart with Gi
     const sent = fixture.requests.length;
     await fixture.service.close();
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { ...platform, terminal: { defaultRoot: fixture.home, vault: fixture.terminalVault } } });
-    restoreSupervision = generatedNodeSupervision(restarted);
     peer = await new MoguriSdk(restarted.connection).ready();
     assert.match(await executeAutomationsCommand(peer, "list"), /Waiting\nCI on generated\/project@/);
     github.checks = [{ ...check("generated build", "timed_out"), head_sha: head }]; github.runs = [workflow(1, "completed", "timed_out", { head_sha: head })];
@@ -249,7 +248,7 @@ test("an agent's wait on its own commit resumes the chat after a restart with Gi
     assert.match(prompt, /generated build/); assert.match(prompt, /timed_out/); assert.match(prompt, /Report the result/);
     // The scripted model waits again in the resumed turn, so only the first wait has ended.
     assert.ok(!peer.watches.active().some((value) => value.id === watch.id));
-  } finally { peer?.disconnect(); restoreSupervision(); await restarted?.close(); await fixture.close(); }
+  } finally { peer?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
 test("prompts carry their own local clock and rebuild to the same text; slash commands share it", { timeout: ciTime(60_000) }, async () => {
@@ -281,7 +280,7 @@ test("prompts carry their own local clock and rebuild to the same text; slash co
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a timer's script runs under the approval rules of that moment", { skip: process.platform !== "darwin", timeout: ciTime(60_000) }, async () => {
+test("a timer's script runs under the approval rules of that moment", { timeout: ciTime(60_000) }, async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ responseMode: "text", platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready(), output = join(fixture.project, "generated-timer.txt");
   try {

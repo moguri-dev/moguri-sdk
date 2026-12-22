@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -13,18 +13,19 @@ import { ciTime } from "./fixtures/time-scale.ts";
 /** macOS assigns new device numbers at boot; a retained identity from before a reboot differs only in `device`. */
 const renumbered = <T extends { device: string }>(identity: T): T => ({ ...identity, device: String(BigInt(identity.device) + 7n) });
 
-test("a project-free chat's Home survives a reboot device renumbering but not a re-created directory", { skip: process.platform !== "darwin" }, async () => {
+test("a project-free chat's Home survives a reboot device renumbering but not a re-created directory", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-home-"))), home = join(directory, "home");
   try {
     await mkdir(home);
     const captured = captureChatHome(home);
     assert.equal(assertChatHome(renumbered(captured)), home);
-    await rm(home, { recursive: true }); await mkdir(home);
+    // Moved aside, not deleted: Linux file systems hand a freed inode number straight to the next directory.
+    await rename(home, join(directory, "previous-home")); await mkdir(home);
     assert.throws(() => assertChatHome(renumbered(captured)), (error: unknown) => (error as { code?: string }).code === "chat_home_changed");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a managed worktree recorded before a reboot stays usable after restart when only its device number changed", { skip: process.platform !== "darwin", timeout: ciTime(30_000) }, async () => {
+test("a managed worktree recorded before a reboot stays usable after restart when only its device number changed", { timeout: ciTime(30_000) }, async () => {
   const fixture = await setupFixture();
   let sdk = await new MoguriSdk(fixture.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

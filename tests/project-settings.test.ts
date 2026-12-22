@@ -58,7 +58,7 @@ test("failed defaults pushes report partial effects and require workspace inspec
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("project folder policy binds instructions, native writes, memory and reviewed MCP imports", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("project folder policy binds instructions, native writes, memory and reviewed MCP imports", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

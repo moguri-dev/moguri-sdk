@@ -22,7 +22,7 @@ test("transient model classification never retries authentication, invalid conte
   assert.deepEqual(RECOVERY_DELAYS_MS, [30000, 90000, 120000, 180000]);
 });
 
-test("actual workers retry all at30/90, earliest-prompted at120/180, then stop with retained errors and unknown holds", { skip: process.platform !== "darwin", timeout: ciTime(30_000) }, async () => {
+test("actual workers retry all at30/90, earliest-prompted at120/180, then stop with retained errors and unknown holds", { timeout: ciTime(30_000) }, async () => {
   const clock = new GeneratedIntakeClock(), options: GeneratedProviderOptions = { httpFailure: upstream(), responseMode: "text", maxOutputTokens: 128 };
   const fixture = await setupFixture({ ...options, platform: { intakeClock: clock } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -50,7 +50,7 @@ test("actual workers retry all at30/90, earliest-prompted at120/180, then stop w
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a successful metered retry resets the shared cycle, not command acceptance or a failed manual attempt", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("a successful metered retry resets the shared cycle, not command acceptance or a failed manual attempt", { timeout: ciTime(20_000) }, async () => {
   const clock = new GeneratedIntakeClock(), failure = { ...upstream(), remaining: 2 };
   const fixture = await setupFixture({ httpFailure: failure, responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -75,7 +75,7 @@ test("a successful metered retry resets the shared cycle, not command acceptance
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("manual and timer retry share one original request while preserving new drafts and held messages", { skip: process.platform !== "darwin" }, async () => {
+test("manual and timer retry share one original request while preserving new drafts and held messages", async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ httpFailure: { ...upstream(), remaining: 1 }, responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -97,7 +97,7 @@ test("manual and timer retry share one original request while preserving new dra
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("retry after a confirmed write resumes the failed model step without replaying the write or its approval", { skip: process.platform !== "darwin" }, async () => {
+test("retry after a confirmed write resumes the failed model step without replaying the write or its approval", async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ maxOutputTokens: 128, httpFailure: { ...upstream(), afterRequests: 1, remaining: 1 },
     toolCall: { name: "write_file", args: { path: "generated-once.txt", text: "Generated one original write.\n", expectedDigest: "absent" } }, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -113,7 +113,7 @@ test("retry after a confirmed write resumes the failed model step without replay
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("Stop cancels outer recovery and authentication failure never starts it", { skip: process.platform !== "darwin" }, async () => {
+test("Stop cancels outer recovery and authentication failure never starts it", async () => {
   for (const status of [408, 401]) {
     const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ httpFailure: { status, message: status === 401 ? "Unauthorized generated credential." : "Timed out generated model." }, platform: { intakeClock: clock } });
     const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -128,7 +128,7 @@ test("Stop cancels outer recovery and authentication failure never starts it", {
   }
 });
 
-test("a later authentication error cannot inherit a transient error's manual Retry or restart the backoff", { skip: process.platform !== "darwin" }, async () => {
+test("a later authentication error cannot inherit a transient error's manual Retry or restart the backoff", async () => {
   const clock = new GeneratedIntakeClock(), failure = { ...upstream(), remaining: 1 };
   const fixture = await setupFixture({ httpFailure: failure, responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -144,7 +144,7 @@ test("a later authentication error cannot inherit a transient error's manual Ret
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("account-change intent invalidates old recovery and scheduled input without forwarding credentials or replaying prompts", { skip: process.platform !== "darwin" }, async () => {
+test("account-change intent invalidates old recovery and scheduled input without forwarding credentials or replaying prompts", async () => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ httpFailure: upstream(), responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -164,7 +164,7 @@ test("account-change intent invalidates old recovery and scheduled input without
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a changed actual endpoint cannot substitute for an otherwise identical retained model binding", { skip: process.platform !== "darwin" }, async (t) => {
+test("a changed actual endpoint cannot substitute for an otherwise identical retained model binding", async (t) => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ httpFailure: upstream(), responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   try {
     await fixture.configure(); await fixture.send("Generated exact endpoint-bound failure."); await failed(fixture, 1);
@@ -180,7 +180,7 @@ test("a changed actual endpoint cannot substitute for an otherwise identical ret
   } finally { t.mock.restoreAll(); await fixture.close(); }
 });
 
-test("a complete retry without recorded usage stays partial, retains unknown charges and never resets or claims recovery", { skip: process.platform !== "darwin" }, async () => {
+test("a complete retry without recorded usage stays partial, retains unknown charges and never resets or claims recovery", async () => {
   const clock = new GeneratedIntakeClock(), configuration: GeneratedProviderOptions & { platform: { intakeClock: GeneratedIntakeClock } } = {
     httpFailure: { ...upstream(), remaining: 1 }, responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock },
   };
@@ -196,7 +196,7 @@ test("a complete retry without recorded usage stays partial, retains unknown cha
   } finally { await fixture.close(); }
 });
 
-test("a later non-model failure cannot expose an older upstream failure as the primary Retry action", { skip: process.platform !== "darwin" }, async (t) => {
+test("a later non-model failure cannot expose an older upstream failure as the primary Retry action", async (t) => {
   const clock = new GeneratedIntakeClock(), fixture = await setupFixture({ httpFailure: upstream(), responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock } });
   try {
     await fixture.configure(); await fixture.send("Generated earlier retained model failure."); await failed(fixture, 1);
@@ -211,7 +211,7 @@ test("a later non-model failure cannot expose an older upstream failure as the p
   } finally { t.mock.restoreAll(); await fixture.close(); }
 });
 
-test("earliest recovery means the oldest currently failed prompt, not an earlier completed prompt in that session", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("earliest recovery means the oldest currently failed prompt, not an earlier completed prompt in that session", { timeout: ciTime(20_000) }, async () => {
   const clock = new GeneratedIntakeClock(), configuration: GeneratedProviderOptions & { platform: { intakeClock: GeneratedIntakeClock } } = {
     responseMode: "text", maxOutputTokens: 128, platform: { intakeClock: clock },
   };

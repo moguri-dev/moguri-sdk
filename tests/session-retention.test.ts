@@ -99,7 +99,7 @@ test("archived cleanup is off by default, preserves independent artifacts and su
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("deleting active work settles cancellation and detaches surviving user children", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("deleting active work settles cancellation and detaches surviving user children", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

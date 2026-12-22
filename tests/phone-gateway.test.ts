@@ -69,7 +69,7 @@ test("pairing needs an allowed Tailscale login and a one-time code that never re
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a paired phone reads and steers within its scope only, with device provenance", { skip: process.platform !== "darwin" }, async () => {
+test("a paired phone reads and steers within its scope only, with device provenance", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

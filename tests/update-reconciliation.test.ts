@@ -12,6 +12,7 @@ import { GLOBAL_PROFILE_ID } from "../packages/protocol/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { writeInstallJournal } from "../apps/service/src/update-installation.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 const deadPid = 2 ** 22 + 17;
 async function scenario(run: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
@@ -123,7 +124,7 @@ async function startedUpdates(directory: string, root: string, version: string, 
   } finally { global.close(); await fixture.close(); }
 }
 
-test("once the new version runs, its download, installer and previous app are removed and user data is kept", { skip: process.platform !== "darwin" }, async () => {
+test("once the new version runs, its download, installer and previous app are removed and user data is kept", macOnly("updates replace a packaged macOS app"), async () => {
   await scenario(async ({ directory, old, update, value, write, sibling, helperDirectory }) => {
     await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
     await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
@@ -139,7 +140,7 @@ test("once the new version runs, its download, installer and previous app are re
   });
 });
 
-test("an unconfirmed installation keeps its previous app and receipts", { skip: process.platform !== "darwin" }, async () => {
+test("an unconfirmed installation keeps its previous app and receipts", async () => {
   await scenario(async ({ directory, old, update, value, write, sibling, helperDirectory }) => {
     await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
     await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
@@ -151,7 +152,7 @@ test("an unconfirmed installation keeps its previous app and receipts", { skip: 
   });
 });
 
-test("failed and cancelled downloads are removed, while a ready update and a substituted symlink's target are kept", { skip: process.platform !== "darwin" }, async () => {
+test("failed and cancelled downloads are removed, while a ready update and a substituted symlink's target are kept", macOnly("updates replace a packaged macOS app"), async () => {
   await scenario(async ({ directory, old, value }) => {
     const base = { ...value(), installation: null };
     const failed = { ...base, id: randomUUID(), status: "failed" as const }, linked = { ...base, id: randomUUID(), status: "cancelled" as const }, ready = { ...base, id: randomUUID(), status: "ready" as const };
@@ -165,7 +166,7 @@ test("failed and cancelled downloads are removed, while a ready update and a sub
   });
 });
 
-test("an update stays quarantined but opens in place instead of from a translocated copy", { skip: process.platform !== "darwin" }, async () => {
+test("an update stays quarantined but opens in place instead of from a translocated copy", macOnly("updates replace a packaged macOS app"), async () => {
   await scenario(async ({ update }) => {
     await quarantineUpdate(update.root, "generated");
     const flags = Number.parseInt((await promisify(execFile)("/usr/bin/xattr", ["-p", "com.apple.quarantine", update.root])).stdout.split(";")[0]!, 16);

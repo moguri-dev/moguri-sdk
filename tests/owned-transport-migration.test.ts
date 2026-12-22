@@ -39,7 +39,7 @@ test("genuine84 upgrades all owned transport markers atomically without rewritin
 });
 
 for (const mode of ["missing", "downgrade", "premature"] as const) {
-  test(`scheduled native history rejects ${mode} transport markers before mutation`, { skip: process.platform !== "darwin" }, async (t) => {
+  test(`scheduled native history rejects ${mode} transport markers before mutation`, async (t) => {
     const fixture = await automaticFixture(t), path = fixture.service.store.path;
     try {
       await fixture.sdk.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision,

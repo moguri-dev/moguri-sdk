@@ -3,7 +3,7 @@ import test from "node:test";
 import { DraftEditor, MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
-test("the original claimed continuation waits for an actual user choice, then runs ahead of later input without consuming a newer draft", { skip: process.platform !== "darwin" }, async () => {
+test("the original claimed continuation waits for an actual user choice, then runs ahead of later input without consuming a newer draft", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready(), clientId = crypto.randomUUID();
   const editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   let attached = false;

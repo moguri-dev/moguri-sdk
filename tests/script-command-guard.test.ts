@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { unreviewedScriptCommand } from "../apps/service/src/script-command-guard.ts";
+import { permanentChange, unreviewedScriptCommand } from "../apps/service/src/script-command-guard.ts";
 
 test("direct downloaded/file/inline scripts cannot enter execution approval through shell shortcuts", () => {
   for (const command of [
@@ -34,5 +34,18 @@ test("redirect targets and heredoc file writes are data, while interpreters fed 
   ]) assert.equal(unreviewedScriptCommand(command), null, command);
   for (const command of ["bash <<'EOF'\necho generated\nEOF", "python3 <<EOF\nprint('generated')\nEOF", "cat > run.sh <<'EOF'\necho generated\nEOF\nsh run.sh", "sh < generated.sh"]) {
     assert.equal(typeof unreviewedScriptCommand(command), "string", command);
+  }
+});
+
+test("Autopilot still asks before system package installs and background jobs on macOS and Linux", () => {
+  for (const [command, reason] of [
+    ["brew install generated", /Homebrew/], ["launchctl load generated.plist", /background job/],
+    ["apt-get install -y generated", /system package manager/], ["apt install generated", /system package manager/], ["dnf -y install generated", /system package manager/],
+    ["pacman -Sy generated", /system package manager/], ["apk add generated", /system package manager/], ["snap install generated", /system package manager/],
+    ["flatpak install generated", /system package manager/], ["cd generated && zypper install generated", /system package manager/],
+    ["systemctl --user enable generated.service", /background job/], ["systemctl enable --now generated.timer", /background job/], ["sudo true", /administrator/],
+  ] as const) assert.match(permanentChange(command) ?? "", reason, command);
+  for (const command of ["apt list --installed", "apt-cache policy generated", "dnf info generated", "systemctl --user status generated.service", "pacman -Q generated", "printf 'apk added'", "snap list"]) {
+    assert.equal(permanentChange(command), null, command);
   }
 });

@@ -8,3 +8,12 @@ export function hostExecutablePath(path: string | undefined, platform: NodeJS.Pl
   const paths = inherited.split(delimiter);
   return [inherited, ...MACOS_TOOL_PATHS.filter((directory) => !paths.includes(directory))].join(delimiter);
 }
+
+/** What a Linux service needs from the launching session: the bus its Secret Service keyring answers on, and the XDG bases its state follows. */
+const LINUX_SESSION_VARIABLES = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] as const;
+
+/** The service starts with a minimal environment. On Linux it also gets the session values above; nothing else ambient is forwarded. */
+export function hostSessionEnvironment(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (platform !== "linux") return {};
+  return Object.fromEntries(LINUX_SESSION_VARIABLES.flatMap((name) => env[name] ? [[name, env[name]]] : []));
+}

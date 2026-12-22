@@ -12,6 +12,7 @@ import { defaultNotificationWav, MoguriSdk, PROTOCOL_VERSION } from "../packages
 import { setupFixture } from "./fixture.ts";
 import { readPrivateServiceFile, ServiceFileChanged, ServiceFileDisappeared } from "../packages/client/src/service-files.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 for (const replacement of [false, true]) test(`an original service registry unlinked after open is disappeared${replacement ? " even when another registry replaces it" : ""}, never adopted or deleted`, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-opened-registry-")), path = join(directory, "connection.json");
@@ -179,7 +180,7 @@ test("competing cold-start clients wait for the same authenticated service even 
   }
 });
 
-test("Finder-style service startup preserves the original PATH and exposes standard macOS tools without forwarding ambient values", { skip: process.platform !== "darwin" }, async () => {
+test("Finder-style service startup preserves the original PATH and exposes standard macOS tools without forwarding ambient values", macOnly("Finder starts apps without the Homebrew tool folders"), async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-launch-path-"));
   const previousPath = process.env.PATH, previousValue = process.env.MOGURI_GENERATED_UNFORWARDED;
   let connection: Awaited<ReturnType<typeof ensureConnection>> | undefined;

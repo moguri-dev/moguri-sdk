@@ -34,7 +34,7 @@ test("schema 61 upgrades atomically without rewriting retained history, and a fa
   } finally { store?.close(); await fixture.close(); }
 });
 
-test("actual controller SIGKILL keeps the source, isolated root and unknown model hold without replaying a task or lost receipt", { skip: process.platform !== "darwin", timeout: ciTime(40000) }, async () => {
+test("actual controller SIGKILL keeps the source, isolated root and unknown model hold without replaying a task or lost receipt", { timeout: ciTime(40000) }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-kanban-crash-")), provider = await fixtureProvider();
   const child = await launchRuntimeChild({ stateDir: join(directory, "state"), vaultPath: join(directory, "vault.json"),
     modelId: provider.modelId, baseUrl: provider.baseUrl, projectWork: true });

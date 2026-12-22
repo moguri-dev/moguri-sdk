@@ -26,7 +26,7 @@ test("direct MCP preserves the actual leaf schema and explicit canonical binding
   assert.throws(() => directMcpTool({ ...tool, inputSchema: { type: "object", description: "x".repeat(13000) } }, "b".repeat(64)), { code: "mcp_direct_schema" });
 });
 
-for (const mode of ["allow", "deny", "stale", "root", "dispatch-root"] as const) test(`the actual worker uses a provider-visible MCP leaf with ${mode} source/approval`, { skip: process.platform !== "darwin", timeout: ciTime(20000) }, async (t) => {
+for (const mode of ["allow", "deny", "stale", "root", "dispatch-root"] as const) test(`the actual worker uses a provider-visible MCP leaf with ${mode} source/approval`, { timeout: ciTime(20000) }, async (t) => {
   const allow = mode === "allow";
   let directName = "", leafExposed = false;
   const options: GeneratedProviderOptions = {
@@ -120,7 +120,7 @@ for (const mode of ["allow", "deny", "stale", "root", "dispatch-root"] as const)
   } finally { sdk.disconnect(); next?.disconnect(); await reopened?.close(); await f.close(); }
 });
 
-test("a real direct MCP leaf uses the pinned SSH worker, original remote result and metering without controller execution", { skip: process.platform !== "darwin", timeout: ciTime(30000) }, async (t) => {
+test("a real direct MCP leaf uses the pinned SSH worker, original remote result and metering without controller execution", { timeout: ciTime(30000) }, async (t) => {
   let name = "";
   const f = await remoteFixture({ respond: (request) => {
     const results = Array.isArray(request.messages) ? request.messages.filter(isRecord).filter((message) => message.role === "tool") : [];

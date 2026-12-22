@@ -1,9 +1,9 @@
-import { AsyncEntry } from "@napi-rs/keyring";
 import { createModels, type AuthOperationOptions, type Credential, type CredentialStore, type Model, type Api, type ModelAuth } from "@earendil-works/pi-ai";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { isRecord, MoguriError, PROFILE_ID, type ProviderState, type ModelEvidenceReport, type ModelWindowCapability } from "../../../packages/protocol/src/index.ts";
 import { kupoThinkingMinimumOutput, qualifiedKupoThinking, supportedThinking } from "./model-controls.ts";
 import { readCopilotModelEvidence } from "./model-evidence.ts";
+import { keychainEntry, type KeychainEntry } from "./os-keychain.ts";
 
 export interface PreparedModel { model: Model<Api> & Pick<ModelWindowCapability, "supportedContextWindows">; auth: ModelAuth }
 export interface ProviderAdapter {
@@ -20,9 +20,9 @@ export interface ProviderAdapter {
 export class KeyringCredentials implements CredentialStore {
   constructor(private readonly profileId: string = PROFILE_ID) {}
   private chain: Promise<unknown> = Promise.resolve();
-  private entry(providerId: string): AsyncEntry {
+  private entry(providerId: string): KeychainEntry {
     if (providerId !== "github-copilot") throw new Error("Unsupported secret namespace.");
-    return new AsyncEntry(`dev.moguri.profile.${this.profileId}`, providerId, { linux: { store: "secret-service" } });
+    return keychainEntry(`dev.moguri.profile.${this.profileId}`, providerId);
   }
   private async load(providerId: string, signal?: AbortSignal): Promise<Credential | undefined> {
     const secret = await this.entry(providerId).getPassword(signal);

@@ -4,7 +4,7 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-test("a missing file is a Not Found tool failure, not an authorization denial", { skip: process.platform !== "darwin" }, async () => {
+test("a missing file is a Not Found tool failure, not an authorization denial", async () => {
   const f = await setupFixture({ toolCall: { name: "read_file", args: { path: "generated-missing.txt" } } });
   const sdk = await new MoguriSdk(f.service.connection).ready();
   try {
@@ -21,7 +21,7 @@ test("a missing file is a Not Found tool failure, not an authorization denial", 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-for (const status of [401, 413, 429]) test(`provider ${status} retains its redacted actionable failure instead of a generic empty-response message`, { skip: process.platform !== "darwin" }, async () => {
+for (const status of [401, 413, 429]) test(`provider ${status} retains its redacted actionable failure instead of a generic empty-response message`, async () => {
   const detail = `Generated upstream ${status} failure`;
   const f = await setupFixture({ httpFailure: { status, message: `${detail} generated-test-only` }, responseMode: "text" });
   try {
@@ -36,7 +36,7 @@ for (const status of [401, 413, 429]) test(`provider ${status} retains its redac
   } finally { await f.close(); }
 });
 
-for (const reasoning of [false, true]) test(`an empty ${reasoning ? "reasoning-only" : "ordinary"} response cannot finish successfully`, { skip: process.platform !== "darwin" }, async () => {
+for (const reasoning of [false, true]) test(`an empty ${reasoning ? "reasoning-only" : "ordinary"} response cannot finish successfully`, async () => {
   const f = await setupFixture({ responseMode: "text", replyText: "", reasoning, ...(reasoning ? { reasoningText: "Generated exposed reasoning without an answer." } : {}) });
   try {
     await f.configure(); await f.send("Generated empty model answer.");
@@ -49,7 +49,7 @@ for (const reasoning of [false, true]) test(`an empty ${reasoning ? "reasoning-o
   } finally { await f.close(); }
 });
 
-test("an ordinary turn keeps working past 32 model steps until the model answers (D72)", { skip: process.platform !== "darwin", timeout: ciTime(60_000) }, async () => {
+test("an ordinary turn keeps working past 32 model steps until the model answers (D72)", { timeout: ciTime(60_000) }, async () => {
   const steps = 40;
   const f = await setupFixture({ respond: (body) => {
     const results = Array.isArray(body.messages) ? body.messages.filter((message) => (message as { role?: string }).role === "tool").length : 0;

@@ -80,7 +80,7 @@ test("navigation covers a long retained conversation without loading older activ
   assert.equal(new Set(entries.map((entry) => entry.id)).size, 5000);
 });
 
-test("the actual retained question and user choice are immediately navigable and survive restart without another model or permission", { skip: process.platform !== "darwin" }, async () => {
+test("the actual retained question and user choice are immediately navigable and survive restart without another model or permission", async () => {
   const fixture = await setupFixture(), client = await new sdk.MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -99,7 +99,7 @@ test("the actual retained question and user choice are immediately navigable and
   } finally { client.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("an actual automatically routed model question retains one user-answer point under its original public step", { skip: process.platform !== "darwin" }, async () => {
+test("an actual automatically routed model question retains one user-answer point under its original public step", async () => {
   const fixture = await setupFixture({ exposeModels: true }), client = await new sdk.MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure();

@@ -9,7 +9,7 @@ import { scriptReviewFixture } from "./fixtures/script-review.ts";
 import { removeRepositoryWorkflowFixtureMarkers, removeScriptInboxFixtureMarkers, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { setupFixture } from "./fixture.ts";
 
-test("genuine99 reviews upgrade atomically and gain Inbox notifications on restart without source or model replay", { skip: process.platform !== "darwin" }, async () => {
+test("genuine99 reviews upgrade atomically and gain Inbox notifications on restart without source or model replay", async () => {
   const f = await scriptReviewFixture({ autopilot: true }), originalCommit = EventStore.prototype.commit;
   const legacy = (inputs: EventInput[]) => inputs.filter((input) => {
     if (input.event_type === "script.review_approved" || input.event_type === "tool.completed" && input.payload.errorCode) {
@@ -54,7 +54,7 @@ test("genuine99 reviews upgrade atomically and gain Inbox notifications on resta
 });
 
 for (const variant of ["missing", "premature", "approval-downgrade", "forgotten-approval-downgrade"] as const) {
-  test(`invalid100 ${variant} preserves retained history and cannot relabel actual user approval`, { skip: process.platform !== "darwin" }, async () => {
+  test(`invalid100 ${variant} preserves retained history and cannot relabel actual user approval`, async () => {
     const f = await scriptReviewFixture({ autopilot: true });
     try {
       await f.send("Generated retained approval lineage."); await f.terminal();
@@ -77,7 +77,7 @@ for (const variant of ["missing", "premature", "approval-downgrade", "forgotten-
   });
 }
 
-test("encrypted Not Found metadata cannot be relabelled as pre-100 tool history", { skip: process.platform !== "darwin" }, async () => {
+test("encrypted Not Found metadata cannot be relabelled as pre-100 tool history", async () => {
   const f = await setupFixture({ toolCall: { name: "read_file", args: { path: "generated-missing.txt" } } });
   try {
     await f.configure(); await f.send("Generated original Not Found outcome."); await f.terminal(); await f.service.close();

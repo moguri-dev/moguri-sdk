@@ -34,7 +34,7 @@ test("restart preserves group colors and removal tombstones without losing a rem
   } finally { client?.disconnect(); sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("a folder writer blocks the same actual repository in another profile without sharing private sessions or model context", { skip: process.platform !== "darwin" }, async () => {
+test("a folder writer blocks the same actual repository in another profile without sharing private sessions or model context", async () => {
   const fixture = await profileFixture();
   try {
     const firstPath = join(fixture.directory, "generated-first"), secondPath = join(fixture.directory, "generated-second");

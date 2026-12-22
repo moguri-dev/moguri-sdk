@@ -15,7 +15,7 @@ async function ask(sdk: MoguriSdk, id: string, text: string) {
   const editor = new DraftEditor(sdk, id, session.draft);
   try { editor.edit(text); await editor.send("queue"); } finally { editor.dispose(); }
 }
-test("each new side question includes later main turns exactly once and preserves its own previous exchange through restart", { skip: process.platform !== "darwin" }, async () => {
+test("each new side question includes later main turns exactly once and preserves its own previous exchange through restart", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   const send = async (client: MoguriSdk, id: string, text: string) => {
@@ -60,7 +60,7 @@ test("each new side question includes later main turns exactly once and preserve
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("main progress while a side read waits does not change that turn's captured context, but the next question includes it", { skip: process.platform !== "darwin" }, async () => {
+test("main progress while a side read waits does not change that turn's captured context, but the next question includes it", async () => {
   const fixture = await setupFixture({ respond: (_body, index) => index === 2 ? { tool: { name: "read_file", args: { path: "fixture.txt" } } } : { text: "Generated frozen side-context reply." } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -84,7 +84,7 @@ test("main progress while a side read waits does not change that turn's captured
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("later main paste-file grants are independently retained by the exact side turn and survive parent deletion", { skip: process.platform !== "darwin" }, async () => {
+test("later main paste-file grants are independently retained by the exact side turn and survive parent deletion", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated main before later scoped source."); await fixture.terminal();
@@ -123,7 +123,7 @@ test("later main paste-file grants are independently retained by the exact side 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a held side question captures latest main context only when explicitly resumed, and finite policy still blocks the paid call", { skip: process.platform !== "darwin" }, async () => {
+test("a held side question captures latest main context only when explicitly resumed, and finite policy still blocks the paid call", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated MAIN_BEFORE_HELD_SIDE."); await fixture.terminal();
@@ -145,7 +145,7 @@ test("a held side question captures latest main context only when explicitly res
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("the complete refreshed main context is sized against the side working window without truncation or paid fallback", { skip: process.platform !== "darwin" }, async () => {
+test("the complete refreshed main context is sized against the side working window without truncation or paid fallback", async () => {
   const fixture = await setupFixture({ responseMode: "text", contextWindow: 16384 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated small original main context."); await fixture.terminal();
@@ -162,7 +162,7 @@ test("the complete refreshed main context is sized against the side working wind
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a later main image cannot silently disappear from a text-only side model's refreshed question", { skip: process.platform !== "darwin" }, async () => {
+test("a later main image cannot silently disappear from a text-only side model's refreshed question", async () => {
   const fixture = await setupFixture({ responseMode: "text", imageInput: true }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated main before image."); await fixture.terminal();
@@ -185,7 +185,7 @@ test("a later main image cannot silently disappear from a text-only side model's
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a failed side capture append retains the queued question and cannot launch or charge a model", { skip: process.platform !== "darwin" }, async () => {
+test("a failed side capture append retains the queued question and cannot launch or charge a model", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated main retained before failure."); await fixture.terminal();
@@ -204,7 +204,7 @@ test("a failed side capture append retains the queued question and cannot launch
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("reviewed side-history compaction stays separate from refreshed main context and keeps truthful complete estimates", { skip: process.platform !== "darwin" }, async () => {
+test("reviewed side-history compaction stays separate from refreshed main context and keeps truthful complete estimates", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated MAIN_BEFORE_SIDE_COMPACTION."); await fixture.terminal();
@@ -232,7 +232,7 @@ test("reviewed side-history compaction stays separate from refreshed main contex
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("navigation attachment cannot substitute another main session for a side chat's actual birth source", { skip: process.platform !== "darwin" }, async () => {
+test("navigation attachment cannot substitute another main session for a side chat's actual birth source", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated ORIGINAL_MAIN_BIRTH_SOURCE."); await fixture.terminal();
@@ -251,7 +251,7 @@ test("navigation attachment cannot substitute another main session for a side ch
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("refreshed main captures remain scoped to the owning profile and never expose another profile's transcript", { skip: process.platform !== "darwin" }, async () => {
+test("refreshed main captures remain scoped to the owning profile and never expose another profile's transcript", async () => {
   const fixture = await profileFixture();
   try {
     const main = await fixture.sdk.sessions.create(null, "Generated scoped main", { modelId: fixture.providers[0]!.modelId });
@@ -270,7 +270,7 @@ test("refreshed main captures remain scoped to the owning profile and never expo
   } finally { await fixture.close(); }
 });
 
-test("cancelling a captured side question retains its original source and unknown hold through restart without replay", { skip: process.platform !== "darwin" }, async () => {
+test("cancelling a captured side question retains its original source and unknown hold through restart without replay", async () => {
   const fixture = await setupFixture({ respond: (_body, index) => index === 2 ? { hold: true } : { text: "Generated complete main result." } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;

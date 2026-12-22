@@ -9,7 +9,7 @@ import { isRecord, MoguriSdk, type LocalEndpoint } from "../packages/sdk/src/ind
 import { fixtureProvider, reviewNativeTools, setupFixture, waitFor, type GeneratedProviderOptions } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(20_000) };
+const mac = { timeout: ciTime(20_000) };
 const reasoning = "Generated DS4 protocol reasoning, not private user context.";
 test("the live DS4 compatibility probe makes no endpoint request without explicit inference opt-in", { timeout: ciTime(10_000) }, async () => {
   let requests = 0;

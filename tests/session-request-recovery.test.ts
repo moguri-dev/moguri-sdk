@@ -11,7 +11,7 @@ import { githubApplicationFixture } from "./github-workflows-fixture.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-test("legacy Autopilot without a consent marker approves automatically without reselection, across restart, and saved Autopilot defaults start automatic", { skip: process.platform !== "darwin" }, async () => {
+test("legacy Autopilot without a consent marker approves automatically without reselection, across restart, and saved Autopilot defaults start automatic", async () => {
   const f = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf 'Generated persistent automatic approval\\n'", timeoutMs: 2000 } } });
   let sdk = await new MoguriSdk(f.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -35,7 +35,7 @@ test("legacy Autopilot without a consent marker approves automatically without r
   } finally { sdk.disconnect(); await restarted?.close(); await f.close(); }
 });
 
-test("a real generic autonomy change cannot carry Manual's false automatic-approval marker into Autopilot", { skip: process.platform !== "darwin" }, async () => {
+test("a real generic autonomy change cannot carry Manual's false automatic-approval marker into Autopilot", async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     await sdk.sessions.autonomy(f.sessionId, "Manual");
@@ -77,7 +77,7 @@ test("combined80 migration appends both justified markers atomically and preserv
   } finally { reopened?.close(); await f.close(); }
 });
 
-test("actual explicit consent history and missing current markers cannot be relabelled as protocol80", { skip: process.platform !== "darwin" }, async (t) => {
+test("actual explicit consent history and missing current markers cannot be relabelled as protocol80", async (t) => {
   for (const defect of ["downgrade", "missing", "corrupt"] as const) await t.test(defect, async () => {
     const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready(), path = f.service.store.path;
     try {

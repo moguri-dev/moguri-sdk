@@ -11,6 +11,7 @@ import {
 import { sameDurableRoot, sourceRoot, type SourceRoot } from "./repository-source.ts";
 import { digest } from "./store.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { hostNoun } from "./host-platform.ts";
 
 export interface DiscoveredRepository { path: string; relative: string; name: string }
 export interface FolderDiscovery {
@@ -130,7 +131,7 @@ export class WorkspaceFolders {
     return { event_type: "workspace_folder.saved", profile_id: folder.profileId, payload: { folder } };
   }
   private allowed(snapshot: Snapshot): void {
-    if (!snapshot.policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_folder_policy", "Your execution policy blocks Local, so Moguri can't read folders on this Mac.", 403);
+    if (!snapshot.policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_folder_policy", `Your execution policy blocks Local, so Moguri can't read folders on ${hostNoun()}.`, 403);
   }
   private projects(snapshot: Snapshot, folder: WorkspaceFolder, entries: { path: string }[]): EventInput[] {
     const names = snapshot.projects.map((project) => project.name), events: EventInput[] = [];

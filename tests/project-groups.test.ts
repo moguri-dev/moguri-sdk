@@ -93,7 +93,7 @@ test("ungrouping navigation cannot release a captured session's unconfirmed all-
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("named grouping is atomic and a folder session edits and runs commands only in explicitly selected captured roots", { skip: process.platform !== "darwin" }, async () => {
+test("named grouping is atomic and a folder session edits and runs commands only in explicitly selected captured roots", async () => {
   let first = "", second = "";
   const fixture = await setupFixture({ respond: (_request, index) => {
     if (index === 1) return { tool: { name: "read_file", args: { repository: first, path: "fixture.txt" } } };
@@ -221,7 +221,7 @@ test("standalone SDK tools honor the selected group repository and Autopilot wit
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a folder approval remembers the actual selected member tool, not every repository in the folder", { skip: process.platform !== "darwin" }, async () => {
+test("a folder approval remembers the actual selected member tool, not every repository in the folder", async () => {
   let first = "", second = "";
   const fixture = await setupFixture({ respond: (_request, index) => {
     if (index <= 3) return { tool: { name: "read_file", args: { repository: index === 3 ? second : first, path: index === 1 ? "fixture.txt" : "generated-other.txt" } } };
@@ -252,7 +252,7 @@ test("a folder approval remembers the actual selected member tool, not every rep
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("overlapping folder and single-project writers wait for every captured root and cancellation releases only settled ownership", { skip: process.platform !== "darwin" }, async () => {
+test("overlapping folder and single-project writers wait for every captured root and cancellation releases only settled ownership", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const group = await groupForFixture(fixture, sdk), held = await sdk.sessions.createFolder(group.folderId, "Generated held folder", { modelId: fixture.modelId });
@@ -278,7 +278,7 @@ test("overlapping folder and single-project writers wait for every captured root
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("review workflows recognize an empty captured folder session as workspace context without borrowing a first project", { skip: process.platform !== "darwin" }, async () => {
+test("review workflows recognize an empty captured folder session as workspace context without borrowing a first project", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const group = await groupForFixture(fixture, sdk), created = await sdk.sessions.createFolder(group.folderId, "Generated grouped review", { modelId: fixture.modelId });
@@ -330,7 +330,7 @@ test("even read-only captured Sandbox preparation leases every original root wit
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("folder side chats retain the original root set, inherited controls and parent history but never writer tools", { skip: process.platform !== "darwin" }, async () => {
+test("folder side chats retain the original root set, inherited controls and parent history but never writer tools", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const group = await groupForFixture(fixture, sdk), parent = await sdk.sessions.createFolder(group.folderId, "Generated grouped parent", { modelId: fixture.modelId, autonomy: "Autopilot" });

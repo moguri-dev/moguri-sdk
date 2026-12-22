@@ -106,7 +106,7 @@ test("snippets show the new-file range with context, removed lines in place and 
   assert.equal(prTourSnippet(patch, 1, 30, 0, 3).omitted, 6);
 });
 
-test("the service keeps the global tour prompt and a repository override, and resets them without touching other settings", { skip: process.platform !== "darwin" }, async () => {
+test("the service keeps the global tour prompt and a repository override, and resets them without touching other settings", async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const values = sdk.settings.get()!.values;

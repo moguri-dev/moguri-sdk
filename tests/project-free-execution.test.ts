@@ -14,7 +14,7 @@ async function send(sdk: MoguriSdk, sessionId: string, text: string) {
   await sdk.command({ type: "message.send", sessionId, expectedRevision: draft.revision + 1, delivery: "queue" });
 }
 
-test("an ordinary Local chat binds configured Home and runs pwd through its actual approved Agent terminal without creating a project", { skip: process.platform !== "darwin" }, async () => {
+test("an ordinary Local chat binds configured Home and runs pwd through its actual approved Agent terminal without creating a project", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-chat-home-")), home = join(directory, "home");
   await mkdir(home); await writeFile(join(home, "generated-home.txt"), "Generated Home file.\n");
   const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "pwd", timeoutMs: 2000 } }, platform: { terminal: { defaultRoot: home } } });
@@ -42,7 +42,7 @@ test("an ordinary Local chat binds configured Home and runs pwd through its actu
   } finally { sdk.disconnect(); await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("the public SDK's exact approved standalone command retains its own Home writer and settled original output", { skip: process.platform !== "darwin" }, async () => {
+test("the public SDK's exact approved standalone command retains its own Home writer and settled original output", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const created = await sdk.sessions.create(null, "Generated standalone Home command");
@@ -63,7 +63,7 @@ test("the public SDK's exact approved standalone command retains its own Home wr
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a replaced Home never receives the original approval, but the user can still deny the unexecuted command", { skip: process.platform !== "darwin" }, async () => {
+test("a replaced Home never receives the original approval, but the user can still deny the unexecuted command", async () => {
   const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf GENERATED_MUST_NOT_EXECUTE", timeoutMs: 2000 } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -89,7 +89,7 @@ test("a replaced Home never receives the original approval, but the user can sti
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("explicit project-free Autopilot writes and reads generated Home files without persistent grants or another project's context", { skip: process.platform !== "darwin" }, async () => {
+test("explicit project-free Autopilot writes and reads generated Home files without persistent grants or another project's context", async () => {
   const fixture = await setupFixture({ toolCalls: [
     { name: "write_file", args: { path: "generated-output.txt", text: "GENERATED_HOME_WRITE\n", expectedDigest: "absent" } },
     { name: "read_file", args: { path: "generated-output.txt" } },
@@ -114,7 +114,7 @@ test("explicit project-free Autopilot writes and reads generated Home files with
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an ordinary Home chat's model can reread its actual Agent command but never the private User console", { skip: process.platform !== "darwin" }, async () => {
+test("an ordinary Home chat's model can reread its actual Agent command but never the private User console", async () => {
   const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "pwd", timeoutMs: 2000 } }, agentTerminalRead: true });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -133,7 +133,7 @@ test("an ordinary Home chat's model can reread its actual Agent command but neve
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a project-free Home command can create a generated PR through one explicitly targeted GitHub CLI without selecting or inferring a project", { skip: process.platform !== "darwin" }, async () => {
+test("a project-free Home command can create a generated PR through one explicitly targeted GitHub CLI without selecting or inferring a project", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-chat-github-")), script = join(directory, "generated-gh-cli");
   await writeFile(script, `#!${process.execPath}
 const args = process.argv.slice(2);
@@ -193,7 +193,7 @@ test("a project-free native browser retains explicit user control and needs neit
   } finally { await sdk.browser.host.detach(owner); sdk.disconnect(); await fixture.close(); }
 });
 
-test("project-free automatic approval never overrides a command denial, read-only/side mode or allowed-env policy", { skip: process.platform !== "darwin" }, async (t) => {
+test("project-free automatic approval never overrides a command denial, read-only/side mode or allowed-env policy", async (t) => {
   for (const mode of ["denied", "read-only", "side", "env-policy"] as const) await t.test(mode, async () => {
     const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf GENERATED_FORBIDDEN_HOME_COMMAND", timeoutMs: 2000 } } });
     const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -226,7 +226,7 @@ test("project-free automatic approval never overrides a command denial, read-onl
   });
 });
 
-test("remembered Home command approvals stay session/profile-owned without manufacturing a project grant", { skip: process.platform !== "darwin" }, async (t) => {
+test("remembered Home command approvals stay session/profile-owned without manufacturing a project grant", async (t) => {
   for (const scope of ["session", "global"] as const) await t.test(scope, async () => {
     const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "pwd", timeoutMs: 2000 } } });
     const sdk = await new MoguriSdk(fixture.service.connection).ready();

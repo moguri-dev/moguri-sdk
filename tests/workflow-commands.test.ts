@@ -14,7 +14,7 @@ test("the shared catalogue contains every requested command with project suggest
   assert.match(slashCommands.find((command) => command.name === "suggestions")!.description, /project/);
 });
 
-for (const client of ["desktop", "tui", "cli"] as const) test(`${client} queues held presets and runs them headlessly only when reached`, { skip: process.platform !== "darwin" }, async () => {
+for (const client of ["desktop", "tui", "cli"] as const) test(`${client} queues held presets and runs them headlessly only when reached`, async () => {
   const f = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(f.service.connection).ready();
   const editor = new DraftEditor(sdk, f.sessionId, f.session().draft);
   try {
@@ -36,7 +36,7 @@ for (const client of ["desktop", "tui", "cli"] as const) test(`${client} queues 
   } finally { editor.dispose(); sdk.disconnect(); await f.close(); }
 });
 
-for (const kind of ["critique", "roast-me", "pr-tour"] as const) test(`${kind} denies an actual model write rather than relying on prompt wording`, { skip: process.platform !== "darwin" }, async () => {
+for (const kind of ["critique", "roast-me", "pr-tour"] as const) test(`${kind} denies an actual model write rather than relying on prompt wording`, async () => {
   const f = await setupFixture({ toolCall: { name: "write_file", args: { path: "fixture.txt", text: "Generated forbidden critique edit.", expectedDigest: "absent" } } });
   const sdk = await new MoguriSdk(f.service.connection).ready();
   try {
@@ -50,7 +50,7 @@ for (const kind of ["critique", "roast-me", "pr-tour"] as const) test(`${kind} d
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("prompt-free continuation needs a real original task and never invents an answer to a pending question", { skip: process.platform !== "darwin" }, async () => {
+test("prompt-free continuation needs a real original task and never invents an answer to a pending question", async () => {
   const f = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(f.service.connection).ready();
   let reopened: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -74,7 +74,7 @@ test("prompt-free continuation needs a real original task and never invents an a
   } finally { sdk.disconnect(); await reopened?.close(); await f.close(); }
 });
 
-test("spar asks an actual owned question, rejects implicit continuation and requires a separate tool approval after the real answer", { skip: process.platform !== "darwin" }, async () => {
+test("spar asks an actual owned question, rejects implicit continuation and requires a separate tool approval after the real answer", async () => {
   const f = await setupFixture({ respond: (request) => {
     const messages = Array.isArray(request.messages) ? request.messages : [];
     const results = messages.filter((value) => typeof value === "object" && value !== null && "role" in value && value.role === "tool");
@@ -100,7 +100,7 @@ test("spar asks an actual owned question, rejects implicit continuation and requ
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("suggestions defaults to reviewed sources from the actual project and excludes another project before confirmed generation", { skip: process.platform !== "darwin" }, async () => {
+test("suggestions defaults to reviewed sources from the actual project and excludes another project before confirmed generation", async () => {
   const f = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     await f.configure(); await f.send("Generated owned project source."); await f.terminal(); await sdk.refresh();
@@ -126,7 +126,7 @@ test("suggestions defaults to reviewed sources from the actual project and exclu
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("spawn assignment creation, original prompt and draft consumption are one transaction and retain actual user origin", { skip: process.platform !== "darwin" }, async () => {
+test("spawn assignment creation, original prompt and draft consumption are one transaction and retain actual user origin", async () => {
   const f = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     await f.configure(); await sdk.refresh(); await sdk.sessions.autonomy(f.sessionId, "Autopilot");
@@ -152,7 +152,7 @@ test("spawn assignment creation, original prompt and draft consumption are one t
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("continue never clears an actual dispatched partial command or replays its effect", { skip: process.platform !== "darwin", timeout: ciTime(10000) }, async (t) => {
+test("continue never clears an actual dispatched partial command or replays its effect", { timeout: ciTime(10000) }, async (t) => {
   const f = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf 'Generated partial output.' > generated-partial.txt", timeoutMs: 1000 } } });
   const sdk = await new MoguriSdk(f.service.connection).ready();
   const commit = f.service.store.commit.bind(f.service.store);
@@ -176,7 +176,7 @@ test("continue never clears an actual dispatched partial command or replays its 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("the actual user orchestration spawns, dispatches, yields its writer and integrates a child without enabling global tool-less subagents", { skip: process.platform !== "darwin", timeout: ciTime(15000) }, async () => {
+test("the actual user orchestration spawns, dispatches, yields its writer and integrates a child without enabling global tool-less subagents", { timeout: ciTime(15000) }, async () => {
   const f = await setupFixture({ respond: (request) => {
     const messages = Array.isArray(request.messages) ? request.messages.filter((value): value is Record<string, unknown> => typeof value === "object" && value !== null) : [];
     if (messages.some((message) => message.role === "user" && String(message.content).includes("Generated bounded orchestrated child task."))) return { text: "Generated actual child result." };
@@ -202,7 +202,7 @@ test("the actual user orchestration spawns, dispatches, yields its writer and in
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("stopping an actual orchestration propagates to its running child without deleting it or reporting success", { skip: process.platform !== "darwin", timeout: ciTime(15000) }, async () => {
+test("stopping an actual orchestration propagates to its running child without deleting it or reporting success", { timeout: ciTime(15000) }, async () => {
   const f = await setupFixture({ respond: (request) => {
     const messages = Array.isArray(request.messages) ? request.messages : [];
     if (JSON.stringify(messages).includes("<delegated-session-task>") && JSON.stringify(messages).includes("Generated held child task.")) return { hold: true };
