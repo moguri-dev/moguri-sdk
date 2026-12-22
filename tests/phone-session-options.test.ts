@@ -10,7 +10,7 @@ import {
   phoneScopeViolation, phoneSlashViolation, type Attachment, type Controls, type Snapshot,
 } from "../packages/protocol/src/index.ts";
 import { isAskMoguriSession, MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
-import { EventStore, phoneSessionSchemaMarker } from "../apps/service/src/store.ts";
+import { EventStore, protocol137SchemaMarkers } from "../apps/service/src/store.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { generatedDocx } from "./fixtures/documents.ts";
 import { call, command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
@@ -263,27 +263,33 @@ test("a paired phone attaches images, files and pasted text by content, within t
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("protocol 137 adds the phone session marker and refuses a phone's session commands relabelled as older", async () => {
+test("protocol 137 adds all its markers in one step and refuses a premature, missing or relabelled one", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-phone-session-")), path = join(directory, "state.sqlite"), key = Buffer.alloc(32, 0x5d);
   const rewrite = (sql: string) => { const raw = new DatabaseSync(path); try { raw.exec(sql); } finally { raw.close(); } };
-  const marker = (store: EventStore) => store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(phoneSessionSchemaMarker)?.value;
+  const state = (db: DatabaseSync) => [db.prepare("PRAGMA user_version").get()?.user_version,
+    protocol137SchemaMarkers.map((id) => db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(id)?.value)];
+  const every = (value: string | undefined) => protocol137SchemaMarkers.map(() => value), ids = `'${protocol137SchemaMarkers.join("','")}'`;
   try {
     new EventStore(path, key).close();
-    rewrite(`DELETE FROM retention_metadata WHERE id='${phoneSessionSchemaMarker}'; PRAGMA user_version=136;
-      CREATE TRIGGER generated_failure BEFORE INSERT ON retention_metadata WHEN NEW.id='${phoneSessionSchemaMarker}' BEGIN SELECT RAISE(ABORT,'Generated interruption'); END;`);
+    rewrite(`DELETE FROM retention_metadata WHERE id IN (${ids}); PRAGMA user_version=136;
+      CREATE TRIGGER generated_failure BEFORE INSERT ON retention_metadata WHEN NEW.id='${protocol137SchemaMarkers.at(-1)}' BEGIN SELECT RAISE(ABORT,'Generated interruption'); END;`);
     assert.throws(() => new EventStore(path, key), /Generated interruption/);
     const failed = new DatabaseSync(path);
-    try { assert.equal(failed.prepare("PRAGMA user_version").get()?.user_version, 136, "an interrupted upgrade changes nothing"); failed.exec("DROP TRIGGER generated_failure"); } finally { failed.close(); }
+    try { assert.deepEqual(state(failed), [136, every(undefined)], "an interrupted upgrade changes nothing"); failed.exec("DROP TRIGGER generated_failure"); } finally { failed.close(); }
     const store = new EventStore(path, key);
-    assert.deepEqual([store.db.prepare("PRAGMA user_version").get()?.user_version, marker(store)], [PROTOCOL_VERSION, "1"]);
+    assert.deepEqual(state(store.db), [PROTOCOL_VERSION, every("1")]);
     store.commit([{ event_type: "application.phone_command_admitted", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: "generated-device", profileId: "default",
       commandId: "generated-command", commandType: "session.configure", commandDigest: "0".repeat(64) } }]);
     store.close();
-    rewrite("PRAGMA user_version=136");
-    assert.throws(() => new EventStore(path, key), /Premature phone session schema marker/);
-    rewrite(`DELETE FROM retention_metadata WHERE id='${phoneSessionSchemaMarker}'`);
-    assert.throws(() => new EventStore(path, key), /pre-137 lineage/);
-    rewrite(`PRAGMA user_version=${PROTOCOL_VERSION}`);
-    assert.throws(() => new EventStore(path, key), /Missing or invalid phone session schema marker/);
+    for (const id of protocol137SchemaMarkers) {
+      const label = id.replace(/_schema$/, "").replaceAll("_", " ");
+      rewrite(`DELETE FROM retention_metadata WHERE id='${id}'`);
+      assert.throws(() => new EventStore(path, key), new RegExp(`Missing or invalid ${label} schema marker`));
+      rewrite(`DELETE FROM retention_metadata WHERE id IN (${ids}); INSERT INTO retention_metadata(id,value) VALUES ('${id}','1'); PRAGMA user_version=136`);
+      assert.throws(() => new EventStore(path, key), new RegExp(`Premature ${label} schema marker`));
+      rewrite(`INSERT OR IGNORE INTO retention_metadata(id,value) VALUES ${protocol137SchemaMarkers.map((value) => `('${value}','1')`).join(",")}; PRAGMA user_version=${PROTOCOL_VERSION}`);
+    }
+    rewrite(`DELETE FROM retention_metadata WHERE id IN (${ids}); PRAGMA user_version=136`);
+    assert.throws(() => new EventStore(path, key), /phone's session option or attachment commands cannot become a pre-137 lineage/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

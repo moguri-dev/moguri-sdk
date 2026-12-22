@@ -1,6 +1,7 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
+import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
@@ -67,6 +68,19 @@ export function sessionRepositoryProposal(session: Session | null | undefined, s
   if (!snapshot || proposal?.status !== "pending") return null;
   return { root: proposal.root, project: snapshot.projects.find((project) => project.path === proposal.root.root) ?? null,
     confirm: snapshot.settings.values.interactions.confirmRepositoryImport !== false };
+}
+/**
+ * Protocol 137 (D114): what to show for a chat's request for a new repository: plain statements of what exists, the project it became
+ * and whether it waits for the user. `needsUser` means it stopped and can be dismissed; `canRetry` that the remaining steps can also be
+ * run again (not when GitHub refused to create the repository). Null when the chat never asked or the request was dismissed.
+ */
+export function sessionRepositoryCreation(session: Session | null | undefined, snapshot: Pick<Snapshot, "projects"> | null | undefined):
+  { creation: RepositoryCreation; project: Project | null; facts: string[]; needsUser: boolean; canRetry: boolean } | null {
+  const creation = session?.repositoryCreation;
+  if (!creation || !snapshot || creation.status === "dismissed") return null;
+  const project = snapshot.projects.find((value) => value.id === creation.projectId) ?? null;
+  const needsUser = ["failed", "unconfirmed"].includes(creation.status);
+  return { creation, project, facts: repositoryCreationFacts(creation, project?.name), needsUser, canRetry: needsUser && repositoryCreationOpen(creation) };
 }
 export const attachmentStatus = (attachment: Attachment): string => attachment.kind !== "document" ? attachment.kind :
   `${attachment.format.toUpperCase()} / ${attachment.summary.status} / ${attachment.format === "pdf" ? `${attachment.summary.pages} pages` : attachment.format === "xlsx" ? `${attachment.summary.sheets.length} sheets, ${attachment.summary.cells} cells` : `${attachment.summary.sections} sections, ${attachment.summary.tables} tables`}`;
@@ -291,6 +305,11 @@ export class MoguriSdk extends TransportClient {
     if (session && session.projectId === null && !session.repositories && !session.readOnly && ["agent", "side"].includes(session.kind) &&
       session.controls.env === "Local" && !session.homeRoot) await this.sessions.home(id, session.revision);
   }
+  private repositoryCreation(sessionId: string): RepositoryCreation {
+    const creation = this.getState().snapshot?.sessions.find((session) => session.id === sessionId)?.repositoryCreation;
+    if (!creation) throw new ClientError("repository_creation_missing", "This chat has no repository request.");
+    return creation;
+  }
   private sessionRevision(id: string): number {
     const session = this.getState().snapshot?.sessions.find((session) => session.id === id);
     if (!session) throw new ClientError("session_missing", "Connect and choose an existing session.");
@@ -436,6 +455,12 @@ export class MoguriSdk extends TransportClient {
       this.command({ type: "session.project.bind", sessionId, projectId, expectedRevision }),
     importRepository: (sessionId: string, path: string, confirm: true, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.repository.import", sessionId, expectedRevision, path, confirm }),
+    /** Protocol 137 (D114): run the remaining steps of this chat's failed or unconfirmed repository request. It never creates a second repository. */
+    retryRepositoryCreation: (sessionId: string, creation = this.repositoryCreation(sessionId)) =>
+      this.command({ type: "session.repository.creation", sessionId, creationId: creation.id, expectedRevision: creation.revision, action: "retry" }),
+    /** Protocol 137 (D114): close a failed or unconfirmed repository request. Nothing that exists is deleted. */
+    dismissRepositoryCreation: (sessionId: string, creation = this.repositoryCreation(sessionId)) =>
+      this.command({ type: "session.repository.creation", sessionId, creationId: creation.id, expectedRevision: creation.revision, action: "dismiss" }),
     dismissRepository: (sessionId: string, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.repository.dismiss", sessionId, expectedRevision }),
     /** D90. Starts a linked session in another project (at group level when both are in one group) that this session orchestrates. */

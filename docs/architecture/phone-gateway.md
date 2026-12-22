@@ -66,14 +66,15 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `queue.edit` | Text and `attachments` the service captured for that prompt. `/yolo` and `/autonomy` are refused. |
 | `attachment.image.add`, `attachment.paste.add`, `attachment.upload.add`, `attachment.document.cancel` | Content only; see "Attachments". |
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
-| `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. |
+| `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
 
 Everything else is refused, including settings, the settings file's export and
 import, permissions, policy, credentials, provider login, autonomy changes
-(`session.autonomy`, `session.yolo`), the model remembered for new chats and
-session deletion.
+(`session.autonomy`, `session.yolo`), the model remembered for new chats,
+session deletion and `session.repository.creation` (retrying or dismissing a
+repository request).
 
 Error codes: `identity_not_allowed`, `origin_denied`, `device_unknown`,
 `device_revoked`, `device_identity`, `device_profile`, `pairing_code`,

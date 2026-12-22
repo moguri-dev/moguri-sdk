@@ -92,8 +92,8 @@ export const settingsFileSchemaMarker = "settings_file_schema";
 export const groupWorkSchemaMarker = "group_work_schema";
 /** Protocol 136 marker: group chats that prepare member worktrees only when a prompt needs them (D112). */
 export const lazyGroupSchemaMarker = "lazy_group_schema";
-/** Protocol 137 marker: a paired phone's session options, Ask Moguri chats and content attachments (D113). */
-export const phoneSessionSchemaMarker = "phone_session_schema";
+/** Protocol 137 markers: a paired phone's session options, Ask Moguri chats and content attachments (D113), and repositories a chat created on request with the chats moved into them (D114). */
+export const protocol137SchemaMarkers = ["phone_session_schema", "repository_creation_schema"] as const;
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -962,11 +962,11 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=136; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
-      // Protocol 137 only widens the phone command scope and adds `attachment.upload.add` (D113); no stored row changes.
+      // Protocol 137 only widens the phone command scope (D113) and adds repository requests with optional `session.project_bound` fields (D114); no stored row changes.
       if (version < 137) {
         this.db.exec("BEGIN IMMEDIATE");
         try {
-          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(phoneSessionSchemaMarker);
+          for (const id of protocol137SchemaMarkers) this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(id);
           this.db.exec("PRAGMA user_version=137; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
@@ -1349,11 +1349,19 @@ export class EventStore {
           event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
         throw new Error("Actual lazy group chats cannot become a pre-136 lineage. Original state was preserved.");
       }
-      if (version < 137 && marker(phoneSessionSchemaMarker) !== undefined) throw new Error("Premature phone session schema marker. Original state was preserved.");
-      if (version >= 137) require(phoneSessionSchemaMarker, "phone session");
+      for (const id of protocol137SchemaMarkers) {
+        const label = id.replace(/_schema$/, "").replaceAll("_", " ");
+        if (version < 137 && marker(id) !== undefined) throw new Error(`Premature ${label} schema marker. Original state was preserved.`);
+        if (version >= 137) require(id, label);
+      }
       if (version >= 4 && version < 137 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType))) {
         throw new Error("A phone's session option or attachment commands cannot become a pre-137 lineage. Original state was preserved.");
+      }
+      if (version >= 4 && version < 137 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='repository.creation_recorded' LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='session.project_bound' ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "session.project_bound" && event.payload.previousProjectId !== undefined))) {
+        throw new Error("Actual repository requests or chats moved out of a project cannot become a pre-137 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)

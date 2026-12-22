@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { SESSION_WATCH_DESCRIPTION, SessionWatchToolSchema } from "../../../packages/protocol/src/session-watches.ts";
 import { SessionContextSchema, SessionControlSchema, StartProjectSessionSchema } from "../../../packages/protocol/src/coordination.ts";
 import { OPEN_PULL_REQUESTS_DESCRIPTION, OpenPullRequestsSchema } from "../../../packages/protocol/src/group-work.ts";
+import { CREATE_REPOSITORY_DESCRIPTION, CreateRepositorySchema } from "../../../packages/protocol/src/repository-creation.ts";
 import { isAskMoguriTool, MoguriDiagnosticsInputSchema, MoguriReportInputSchema, type AskMoguriTool } from "../../../packages/protocol/src/ask-moguri.ts";
 
 /** D91. The MCP server each writable harness turn gets. Its tools run in the control plane under the same policy as Moguri's own tools. */
@@ -16,7 +17,7 @@ export const HarnessControlSchema = Type.Object({
   text: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })), expectedTurnId: Type.Optional(Type.Union([id, Type.Null()])),
   delivery: SessionControlSchema.properties.delivery,
 }, { additionalProperties: false });
-export const HarnessSessionToolSchema = Type.Union([Type.Literal("start_project_session"), Type.Literal("wait_session"), Type.Literal("session_context"), Type.Literal("session_control"), Type.Literal("session_watch"), Type.Literal("moguri_diagnostics"), Type.Literal("moguri_report"), Type.Literal("open_pull_requests")]);
+export const HarnessSessionToolSchema = Type.Union([Type.Literal("start_project_session"), Type.Literal("wait_session"), Type.Literal("session_context"), Type.Literal("session_control"), Type.Literal("session_watch"), Type.Literal("moguri_diagnostics"), Type.Literal("moguri_report"), Type.Literal("open_pull_requests"), Type.Literal("create_repository")]);
 export type HarnessSessionTool = Static<typeof HarnessSessionToolSchema>;
 /** D108. Offered only to Ask Moguri chats, so no other chat's prompt carries them. */
 export const ASK_MOGURI_DESCRIPTIONS: Record<AskMoguriTool, string> = {
@@ -32,6 +33,7 @@ export const HARNESS_SESSION_TOOLS = {
   session_watch: { schema: SessionWatchToolSchema, description: SESSION_WATCH_DESCRIPTION },
   session_control: { schema: HarnessControlSchema, description: "Give a linked session you started a follow-up task (dispatch with text), or stop its exact running turn (stop with expectedTurnId). delivery steer puts the task into a turn that is running now; the default waits for it. As this project group's orchestrator you can also dispatch to its other chats, but not stop them." },
   open_pull_requests: { schema: OpenPullRequestsSchema, description: OPEN_PULL_REQUESTS_DESCRIPTION },
+  create_repository: { schema: CreateRepositorySchema, description: CREATE_REPOSITORY_DESCRIPTION },
 } as const satisfies Record<HarnessSessionTool, { schema: TSchema; description: string }>;
 export const isHarnessSessionTool = (name: string): name is HarnessSessionTool => Object.hasOwn(HARNESS_SESSION_TOOLS, name);
 const prefix = `mcp__${HARNESS_SESSION_SERVER}__`;
@@ -41,6 +43,7 @@ export function harnessSessionTool(callName: string): HarnessSessionTool | null 
   const name = callName.startsWith(prefix) ? callName.slice(prefix.length) : "";
   return isHarnessSessionTool(name) ? name : null;
 }
-/** The tools one harness turn gets: project sessions when it may write, pull requests per repository in a group chat, and Moguri's own facts in an Ask Moguri chat. */
+/** The tools one harness turn gets: project sessions when it may write, pull requests per repository in a group chat, a new repository outside one, and Moguri's own facts in an Ask Moguri chat. */
 export const harnessTurnTools = (turn: { readOnly: boolean; askMoguri?: true; group?: true }): HarnessSessionTool[] =>
-  (Object.keys(HARNESS_SESSION_TOOLS) as HarnessSessionTool[]).filter((name) => isAskMoguriTool(name) ? turn.askMoguri : !turn.readOnly && (name !== "open_pull_requests" || turn.group));
+  (Object.keys(HARNESS_SESSION_TOOLS) as HarnessSessionTool[]).filter((name) => isAskMoguriTool(name) ? turn.askMoguri :
+    !turn.readOnly && (name !== "open_pull_requests" || turn.group) && (name !== "create_repository" || !turn.group && !turn.askMoguri));

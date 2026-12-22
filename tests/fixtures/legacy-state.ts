@@ -412,12 +412,13 @@ export function removeGroupWorkFixtureMarker(db: DatabaseSync, events: readonly 
   removeLazyGroupFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='group_work_schema'");
 }
-/** Genuine 137 history (a phone's session option or attachment commands) cannot be relabelled. */
-export function removePhoneSessionFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
-  if (events.some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType))) {
-    throw new Error("Generate genuine pre-137 history; a phone's session option or attachment commands cannot be relabelled.");
+/** Genuine 137 history (a phone's session option or attachment commands, a repository request, a chat moved out of a project) cannot be relabelled. */
+export function removeProtocol137FixtureMarkers(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
+    event.event_type === "repository.creation_recorded" || event.event_type === "session.project_bound" && event.payload.previousProjectId !== undefined)) {
+    throw new Error("Generate genuine pre-137 history; a phone's session commands and actual repository requests cannot be relabelled.");
   }
-  db.exec("DELETE FROM retention_metadata WHERE id='phone_session_schema'");
+  db.exec("DELETE FROM retention_metadata WHERE id IN ('phone_session_schema','repository_creation_schema')");
 }
 /** Genuine 136 history (a lazy group chat, a prepared member) cannot be relabelled. */
 export function removeLazyGroupFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
@@ -425,7 +426,7 @@ export function removeLazyGroupFixtureMarker(db: DatabaseSync, events: readonly 
     event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
     throw new Error("Generate genuine pre-136 history; actual lazy group chats cannot be relabelled.");
   }
-  removePhoneSessionFixtureMarker(db, events);
+  removeProtocol137FixtureMarkers(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='lazy_group_schema'");
 }
 /** Genuine 134 history (settings restorations, the instructions repository, a phone's pane commands) cannot be relabelled. */

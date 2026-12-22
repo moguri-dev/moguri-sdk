@@ -44,6 +44,9 @@ import { realpath, stat } from "node:fs/promises";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { localRootsOverlap } from "./project-clone.ts";
+import { repositoryIdentity } from "./project-identity.ts";
+import { RepositoryCreateFailure } from "./repository-creation.ts";
+import { asksForPublicRepository, CreateRepositorySchema, REPOSITORY_CREATION_TOOL, repositoryCreationFacts, repositoryCreationOpen, type CreatedRepository, type CreateRepositoryInput, type RepositoryCreation } from "../../../packages/protocol/src/repository-creation.ts";
 import { planProfileImport, previewProfileImport, type ProfileImportSource } from "./profile-imports.ts";
 import { nativeCandidateRootGrant } from "./native-candidate-identity.ts";
 import { captureRemoteCheckpoint, inspectRemoteCheckpointRewind, runRemoteCheckpointRewind, type RemoteCheckpointScope } from "./remote-checkpoint-workspace.ts";
@@ -344,6 +347,8 @@ export class ControlPlane extends EventEmitter {
   /** D112: group chats preparing member worktrees before their next turn. */
   private readonly groupPreparations = new Map<string, AbortController>();
   private readonly repositoryBindDiagnostics = new Set<string>();
+  /** Chats whose repository request is running a step right now, so a retry never overlaps the tool call or another retry. */
+  private readonly repositoryCreationWork = new Set<string>();
   private readonly dispatching = new Map<string, { digest: string; result: Promise<CommandResult> }>();
   private shuttingDown = false;
   private providerMetadata = "";
@@ -916,6 +921,8 @@ export class ControlPlane extends EventEmitter {
     if (scriptNotifications.length) this.commit(scriptNotifications);
     const interruptedGroupStops = this.recoverGroupStops();
     if (interruptedGroupStops.length) this.commit(interruptedGroupStops);
+    const interruptedRepositories = this.recoverRepositoryCreations();
+    if (interruptedRepositories.length) this.commit(interruptedRepositories);
     const interruptedCommands = this.queuedCommands.recover();
     if (interruptedCommands.length) this.commit(interruptedCommands);
     this.candidateCleanup.migrate();
@@ -2355,6 +2362,13 @@ export class ControlPlane extends EventEmitter {
     if (name && this.projection.projects.some((project) => project.name.toLowerCase() === name.toLowerCase())) throw new MoguriError("project_name", "Choose a unique local project name containing only letters, numbers, hyphens or underscores.", 409);
     return { project: { id: randomUUID(), name: name ?? projectIdentifier(basename(path), this.projection.projects.map((project) => project.name)), path }, added: true };
   }
+  /** The checks every project gets, however it is added: an existing local directory, one project per repository, a unique name. */
+  private async projectForDirectory(directory: string, name?: string): Promise<{ project: Project; added: boolean }> {
+    if (!isAbsolute(directory)) throw new MoguriError("invalid_project", "Use an absolute project directory. Relative paths depend on the client, not the service.");
+    const path = await realpath(directory);
+    if (!(await stat(path)).isDirectory()) throw new MoguriError("invalid_project", "A project must be an existing local directory.");
+    return this.projectAddition(path, name);
+  }
   private projectAddedEvent(project: Project): EventInput {
     return { event_type: "project.added", profile_id: this.profileId, project_id: project.id, payload: { project } };
   }
@@ -2463,6 +2477,202 @@ export class ControlPlane extends EventEmitter {
       }
     }
   }
+  /**
+   * D114. Whether this chat may ask for a new repository, and the local folder it would get. Checked before the user is asked and again
+   * before anything is created.
+   */
+  private repositoryCreationPlan(session: Session, args: ToolCall["arguments"]): { input: CreateRepositoryInput; path: string } {
+    const input = parse(CreateRepositorySchema, args), open = session.repositoryCreation;
+    if (session.parentSessionId || session.kind !== "agent" || session.repositories || session.controls.env !== "Local" || session.status === "archived" ||
+      this.toolMode(session) === "read-only" || isAskMoguriSession(session) || session.orchestrator || session.purpose === "kanban" ||
+      this.projection.projectWorkRuns.some((run) => run.sessionId === session.id) || session.projectId === null && !homeWorkspace(session)) {
+      throw new MoguriError("repository_creation_scope", "Only a writable top-level Local chat, in Home or in one project, can create a repository and move under it. Ask from the parent chat or start a new chat; nothing was created.", 409);
+    }
+    if (session.prUrl || session.workItemId || session.workItemUrl) throw new MoguriError("repository_creation_scope", "This chat is linked to a pull request or a task of its project, so it stays there. Start a new chat to create a repository; nothing was created.", 409);
+    if (open && repositoryCreationOpen(open)) throw new MoguriError("repository_creation_open", `This chat's request for ${open.owner}/${open.name} is not finished (${open.status}). The user retries or dismisses it in Moguri before this chat creates another repository.`, 409);
+    const project = session.projectId ? this.projectRequired(session.projectId) : null, base = project ? dirname(project.path) : assertChatHome(session.homeRoot!);
+    // The deepest existing folder is made canonical, so the folder created later is the one that was checked.
+    let existing = resolve(base, input.folder ?? input.name);
+    const missing: string[] = [];
+    while (!lstatSync(existing, { throwIfNoEntry: false }) && dirname(existing) !== existing) { missing.unshift(basename(existing)); existing = dirname(existing); }
+    const path = join(realpathSync(existing), ...missing), refuse = (reason: string) => new MoguriError("repository_folder", `${reason} Nothing was created.`, 409);
+    if (!project && !insideLocalRoot(base, path)) throw refuse(`A chat in Home creates its repository in a folder inside Home (${base}).`);
+    const taken = this.projection.projects.find((value) => localRootsOverlap(value.path, path));
+    if (taken) throw refuse(`${path} is or overlaps the project ${taken.name}. Choose a folder outside every existing project.`);
+    if (localRootsOverlap(this.platform.stateDir, path) || this.projection.managedWorkspaces.some((workspace) => workspace.status !== "removed" && localRootsOverlap(workspace.path, path))) {
+      throw refuse(`${path} overlaps a folder Moguri manages.`);
+    }
+    if (!missing.length) {
+      if (!lstatSync(path).isDirectory()) throw refuse(`${path} is not a directory.`);
+      if (lstatSync(join(path, ".git"), { throwIfNoEntry: false }) && repositoryIdentity(path).origin) throw refuse(`${path} already has an origin remote, so it belongs to an existing repository.`);
+    }
+    return { input, path };
+  }
+  private repositoryCreationEvent(creation: RepositoryCreation): EventInput {
+    const session = this.session(creation.sessionId), previous = session.repositoryCreation?.id === creation.id ? session.repositoryCreation : undefined;
+    return { event_type: "repository.creation_recorded", profile_id: this.profileId, project_id: session.projectId, session_id: session.id,
+      payload: { creation: { ...creation, revision: previous ? previous.revision + 1 : 0, updatedAt: new Date().toISOString() } } };
+  }
+  private recordRepositoryCreation(creation: RepositoryCreation, changes: Partial<RepositoryCreation>): RepositoryCreation {
+    this.commit([this.repositoryCreationEvent({ ...creation, ...changes })]);
+    return this.session(creation.sessionId).repositoryCreation!;
+  }
+  private repositoryCreationResult(creation: RepositoryCreation) {
+    const project = creation.projectId ? this.projection.projects.find((value) => value.id === creation.projectId) : undefined;
+    return { status: creation.status, repository: creation.repository, folder: creation.path, project: project ? { id: project.id, name: project.name } : null,
+      facts: repositoryCreationFacts(creation, project?.name), ...(creation.diagnostic ? { problem: creation.diagnostic } : {}),
+      next: creation.status === "moving" ? "This chat moves under the new project when this turn ends, and its next turn works in the new folder. Until then your tools still work in the current folder. Tell the user what was created and end this turn." :
+        creation.status === "moved" ? "This chat already works in the new project." :
+        "Tell the user exactly what exists and what does not. They retry the remaining steps or dismiss the request in Moguri. Do not create the repository another way and do not delete anything." };
+  }
+  /** D114. Runs one approved create_repository call. The same call never runs twice, and the answer always says exactly what exists. */
+  private async createRepositoryTool(run: Run, session: Session, call: ToolCall, id: string): Promise<{ result: ReturnType<ControlPlane["repositoryCreationResult"]>; isError: boolean }> {
+    const answer = (creation: RepositoryCreation) => ({ result: this.repositoryCreationResult(creation), isError: !["moving", "moved"].includes(creation.status) });
+    if (session.repositoryCreation?.id === id) return answer(session.repositoryCreation);
+    const authorization = this.authorization(session, call, null);
+    if (authorization.decision === "deny") throw new MoguriError("tool_denied", authorization.reason, 403);
+    const { input, path } = this.repositoryCreationPlan(session, call.arguments);
+    if (this.repositoryCreationWork.has(session.id)) throw new MoguriError("repository_creation_open", "This chat is already creating a repository. Nothing else was created.", 409);
+    this.repositoryCreationWork.add(session.id);
+    try {
+      const now = new Date().toISOString();
+      // The request is on record before GitHub is called, so a crash in between is reported as unconfirmed and never replayed.
+      let creation = this.recordRepositoryCreation({ id, sessionId: session.id, turnId: run.turnId, owner: input.owner, name: input.name, visibility: input.visibility, path,
+        ...(input.description ? { description: input.description } : {}), status: "creating", step: "create", repository: null, prepared: false, projectId: null,
+        fromProjectId: session.projectId, diagnostic: null, revision: 0, requestedAt: now, updatedAt: now }, {});
+      try {
+        const repository = await this.platform.repositoryCreator.create(this.repositoryCreationCwd(creation), creation, run.abort.signal);
+        creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository, diagnostic: this.repositoryVisibilityMismatch(creation, repository) });
+        if (creation.diagnostic) return answer(this.recordRepositoryCreation(creation, { status: "failed" }));
+      } catch (error) {
+        const failure = error instanceof RepositoryCreateFailure ? error : new RepositoryCreateFailure(null, error instanceof Error ? error.message : "The request to GitHub failed.");
+        if (!(error instanceof MoguriError)) console.error("Creating a GitHub repository failed:", error);
+        return answer(this.recordRepositoryCreation(creation, { status: failure.created === false ? "failed" : "unconfirmed", diagnostic: failure.message.slice(0, 2000) }));
+      }
+      return answer(await this.continueRepositoryCreation(creation, run.abort.signal));
+    } finally { this.repositoryCreationWork.delete(session.id); }
+  }
+  /** The user approved one visibility. A repository that came out different is reported before anything else happens to it. */
+  private repositoryVisibilityMismatch(creation: RepositoryCreation, repository: CreatedRepository): string | null {
+    return repository.private === (creation.visibility === "private") ? null :
+      `GitHub created ${repository.fullName} as ${repository.private ? "private" : "public"}, not ${creation.visibility} as approved. Change it on GitHub or dismiss this request; retry continues with it as it is.`;
+  }
+  /** gh and git run in a folder that exists whatever state the new folder is in. */
+  private repositoryCreationCwd(creation: RepositoryCreation): string {
+    let cwd = dirname(creation.path);
+    while (!existsSync(cwd) && dirname(cwd) !== cwd) cwd = dirname(cwd);
+    return cwd;
+  }
+  /** The steps after GitHub: the local folder, then the project. Each finished step is recorded, so a retry starts at the first missing one. */
+  private async continueRepositoryCreation(creation: RepositoryCreation, signal: AbortSignal): Promise<RepositoryCreation> {
+    let step: "prepare" | "register" = "prepare";
+    try {
+      if (!creation.prepared) {
+        creation = this.recordRepositoryCreation(creation, { status: "preparing", step, diagnostic: null });
+        await this.platform.repositoryCreator.prepare(creation.path, creation.repository!.remoteUrl, signal);
+        creation = this.recordRepositoryCreation(creation, { prepared: true, step: "register" });
+      }
+      step = "register";
+      if (!creation.projectId || !this.projection.projects.some((project) => project.id === creation.projectId)) {
+        if (creation.projectId) throw new MoguriError("repository_project_removed", "The project was removed from Moguri after it was added. It is not added again; dismiss this request.", 409);
+        const { project, added } = await this.projectForDirectory(creation.path);
+        this.commit([...(added ? [this.projectAddedEvent(project)] : []), this.repositoryCreationEvent({ ...creation, projectId: project.id, status: "moving", step: "move", diagnostic: null })]);
+        return this.session(creation.sessionId).repositoryCreation!;
+      }
+      return this.recordRepositoryCreation(creation, { status: "moving", step: "move", diagnostic: null });
+    } catch (error) {
+      if (!(error instanceof MoguriError)) console.error("Setting up a created repository failed:", error);
+      return this.recordRepositoryCreation(this.session(creation.sessionId).repositoryCreation!, { status: "failed", step,
+        diagnostic: (error instanceof Error ? error.message : "The step failed.").slice(0, 2000) });
+    }
+  }
+  /** The user's retry: only the steps that are still missing. An unconfirmed request is looked up, never sent again. */
+  private async retryRepositoryCreation(sessionId: string, signal: AbortSignal): Promise<void> {
+    this.repositoryCreationWork.add(sessionId);
+    try {
+      let creation = this.session(sessionId).repositoryCreation!;
+      if (!creation.repository) {
+        try {
+          const found = await this.platform.repositoryCreator.find(this.repositoryCreationCwd(creation), creation, creation.requestedAt, signal);
+          if (typeof found === "string") {
+            this.recordRepositoryCreation(creation, { status: "failed", step: "create", diagnostic: found === "absent" ?
+              `GitHub has no repository ${creation.owner}/${creation.name}, so the request did not create one. Ask again in the chat to create it.` :
+              `${creation.owner}/${creation.name} exists on GitHub but is older than this request, so it was not created here and is not used. Ask again with another name.` });
+            return;
+          }
+          creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository: found, diagnostic: this.repositoryVisibilityMismatch(creation, found) });
+          if (creation.diagnostic) { this.recordRepositoryCreation(creation, { status: "failed" }); return; }
+        } catch (error) {
+          if (!(error instanceof MoguriError)) console.error("Looking up a requested repository failed:", error);
+          this.recordRepositoryCreation(creation, { status: "unconfirmed", step: "create", diagnostic: `GitHub could not be asked whether ${creation.owner}/${creation.name} exists: ${error instanceof Error ? error.message : "unknown error"}`.slice(0, 2000) });
+          return;
+        }
+      }
+      await this.continueRepositoryCreation(creation, signal);
+      this.wake();
+    } finally { this.repositoryCreationWork.delete(sessionId); }
+  }
+  /** A request the service stopped in the middle of is never run again by itself: the user sees what is known and retries. */
+  private recoverRepositoryCreations(): EventInput[] {
+    return this.projection.sessions.flatMap((session) => {
+      const creation = session.repositoryCreation;
+      if (!creation || !["creating", "preparing"].includes(creation.status)) return [];
+      return [this.repositoryCreationEvent({ ...creation, status: creation.repository ? "failed" : "unconfirmed", step: creation.repository ? creation.step ?? "prepare" : "create",
+        diagnostic: creation.repository ? "Moguri stopped before this request finished. Retry runs the remaining steps." :
+          `Moguri stopped while GitHub was creating ${creation.owner}/${creation.name}. Retry checks whether it exists; it is never created a second time.` })];
+    });
+  }
+  /** The chats that move with `root` out of its project: the chat and its ordinary Local children there. Children elsewhere stay where they are. */
+  private repositoryMoveMembers(root: Session): Session[] {
+    return sessionSubtree(this.projection.sessions, root.id).filter((session) => session.id === root.id || session.projectId === root.projectId && !session.repositories &&
+      !session.sandboxWorkspaceId && session.controls.env === "Local" && ["agent", "side", "subagent"].includes(session.kind));
+  }
+  /**
+   * D114. Moves a chat that works in one project under the project of the repository it created. The old project, its worktree and its
+   * branch are not touched: the chat only stops pointing at them.
+   */
+  private repositoryMoveEvents(root: Session, project: Project, identity: SessionHomeRoot, creationId: string): EventInput[] {
+    const from = root.projectId;
+    if (!from || root.parentSessionId || root.repositories || root.sandboxWorkspaceId || root.controls.env !== "Local" || root.kind !== "agent" || root.orchestrator) {
+      throw new MoguriError("chat_repository_scope", "Only a top-level Local chat in one project can move under the repository it created. No session was moved.", 409);
+    }
+    if (readOnlySource(project)) throw new MoguriError("project_read_only", "The new repository's folder became a read-only project from a workspace folder, so a chat can't work in it directly. Start a new session in that project.", 409);
+    if (project.path !== identity.root || this.deletingProjects.has(project.id) || this.projection.blockedProjects.includes(project.id)) {
+      throw new MoguriError("chat_repository_project", "The new project is changing or has unconfirmed effects. Inspect it, then retry the move.", 409);
+    }
+    const members = this.repositoryMoveMembers(root);
+    if (members.some((session) => session.prUrl || session.workItemId || session.workItemUrl)) {
+      throw new MoguriError("chat_repository_scope", "A chat in this tree is linked to a pull request or a task of its project. Unlink it, then retry the move. No session was moved.", 409);
+    }
+    return members.flatMap((session): EventInput[] => {
+      // A session group belongs to the old project, so the chat leaves it.
+      return [...(session.groupId ? [this.event(session, "session.organized", { changes: { groupId: null } })] : []),
+        { event_type: "session.project_bound", profile_id: this.profileId, project_id: project.id, session_id: session.id,
+          payload: { projectId: project.id, root: identity, actor: "service", previousHomeRoot: null, previousProjectId: from, previousWorkspaceId: session.workspaceId ?? null, creationId } }];
+    });
+  }
+  /** Between turns: a chat whose repository became a project moves under it once its whole tree is settled. */
+  private moveCreatedRepositories(): void {
+    for (const session of this.projection.sessions) {
+      const creation = session.repositoryCreation;
+      if (creation?.status !== "moving" || !creation.projectId || this.paused.has(session.id) || this.repositoryCreationWork.has(session.id)) continue;
+      try {
+        const project = this.projection.projects.find((value) => value.id === creation.projectId);
+        if (!project) { this.recordRepositoryCreation(creation, { status: "dismissed", diagnostic: "The project was removed from Moguri before this chat moved. The repository and its folder were left as they are." }); continue; }
+        if (session.projectId === project.id) { this.recordRepositoryCreation(creation, { status: "moved", step: null, diagnostic: null }); continue; }
+        const members = session.projectId ? this.repositoryMoveMembers(session) : sessionSubtree(this.projection.sessions, session.id);
+        if (members.some((value) => this.repositoryBindBlocker(value))) continue;
+        const identity = sourceRootSync(project.path);
+        const events = session.projectId ? this.repositoryMoveEvents(session, project, identity, creation.id) :
+          this.repositoryBindEvents(session, project, identity, "service").map((event) => event.event_type === "session.project_bound" ? { ...event, payload: { ...event.payload, creationId: creation.id } } : event);
+        this.commit([...events, { ...this.repositoryCreationEvent({ ...creation, status: "moved", step: null, diagnostic: null }), project_id: project.id }]);
+      } catch (error) {
+        if (!(error instanceof MoguriError)) console.error("Moving a chat under its new project failed:", error);
+        try { this.recordRepositoryCreation(creation, { status: "failed", step: "move", diagnostic: (error instanceof Error ? error.message : "The move failed.").slice(0, 2000) }); }
+        catch (failure) { console.error("A failed chat move could not be recorded:", failure instanceof MoguriError ? failure.code : failure); }
+      }
+    }
+  }
   private event<K extends EventInput["event_type"]>(session: Session, type: K, payload: Extract<EventInput, { event_type: K }>["payload"], stepId?: string): EventInput {
     return { event_type: type, payload, profile_id: this.profileId, project_id: session.projectId, session_id: session.id, turn_id: session.turnId, step_id: stepId } as EventInput;
   }
@@ -2557,6 +2767,7 @@ export class ControlPlane extends EventEmitter {
       ...(native ? { enforcedWebDomains: native.networkScope?.allowedDomains ?? native.config.qualification?.allowedDomains ?? [] } : {}),
       ...(session.controls.env === "Remote" && call.name === "run_command" ? { trustedScripts: this.platform.skillAdmissions.remoteScripts(session).paths } : {}),
       ...(call.name === "start_project_session" && this.projectNamedByUser(session, call) ? { projectNamedByUser: true } : {}),
+      ...(call.name === REPOSITORY_CREATION_TOOL && this.publicRepositoryAsked(session) ? { publicRepositoryAsked: true } : {}),
       ...(this.scratchEnabled(session) ? { scratch: ensureSessionScratch(session.id) } : {}) };
   }
   /** D111: the running turn's own user text names the one project this call targets. A board task's text comes from its issue, so it never counts. */
@@ -2564,6 +2775,11 @@ export class ControlPlane extends EventEmitter {
     if (!session.turnId || typeof call.arguments.project !== "string" || this.projection.projectWorkRuns.some((run) => run.sessionId === session.id)) return false;
     const matches = this.projectsNamed(call.arguments.project);
     return matches.length === 1 && namesProject(userTurnText(this.history, session.id, session.turnId), matches[0]!.name);
+  }
+  /** D114: the running turn's own user text says public. A board task's text comes from its issue, so it never counts. */
+  private publicRepositoryAsked(session: Session): boolean {
+    return Boolean(session.turnId) && !this.projection.projectWorkRuns.some((run) => run.sessionId === session.id) &&
+      asksForPublicRepository(userTurnText(this.history, session.id, session.turnId!));
   }
   private projectsNamed(project: string): Project[] {
     const wanted = project.trim().toLowerCase();
@@ -2659,6 +2875,14 @@ export class ControlPlane extends EventEmitter {
     catch (error) {
       if (!(error instanceof MoguriError)) throw error;
       return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
+    }
+    if (call.name === REPOSITORY_CREATION_TOOL) {
+      // A request this chat cannot make is refused before the user is asked, so a refusal never costs an approval.
+      try { this.repositoryCreationPlan(session, call.arguments); }
+      catch (error) {
+        if (!(error instanceof MoguriError)) throw error;
+        return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
+      }
     }
     const context = this.permissionContext(session, call), actual = authorizeTool(this.projection.settings.values, call, root, context);
     if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command, this.projection.settings.values.workspace);
@@ -2793,6 +3017,7 @@ export class ControlPlane extends EventEmitter {
   }
   private rememberApproval(session: Session, call: ToolCall, remember?: RememberApproval): EventInput[] {
     if (!remember) return [];
+    if (call.name === REPOSITORY_CREATION_TOOL) throw new MoguriError("approval_remember", "Creating a repository is approved one exact request at a time. It can't be remembered.", 409);
     if (session.controls.env === "Remote" && call.name === "mcp_gateway" && call.arguments.action === "call" && !this.mcpCatalogs.has(String(call.arguments.schemaDigest))) {
       throw new MoguriError("remote_mcp_catalog", "Rediscover this exact Remote tool before remembering approval. No scope or schema was inferred.", 409);
     }
@@ -3386,6 +3611,10 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.sessions.some((session) => session.repositories?.some((repository) => repository.projectId === id))) throw new MoguriError("repository_sessions", "A retained folder session still captures this exact repository. Settle and remove those sessions before removing the member project; no root or context was silently retargeted.", 409);
     if (this.projection.managedWorkspaces.some((workspace) => workspace.projectId === id && workspace.status !== "removed")) throw new MoguriError("managed_workspaces", "Remove each clean owned worktree explicitly before removing the project. Its filesystem/branch was not silently deleted.", 409);
     if (this.deletingProjects.has(id)) throw new MoguriError("project_busy", "This project is already being removed.", 409);
+    // D114: a chat that moved out under a repository it created wrote its earlier history as this project's, and removing the project forgets that.
+    const leftIds = new Set(this.history.flatMap((event) => event.event_type === "session.project_bound" && event.payload.previousProjectId === id && event.session_id ? [event.session_id] : []));
+    const left = this.projection.sessions.filter((session) => leftIds.has(session.id) && session.projectId !== id);
+    if (left.length) throw new MoguriError("project_moved_chats", `${left.length === 1 ? "A chat that moved" : `${left.length} chats that moved`} to another project still keep${left.length === 1 ? "s its" : " their"} earlier history in this one: ${left.slice(0, 5).map((session) => session.title).join(", ")}. Delete ${left.length === 1 ? "that chat" : "those chats"} first; the project was not removed.`, 409);
     await this.platform.artifacts.removal(id, choice);
     this.deletingProjects.add(id);
     const cleanups: import("../../../packages/protocol/src/index.ts").CandidateCleanup[] = [];
@@ -5004,7 +5233,7 @@ export class ControlPlane extends EventEmitter {
     if (command.type === "tooling.execute") {
       const session = this.session(command.sessionId);
       if (session.controls.env !== "Local") throw new MoguriError("tool_env", "Standalone tool jobs are qualified only for Local. Remote/Sandbox use their owned model worker; no controller fallback was used.", 409);
-      if (["review_script", "run_script", "git_write", "github_write", "ask_user", "task_progress", "run_subagent", "debug", "discover_tools", "query_state", "mutate_state", "create_issue", "project_work", "session_context", "session_message", "session_control", "wait_session", "session_watch", "start_project_session", "open_pull_requests"].includes(command.name) || command.name.startsWith("propose_")) {
+      if (["create_repository", "review_script", "run_script", "git_write", "github_write", "ask_user", "task_progress", "run_subagent", "debug", "discover_tools", "query_state", "mutate_state", "create_issue", "project_work", "session_context", "session_message", "session_control", "wait_session", "session_watch", "start_project_session", "open_pull_requests"].includes(command.name) || command.name.startsWith("propose_")) {
         throw new MoguriError("tool_owner", "This tool needs its owning model turn, not a standalone user job.", 403);
       }
       const declared = this.nativeCatalog(session).find((tool) => tool.name === command.name);
@@ -5085,11 +5314,18 @@ export class ControlPlane extends EventEmitter {
     }
     if (isPlatformCommand(command)) return this.platform.execute(command, finish);
     switch (command.type) {
+      case "session.repository.creation": {
+        const session = this.session(command.sessionId), creation = session.repositoryCreation;
+        if (!creation || creation.id !== command.creationId) throw new MoguriError("repository_creation", "This chat has no such repository request.", 404);
+        this.revision(creation.revision, command.expectedRevision);
+        if (this.repositoryCreationWork.has(session.id) || !["failed", "unconfirmed"].includes(creation.status)) throw new MoguriError("repository_creation_state", "This repository request is running or already finished. Nothing was changed.", 409);
+        if (command.action === "dismiss") return finish([this.repositoryCreationEvent({ ...creation, status: "dismissed", diagnostic: creation.diagnostic })], { id: creation.id });
+        if (!repositoryCreationOpen(creation)) throw new MoguriError("repository_creation_state", "GitHub did not create this repository, so there is nothing left to retry. Ask again in the chat, or dismiss this request.", 409);
+        await this.retryRepositoryCreation(session.id, owner?.signal ?? AbortSignal.timeout(5 * 60_000));
+        return finish([], { id: creation.id });
+      }
       case "project.add": {
-        if (!isAbsolute(command.path)) throw new MoguriError("invalid_project", "Use an absolute project directory. Relative paths depend on the client, not the service.");
-        const path = await realpath(command.path);
-        if (!(await stat(path)).isDirectory()) throw new MoguriError("invalid_project", "A project must be an existing local directory.");
-        const { project, added } = this.projectAddition(path, command.name);
+        const { project, added } = await this.projectForDirectory(command.path, command.name);
         return finish(added ? [this.projectAddedEvent(project)] : [], { id: project.id });
       }
       case "session.create": return this.createSession(command, finish);
@@ -6168,6 +6404,7 @@ export class ControlPlane extends EventEmitter {
     this.coordination.reconcileWaits();
     this.settleHomeBackgroundWriters();
     this.bindObservedRepositories();
+    this.moveCreatedRepositories();
     if (!this.provider.discovering) this.pumpRetries();
     for (let session of this.projection.sessions) {
       if (session.workspaceId && this.projection.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId)?.status === "creating") continue;
@@ -7119,6 +7356,10 @@ export class ControlPlane extends EventEmitter {
       let result: unknown;
       switch (request.tool) {
         case "start_project_session": result = await this.startProjectSessionTool(session, call.arguments, origin, intentId, run.abort.signal); break;
+        case "create_repository": {
+          const outcome = await this.createRepositoryTool(run, session, { id: call.id, name: request.tool, arguments: call.arguments }, intentId);
+          reply(JSON.stringify(outcome.result), outcome.isError); return;
+        }
         case "session_context": result = this.coordination.read(session.id, parse(SessionContextSchema, call.arguments)); break;
         case "session_control": {
           const finish: WorkspaceFinish = Object.assign((events: EventInput[], value: CommandResult = {}) => { this.commit(events); return value; }, { intent: { id: intentId, digest: frameDigest(call.arguments) } });
@@ -8846,6 +9087,18 @@ export class ControlPlane extends EventEmitter {
         } catch (error) {
           console.error("Opening pull requests for a group chat failed:", error instanceof MoguriError ? error.code : error);
           this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The pull requests could not be opened.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
+        }
+        return;
+      }
+      if (request.call.name === REPOSITORY_CREATION_TOOL) {
+        try {
+          await this.assertCurrentTool(session, request.call);
+          const outcome = await this.createRepositoryTool(run, session, request.call, frameDigest([run.turnId, request.stepId, request.call.id]));
+          // A failed request is not an unconfirmed tool effect: its record says exactly what exists and the user retries from there.
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: JSON.stringify(outcome.result), isError: outcome.isError, outcome: outcome.isError ? "failed" : "completed" } });
+        } catch (error) {
+          if (!(error instanceof MoguriError)) console.error("Creating a repository for a chat failed:", error);
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The repository request failed before anything was created.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
         }
         return;
       }

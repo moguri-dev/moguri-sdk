@@ -27,6 +27,8 @@ export interface PermissionContext {
   trustedScripts?: string[];
   /** Protocol 135 (D111): the user's own text for this turn names the one project start_project_session targets. */
   projectNamedByUser?: boolean;
+  /** Protocol 137 (D114): the user's own text for this turn says public, so create_repository may ask for a public repository. */
+  publicRepositoryAsked?: boolean;
   /** D99: the session's own temporary folder; file tools may use paths inside it as well as the workspace. */
   scratch?: string;
 }
@@ -194,6 +196,17 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     const ask = matched.find((rule) => rule.decision === "ask");
     if (context?.projectNamedByUser && !ask && defaultDecision !== "deny") return { decision: "allow", actor: "policy", ruleId: "native:named-project", reason: "Your prompt names this project." };
     return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}), reason: "Starting a session in a project your prompt doesn't name needs your approval." };
+  }
+  // D114: creating a repository is outward-facing. It always asks, whatever the autonomy level, remembered approvals or allow rules, and
+  // the approval shows the call's owner, name and visibility. Public is only ever asked for when the user's own prompt says public.
+  if (call.name === "create_repository") {
+    if (defaultDecision === "deny") return unspecified;
+    if (call.arguments.visibility !== "private" && !context?.publicRepositoryAsked) {
+      return { decision: "deny", actor: "policy", ruleId: "native:repository-visibility", reason: "The user's prompt does not say public, so a new repository is private. Call create_repository with visibility private, or ask the user which they want." };
+    }
+    const ask = matched.find((rule) => rule.decision === "ask");
+    return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}),
+      reason: `Create the ${call.arguments.visibility === "public" ? "PUBLIC" : "private"} GitHub repository ${String(call.arguments.owner)}/${String(call.arguments.name)}? Moguri then adds it as a project and moves this chat under it.` };
   }
   const automatic: Authorization | undefined = context?.automaticApprovals === true && ["Autopilot", "Autopilot Max"].includes(context.autonomy) && defaultDecision !== "deny" ?
     { decision: "allow", ruleId: `autonomy:${context.sessionId}`, reason: "Automatic approvals explicitly enabled by the user for this session." } : undefined;
