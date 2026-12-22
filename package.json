@@ -123,6 +123,9 @@
     "yaml": "2.9.1",
     "yauzl": "3.4.0"
   },
+  "bundleDependencies": [
+    "@moguri-dev/decision"
+  ],
   "peerDependencies": {
     "react": ">=19.3.1 <20"
   },

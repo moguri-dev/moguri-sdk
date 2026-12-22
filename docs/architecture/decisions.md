@@ -3978,5 +3978,10 @@ already under a project.
   `/kupo` text, or run the new query.
 - **Worker image.** The image installs public packages without a token, so its
   bundles contain the decision package and its manifests leave it out.
+- **Installing the SDK.** The SDK package lists the decision package in
+  `bundleDependencies` and carries it. GitHub Packages needs a token even for
+  public packages, and a third party installs the release tarball without one
+  (#15). It also means npm never looks for the name on npmjs, where the scope
+  is not ours. Only developing the SDK itself needs the token.
 - **Unchanged.** Explicit Single and Compound policies keep their own
   `classifierModelId`.

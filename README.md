@@ -20,7 +20,7 @@ and terminal UI are clients of this package.
 ## Quick start
 
 Run a small agent with no account, key or source checkout. You need Node.js
-26.4 or newer and Git, on macOS.
+26.4 or newer and Git, on macOS or Linux.
 
 ```sh
 mkdir my-agent && cd my-agent
@@ -40,7 +40,8 @@ third-party apps.
 
 ## Install
 
-The quick start installs the release tarball from GitHub, which needs no token.
+The quick start installs the release tarball from GitHub, which needs no token:
+it carries `@moguri-dev/decision`, the one dependency that is not on npmjs.
 Each release also lists the tarball's SHA-512 in `SHA512SUMS`. Only the line
 marked `# install line` changes once the package is on the npm registry.
 

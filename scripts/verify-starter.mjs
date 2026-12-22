@@ -22,6 +22,8 @@ try {
   const started = performance.now();
   execFileSync("npm", ["install", "--save-exact", archive], { cwd: project, env, stdio: "inherit" });
   const installed = seconds(started);
+  // The decision package is only on GitHub Packages, which needs a token, so the SDK archive has to bring it.
+  await stat(join(project, "node_modules", manifest.name, "node_modules", "@moguri-dev", "decision", "package.json"));
   await cp(join(project, "node_modules", manifest.name, "examples", "starter"), project, { recursive: true });
   execFileSync(join(project, "node_modules", ".bin", "tsc"), ["--project", "tsconfig.json"], { cwd: project, env, stdio: "inherit" });
 

@@ -16,8 +16,13 @@ unstable and for tests only, and files under `dist/` are not an API.
 - Node.js 26.4 or newer (below 27). npm warns with `EBADENGINE` on other
   versions.
 - Git on `PATH`. Sessions work in Git repositories.
-- macOS on Apple silicon to run Local sessions. On other systems the runtime
-  starts, but `snapshot.capabilities` reports Local as not ready and says why.
+- macOS on Apple silicon or Linux to run Local sessions. On other systems the
+  runtime starts, but `snapshot.capabilities` reports Local as not ready and
+  says why. [Platform support](platform-support.md) lists what Linux needs and
+  what it lacks. With `secrets: "memory"` it needs no Secret Service keyring.
+- No registry token or `.npmrc`. `@moguri-dev/decision`, which Kupo uses, is
+  published only on GitHub Packages, so the SDK package carries it in its own
+  `node_modules`. Do not add it to your own dependencies.
 - ripgrep (`rg`) on `PATH` only if the model uses the search tools.
 
 npm may list install scripts it did not run. The starter works without them.

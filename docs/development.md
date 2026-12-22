@@ -29,8 +29,9 @@ npm run build
 npm run service        # the local service from TypeScript sources
 ```
 
-`npm ci` reads `@moguri-dev/decision` from GitHub Packages, which needs a
-token even for public packages. Put a classic token with `read:packages` in
+`npm ci` in this repository reads `@moguri-dev/decision` from GitHub Packages,
+which needs a token even for public packages. Consumers do not need one: the
+packed SDK carries that package (`bundleDependencies`). Put a classic token with `read:packages` in
 your user `~/.npmrc` (`//npm.pkg.github.com/:_authToken=...`), never in the
 repository.
 
@@ -119,7 +120,8 @@ browser's macOS install) says why with `macOnly()` from
 D-Bus session, unlocks a new keyring and runs the checks that need a real
 host with `MOGURI_LINUX_QUALIFICATION=1`, including
 `tests/linux-local-runtime.test.ts`, which packs the SDK, installs it into a
-separate consumer and drives the installed service. Those checks skip
+separate consumer and drives the installed service. The job also runs
+`verify:starter`, which needs no keyring. Those host checks skip
 themselves with a reason anywhere else, and the job fails if one is skipped.
 To run them on a Linux machine or container after `npm ci && npm run build`:
 

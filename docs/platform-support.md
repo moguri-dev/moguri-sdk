@@ -84,6 +84,10 @@ speech runtimes.
 
 ### The keyring is required
 
+Only a runtime embedded with `createRuntime({ secrets: "memory" })` runs
+without a keyring, and its state cannot be opened again
+([standalone apps](standalone.md#connect-to-a-service-or-embed-one)).
+
 The service reads its data key from the keyring before it opens any state, so
 it does not start without one. The client that tried to start it gets the
 reason, for example:

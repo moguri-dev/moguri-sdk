@@ -11,11 +11,15 @@ const imageRoot = "opt/moguri", maximumArchive = 4 * 1024 ** 3;
 const inlined = "@moguri-dev/decision";
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
-/** A manifest or lockfile for the worker image: the SDK's own, without the decision package its bundles already contain. */
+/** A manifest or lockfile for the worker image: the SDK's own, without the decision package its bundles already contain. The published SDK carries that package and its dependencies, so the image's npm installs the rest as ordinary packages. */
 export function workerManifest(text) {
   const value = JSON.parse(text);
-  for (const entry of [value, value.packages?.[""]]) if (entry?.dependencies) delete entry.dependencies[inlined];
+  for (const entry of [value, value.packages?.[""]]) if (entry) {
+    if (entry.dependencies) delete entry.dependencies[inlined];
+    delete entry.bundleDependencies;
+  }
   if (value.packages) for (const path of Object.keys(value.packages)) {
+    delete value.packages[path].inBundle;
     if (path === `node_modules/${inlined}` || path.startsWith(`node_modules/${inlined}/`)) delete value.packages[path];
   }
   return `${JSON.stringify(value, null, 2)}\n`;

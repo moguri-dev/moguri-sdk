@@ -138,13 +138,21 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+          registry-url: https://npm.pkg.github.com
+          scope: "@moguri-dev"
       - name: Install ripgrep, a Secret Service keyring and its command-line client
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ripgrep dbus-user-session gnome-keyring libsecret-tools polkitd
           rg --version
       - run: npm ci --no-fund --no-progress
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run build
+      # The README quick start, before any keyring exists: it keeps its secrets in memory.
+      - run: npm run verify:starter
+        env:
+          MOGURI_TEST_TIME_SCALE: "4"
       # The keyring is new and empty, and its password is generated here and never leaves this step.
       - name: Qualify the installed Local runtime with a real keyring
         env:
@@ -188,7 +196,6 @@ jobs:
       - run: npm run build
       - run: npm run verify:sdk
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MOGURI_TEST_TIME_SCALE: "4"
           MOGURI_LATENCY_BUDGETS: report
           MOGURI_LATENCY_REPORT: ${{ runner.temp }}/verify-sdk-latency.jsonl
