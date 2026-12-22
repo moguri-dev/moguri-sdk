@@ -141,7 +141,10 @@ export async function createRuntime(options: ServiceOptions & { secrets?: Runtim
 }
 export async function connectMoguri(options: { stateDir?: string; runtime?: string; autoStart?: boolean; profileId?: string; confirmUpgrade?: (review: ServiceUpgradeReview) => Promise<boolean> } = {}): Promise<MoguriSdk> {
   const stateDir = options.stateDir ?? stateDirectory();
-  const connection = options.autoStart === false ? await readConnection(stateDir) : await ensureConnection({
+  const connection = options.autoStart === false ? await readConnection(stateDir).catch((error: unknown) => {
+    if (!missingServiceFile(error)) throw error;
+    throw Object.assign(new Error(`No Moguri service is running for ${stateDir}. With autoStart: false nothing is started: first start a runtime for that directory (createRuntime({ stateDir }) in this process, or the app that owns it), or omit autoStart: false to start the shared service.`, { cause: error }), { code: "ENOENT" });
+  }) : await ensureConnection({
     stateDir, explicitStateDir: Boolean(options.stateDir || process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0"),
     runtime: options.runtime, confirmUpgrade: options.confirmUpgrade, servicePath: sdkServicePath(),
   });

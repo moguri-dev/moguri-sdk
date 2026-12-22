@@ -185,6 +185,7 @@
     "scripts/worker-image",
     "examples",
     "docs/sdk.md",
+    "docs/standalone.md",
     "docs/third-party.md",
     "docs/architecture"
   ]

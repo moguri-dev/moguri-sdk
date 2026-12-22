@@ -11,7 +11,10 @@ registerHooks({
   resolve: (specifier, context, next) => specifier === "@napi-rs/keyring" ? { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(`
     const fail = async () => { throw new Error("Generated platform secure storage failure"); };
     export class AsyncEntry {
-      constructor(service) { globalThis.generatedKeychainEntries.push(service); }
+      constructor(service) {
+        globalThis.generatedKeychainEntries.push(service);
+        if (process.argv[2] === "os-keychain-closed") throw new Error("Generated platform secure storage failure");
+      }
       getPassword = fail; setPassword = fail; deletePassword = fail; deleteCredential = fail;
     }`)}` } : next(specifier, context),
 });
@@ -28,7 +31,7 @@ const address = endpoint.address();
 if (!address || typeof address === "string") throw new Error("The generated endpoint has no loopback port.");
 const result: Record<string, unknown> = { mode };
 try {
-  if (mode === "os-keychain") {
+  if (mode !== "memory") {
     try { await (await createRuntime({ stateDir })).close(); result.started = true; }
     catch (error) { result.error = error instanceof Error ? error.message : String(error); }
   } else {

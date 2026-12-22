@@ -10,7 +10,7 @@ type Result = {
   keychainEntries: string[]; authorizations: (string | undefined)[]; models?: string[]; copilot?: string; login?: string;
   reopened?: boolean; "memoryReopenError"?: string; "os-keychainReopenError"?: string; started?: boolean; error?: string;
 };
-const run = async (mode: "memory" | "os-keychain") => {
+const run = async (mode: "memory" | "os-keychain" | "os-keychain-closed") => {
   const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", child, mode], { timeout: ciTime(60_000) });
   return JSON.parse(stdout.trim().split("\n").at(-1)!) as Result;
 };
@@ -31,12 +31,14 @@ test("an embedded runtime with memory secrets never opens the OS keychain, and i
   }
 });
 
-test("an unavailable OS keychain fails embedded startup with the cause, the fix and the memory alternative", { timeout: ciTime(90_000) }, async () => {
-  const result = await run("os-keychain");
-  assert.notEqual(result.started, true);
-  assert.deepEqual(result.keychainEntries, ["dev.moguri.profile.default.retention"]);
-  assert.match(result.error ?? "", /OS keychain/);
-  assert.match(result.error ?? "", /Secret Service/);
-  assert.match(result.error ?? "", /secrets: "memory"/);
-  assert.match(result.error ?? "", /Generated platform secure storage failure/);
-});
+for (const mode of ["os-keychain", "os-keychain-closed"] as const) {
+  test(`an OS keychain that ${mode === "os-keychain" ? "refuses a read" : "cannot be opened"} fails embedded startup with the cause, the fix and the memory alternative`, { timeout: ciTime(90_000) }, async () => {
+    const result = await run(mode);
+    assert.notEqual(result.started, true);
+    assert.deepEqual(result.keychainEntries, ["dev.moguri.profile.default.retention"]);
+    assert.match(result.error ?? "", /OS keychain/);
+    assert.match(result.error ?? "", /Secret Service/);
+    assert.match(result.error ?? "", /secrets: "memory"/);
+    assert.match(result.error ?? "", /Generated platform secure storage failure/);
+  });
+}

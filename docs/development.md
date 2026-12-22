@@ -38,6 +38,7 @@ development.
 | `packages/protocol` | Shared TypeBox schemas, events and domain types |
 | `packages/sdk`, `packages/client` | The SDK entrypoints and transport client; root and React entrypoints are browser-safe |
 | `scripts` | Build, Sandbox distribution, spikes and qualification tooling |
+| `examples/starter` | A standalone agent CLI for third-party developers. It ships in the package and imports it by name |
 | `tests` | Node test runner suites and generated fixtures |
 | `docs` | SDK reference, architecture and decisions |
 
@@ -66,6 +67,7 @@ workers next to themselves in `dist/`, so new runtime bundles belong there.
 | `node --import tsx --test tests/<name>.test.ts` | One or more focused suites |
 | `npm run test:latency` | Only the suites that carry product latency budgets |
 | `npm run verify:sdk` | Packs the package and checks every entrypoint in an external consumer |
+| `npm run verify:starter` | Packs the package, follows the README quick start in a clean folder without a registry token, type-checks the starter and runs its demo in a terminal: stream, approval, diff, denial and Ctrl+C. Pass an existing archive to check those exact bytes |
 | `npm audit --audit-level=moderate` | Dependency audit |
 
 Tests use generated fixtures only: no real credentials, personal data,
@@ -108,8 +110,8 @@ separates two kinds of timing ([#1](https://github.com/moguri-dev/moguri-sdk/iss
   enforced by default, so they stay hard gates locally, including the
   `verify:sdk` run before tagging a release. `MOGURI_LATENCY_BUDGETS=skip`
   makes the assertions no-ops in the test shards, while the rest of each test
-  still runs. The macOS `verify-sdk` job runs `verify:sdk` and
-  `npm run test:latency`, and the tag workflow runs `verify:sdk`, all with
+  still runs. The macOS `verify-sdk` job runs `verify:sdk`, `verify:starter`
+  and `npm run test:latency`, and the tag workflow runs `verify:sdk`, all with
   `MOGURI_LATENCY_BUDGETS=report`.
   `scripts/latency-report.mjs` turns every recorded sample into the step
   summary and every miss into a warning.
