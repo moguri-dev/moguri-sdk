@@ -18,8 +18,9 @@ status shows, for example `tailscale serve --bg --https=443 http://127.0.0.1:478
 Moguri never runs it and never uses Funnel.
 
 The default port is 47831. It was 47821 until 0.35.1, which Fire Tools also uses
-by default: with both apps on one computer the first to start got the port, and
-the Tailscale address showed that app. A port that was already saved stays as it
+by default. macOS lets both listen (Moguri on loopback, Fire Tools on every
+interface), so the Tailscale address showed Fire Tools whenever Moguri was not
+running. A port that was already saved stays as it
 is; to change it, set another port and run the new command.
 
 ## SDK and clients
