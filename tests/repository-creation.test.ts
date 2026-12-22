@@ -11,7 +11,7 @@ import { harnessTurnTools } from "../apps/service/src/harness-session-tools.ts";
 import { EventStore, repositoryCreationSchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { effectiveTools } from "../apps/service/src/tools.ts";
-import { asksForPublicRepository, isRepositoryCreationCall, phoneScopeViolation, repositoryCreationOpen, type RepositoryCreation, type StoredEvent } from "../packages/protocol/src/index.ts";
+import { asksForPublicRepository, describeActivityCall, isRepositoryCreationCall, phoneScopeViolation, repositoryCreationOpen, type RepositoryCreation, type StoredEvent } from "../packages/protocol/src/index.ts";
 import { MoguriSdk, PROTOCOL_VERSION, sessionRepositoryCreation } from "../packages/sdk/src/index.ts";
 import { GENERATED_RETENTION_KEY as key, setupFixture, waitFor } from "./fixture.ts";
 import { removeRepositoryCreationFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
@@ -130,6 +130,7 @@ test("a chat under project X creates a private repository after one stated appro
     await sdk.command({ type: "queue.add", sessionId: fixture.sessionId, expectedRevision: session().queueRevision, text: "Generated queued follow-up." });
     const approval = await waitFor(() => session().pendingApproval);
     assert.deepEqual([approval.call.name, approval.call.arguments.owner, approval.call.arguments.name, approval.call.arguments.visibility], ["create_repository", owner, "generated-repo", "private"]);
+    assert.deepEqual(describeActivityCall(approval.call, fixture.service.controller.snapshot()), { kind: "tool", label: "Create private GitHub repository", subject: "generated-owner/generated-repo" });
     assert.equal(github.requests.length, 0, "nothing reaches GitHub before the user approved");
     await assert.rejects(() => sdk.command({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: approval.id, allow: true, remember: { scope: "session", match: "tool" } }), /can't be remembered/);
     await approve();
@@ -180,6 +181,7 @@ test("public needs the user's own word, an organization is created through its o
     await fixture.send("Create a generated public repository in the org.");
     const approval = await approve();
     assert.deepEqual([approval.call.arguments.owner, approval.call.arguments.visibility], [organization, "public"]);
+    assert.deepEqual(describeActivityCall(approval.call, fixture.service.controller.snapshot()), { kind: "tool", label: "Create PUBLIC GitHub repository", subject: "generated-org/generated-open" });
     const moved = await creation("moved");
     assert.deepEqual(github.creates().map((request) => [request.path, request.fields.private]), [[`orgs/${organization}/repos`, "false"]]);
     assert.equal(moved.repository?.private, false);
@@ -389,6 +391,7 @@ test("an agent harness creates a repository through the same review, and its nex
     await fixture.send("generated claude create-repository");
     const pending = await waitFor(() => session().pendingApproval, ciTime(20_000));
     assert.deepEqual([pending.call.name, pending.call.arguments], ["mcp__moguri_session__create_repository", { owner, name: "generated-harness-repo", visibility: "private" }]);
+    assert.equal(describeActivityCall(pending.call, fixture.service.controller.snapshot()).label, "Create private GitHub repository");
     assert.equal(github.requests.length, 0);
     await fixture.approve();
     const moved = await waitFor(() => session().repositoryCreation?.status === "moved" ? session().repositoryCreation : false, ciTime(30_000));
