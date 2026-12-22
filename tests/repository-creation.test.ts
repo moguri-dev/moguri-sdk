@@ -9,6 +9,7 @@ import { authorizeTool } from "../apps/service/src/permissions.ts";
 import { ProgramFailure, runProgram } from "../apps/service/src/program.ts";
 import { harnessTurnTools } from "../apps/service/src/harness-session-tools.ts";
 import { EventStore, repositoryCreationSchemaMarker } from "../apps/service/src/store.ts";
+import { envelope } from "../apps/service/src/controller.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { effectiveTools } from "../apps/service/src/tools.ts";
 import { asksForPublicRepository, describeActivityCall, isRepositoryCreationCall, phoneScopeViolation, repositoryCreationOpen, type RepositoryCreation, type StoredEvent } from "../packages/protocol/src/index.ts";
@@ -388,11 +389,14 @@ test("an agent harness creates a repository through the same review, and its nex
   const session = () => fixture.service.controller.snapshot().sessions.find((value) => value.id === fixture.sessionId)!;
   try {
     const from = session().projectId;
+    // Automatic approvals answer a harness's other tool calls; this one still waits for the user.
+    await fixture.service.controller.dispatch(envelope({ type: "session.autonomy", sessionId: fixture.sessionId, expectedRevision: session().revision, autonomy: "Autopilot" }));
     await fixture.send("generated claude create-repository");
     const pending = await waitFor(() => session().pendingApproval, ciTime(20_000));
     assert.deepEqual([pending.call.name, pending.call.arguments], ["mcp__moguri_session__create_repository", { owner, name: "generated-harness-repo", visibility: "private" }]);
     assert.equal(describeActivityCall(pending.call, fixture.service.controller.snapshot()).label, "Create private GitHub repository");
     assert.equal(github.requests.length, 0);
+    assert.equal(fixture.service.controller.events(0).some((event) => event.event_type === "tool.decided"), false);
     await fixture.approve();
     const moved = await waitFor(() => session().repositoryCreation?.status === "moved" ? session().repositoryCreation : false, ciTime(30_000));
     const target = join(await realpath(fixture.directory), "generated-harness-repo");
