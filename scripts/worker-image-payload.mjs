@@ -8,8 +8,18 @@ export const workerImageRecipe = "scripts/worker-image/Containerfile";
 export const workerImageFiles = ["package.json", "package-lock.json", "dist/worker.mjs", "dist/remote-bridge.mjs", "dist/mcp-worker.mjs", "dist/data-worker.mjs", ...cacheRuntimeFiles];
 export const workerImageRepository = "docker.io/library/moguri-worker";
 const imageRoot = "opt/moguri", maximumArchive = 4 * 1024 ** 3;
+const inlined = "@moguri-dev/decision";
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
+/** A manifest or lockfile for the worker image: the SDK's own, without the decision package its bundles already contain. */
+export function workerManifest(text) {
+  const value = JSON.parse(text);
+  for (const entry of [value, value.packages?.[""]]) if (entry?.dependencies) delete entry.dependencies[inlined];
+  if (value.packages) for (const path of Object.keys(value.packages)) {
+    if (path === `node_modules/${inlined}` || path.startsWith(`node_modules/${inlined}/`)) delete value.packages[path];
+  }
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
 /** The exact inputs a worker image must contain: the pinned base, the recipe and every staged file. */
 export async function workerImagePayload(protocol) {
   const containerfile = await readFile(sdkSource(workerImageRecipe), "utf8");

@@ -26,6 +26,18 @@ npm run build
 npm run service        # the local service from TypeScript sources
 ```
 
+`npm ci` reads `@moguri-dev/decision` from GitHub Packages, which needs a
+token even for public packages. Put a classic token with `read:packages` in
+your user `~/.npmrc` (`//npm.pkg.github.com/:_authToken=...`), never in the
+repository.
+
+Kupo's model classes, routing policy and decision calls live in
+[moguri-decision](https://github.com/moguri-dev/moguri-decision). Change them
+there, release that package, then raise its exact pin here. To try an
+unreleased build, run `npm pack` there and unpack the archive over
+`node_modules/@moguri-dev/decision`. Never commit a `file:` dependency or an
+archive.
+
 State goes to `~/Library/Application Support/Moguri` unless
 `MOGURI_STATE_DIR` points to a private directory; use a separate one for
 development.

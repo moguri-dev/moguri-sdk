@@ -8,14 +8,14 @@ import { join } from "node:path";
 import { authorizeTool } from "../apps/service/src/permissions.ts";
 import { ProgramFailure, runProgram } from "../apps/service/src/program.ts";
 import { harnessTurnTools } from "../apps/service/src/harness-session-tools.ts";
-import { EventStore, protocol137SchemaMarkers } from "../apps/service/src/store.ts";
+import { EventStore } from "../apps/service/src/store.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { effectiveTools } from "../apps/service/src/tools.ts";
 import { asksForPublicRepository, describeActivityCall, isRepositoryCreationCall, phoneScopeViolation, repositoryCreationOpen, type RepositoryCreation, type StoredEvent } from "../packages/protocol/src/index.ts";
 import { MoguriSdk, PROTOCOL_VERSION, sessionRepositoryCreation } from "../packages/sdk/src/index.ts";
 import { GENERATED_RETENTION_KEY as key, setupFixture, waitFor } from "./fixture.ts";
-import { removeProtocol137FixtureMarkers, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
+import { damageProtocol137Markers, removeProtocol137FixtureMarkers, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { harnessFixture } from "./fixtures/harness.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
@@ -453,10 +453,7 @@ test("genuine 136 state gains the repository creation schema unchanged, and late
         continue;
       }
       if (variant === "history") assert.throws(() => removeProtocol137FixtureMarkers(raw, events), /cannot be relabelled/);
-      for (const id of protocol137SchemaMarkers) {
-        if (variant === "history" || (id === "repository_creation_schema") === (variant === "missing")) raw.prepare("DELETE FROM retention_metadata WHERE id=?").run(id);
-      }
-      if (variant !== "missing") raw.exec("PRAGMA user_version=136");
+      damageProtocol137Markers(raw, "repository_creation_schema", variant);
       const original = retainedCiphertextRows(raw); raw.close();
       assert.throws(() => new EventStore(path, key), variant === "history" ? /cannot become a pre-137 lineage/ : /repository creation/i);
       const preserved = new DatabaseSync(path);

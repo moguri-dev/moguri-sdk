@@ -171,7 +171,7 @@ shows it without new code.
 ## Migration
 
 Protocol 137 adds the retention marker `repository_creation_schema` in one
-atomic step. A marker on older state, a missing marker on 137 state, or a
+atomic step, together with the markers of D113 and D115. A marker on older state, a missing marker on 137 state, or a
 repository request or a move out of a project relabelled as older history are
 refused and the original state is preserved.
 

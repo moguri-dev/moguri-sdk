@@ -116,6 +116,24 @@ evidence of independent training. Mode-less legacy selections still need the
 reviewed lineage pair. Without an eligible pair, the router can choose
 another eligible pattern before execution.
 
+## Decision model (D115)
+
+`kupo.decisionModelId` names the model that makes the routing decision. Any
+ready model of the profile can decide: a small hosted one or a local one, also
+when it is outside `approvedModelIds`. It never answers the task unless it is in
+the pool itself. Absent or null keeps Kupo's own choice from its pool.
+
+| Rule | Behavior |
+| --- | --- |
+| Availability | It must be ready in the chat's Env, allowed by hosted-data consent, able to read the chat's images and large enough for the complete routing input. Otherwise the turn stops with `routing_decision_model`; no other model is used |
+| Effort and window | Its lowest effort that fits the 512-token answer and its own full window; the chat's `modelOptions` and mode do not apply |
+| Cost | A `router` role in the same ledger, budgets and wind-down checks as before |
+| Sole model | Runs directly without a decision |
+| Record | `RoutingTurn.decision`: model ID, `local` or `hosted`, measured latency and warnings; no endpoint or credential |
+
+Policy, prompts, plan validation, timing and warnings come from
+`@moguri-dev/decision`. The owned worker still carries out the call.
+
 ## Response orchestration and effects
 
 Single uses the normal solver loop. Cascade first generates a response/tool

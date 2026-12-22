@@ -92,8 +92,11 @@ export const settingsFileSchemaMarker = "settings_file_schema";
 export const groupWorkSchemaMarker = "group_work_schema";
 /** Protocol 136 marker: group chats that prepare member worktrees only when a prompt needs them (D112). */
 export const lazyGroupSchemaMarker = "lazy_group_schema";
-/** Protocol 137 markers: a paired phone's session options, Ask Moguri chats and content attachments (D113), and repositories a chat created on request with the chats moved into them (D114). */
-export const protocol137SchemaMarkers = ["phone_session_schema", "repository_creation_schema"] as const;
+/**
+ * Protocol 137 markers: a paired phone's session options, Ask Moguri chats and content attachments (D113), repositories a chat created
+ * on request with the chats moved into them (D114), and the model a user chose for Kupo's routing decision with each decision's record (D115).
+ */
+export const protocol137SchemaMarkers = ["phone_session_schema", "repository_creation_schema", "kupo_decision_schema"] as const;
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -962,7 +965,8 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=136; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
-      // Protocol 137 only widens the phone command scope (D113) and adds repository requests with optional `session.project_bound` fields (D114); no stored row changes.
+      // Protocol 137 only widens the phone command scope (D113) and adds repository requests, optional `session.project_bound` fields (D114),
+      // an optional Kupo setting and an optional decision record on routing events (D115); no stored row changes.
       if (version < 137) {
         this.db.exec("BEGIN IMMEDIATE");
         try {
@@ -1362,6 +1366,11 @@ export class EventStore {
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='session.project_bound' ORDER BY seq").iterate(), true, version < 10)
           .some((event) => event.event_type === "session.project_bound" && event.payload.previousProjectId !== undefined))) {
         throw new Error("Actual repository requests or chats moved out of a project cannot become a pre-137 lineage. Original state was preserved.");
+      }
+      if (version >= 4 && version < 137 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('settings.updated','routing.planned','routing.finished') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "settings.updated" && event.payload.settings.kupo?.workflow === "auto" && event.payload.settings.kupo.decisionModelId !== undefined ||
+          (event.event_type === "routing.planned" || event.event_type === "routing.finished") && event.payload.decision !== undefined)) {
+        throw new Error("Actual Kupo decision model settings or decision records cannot become a pre-137 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)

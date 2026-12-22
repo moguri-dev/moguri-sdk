@@ -802,6 +802,8 @@ export class MoguriSdk extends TransportClient {
   readonly routing = {
     options: (sessionId: string, options?: ModelOptions) => this.query({ type: "routing.options", sessionId, ...(options ? { options } : {}) }),
     modes: (sessionId: string) => this.query({ type: "routing.modes", sessionId }),
+    /** Every model that could make Kupo's routing decision, with the slow local model warning to show before saving `decisionModelId`. */
+    decisionModels: () => this.query({ type: "routing.decision-models" }),
     profileDraft: (input: import("../../protocol/src/kupo-modes.ts").KupoModelProfileInput) => kupoProfileDraft(this.profileId, () => this.getState().snapshot?.provider.models ?? [], input),
     policy: () => this.settings.get()?.values.kupo ?? null,
     capabilities: (env?: Controls["env"]) => structuredClone((this.getState().snapshot?.routingCapabilities ?? [])

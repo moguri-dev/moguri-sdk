@@ -38,6 +38,11 @@ npm run build
 npm run service    # the local service from TypeScript sources
 ```
 
+`npm ci` reads `@moguri-dev/decision` from GitHub Packages, which needs a
+token even for public packages. Put a classic token with `read:packages` in
+your user `~/.npmrc` (`//npm.pkg.github.com/:_authToken=...`), never in the
+repository.
+
 The [development guide](docs/development.md) covers the code layout, every
 check and debugging. [Releasing](docs/releasing.md) covers the release
 process, which only maintainers run.

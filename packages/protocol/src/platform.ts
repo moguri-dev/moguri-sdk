@@ -103,6 +103,7 @@ import { QuestionCommandSchema, type UserQuestion } from "./questions.ts";
 import { BudgetCommandSchema, BudgetQuerySchema, BudgetSettingsSchema, type BudgetResponse, type BudgetEntry, type BudgetLimit } from "./budgets.ts";
 import type { BudgetPlan } from "./budget-plans.ts";
 import { ProfileCommandSchema, ProfileImportCommandSchema, ProfileImportQuerySchema, ProfileQuerySchema, type ProfileImportResponse, type ProfileResponse } from "./profiles.ts";
+import { KupoDecisionModelsQuerySchema, type KupoDecisionModelsResponse } from "./kupo-decision.ts";
 import { KupoSettingsSchema, defaultKupoSettings, type KupoCapability, type RoutingTurn } from "./routing.ts";
 import { CompactionCommandSchema, CompactionQuerySchema, CompactionSettingsSchema, type CompactionResponse, type ContextCompaction } from "./compaction.ts";
 import { PlanSaveCommandSchema, PlanSaveQuerySchema, type PlanSaveResponse, type RemotePlanSave } from "./plan-saves.ts";
@@ -522,6 +523,7 @@ export const QuerySchema = Type.Union([
   SessionControlsQuerySchema,
   SessionGroupQuerySchema,
   object({ type: Type.Literal("routing.modes"), sessionId: id }),
+  KupoDecisionModelsQuerySchema,
   KupoOptionsQuerySchema,
   ModelRuntimePreviewQuerySchema,
   ModelReadinessQuerySchema,
@@ -741,6 +743,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | RepositoryImportResponse
   | WorkspaceFolderResponse
   | { type: "routing.modes"; modes: import("./kupo-modes.ts").KupoModeAvailability[] }
+  | KupoDecisionModelsResponse
   | KupoOptionsResponse
   | ModelReadinessResponse
   | ModelRuntimePreviewResponse

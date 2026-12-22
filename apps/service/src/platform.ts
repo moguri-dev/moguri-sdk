@@ -189,6 +189,7 @@ export interface PlatformHost {
     Promise<{ effects: { root: string; path: string; currentDigest: string | null; backupDigest: string | null }[]; operationSettled: boolean; diagnostic: string }>;
   commandQuery?(query: QueuedCommandQuery): QueuedCommandResponse;
   routingModes?(sessionId: string): import("../../../packages/protocol/src/index.ts").KupoModeAvailability[];
+  routingDecisionModels?(): import("../../../packages/protocol/src/index.ts").KupoDecisionModelsResponse;
   routingOptions?(sessionId: string, options?: import("../../../packages/protocol/src/index.ts").ModelOptions): import("../../../packages/protocol/src/index.ts").KupoOptionsReport;
   modelReadiness?(query: import("../../../packages/protocol/src/model-readiness.ts").ModelReadinessQuery |
     import("../../../packages/protocol/src/model-readiness.ts").ModelRuntimePreviewQuery |
@@ -1100,6 +1101,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (query.type === "routing.modes") {
       if (!this.host.routingModes) throw new MoguriError("routing_authority", "This host has no qualified shared mode reader. No eligibility was guessed.", 409);
       return { type: "routing.modes", modes: this.host.routingModes(query.sessionId) };
+    }
+    if (query.type === "routing.decision-models") {
+      if (!this.host.routingDecisionModels) throw new MoguriError("routing_authority", "This host has no shared decision model reader. No model was guessed.", 409);
+      return this.host.routingDecisionModels();
     }
     if (query.type === "routing.options") {
       if (!this.host.routingOptions) throw new MoguriError("routing_authority", "This host has no shared pool-control reader. No working window or effort was guessed.", 409);

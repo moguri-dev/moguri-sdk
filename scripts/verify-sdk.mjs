@@ -19,6 +19,8 @@ try {
     dependencies: { [sdkName]: `file:${archive}` },
     allowScripts: { ...manifest.allowScripts, [manifest.name]: true },
   }));
+  // The SDK depends on @moguri-dev/decision, so a consumer needs the same scope mapping as the SDK itself.
+  await writeFile(join(consumer, ".npmrc"), "@moguri-dev:registry=https://npm.pkg.github.com\n");
   execFileSync("npm", ["install", "--no-audit", "--no-fund", "--no-progress"], { cwd: consumer, stdio: "inherit" });
   execFileSync("npm", ["install-scripts", "approve", manifest.name, "--no-allow-scripts-pin"], { cwd: consumer, stdio: "inherit" });
   execFileSync("npm", ["rebuild", manifest.name, "--no-fund", "--no-progress"], { cwd: consumer, stdio: "inherit" });

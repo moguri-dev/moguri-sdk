@@ -36,7 +36,10 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$TAG is not a vX.Y.Z release tag."; exit 1; }
           version="$(node -p 'require("./package.json").version')"
           [ "v$version" = "$TAG" ] || { echo "::error::Tag $TAG does not match package version $version."; exit 1; }
+      # @moguri-dev/decision is on GitHub Packages, which needs a token even for public packages; the workflow token can read it.
       - run: npm ci --no-fund --no-progress
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Installs mark bundled prices stale after 30 days by default, so a release must ship a recently checked table (D77).
       - run: npm run check:prices
       - run: npm audit --audit-level=moderate
@@ -54,6 +57,7 @@ jobs:
       # Latency budgets are enforced by the local verify:sdk before tagging (docs/releasing.md); this shared runner only reports them.
       - run: npm run verify:sdk -- "${{ steps.pack.outputs.file }}"
         env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MOGURI_TEST_TIME_SCALE: "4"
           MOGURI_LATENCY_BUDGETS: report
           MOGURI_LATENCY_REPORT: ${{ runner.temp }}/release-latency.jsonl

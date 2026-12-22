@@ -604,11 +604,22 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         "Reviewed Cascade/Critique requires exact selected-Env source/stages/test input through /compound and separate actual-user source application. Native sources are private snapshots, not the live Local repository. Lineage and quality remain limited claims, not permission. Finite turns additionally need qualified reserved wind-down; inspect /winddown status." :
         "Experimental Single only in this saved policy, with exact model/context/image/Env eligibility, hosted-data consent and no automatic workflow upgrade or fallback. Finite turns require qualified selected-boundary reserved wind-down; inspect /winddown status. Compound needs its separately reviewed source/stages/test policy." }, null, 2) };
       if (command.argument === "history") return { kind: "text", text: JSON.stringify(sdk.routing.history(session.id), null, 2) };
+      const [action, modelId, ...rest] = command.argument.split(/\s+/);
+      if (action === "decision" && !rest.length) {
+        const { selectedModelId, models } = await sdk.routing.decisionModels();
+        if (!modelId) return { kind: "text", text: JSON.stringify({ selectedModelId, models }, null, 2) };
+        const policy = sdk.routing.policy(), model = models.find((entry) => entry.modelId === modelId);
+        if (policy?.workflow !== "auto") throw new ClientError("routing_command", "A Kupo decision model belongs to automatic Kupo.");
+        if (modelId !== "auto" && !model) throw new ClientError("routing_decision_model", "Use an exact model ID from /kupo decision. Nothing was saved.");
+        if (model && !model.environments.length) throw new ClientError("routing_decision_model", model.reason ?? "This model cannot decide for Kupo. Nothing was saved.");
+        await sdk.routing.configure({ ...policy, decisionModelId: model?.modelId ?? null }, sdk.settings.get()!.revision);
+        return { kind: "ok", message: model ? `Kupo now decides with ${model.name}.${model.warning ? ` ${model.warning.message}` : ""}` : "Kupo picks its own decision model again." };
+      }
       if (command.argument.startsWith("set ")) {
         await sdk.routing.configure(parse(KupoSettingsSchema, JSON.parse(command.argument.slice(4))), sdk.settings.get()!.revision);
         return { kind: "ok", message: "Explicit scoped routing policy saved. No model or inference was selected/started. Hosted data and concrete compound routes need their explicit review; policy cannot lift hard budgets." };
       }
-      throw new ClientError("routing_command", "Use /kupo status, history or set POLICY_JSON. Select /model kupo to use the configured eligible model pool.");
+      throw new ClientError("routing_command", "Use /kupo status, history, decision [MODEL_ID|auto] or set POLICY_JSON. Select /model kupo to use the configured eligible model pool.");
     }
     case "notification-sounds": {
       const [action = "list", id, digest, confirmation, ...extra] = command.argument.split(/\s+/).filter(Boolean);

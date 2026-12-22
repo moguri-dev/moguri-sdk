@@ -1,28 +1,11 @@
 import { MoguriError, parse, type Controls, type ModelInfo } from "../../../packages/protocol/src/index.ts";
 import { Value } from "typebox/value";
-import { COMPOUND_EVIDENCE_WARNING, compoundModelBindingText, CompoundRouterPlanSchema, CompoundSettingsSchema, type CompoundLineageReview, type CompoundRoute } from "../../../packages/protocol/src/compound.ts";
-import { digest } from "./store.ts";
+import { COMPOUND_EVIDENCE_WARNING, CompoundRouterPlanSchema, CompoundSettingsSchema, type CompoundRoute } from "../../../packages/protocol/src/compound.ts";
+import { compoundModelBinding, reviewedModelPair } from "@moguri-dev/decision";
+export { compoundModelBinding, reviewedModelPair };
 import { routingModelReady, type BoundedRoutingModel } from "./routing.ts";
 import { kupoModelOptions, type KupoConstraints } from "./kupo-policy.ts";
 
-export function compoundModelBinding(model: ModelInfo): string {
-  return digest(compoundModelBindingText(model));
-}
-function currentLineageSource(review: CompoundLineageReview): boolean {
-  const reviewed = Date.parse(review.reviewedAt), until = Date.parse(review.validUntil), now = Date.now();
-  if (!Number.isFinite(reviewed) || !Number.isFinite(until) || new Date(reviewed).toISOString() !== review.reviewedAt ||
-    new Date(until).toISOString() !== review.validUntil || reviewed > now || until <= now || until <= reviewed) return false;
-  let source: URL;
-  try { source = new URL(review.sourceUrl); }
-  catch (error) { if (error instanceof TypeError) return false; throw error; }
-  return source.protocol === "https:" && !source.username && !source.password;
-}
-export function reviewedModelPair(review: CompoundLineageReview, draft: ModelInfo, critic: ModelInfo): boolean {
-  return review.draftBindingDigest === compoundModelBinding(draft) && review.criticBindingDigest === compoundModelBinding(critic) &&
-    review.draftLineage.trim().normalize("NFC").toLowerCase() !== review.criticLineage.trim().normalize("NFC").toLowerCase() &&
-    Boolean(review.sourceText.trim()) && review.sourceText.isWellFormed() && digest(review.sourceText) === review.sourceDigest &&
-    Boolean(review.limitations.trim()) && review.limitations.isWellFormed() && currentLineageSource(review);
-}
 export function compoundPool(value: unknown, models: ModelInfo[], env: Controls["env"], estimatedTokens = 0, constraints: KupoConstraints = {}) {
   const policy = parse(CompoundSettingsSchema, value);
   if (!policy.enabled) throw new MoguriError("compound_disabled", "Explicitly configure the public compound policy before model admission. No fixed model or endpoint was changed.", 409);

@@ -5,6 +5,7 @@ import { ASK_MOGURI_TOOLS, appearanceErrors, commandFamily, sqlEndpoint, skillAr
   canonicalWebSite, effectiveWebAllowances, webSiteMatches, isRecord, type WebAccess } from "../../../packages/protocol/src/index.ts";
 import { validateLocalEndpoints } from "./model-registry.ts";
 import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
+import { KUPO_MODEL_ID } from "../../../packages/protocol/src/routing.ts";
 import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
 import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./script-command-guard.ts";
@@ -103,10 +104,11 @@ function rememberedAuthorization(settings: UserSettings, call: ToolCall, context
 }
 export function validateSettings(settings: UserSettings): void {
   if (settings.kupo.workflow === "auto") { validateKupoProfiles(settings.kupo); validateKupoWorkflows(settings.kupo); }
+  if (settings.kupo.workflow === "auto" && settings.kupo.decisionModelId === KUPO_MODEL_ID) throw new MoguriError("routing_decision_model", "Kupo cannot be its own decision model. Choose a real model, or clear the setting so Kupo picks one.");
   validateLocalEndpoints(settings.localModels);
   validateRemoteTarget(settings.remote);
   if (settings.modelPreferences) validateModelPreferences(settings.modelPreferences);
-  if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId].some((modelId) => agentHarnessOf(modelId))) {
+  if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId, settings.kupo.workflow === "auto" ? settings.kupo.decisionModelId : null].some((modelId) => agentHarnessOf(modelId))) {
     throw new MoguriError("agent_harness_model", "Agent harness models (Claude Agent, Codex Agent) run your installed CLI and cannot serve as a naming, decision or finishing model. Choose a Moguri model.");
   }
   if (settings.workspace?.worktreesFolder !== undefined && (!isAbsolute(settings.workspace.worktreesFolder) || /[\0\r\n]/.test(settings.workspace.worktreesFolder))) {

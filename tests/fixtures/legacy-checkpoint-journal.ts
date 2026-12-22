@@ -11,6 +11,10 @@ export function legacyCheckpointJournal(store: EventStore): () => void {
     if (future(input) || ["turn.started", "turn.control_started", "turn.retry_started"].includes(input.event_type) &&
       Object.hasOwn(input.payload, "checkpointCaptureId")) throw new Error("A pre-98 fixture cannot perform current source admission, transport capture or rewind effects.");
     return true;
+  }).map((input): EventInput => {
+    if (input.event_type === "routing.planned") { const { decision: _decision, ...payload } = input.payload; return { ...input, payload }; }
+    if (input.event_type === "routing.finished") { const { decision: _decision, ...payload } = input.payload; return { ...input, payload }; }
+    return input;
   });
   const original = EventStore.prototype.commit;
   EventStore.prototype.commit = function(inputs, receipt, forget, derive) {
