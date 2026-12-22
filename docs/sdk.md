@@ -3363,7 +3363,31 @@ running work on the disk and turning off refuses worktrees still on it. See
 update state. Releases are public and always read anonymously; no credential is
 sent. Protocol 130 removed the update token: a token saved by an earlier
 version is deleted from the keychain when the service starts. Inspection and
-staging do not execute downloaded code.
+staging do not execute downloaded code, with one exception: reading an
+AppImage's version runs its own extractor, after its digest and signature
+passed.
+
+Protocol 137 adds what a client needs on Linux and for Homebrew
+([D116](architecture/decisions.md#d116-linux-updates-an-appimage-replaces-itself-everything-else-gets-a-command)).
+All of it is optional in the response:
+
+- `status().update.package` is `macos`, `appimage`, `deb` or `directory`.
+- `status().update.manual` is present while a newer version waits for the user:
+  `version`, `method` (`homebrew`, `apt`, `replace` or `download`), `command`
+  (null when there is only something to download), `reason` and
+  `releaseNotesUrl`. Show the command and let the user run it. It is quoted
+  already, so do not change it.
+- `installable` is true only when Moguri can replace the app itself, so use
+  `installPreview` and `install` only then.
+- A verified `.deb` or read-only AppImage has a `ready` operation too. A
+  Homebrew or folder install downloads nothing: its operation is `completed`
+  with `available` set to the version.
+- `UpdateRelease.manifest` is a `LinuxUpdateManifest` for a Linux package.
+  `version` and `arch` are on both kinds.
+- An update whose new version did not start has `rolledBack: true`.
+
+`HOMEBREW_UPGRADE_COMMAND` is `brew update && brew upgrade --cask moguri`,
+because Homebrew refreshes a tap by itself at most once a day.
 
 After actual human review, `application.updates.installPreview(id)` binds fresh
 old/new tree digests and the canonical owned packaged destination/backup.

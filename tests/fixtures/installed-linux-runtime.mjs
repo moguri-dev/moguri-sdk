@@ -151,8 +151,8 @@ async function session() {
     assert.ok(seen.sessions.some((value) => value.id === id));
     assert.equal(seen.capabilities.find((capability) => capability.env === "Local")?.ready, true);
 
-    // Features with no Linux port say so.
-    assert.match((await sdk.application.updates.status()).update.diagnostic ?? "", /Updates are unsupported on this host/);
+    // Features with no Linux port, or that need the packaged app, say so.
+    assert.match((await sdk.application.updates.status()).update.diagnostic ?? "", /only in the packaged Linux app/);
     assert.equal((await sdk.application.disk.status()).disk.supported, false);
     await assert.rejects(sdk.application.disk.configure(8, sdk.settings.get().revision), /Virtual disks are unsupported on this host: .*hdiutil.*Nothing was created\./);
     const stainless = await sdk.stainless.status();

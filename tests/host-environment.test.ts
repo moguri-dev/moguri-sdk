@@ -25,10 +25,12 @@ test("other execution platforms keep their exact PATH instead of acquiring macOS
   assert.equal(hostExecutablePath("C:\\generated;C:\\Windows", "win32"), "C:\\generated;C:\\Windows");
 });
 
-test("a Linux service inherits only the session bus, runtime directory and state base it needs to reach the keyring and its state", () => {
+test("a Linux service inherits only what it needs to reach the keyring and its state, and to know how the app was installed", () => {
   const ambient = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/generated/bus", XDG_RUNTIME_DIR: "/generated/runtime", XDG_STATE_HOME: "/generated/state",
+    APPIMAGE: "/generated/Moguri.AppImage", APPDIR: "/generated/mount", HOMEBREW_PREFIX: "/generated/homebrew", ARGV0: "generated", OWD: "/generated",
     XDG_CONFIG_HOME: "/generated/config", MOGURI_GENERATED_UNFORWARDED: "generated-not-a-credential", SSH_AUTH_SOCK: "/generated/agent" };
-  assert.deepEqual(hostSessionEnvironment(ambient, "linux"), { DBUS_SESSION_BUS_ADDRESS: "unix:path=/generated/bus", XDG_RUNTIME_DIR: "/generated/runtime", XDG_STATE_HOME: "/generated/state" });
+  assert.deepEqual(hostSessionEnvironment(ambient, "linux"), { DBUS_SESSION_BUS_ADDRESS: "unix:path=/generated/bus", XDG_RUNTIME_DIR: "/generated/runtime", XDG_STATE_HOME: "/generated/state",
+    APPIMAGE: "/generated/Moguri.AppImage", APPDIR: "/generated/mount", HOMEBREW_PREFIX: "/generated/homebrew" });
   assert.deepEqual(hostSessionEnvironment({ XDG_RUNTIME_DIR: "/generated/runtime", DBUS_SESSION_BUS_ADDRESS: "" }, "linux"), { XDG_RUNTIME_DIR: "/generated/runtime" });
   assert.deepEqual(hostSessionEnvironment({}, "linux"), {});
   for (const platform of ["darwin", "win32", "freebsd"] as const) assert.deepEqual(hostSessionEnvironment(ambient, platform), {});

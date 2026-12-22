@@ -14,12 +14,13 @@ test("Local is ready on macOS and Linux, and any other platform says why it is n
 });
 
 test("features with no port report an unsupported reason off macOS and stay unchanged on macOS", () => {
-  for (const reason of [sandboxHostUnsupported, updatesHostUnsupported, virtualDiskHostUnsupported]) {
+  for (const reason of [sandboxHostUnsupported, virtualDiskHostUnsupported]) {
     assert.equal(reason("darwin"), null);
     assert.match(reason("linux") ?? "", /unsupported on this host: .*There is no Linux port yet\./);
     assert.match(reason("win32") ?? "", /unsupported on this host: .*win32 is not a supported host\./);
   }
   assert.match(sandboxHostUnsupported("linux") ?? "", /Sandbox chats never fall back to Local\.$/);
   assert.match(virtualDiskHostUnsupported("linux") ?? "", /hdiutil.*Nothing was created\.$/);
-  assert.match(updatesHostUnsupported("linux") ?? "", /Update Moguri the way it was installed\.$/);
+  for (const platform of ["darwin", "linux"] as const) assert.equal(updatesHostUnsupported(platform), null);
+  assert.match(updatesHostUnsupported("win32") ?? "", /unsupported on this host: .*win32 is not a supported host\. Update Moguri the way it was installed\.$/);
 });

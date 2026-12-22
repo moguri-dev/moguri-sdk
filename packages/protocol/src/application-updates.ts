@@ -7,7 +7,11 @@ export type MoguriReleaseRepository = typeof MOGURI_RELEASE_REPOSITORIES[number]
 export const LEGACY_UPDATE_TOKEN_SLOT = "private-github-release";
 /** The install request copies and verifies a full app bundle before it replies, so it gets minutes, not the default request deadline. */
 export const UPDATE_INSTALL_REQUEST_TIMEOUT_MS = 10 * 60_000;
-export const HOMEBREW_UPGRADE_COMMAND = "brew upgrade --cask moguri";
+/** Homebrew refreshes its taps at most once a day by itself, so the explicit update lets the upgrade see a new release. */
+export const HOMEBREW_UPGRADE_COMMAND = "brew update && brew upgrade --cask moguri";
+/** GitHub's permanent ID of the release repository. Unlike its name, it cannot be taken over by another repository. */
+export const MOGURI_RELEASE_REPOSITORY_ID = 1306091501;
+export const releaseNotesUrl = (version: string): string => `https://github.com/${MOGURI_RELEASE_REPOSITORIES[0]}/releases/tag/v${version}`;
 
 const hash = Type.String({ pattern: "^[a-f0-9]{128}$" });
 export const UpdateManifestSchema = Type.Object({
@@ -16,14 +20,36 @@ export const UpdateManifestSchema = Type.Object({
   archive: Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }), bytes: Type.Integer({ minimum: 1, maximum: 1024 * 1024 * 1024 }), sha512: hash }, { additionalProperties: false }),
 }, { additionalProperties: false });
 export type UpdateManifest = Static<typeof UpdateManifestSchema>;
-export interface UpdateRelease { repositoryId: number; releaseId: number; manifestAssetId: number; archiveAssetId: number; manifest: UpdateManifest }
+const packageFile = Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }), bytes: Type.Integer({ minimum: 1, maximum: 1024 * 1024 * 1024 }), sha512: hash }, { additionalProperties: false });
+/** Protocol 137. The `Moguri-<version>-linux-<arch>.manifest.json` release asset: the exact bytes of that architecture's two packages. */
+export const LinuxUpdateManifestSchema = Type.Object({
+  schemaVersion: Type.Literal(1), platform: Type.Literal("linux"), repository: Type.Literal(MOGURI_RELEASE_REPOSITORIES[0]), version: Type.String({ minLength: 1, maxLength: 100 }),
+  arch: Type.Union([Type.Literal("arm64"), Type.Literal("x64")]), appId: Type.Literal("dev.moguri.app"),
+  packages: Type.Object({ appimage: packageFile, deb: packageFile }, { additionalProperties: false }),
+}, { additionalProperties: false });
+export type LinuxUpdateManifest = Static<typeof LinuxUpdateManifestSchema>;
+export interface UpdateRelease { repositoryId: number; releaseId: number; manifestAssetId: number; archiveAssetId: number; attestationAssetId?: number; manifest: UpdateManifest | LinuxUpdateManifest }
 export interface UpdateInstallReview {
   id: string; version: string; destination: string; stagedBundle: string; candidateSibling: string; backup: string; oldBundleSha512: string; bundleSha512: string; digest: string;
+  /** Set when one AppImage file is replaced instead of a macOS bundle; both digests are then the SHA-512 of that file. */
+  package?: "appimage";
 }
 export interface UpdateInstallation { review: UpdateInstallReview; helperDirectory: string; journal: string; requestedProfileId: string; helperPid?: number; intentDigest?: string }
 export interface ApplicationUpdate {
   id: string; commandId: string; status: "checking" | "downloading" | "cancelling" | "ready" | "failed" | "cancelled" | "partial" | "installing" | "installed" | "completed";
   currentVersion: string; release: UpdateRelease | null; stagedBundle: string | null; installation: UpdateInstallation | null; diagnostic: string | null;
+  /** Protocol 137. A newer version this check saw but did not download, because something else installs it. */
+  available?: string;
+  /** Protocol 137. The new version was installed, did not start, and the previous one was put back. Automatic checks skip it. */
+  rolledBack?: true;
+}
+/** Protocol 137. A newer version Moguri cannot install itself, and what the user does instead. Moguri never runs the command. */
+export interface ManualUpdate {
+  version: string;
+  method: "homebrew" | "apt" | "replace" | "download";
+  /** Exact shell command, already quoted, or null when there is only something to download. */
+  command: string | null;
+  reason: string; releaseNotesUrl: string;
 }
 /**
  * Protocol 132 (D99). Live progress of the running check; never stored. `patching` copies unchanged files from the installed app
@@ -39,6 +65,10 @@ export interface UpdateStatus {
   enabled: boolean; currentVersion: string; installable: boolean;
   /** A package manager that owns this installation; the app then never replaces itself and points to that manager instead. */
   manager: "homebrew" | null;
+  /** Protocol 137. How the running app was installed; absent for a source or development runtime. */
+  package?: "macos" | "appimage" | "deb" | "directory";
+  /** Protocol 137. Present while a newer version waits for the user to install it. */
+  manual?: ManualUpdate;
   operation: ApplicationUpdate | null; diagnostic: string | null;
 }
 export const UpdateCommandSchema = Type.Union([
@@ -69,11 +99,16 @@ export const UpdateInstallerIntentSchema = Type.Object({
   oldBundleSha512: hash, bundleSha512: hash, servicePid: Type.Integer({ minimum: 2 }), desktopPid: Type.Integer({ minimum: 2 }),
   runtime: Type.Object({ path: Type.String(), sha512: hash }, { additionalProperties: false }),
   helper: Type.Object({ path: Type.String(), sha512: hash }, { additionalProperties: false }),
+  /** An AppImage is one file. Its installer also starts the new version, and puts the old one back when it does not start. */
+  package: Type.Optional(Type.Literal("appimage")),
+  /** The state database and its schema before the update. Once the new version has migrated it, the old one cannot read it. */
+  store: Type.Optional(Type.Object({ path: Type.String(), schema: Type.Integer({ minimum: 0 }) }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type UpdateInstallerIntent = Static<typeof UpdateInstallerIntentSchema>;
 export const UpdateInstallJournalSchema = Type.Object({
   schemaVersion: Type.Literal(1), id: Type.String({ pattern: "^[a-f0-9-]{36}$" }), intentDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-  state: Type.Union([Type.Literal("prepared"), Type.Literal("armed"), Type.Literal("replacing"), Type.Literal("installed"), Type.Literal("partial"), Type.Literal("cancelled")]),
+  state: Type.Union([Type.Literal("prepared"), Type.Literal("armed"), Type.Literal("replacing"), Type.Literal("installed"), Type.Literal("partial"), Type.Literal("cancelled"),
+    Type.Literal("started"), Type.Literal("rolled_back")]),
   diagnostic: Type.Union([Type.String({ maxLength: 4096 }), Type.Null()]),
 }, { additionalProperties: false });
 export type UpdateInstallJournal = Static<typeof UpdateInstallJournalSchema>;
