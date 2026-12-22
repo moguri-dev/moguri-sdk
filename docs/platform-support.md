@@ -195,6 +195,9 @@ logins work the same on both hosts.
 - No packaged app, no start at login, and no bundled phone client or
   reference (see above).
 - Keep awake is an idle lock only.
+- One user per host. Scratch folders live in `/tmp/moguri`, which belongs to
+  the first user whose service creates it, so another user's tools are refused
+  with `EACCES`. macOS has a temporary folder per user.
 - App automation of an Electron app is not qualified: it opens a window and
   needs a display server. Browser automation with a headless Chromium is
   tested.
