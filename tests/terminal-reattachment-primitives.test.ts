@@ -134,7 +134,7 @@ test("broker loss is an explicit failed control outcome, never another shell or 
   const fixture = await terminalPrototype(), client = await connectTerminalPrototype(fixture.connection);
   try {
     process.kill(fixture.info.brokerPid, "SIGKILL");
-    await assert.rejects(() => client.info(), /closed|channel|connection|unconfirmed/i);
+    await assert.rejects(() => client.info(), /closed|channel|connection|unconfirmed|ECONNRESET/i);
     await assert.rejects(() => connectTerminalPrototype(fixture.connection), /connect|ENOENT|ECONNREFUSED|closed/i);
     assert.equal((await readFile(fixture.launches, "utf8")).trim(), "generated-start");
   } finally { client.disconnect(); await fixture.close(); }

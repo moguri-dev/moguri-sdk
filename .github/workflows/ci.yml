@@ -96,6 +96,8 @@ jobs:
       - run: npm run build
       - if: runner.os == 'macOS'
         run: npm exec -- playwright install chromium
+      - if: runner.os == 'Linux'
+        run: npm exec -- playwright install --with-deps chromium
       # Shared runners are several times slower than a developer Mac: stretch harness deadlines (ciTime), never product budgets.
       # Product latency budgets run in the latency job below instead.
       - run: npm test

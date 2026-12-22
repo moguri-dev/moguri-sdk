@@ -20,6 +20,7 @@ const packageRoot = async () => (await (installed ??= (async () => {
 const qualify = async (mode: "session" | "no-keyring") => {
   const { stdout } = await run(process.execPath, ["--import", "tsx", resolve("tests/fixtures/installed-linux-runtime.mjs"), await packageRoot(), mode],
     { timeout: ciTime(180_000), maxBuffer: 4 * 1024 * 1024 });
+  console.log(stdout.trim());
   assert.match(stdout, new RegExp(`Linux Local runtime qualification passed: ${mode}\\.`));
 };
 test.after(async () => { if (installed) await rm((await installed).temporary, { recursive: true, force: true }); });

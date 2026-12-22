@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -156,7 +156,8 @@ test("sync adds new repositories, honors exclusions and removals, pauses when of
     await sdk.projects.folders.configure(folderId, true);
     await sdk.projects.folders.check(folderId);
     assert.deepEqual(projects(), ["alpha", "delta"]);
-    await rm(root, { recursive: true, force: true });
+    // Moved aside, not deleted: Linux file systems hand a freed inode number straight to the next directory.
+    await rename(root, join(f.directory, "previous-workspace"));
     await sdk.projects.folders.check(folderId);
     assert.match((await sdk.projects.folders.status()).folders[0]!.diagnostic ?? "", /^The folder is missing\. Sync is paused until it's back/);
     await repository(join(root, "alpha"));

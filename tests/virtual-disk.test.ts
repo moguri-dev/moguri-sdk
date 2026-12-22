@@ -123,7 +123,7 @@ async function runtime(driver: VirtualDiskDriver, owners: string[] = [], worktre
 test("virtual disk changes refuse unsupported hosts, busy resizes, too-small shrinks and stale revisions without touching the image", async () => {
   const unsupported = await runtime(fakeDriver({ freeBytes: GiB, totalBytes: GiB }, false));
   try {
-    assert.throws(() => unsupported.disk.configure({ type: "application.virtual_disk.configure", sizeGiB: 5, expectedRevision: 0 }, unsupported.finish), /need macOS/);
+    assert.throws(() => unsupported.disk.configure({ type: "application.virtual_disk.configure", sizeGiB: 5, expectedRevision: 0 }, unsupported.finish), /need macOS|unsupported on this host/);
   } finally { await unsupported.close(); }
 
   const driver = fakeDriver({ freeBytes: 2 * GiB, totalBytes: 10 * GiB }), owned = await runtime(driver, ["session \"Generated busy\""]);

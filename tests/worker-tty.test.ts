@@ -33,7 +33,7 @@ test("the real Moguri frontend negotiates its private raw-PTY channel before acc
     const exit = await Promise.race([done, new Promise<never>((_resolve, reject) => { deadline = setTimeout(() => reject(new Error("Owned Moguri TTY bootstrap timed out.")), 10_000); })]);
     if (failure) throw failure;
     assert.equal(exit.exitCode, 0); assert.equal(exit.signal ?? 0, 0); assert.equal(bootstraps, 1);
-    assert.equal(info?.workerDigest, workerDigest); assert.equal(info?.platform, "darwin");
+    assert.equal(info?.workerDigest, workerDigest); assert.equal(info?.platform, process.platform);
   } finally {
     clearTimeout(deadline);
     if (!ended) { try { process.kill(terminal.pid, "SIGTERM"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; } await done; }

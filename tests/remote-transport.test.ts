@@ -26,7 +26,7 @@ test("real pinned SSH runs the existing worker, inference and exact file tools w
   } });
   let chain = Promise.resolve(), outcome = "", workerPid: number | null = null, failure: unknown;
   try {
-    const ready = await runtime.probe(); assert.equal(ready.ready, true); assert.equal(ready.platform, "darwin");
+    const ready = await runtime.probe(); assert.equal(ready.ready, true); assert.equal(ready.platform, process.platform);
     const execution: RemoteExecution = { id: randomUUID(), sessionId: randomUUID(), turnId: randomUUID(), projectId: null, target: ssh.target, workspace, workerDigest: ready.workerDigest!, configDigest: frameDigest(ssh.target), createdAt: new Date().toISOString(), status: "launching", cancellation: "none", cleanup: "pending", diagnostic: null, lastSequence: 0, workerPid: null };
     const worker = runtime.launch(execution, (status) => { workerPid = status.workerPid; });
     const exited = new Promise<void>((resolve, reject) => {

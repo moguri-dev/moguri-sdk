@@ -57,7 +57,7 @@ async function session() {
     const index = request.messages.findLastIndex((message) => message.role === "user");
     const prompt = JSON.stringify(request.messages[index]?.content ?? ""), tools = request.messages.slice(index + 1).filter((message) => message.role === "tool").length;
     if (prompt.includes("generated edit")) {
-      if (tools === 0) return { tool: { name: "write_file", args: { path: "generated.txt", content: "Generated Linux edit.\n" } } };
+      if (tools === 0) return { tool: { name: "write_file", args: { path: "generated.txt", text: "Generated Linux edit.\n", expectedDigest: "absent" } } };
       if (tools === 1) return { tool: { name: "run_command", args: { command: "uname -s > generated-host.txt && cat generated.txt >> generated-host.txt", timeoutMs: 10_000 } } };
       return { text: "Generated edit and command finished." };
     }
@@ -111,7 +111,7 @@ async function session() {
     // An edit and a command. Manual asks before the command runs, and the user allows it.
     await send(id, "Please make the generated edit.");
     assert.equal((await settled(id)).status, "completed");
-    assert.deepEqual(asked.filter((name) => name !== "write_file"), ["run_command"], "the command waited for an approval");
+    assert.deepEqual(asked, ["run_command"], "the command waited for an approval");
     assert.equal(await readFile(join(project, "generated.txt"), "utf8"), "Generated Linux edit.\n");
     assert.equal(await readFile(join(project, "generated-host.txt"), "utf8"), "Linux\nGenerated Linux edit.\n");
 
@@ -171,7 +171,10 @@ async function session() {
     assert.equal(after.terminal.pid, before.terminal.pid); assert.equal(after.terminal.status, "running");
     assert.equal((await sdk.application.phone.status()).gateway.devices.length, 1);
     await eventually(async () => sdk.getState().snapshot.provider.models.some((candidate) => candidate.id === local.id), 20_000, "the scripted model after the restart");
-    await send(id, "Please continue after the generated restart.");
+    // The stopped turn left its workspace waiting for an explicit resume, and that wait survived the restart too.
+    await assert.rejects(send(id, "Please continue after the generated restart."), { code: "workspace_unconfirmed" });
+    await sdk.command({ type: "session.resume", sessionId: id });
+    await sdk.command({ type: "message.send", sessionId: id, expectedRevision: current(id).draft.revision, delivery: "queue" });
     assert.equal((await settled(id)).status, "completed");
     assert.equal(model.requests.length, requestsBefore + 1);
     assert.ok(JSON.stringify(model.requests.at(-1)).includes("Please make the generated edit."), "the resumed turn carries the earlier conversation");

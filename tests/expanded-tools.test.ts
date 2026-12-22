@@ -10,6 +10,7 @@ import { arrayTool, ArrayCompareSchema, ArrayOrderSchema, MoguriSdk, parse } fro
 import { executeTool } from "../apps/service/src/tools.ts";
 import { runOwnedPlaywright } from "../apps/service/src/playwright-data.ts";
 import { setupFixture } from "./fixture.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
 test("typed array find/sort/compare is stable, exact and rejects mixed/missing values", () => {
   assert.deepEqual(arrayTool("order_desc", parse(ArrayOrderSchema, { items: [{ key: 2, name: "first" }, { key: 2, name: "second" }, { key: 1, name: "last" }], field: "key" })).originalIndices, [0, 1, 2]);
@@ -119,7 +120,7 @@ test("HTML output retains exact user/tool provenance and encrypted complete sour
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("real owned Playwright Electron actions produce actual retained screenshot bytes, not a desktop image or markup proxy", async () => {
+test("real owned Playwright Electron actions produce actual retained screenshot bytes, not a desktop image or markup proxy", macOnly("app automation launches a windowed Electron, which needs a display server and is not qualified on Linux"), async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     await writeFile(`${f.project}/generated-app.mjs`, await readFile(new URL("./fixtures/owned-playwright-app.mjs", import.meta.url), "utf8"));
@@ -147,7 +148,7 @@ test("real owned Playwright Electron actions produce actual retained screenshot 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("a dispatched app selector failure preserves acknowledged actions, closes the known target and never reports batch success", async () => {
+test("a dispatched app selector failure preserves acknowledged actions, closes the known target and never reports batch success", macOnly("app automation launches a windowed Electron, which needs a display server and is not qualified on Linux"), async () => {
   const f = await setupFixture(), temporary = `${f.directory}/generated-partial-app-profile`;
   try {
     await mkdir(temporary, { mode: 0o700 });
