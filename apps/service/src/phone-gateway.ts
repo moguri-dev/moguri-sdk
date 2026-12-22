@@ -7,7 +7,7 @@ import { Value } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CommandSchema, defaultPhoneGatewaySettings, GithubProjectResponseSchema, GLOBAL_PROFILE_ID, MoguriError, parse, PHONE_CODE_ALPHABET, PHONE_MAX_DEVICES, PHONE_PAIRING_TTL_MS,
-  phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
+  isRepositoryCreationCall, phoneScopeViolation, phoneServeCommand, PROTOCOL_VERSION, PHONE_TERMINAL_COMMAND_TYPES, PHONE_TERMINAL_QUERY_TYPES, phoneGithubOperation, phoneGithubTarget, phoneQueryViolation, QueryCancellationSchema, QuerySchema, TerminalInputSchema,
   type PhoneNotification, type PlatformQuery, type GithubScope, type TerminalInput, type CommandEnvelope, type CommandResult, type EventInput, type PhoneCommandType,
   type PhoneDevice, type PhoneDeviceRecord, type PhoneGatewayCommand, type PhoneGatewaySettings, type PhoneGatewayStatus, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -451,6 +451,13 @@ export class PhoneGateway {
     if (command.type === "github.execute") await this.ownTarget(device, command.scope, command);
     else if (command.type === "session.from-work") {
       await this.ownTarget(device, { env: "Local", projectId: command.projectId, ...(command.workspaceId ? { workspaceId: command.workspaceId } : {}) }, command);
+    } else if (command.type === "approval.respond" && command.allow) {
+      // D114: creating a repository is approved where its owner, name and visibility are shown in full, so a phone can only deny it.
+      const { sessions } = await this.host.snapshot(device.profileId);
+      const pending = sessions.find((session) => session.id === command.sessionId)?.pendingApproval;
+      if (pending?.id === command.approvalId && isRepositoryCreationCall(pending.call)) {
+        throw new MoguriError("phone_scope", "A paired phone cannot approve creating a repository. Approve it in Moguri on your computer, or deny it here.", 403);
+      }
     } else if (command.type === "job.cancel") {
       const { githubOperations } = await this.host.snapshot(device.profileId);
       if (!githubOperations.some((operation) => operation.jobId === command.jobId && phoneGithubOperation(operation.kind))) {

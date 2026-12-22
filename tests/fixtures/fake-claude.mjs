@@ -91,6 +91,13 @@ async function turn(full) {
     }
     await tools.close();
     result();
+  } else if (prompt.includes("generated claude create-repository")) {
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { owner: "generated-owner", name: "generated-harness-repo", visibility: "private" };
+    let output;
+    const allowed = await tool("mcp__moguri_session__create_repository", input, `toolu_${randomUUID()}`, async () => { output = await tools.call("create_repository", input); return output; });
+    text(`msg_done_${Date.now()}`, allowed ? `Generated repository result: ${output?.text}` : "Generated repository request refused.");
+    await tools.close();
+    result();
   } else if (prompt.includes("generated claude ask-moguri")) {
     const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { sections: ["versions"] };
     let output;

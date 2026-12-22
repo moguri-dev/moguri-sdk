@@ -92,6 +92,8 @@ export const settingsFileSchemaMarker = "settings_file_schema";
 export const groupWorkSchemaMarker = "group_work_schema";
 /** Protocol 136 marker: group chats that prepare member worktrees only when a prompt needs them (D112). */
 export const lazyGroupSchemaMarker = "lazy_group_schema";
+/** Protocol 137 marker: repositories a chat created on request, and chats moved out of another project into the new one (D114). */
+export const repositoryCreationSchemaMarker = "repository_creation_schema";
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -960,6 +962,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=136; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 137 only adds `repository.creation_recorded` and optional `session.project_bound` fields (D114); no stored row changes.
+      if (version < 137) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(repositoryCreationSchemaMarker);
+          this.db.exec("PRAGMA user_version=137; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1338,6 +1348,13 @@ export class EventStore {
         .some((event) => event.event_type === "session.created" && event.payload.pendingRepositories !== undefined ||
           event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
         throw new Error("Actual lazy group chats cannot become a pre-136 lineage. Original state was preserved.");
+      }
+      if (version < 137 && marker(repositoryCreationSchemaMarker) !== undefined) throw new Error("Premature repository creation schema marker. Original state was preserved.");
+      if (version >= 137) require(repositoryCreationSchemaMarker, "repository creation");
+      if (version >= 4 && version < 137 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='repository.creation_recorded' LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='session.project_bound' ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "session.project_bound" && event.payload.previousProjectId !== undefined))) {
+        throw new Error("Actual repository requests or chats moved out of a project cannot become a pre-137 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)

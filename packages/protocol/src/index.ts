@@ -118,6 +118,8 @@ export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads } from "./phone-gateway.ts";
 export * from "./personas.ts";
+import { RepositoryCreationCommandSchema, RepositoryCreationSchema, repositoryCreationEventTypes, repositoryCreationOpen, type RepositoryCreation, type RepositoryCreationEventPayloads } from "./repository-creation.ts";
+export * from "./repository-creation.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
 export * from "./model-recovery.ts";
 export * from "./kupo-modes.ts";
@@ -141,7 +143,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
 /** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
 /** Protocol 136 (D112): a Local group chat prepares a member's worktree only when a prompt needs it (`Session.pendingRepositories`, reason `prepared`). */
-export const PROTOCOL_VERSION = 136;
+/** Protocol 137 (D114): `create_repository`, `repository.creation_recorded`, `Session.repositoryCreation`, `session.repository.creation`, and a `session.project_bound` that moves a chat out of another project (`previousProjectId`). */
+export const PROTOCOL_VERSION = 137;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -195,6 +198,7 @@ export const CommandSchema = object({
     GroupWorkCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
+    RepositoryCreationCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
     object({ type: Type.Literal("draft.paste"), ...sessionId, expectedRevision: revision, text, attachments, pastedText: text,
       start: Type.Integer({ minimum: 0, maximum: MAX_TEXT }), end: Type.Integer({ minimum: 0, maximum: MAX_TEXT }) }),
@@ -400,6 +404,8 @@ export interface Session {
   orchestrator?: import("./group-work.ts").SessionOrchestrator;
   homeRoot?: SessionHomeRoot;
   repositoryProposal?: SessionRepositoryProposal;
+  /** Protocol 137 (D114): this chat's latest request for a new repository, until and after the chat moved under its project. */
+  repositoryCreation?: RepositoryCreation;
   pinned: boolean;
   order?: number;
   taskPlan?: TaskPlan;
@@ -477,7 +483,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
+export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -489,7 +495,9 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "session.home_bound": { root: SessionHomeRoot };
   "session.repository_observed": { root: SessionHomeRoot; turnId: string };
   "session.repository_dismissed": Record<string, never>;
-  "session.project_bound": { projectId: string; root: SessionHomeRoot; actor: "user" | "service"; previousHomeRoot: SessionHomeRoot | null };
+  /** Protocol 137 (D114): `previousProjectId` marks a move out of another project after `creationId` created a repository; `previousWorkspaceId` is the worktree the chat left there. */
+  "session.project_bound": { projectId: string; root: SessionHomeRoot; actor: "user" | "service"; previousHomeRoot: SessionHomeRoot | null;
+    previousProjectId?: string; previousWorkspaceId?: string | null; creationId?: string };
   "chat.writer_recorded": { writer: ChatWriter };
   "coordination.linked": { link: CoordinationLink };
   "coordination.message": { message: CoordinationMessage };
@@ -730,6 +738,7 @@ export const eventTypes: readonly EventType[] = [
   "session.interruption_recorded",
   ...roundupEventTypes,
   ...personaEventTypes,
+  ...repositoryCreationEventTypes,
   ...agentEventTypes,
   ...workspaceFolderEventTypes,
   ...prAutomationEventTypes,
@@ -2086,16 +2095,27 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     }
     if (event.event_type === "session.project_bound") {
       const payload = event.payload, project = event.project_id ? projects.get(event.project_id) : undefined;
-      if (!project || payload.projectId !== event.project_id || session.projectId || session.repositories || session.workspaceId ||
+      const moved = payload.previousProjectId !== undefined;
+      if (!project || payload.projectId !== event.project_id || session.repositories ||
         !["agent", "side", "subagent"].includes(session.kind) || session.controls.env !== "Local" || !["user", "service"].includes(payload.actor) ||
         !Value.Check(SessionHomeRootSchema, payload.root) || project.path !== payload.root.root ||
-        JSON.stringify(payload.previousHomeRoot ?? null) !== JSON.stringify(session.homeRoot ?? null)) {
-        throw new MoguriError("chat_repository_corrupt", "A project binding must move an exact project-free Local chat into one retained project root. No other session or root was changed.", 409);
+        JSON.stringify(payload.previousHomeRoot ?? null) !== JSON.stringify(session.homeRoot ?? null) ||
+        (moved ? payload.actor !== "service" || !payload.creationId || session.projectId !== payload.previousProjectId || payload.previousProjectId === project.id ||
+          session.sandboxWorkspaceId || session.groupId || (payload.previousWorkspaceId ?? null) !== (session.workspaceId ?? null) :
+          Boolean(session.projectId || session.workspaceId || payload.previousWorkspaceId !== undefined))) {
+        throw new MoguriError("chat_repository_corrupt", "A project binding must move an exact project-free Local chat, or a chat whose own request created a repository, into one retained project root. No other session or root was changed.", 409);
       }
       session.projectId = project.id;
       delete session.homeRoot; delete session.repositoryProposal;
+      // A worktree belongs to its project, so a chat that leaves a project leaves it there unchanged.
+      if (moved) session.workspaceId = null;
       session.workspaceOrigin = "explicit-checkout";
       session.revision++; session.updatedAt = event.timestamp;
+      if (payload.creationId) {
+        const previous = moved ? projects.get(payload.previousProjectId!)?.name : undefined;
+        session.messages.push({ id: event.id, turnId: "", role: "notice", timestamp: event.timestamp, outcome: "completed",
+          text: `Moved to project ${project.name}.${previous ? ` Project ${previous}, its branch and its worktree were left as they are.` : ""}` });
+      }
     }
     if (event.event_type === "coordination.linked") {
       const link = event.payload.link, key = link.kind === "peer" ? `peer:${JSON.stringify([link.parentId, link.childId].sort())}` : link.childId;
@@ -2401,6 +2421,19 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       case "session.mode_requested": session.pendingMode = event.payload.mode; session.revision++; break;
       case "session.mode_changed": session.mode = event.payload.mode; session.pendingMode = null; session.revision++; break;
       case "session.browser_changed": session.browserUrl = event.payload.url; session.revision++; break;
+      case "repository.creation_recorded": {
+        const creation = event.payload.creation, previous = session.repositoryCreation?.id === creation.id ? session.repositoryCreation : undefined;
+        if (!Value.Check(RepositoryCreationSchema, creation) || creation.sessionId !== session.id || creation.revision !== (previous ? previous.revision + 1 : 0) ||
+          !previous && repositoryCreationOpen(session.repositoryCreation) ||
+          previous && (previous.repository && JSON.stringify(previous.repository) !== JSON.stringify(creation.repository) || previous.projectId && previous.projectId !== creation.projectId ||
+            previous.owner !== creation.owner || previous.name !== creation.name || previous.visibility !== creation.visibility || previous.path !== creation.path ||
+            ["moved", "dismissed"].includes(previous.status)) ||
+          creation.projectId && !projects.has(creation.projectId) && creation.status === "moving" ||
+          creation.status === "moved" && session.projectId !== creation.projectId) {
+          throw new MoguriError("repository_creation_corrupt", "A repository request lost its chat, its revision or what it already created. State was preserved.", 409);
+        }
+        session.repositoryCreation = structuredClone(creation); break;
+      }
       case "session.workspace_bound": {
         const origin = event.payload.workspaceOrigin;
         if (origin && (origin !== (event.payload.workspaceId ? "explicit-worktree" : "explicit-checkout") ||

@@ -95,6 +95,7 @@ import { Extensions } from "./extensions.ts";
 import { HookDefinitionSchema, isExtensionCommand, isExtensionQuery } from "../../../packages/protocol/src/extensions.ts";
 import { parse } from "../../../packages/protocol/src/core.ts";
 import { GitHubWorkflows, type GitHubWorkflowOptions } from "./github-workflows.ts";
+import { RepositoryCreator } from "./repository-creation.ts";
 import { GitTools } from "./git-tools.ts";
 import { LinearWorkflows, type LinearWorkflowOptions } from "./linear-workflows.ts";
 import { isGithubCommand, isGithubQuery } from "../../../packages/protocol/src/github-workflows.ts";
@@ -323,6 +324,7 @@ export class PlatformRuntime {
   readonly github: GitHubWorkflows;
   readonly myWork: MyWorkRuntime;
   readonly gitTools: GitTools;
+  readonly repositoryCreator: RepositoryCreator;
   readonly linear: LinearWorkflows;
   readonly askMoguri: AskMoguri;
   readonly engagement: Engagement;
@@ -649,6 +651,7 @@ export class PlatformRuntime {
         github: { ...navigation.source, expectedDigest: digest } }, finish),
     }, options.github?.now);
     this.gitTools = new GitTools(this.github);
+    this.repositoryCreator = new RepositoryCreator({ runProgram: options.github?.runProgram, timeoutMs: options.github?.writeTimeoutMs });
     this.linear = new LinearWorkflows(store, workflowHost, this.workspace.integrations, options.linear);
     this.activity = new ChatActivity({
       snapshot: () => this.snapshot(), events: host.events,
