@@ -60,10 +60,10 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `session.create` | `projectId`: an existing project ID or `null` for a free chat. `overrides` with the session options below. `reference: "moguri"` with `projectId: null` starts Ask Moguri. Any other field (title, workspace mode, groups, folders) is refused. |
 | `session.configure` | The session options below, at the session's exact `expectedRevision`. `rememberModelSelection` is refused. |
 | `draft.save` | As on the computer, with attachments the service captured (see "Attachments"). |
-| `message.send` | As on the computer. A draft that is `/yolo` or `/autonomy` is refused. |
-| `queue.add` | Queue a prompt or slash command without the shared draft. `client` is refused; the gateway records the device as provenance. `/yolo` and `/autonomy` are refused. |
+| `message.send` | As on the computer. A draft that is a refused slash command (see "Slash commands") is refused. |
+| `queue.add` | Queue a prompt or slash command without the shared draft. `client` is refused; the gateway records the device as provenance. Refused slash commands: see "Slash commands". |
 | `queue.send-now`, `queue.reorder`, `queue.remove` | As on the computer, at the exact queue revision. |
-| `queue.edit` | Text and `attachments` the service captured for that prompt. `/yolo` and `/autonomy` are refused. |
+| `queue.edit` | Text and `attachments` the service captured for that prompt. Refused slash commands: see "Slash commands". |
 | `attachment.image.add`, `attachment.paste.add`, `attachment.upload.add`, `attachment.document.cancel` | Content only; see "Attachments". |
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
@@ -103,6 +103,17 @@ session's current values for those three; a different value is refused with
 `phone_scope`. Autonomous and Autopilot approve tools without asking, so
 autonomy stays a choice made on the computer. For the same reason a phone
 cannot send `/yolo` or `/autonomy` as prompt text.
+
+### Slash commands
+
+The service runs slash text that a phone sends, so text may not do what the
+phone's own commands cannot. `phoneSlashViolation` refuses:
+
+| Text | Why |
+|---|---|
+| `/yolo`, `/autonomy` | Autonomy is chosen on the computer. |
+| `/approve`, with or without a scope | A scope would remember the approval, and creating a repository is approved on the computer (D114). The phone answers an approval with `approval.respond`. |
+| `/kupo set ...`, `/kupo decision MODEL_ID` and `/kupo decision auto` | They save profile settings (D115). `/kupo`, `/kupo status`, `/kupo history` and `/kupo decision` only read and are allowed. |
 
 `session.create` with `overrides` is checked before the session exists: a
 refused choice creates nothing. `session.configure` is refused with

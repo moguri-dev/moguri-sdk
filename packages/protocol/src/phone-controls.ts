@@ -10,8 +10,14 @@ export const PHONE_CONTROL_KEYS = ["env", "modelId", "modelOptions", "preferredT
 export const PHONE_MODEL_OPTION_KEYS = ["thinkingEffort", "contextWindow"] as const;
 /** Controls a phone leaves as the computer set them. Autonomy hands out automatic tool approvals, so it is never a phone's choice. */
 export const PHONE_LOCKED_CONTROL_KEYS = ["autonomy", "automaticApprovals", "verbosity"] as const;
-/** Slash commands a phone cannot send as text, because they change what `PHONE_LOCKED_CONTROL_KEYS` protects. */
-export const PHONE_REFUSED_SLASH_COMMANDS = ["yolo", "autonomy"] as const;
+/** Slash commands a phone cannot send as text, because each does what a refused command does, with where to do it instead. */
+export const PHONE_REFUSED_SLASH_COMMANDS = {
+  yolo: "Change autonomy on your computer.",
+  autonomy: "Change autonomy on your computer.",
+  approve: "Answer the approval itself; remembered approvals and creating a repository are approved on your computer.",
+} as const;
+/** The forms of `/kupo` that only read. The others save profile settings, which a phone never changes. */
+const PHONE_KUPO_READS = ["", "status", "history", "decision"];
 
 const record = (value: unknown): Record<string, unknown> | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const within = (value: Record<string, unknown>, keys: readonly string[]) => Object.keys(value).every((key) => keys.includes(key));
@@ -35,11 +41,13 @@ export function phoneControlsViolation(current: Controls, requested: unknown): s
   return allowed ? null : "A paired phone can change a session's model, effort, context window, Kupo mode, Env and budget. Autonomy and its other controls stay as they are; change them on your computer.";
 }
 
-/** Why a phone may not send this prompt text, or null. `/yolo` and `/autonomy` would do what the refused commands do. */
+/** Why a phone may not send this prompt text, or null. The service runs slash text, so it must not do what the phone's commands cannot. */
 export function phoneSlashViolation(text: unknown): string | null {
   const slash = typeof text === "string" ? parseSlashInput(text) : null;
-  return slash && (PHONE_REFUSED_SLASH_COMMANDS as readonly string[]).includes(slash.name) ?
-    `A paired phone cannot send /${slash.name}. Change autonomy on your computer.` : null;
+  if (!slash) return null;
+  if (slash.name === "kupo" && !PHONE_KUPO_READS.includes(slash.argument)) return "A paired phone cannot change Kupo's settings. Change them on your computer.";
+  const instead = Object.entries(PHONE_REFUSED_SLASH_COMMANDS).find(([name]) => name === slash.name)?.[1];
+  return instead ? `A paired phone cannot send /${slash.name}. ${instead}` : null;
 }
 
 /**

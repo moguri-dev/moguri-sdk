@@ -63,6 +63,9 @@ test("a phone's session options, Ask Moguri and content attachments are allowed 
   for (const value of refused) assert.ok(phoneScopeViolation(value), JSON.stringify(value));
   assert.equal(phoneSlashViolation("/effort high"), null); assert.equal(phoneSlashViolation("Explain /yolo to me."), null);
   assert.ok(phoneSlashViolation("/yolo")); assert.ok(phoneSlashViolation("/autonomy Manual"));
+  for (const text of ["/approve", "/approve once", "/approve project tool"]) assert.match(phoneSlashViolation(text) ?? "", /cannot send \/approve/, text);
+  for (const text of ["/kupo", "/kupo status", "/kupo history", "/kupo decision"]) assert.equal(phoneSlashViolation(text), null, text);
+  for (const text of ["/kupo decision auto", "/kupo decision generated/model", "/kupo set {}"]) assert.match(phoneSlashViolation(text) ?? "", /change Kupo's settings/, text);
   for (const read of [{ type: "attachment.staged", sessionId: "s", captureId: "c" }, { type: "routing.options", sessionId: "s" }, { type: "routing.modes", sessionId: "s" }]) assert.equal(phoneQueryViolation(read), null);
   for (const read of [{ type: "attachment.read", sessionId: "s", attachmentId: "a" }, { type: "attachment.local.path", sessionId: "s", path: "/generated" },
     { type: "attachment.project.path", sessionId: "s", projectId: "p", path: "x" }, { type: "attachment.folder.preview", sessionId: "s", path: "/generated" },
@@ -142,6 +145,9 @@ test("a paired phone chooses model, effort, Env and budget for new and running s
     assert.deepEqual(await refusal(await command(origin, device.token, { type: "message.send", sessionId: plain.id, expectedRevision: running().draft.revision, delivery: "auto" })), scope);
     assert.deepEqual(await refusal(await command(origin, device.token, { type: "message.send", sessionId: plain.id, expectedRevision: running().draft.revision + 1, delivery: "auto" })), [409, "revision_conflict"]);
     assert.equal(running().controls.autonomy, before.controls.autonomy);
+    const kupo = sdk.settings.get()!.revision;
+    assert.deepEqual(await refusal(await command(origin, device.token, { type: "queue.add", sessionId: plain.id, expectedRevision: 0, text: "/kupo decision auto" })), scope);
+    assert.equal((await sdk.refresh(), sdk.settings.get()!.revision), kupo);
     const admitted = fixture.service.store.view(GLOBAL_PROFILE_ID).events().flatMap((event) => event.event_type === "application.phone_command_admitted" ? [event.payload.commandType] : []);
     assert.deepEqual(admitted, ["session.create", "session.configure", "session.create", "session.configure", "session.configure", "session.configure", "session.configure", "draft.save"],
       "only the commands the gateway let through are recorded as the phone's");

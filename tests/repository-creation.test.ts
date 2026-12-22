@@ -424,6 +424,11 @@ test("a paired phone can deny but not approve creating a repository, and cannot 
     const approval = await waitFor(() => session().pendingApproval);
     const refused = await command({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: approval.id, allow: true });
     assert.deepEqual([refused.status, ((await refused.json()) as { error: { code: string } }).error.code], [403, "phone_scope"]);
+    for (const text of ["/approve", "/approve project tool"]) {
+      assert.equal((await command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: session().draft.revision, text, attachments: [] })).status, 200);
+      const typed = await command({ type: "message.send", sessionId: fixture.sessionId, expectedRevision: session().draft.revision, delivery: "auto" });
+      assert.deepEqual([typed.status, ((await typed.json()) as { error: { code: string } }).error.code], [403, "phone_scope"], `${text} would approve what the phone may only deny`);
+    }
     assert.equal(session().pendingApproval?.id, approval.id);
     assert.equal((await command({ type: "session.repository.creation", sessionId: fixture.sessionId, creationId: "generated", expectedRevision: 0, action: "retry" })).status, 403);
     assert.equal((await command({ type: "approval.respond", sessionId: fixture.sessionId, approvalId: approval.id, allow: false })).status, 200);

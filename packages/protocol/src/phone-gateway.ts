@@ -39,7 +39,7 @@ export const PHONE_SESSION_COMMAND_TYPES = ["session.configure", ...PHONE_ATTACH
 
 /**
  * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
- * `approval.respond` with `remember`, `queue.add` with `client`, prompt text that is `/yolo` or `/autonomy`, and `session.create`
+ * `approval.respond` with `remember`, `queue.add` with `client`, prompt text `phoneSlashViolation` refuses, and `session.create`
  * with anything beyond `projectId`, the `overrides` of `phoneOverridesViolation` and, for a free chat, `reference: "moguri"`
  * (protocol 137, D113). `session.configure` is further limited by `phoneControlsViolation`, which needs the session's controls.
  */

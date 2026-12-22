@@ -554,7 +554,8 @@ Protocol 137 (D113) widens the scope in three ways:
   the second needs the session's controls, because `PHONE_LOCKED_CONTROL_KEYS`
   (`autonomy`, `automaticApprovals`, `verbosity`) must keep their values.
   `rememberModelSelection`, `session.autonomy`, `session.yolo` and prompt text
-  that is `/yolo` or `/autonomy` (`phoneSlashViolation`) stay refused.
+  that is `/yolo`, `/autonomy`, `/approve` or a `/kupo` change
+  (`phoneSlashViolation`) stay refused.
   `modelsForEnv(snapshot.provider.models, env)` lists the selectable models;
   the reads `routing.options` and `routing.modes` cover a Kupo session.
 - **Ask Moguri.** `session.create` with `projectId: null` and

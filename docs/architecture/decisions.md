@@ -3865,7 +3865,9 @@ phone scope; D99 and D109 are unchanged.
 - **Autonomy stays on the computer.** Autonomous and Autopilot approve tools
   without asking. A phone cannot change `autonomy`, `automaticApprovals` or
   `verbosity`, `session.autonomy` and `session.yolo` stay refused, and so does
-  prompt text that is `/yolo` or `/autonomy`, which would do the same.
+  prompt text that is `/yolo` or `/autonomy`, which would do the same. Typed
+  `/approve` is refused too: it could remember an approval or allow what D114
+  leaves to the computer.
 - **No remembered model.** `rememberModelSelection` is refused. It changes the
   model new chats on the computer start with.
 - **Model choices.** `snapshot.provider.models` is the source for fixed models.
@@ -3972,8 +3974,8 @@ already under a project.
   and warnings on the routing turn. A local decision model always carries the
   package's slow-model warning, and clients can show it before saving.
 - **Phones.** No new power. A paired phone sees the setting and each warning in
-  the snapshot it already gets. It cannot change the setting or run the new
-  query.
+  the snapshot it already gets. It cannot change the setting, also not with
+  `/kupo` text, or run the new query.
 - **Worker image.** The image installs public packages without a token, so its
   bundles contain the decision package and its manifests leave it out.
 - **Unchanged.** Explicit Single and Compound policies keep their own

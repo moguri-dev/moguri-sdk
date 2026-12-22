@@ -76,7 +76,8 @@ answers `ask` for every call:
   arguments, and its reason reads "Create the private GitHub repository
   OWNER/NAME? Moguri then adds it as a project and moves this chat under it."
   (or "the PUBLIC GitHub repository").
-- A paired phone can deny the approval but cannot allow it; see
+- A paired phone can deny the approval but cannot allow it, also not by typing
+  `/approve`; see
   `phone-gateway.md`.
 
 ## The record
