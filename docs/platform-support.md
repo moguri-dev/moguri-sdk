@@ -151,6 +151,14 @@ environment is not found, so a stopped command still reports that containment
 is not proven. A command that finishes on its own is handled as on macOS:
 only what is left in its group is stopped.
 
+### Worker memory limits
+
+The document, structured data and app automation workers report their own peak
+memory, and a result over the limit is refused. On Linux they read `VmHWM`
+from `/proc/self/status`, because the usual `ru_maxrss` counter also carries
+the service's memory into every worker it starts. A worker that cannot read
+its own value is refused with that reason.
+
 ### Keep awake
 
 Moguri holds a logind idle lock (`systemd-inhibit --what=idle`) while agents

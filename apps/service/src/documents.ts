@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Value } from "typebox/value";
 import { DOCUMENT_LIMITS as L, DocumentDataSchema, type DocumentData, type DocumentFormat } from "../../../packages/protocol/src/documents.ts";
 import { MoguriError, isRecord } from "../../../packages/protocol/src/core.ts";
+import { peakMemoryGrant } from "./peak-memory.ts";
 
 let activeWorkers = 0;
 const cancelledCapture = () => new MoguriError("document_cancelled", "Document capture was cancelled. The complete draft was preserved.", 409);
@@ -52,7 +53,7 @@ export class DocumentParsers {
     const timeoutMs = Math.min(this.options.timeoutMs ?? L.timeoutMs, L.timeoutMs), rssMiB = Math.min(this.options.rssMiB ?? L.rssMiB, L.rssMiB);
     return new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [`--max-old-space-size=${L.heapMiB}`, "--disallow-code-generation-from-strings", "--permission", "--allow-worker",
-        `--allow-fs-read=${modules}`, `--allow-fs-read=${path}`, path, format], {
+        `--allow-fs-read=${modules}`, `--allow-fs-read=${path}`, ...peakMemoryGrant(), path, format], {
         stdio: ["pipe", "pipe", "pipe"], env: { NODE_NO_WARNINGS: "1" },
       });
       const chunks: Buffer[] = []; let outputBytes = 0, stderr = "", failure: MoguriError | undefined, sampling = false;

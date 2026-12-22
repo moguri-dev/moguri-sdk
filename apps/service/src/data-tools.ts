@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoguriError, isRecord, defaultProjectSettings, type ToolCall } from "../../../packages/protocol/src/index.ts";
 import { scopedPath, readRegularFile, bytesDigest, writeProjectBytes } from "./files.ts";
+import { peakMemoryGrant } from "./peak-memory.ts";
 import { stopGroup } from "./supervisor.ts";
 import { repositoryInstructionLayers, type FolderPolicy } from "./project-policy.ts";
 
@@ -28,7 +29,7 @@ export async function runDataTask(request: { kind: string; arguments: Record<str
     ...(temporary ? { HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary } : {}) },
     execArgv: request.kind === "playwright" ? ["--max-old-space-size=128"] : ["--max-old-space-size=128", "--disallow-code-generation-from-strings", "--permission", "--allow-worker",
       ...(["language.definition", "language.references"].includes(request.kind) ? ["--allow-child-process"] : []),
-      `--allow-fs-read=${modules}`, `--allow-fs-read=${path}`, ...dbFiles.map((file) => `--allow-fs-read=${file}`),
+      `--allow-fs-read=${modules}`, `--allow-fs-read=${path}`, ...peakMemoryGrant(), ...dbFiles.map((file) => `--allow-fs-read=${file}`),
       ...(writesDatabase ? dbFiles.map((file) => `--allow-fs-write=${file}`) : [])] });
   let reply: unknown, stderr = "", reason: string | null = null, stopping: Promise<boolean> | undefined, clean = false;
   const stop = () => { reason ??= "Structured tool cancelled."; if (child.pid) stopping ??= stopGroup(child.pid); };

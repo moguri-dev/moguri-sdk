@@ -1,4 +1,5 @@
 import { DOCUMENT_LIMITS as L, DocumentFormatSchema } from "../../../packages/protocol/src/documents.ts";
+import { peakRssKiB } from "./peak-memory.ts";
 import { Value } from "typebox/value";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
@@ -30,7 +31,7 @@ if (!isMainThread) {
       buffers.push(value);
     }
     const document = await extractDocument(Buffer.concat(buffers), format);
-    process.stdout.write(JSON.stringify({ ok: true, document, maxRssKiB: process.resourceUsage().maxRSS }));
+    process.stdout.write(JSON.stringify({ ok: true, document, maxRssKiB: peakRssKiB("document_memory") }));
   } catch (error) {
     const known = error instanceof Error && "code" in error && typeof error.code === "string" && error.code.startsWith("document_");
     process.stdout.write(JSON.stringify({ ok: false, code: known ? error.code : "document_parse",
