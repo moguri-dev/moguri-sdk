@@ -3,13 +3,20 @@ import { CompoundSettingsSchema } from "./compound.ts";
 import type { ModelInfo, PublicMessage, StoredEvent, Usage } from "./index.ts";
 import { MoguriError } from "./core.ts";
 import { type KupoMode } from "./kupo-modes.ts";
-import { AutomaticKupoSettingsSchema, AutomaticRouterPlanSchema, DEFAULT_ROUTER_PROMPT, KUPO_MODEL_ID, SingleKupoSettingsSchema, SingleRoutingPlanSchema, defaultKupoSettings, defaultSingleKupoSettings, kupoPlanModelIds, routingModelReady, routingWorkingWindow, type AutomaticKupoSettings, type AutomaticRoutingPlan, type KupoCapability, type KupoResponsePhase, type RoutingPlan, type SingleKupoSettings, type SingleRoutingPlan, type SoleModelPlan } from "@moguri-dev/decision/shared";
-export { AutomaticKupoSettingsSchema, AutomaticRouterPlanSchema, DEFAULT_ROUTER_PROMPT, KUPO_MODEL_ID, SingleKupoSettingsSchema, SingleRoutingPlanSchema, defaultKupoSettings, defaultSingleKupoSettings, kupoPlanModelIds, routingModelReady, routingWorkingWindow };
-export type { AutomaticKupoSettings, AutomaticRoutingPlan, KupoCapability, KupoResponsePhase, RoutingPlan, SingleKupoSettings, SingleRoutingPlan, SoleModelPlan };
+import type { RoutingDecision } from "./kupo-decision.ts";
+import { AutomaticKupoSettingsSchema as RoutedKupoSettingsSchema, AutomaticRouterPlanSchema, DEFAULT_ROUTER_PROMPT, KUPO_MODEL_ID, SingleKupoSettingsSchema, SingleRoutingPlanSchema, defaultKupoSettings, defaultSingleKupoSettings, kupoPlanModelIds, routingModelReady, routingWorkingWindow, type AutomaticRoutingPlan, type KupoCapability, type KupoResponsePhase, type RoutingPlan, type SingleKupoSettings, type SingleRoutingPlan, type SoleModelPlan } from "@moguri-dev/decision/shared";
+export { AutomaticRouterPlanSchema, DEFAULT_ROUTER_PROMPT, KUPO_MODEL_ID, SingleKupoSettingsSchema, SingleRoutingPlanSchema, defaultKupoSettings, defaultSingleKupoSettings, kupoPlanModelIds, routingModelReady, routingWorkingWindow };
+export type { AutomaticRoutingPlan, KupoCapability, KupoResponsePhase, RoutingPlan, SingleKupoSettings, SingleRoutingPlan, SoleModelPlan };
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const modelId = Type.String({ minLength: 1, maxLength: 256 });
 export interface BoundedRoutingModel extends ModelInfo { maxTokens: number }
+export const AutomaticKupoSettingsSchema = object({
+  ...RoutedKupoSettingsSchema.properties,
+  /** Protocol 137 (D115): the model that makes Kupo's routing decision, any ready model of the profile. Absent or null keeps Kupo's own choice from its pool. */
+  decisionModelId: Type.Optional(Type.Union([modelId, Type.Null()])),
+});
+export type AutomaticKupoSettings = Static<typeof AutomaticKupoSettingsSchema>;
 export const KupoSettingsSchema = Type.Union([AutomaticKupoSettingsSchema, SingleKupoSettingsSchema, CompoundSettingsSchema]);
 export type KupoSettings = Static<typeof KupoSettingsSchema>;
 export const RoutingResponseReservationSchema = object({
@@ -45,6 +52,8 @@ export interface RoutingTurn {
   responseReservations?: RoutingResponseReservation[];
   status: "planning" | "ready" | "running" | "completed" | "stopped" | "failed" | "partial";
   classifierStepId: string | null; plan: RoutingPlan | null; diagnostic: string | null;
+  /** Protocol 137 (D115): the finished decision call with its latency and warnings. Absent for a sole model and for turns recorded earlier. */
+  decision?: RoutingDecision;
 }
 export function canonicalModelResponse(events: readonly StoredEvent[], event: StoredEvent): { message: PublicMessage; usage: Usage } | null {
   if (event.event_type === "model.completed") return event.payload.kupo || event.payload.usage.role === "title" ? null : { message: event.payload.message, usage: event.payload.usage };

@@ -69,7 +69,9 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 
 Everything else is refused, including settings, the settings file's export and
 import, permissions, policy, credentials, provider login, autonomy or Env
-changes and session deletion.
+changes and session deletion. A phone sees Kupo's decision model and each
+turn's decision warning in its snapshot, but cannot change the model or run
+`routing.decision-models` (D115).
 
 Error codes: `identity_not_allowed`, `origin_denied`, `device_unknown`,
 `device_revoked`, `device_identity`, `device_profile`, `pairing_code`,

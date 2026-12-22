@@ -1,12 +1,28 @@
-import { kupoAvailability as routedKupoAvailability, unavailableKupo } from "@moguri-dev/decision";
-import { KUPO_MODEL_ID, MoguriError, routingWorkingWindow, type BoundedRoutingModel, type Controls, type KupoCapability, type KupoSettings, type ModelInfo } from "../../../packages/protocol/src/index.ts";
+import { automaticPool as routedPool, kupoAvailability as routedKupoAvailability, unavailableKupo, type AutomaticPool, type KupoConstraints } from "@moguri-dev/decision";
+import { KUPO_MODEL_ID, MoguriError, routingWorkingWindow, type AutomaticKupoSettings, type BoundedRoutingModel, type Controls, type KupoCapability, type KupoSettings, type ModelInfo } from "../../../packages/protocol/src/index.ts";
 import { compoundPool } from "./compound-policy.ts";
+import { decisionModel, decisionPolicy } from "./kupo-decision.ts";
 
-export { automaticPlan, automaticPool, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, dynamicMode, kupoPool,
+export { automaticPlan, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, dynamicMode, kupoPool,
   routingModelReady, routingPlan, routingWorkingWindow, ROUTER_PROMPT } from "@moguri-dev/decision";
 export type { BoundedRoutingModel };
 
+/** The pool for one automatic request. A chosen decision model stands in as its classifier whenever there is something to decide. */
+export function automaticPool(settings: AutomaticKupoSettings, models: ModelInfo[], env: Controls["env"], estimatedTokens = 0, constraints: KupoConstraints = {}): AutomaticPool<ModelInfo> {
+  if (!settings.decisionModelId) return routedPool(settings, models, env, estimatedTokens, constraints);
+  const pool = routedPool(decisionPolicy(settings), models, env, estimatedTokens, { ...constraints, externalClassifier: true });
+  return { ...pool, classifier: pool.candidates.length > 1 ? decisionModel(settings, models, env, constraints) : null };
+}
 export function kupoAvailability(settings: KupoSettings, models: ModelInfo[], hardBudget: boolean): { model: ModelInfo; diagnostics: string[]; capabilities: KupoCapability[] } {
+  if (settings.workflow === "auto" && settings.decisionModelId) {
+    const base = routedKupoAvailability(decisionPolicy(settings), models, hardBudget), refused: string[] = [];
+    const environments = base.model.environments.filter((env) => {
+      try { automaticPool(settings, models, env); return true; }
+      catch (error) { if (!(error instanceof MoguriError)) throw error; refused.push(`${env}: ${error.message}`); return false; }
+    });
+    const diagnostics = [...base.diagnostics, ...refused];
+    return environments.length ? { ...base, model: { ...base.model, environments }, diagnostics } : unavailableKupo(diagnostics);
+  }
   if (settings.workflow !== "compound") return routedKupoAvailability(settings, models, hardBudget);
   if (!settings.enabled) return unavailableKupo(["Kupo is disabled by this profile's routing policy."]);
   if (hardBudget) return unavailableKupo(["Finite Kupo budgets require qualified reserved wind-down and checkpoint capacity. Hard policy was not lifted."]);

@@ -121,6 +121,8 @@ export * from "./personas.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
 export * from "./model-recovery.ts";
 export * from "./kupo-modes.ts";
+import type { RoutingDecision } from "./kupo-decision.ts";
+export * from "./kupo-decision.ts";
 export * from "./model-labs.ts";
 export * from "./owned-model-transports.ts";
 export * from "./array-tools.ts";
@@ -141,7 +143,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
 /** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
 /** Protocol 136 (D112): a Local group chat prepares a member's worktree only when a prompt needs it (`Session.pendingRepositories`, reason `prepared`). */
-export const PROTOCOL_VERSION = 136;
+/** Protocol 137 (D115): Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
+export const PROTOCOL_VERSION = 137;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -578,8 +581,8 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "recovery.cycle_recorded": { cycle: RecoveryCycle };
   "turn.retry_started": { failureId: string; attemptId: string; actor: "user" | "automatic"; checkpointCaptureId?: string };
   "routing.started": { routing: RoutingTurn };
-  "routing.planned": { routingId: string; classifierStepId: string | null; plan: RoutingPlan };
-  "routing.finished": { routingId: string; status: "completed" | "stopped" | "failed" | "partial"; diagnostic: string | null };
+  "routing.planned": { routingId: string; classifierStepId: string | null; plan: RoutingPlan; decision?: RoutingDecision };
+  "routing.finished": { routingId: string; status: "completed" | "stopped" | "failed" | "partial"; diagnostic: string | null; decision?: RoutingDecision };
   "routing.response_selected": { routingId: string; sourceStepId: string; reviewStepId: string; contextDigest: string; reviewStepIds?: string[] };
   "assistant.delta": { text: string };
   "model.completed": { message: PublicMessage; contextDigest: string; usage: Usage; candidateGenerationId?: string; kupo?: KupoObservation };
@@ -1198,11 +1201,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "routing.started") routings.set(event.payload.routing.id, structuredClone(event.payload.routing));
     if (event.event_type === "routing.planned") {
       const routing = routings.get(event.payload.routingId);
-      if (routing) Object.assign(routing, { status: "ready", classifierStepId: event.payload.classifierStepId, plan: structuredClone(event.payload.plan) });
+      if (routing) Object.assign(routing, { status: "ready", classifierStepId: event.payload.classifierStepId, plan: structuredClone(event.payload.plan), ...(event.payload.decision ? { decision: structuredClone(event.payload.decision) } : {}) });
     }
     if (event.event_type === "routing.finished") {
       const routing = routings.get(event.payload.routingId);
-      if (routing) Object.assign(routing, { status: event.payload.status, diagnostic: event.payload.diagnostic });
+      if (routing) Object.assign(routing, { status: event.payload.status, diagnostic: event.payload.diagnostic, ...(event.payload.decision ? { decision: structuredClone(event.payload.decision) } : {}) });
     }
     if (event.event_type === "model.completed" && event.payload.kupo) kupoResults.set(event.payload.usage.stepId, event);
     if (event.event_type === "session.deleted") {

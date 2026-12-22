@@ -222,7 +222,7 @@ export class Winddowns {
         if (!state.policy.allowedEnvs.includes(session.controls.env)) throw new MoguriError("winddown_env", "Current user-only allowed-env policy blocks this execution boundary. No Local fallback.", 403);
         if (session.controls.env !== "Local") this.host.scopeDigest(session);
         const capability = this.capability(session.controls), policy = state.settings.values.kupo;
-        const ids = [...new Set([capability.model.id, ...(session.controls.modelId === "kupo" ? [policy.classifierModelId, ...policy.approvedModelIds] : [session.controls.modelId])].filter((id): id is string => id !== null))];
+        const ids = [...new Set([capability.model.id, ...(session.controls.modelId === "kupo" ? [policy.workflow === "auto" && policy.decisionModelId ? policy.decisionModelId : policy.classifierModelId, ...policy.approvedModelIds] : [session.controls.modelId])].filter((id): id is string => id !== null))];
         const accounting = this.host.budgets.status(session.id, capability.model.id);
         const usdReady = ids.every((id) => this.host.budgets.status(session.id, id).rate !== null) && accounting.totals.unpricedCalls === 0 &&
           (accounting.totals.plannedHolds === 0 || accounting.totals.plannedHeldUsd !== null);

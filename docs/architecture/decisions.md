@@ -3806,3 +3806,38 @@ created with `lazyRepositories`.
   member up front.
 - **Reuse.** The D97/D101 group worktrees and the D111 project naming. No new
   library.
+
+## D115. Kupo decides through moguri-decision, with a decision model the user can choose
+
+**Decision, 2026-12-22.** Owner request. Protocol 137. D113 and D114 are taken
+by open pull requests.
+
+- **One package.** Kupo's model classes, routing policy, prompts, router
+  contract and typed decision contracts moved to
+  [`@moguri-dev/decision`](https://github.com/moguri-dev/moguri-decision). The
+  SDK re-exports them under the same names, so clients change nothing.
+- **Same call, new owner.** The router call goes through the package's
+  `decideRoute`. The owned worker still sends the request, so the budget
+  reservation, ledger, credentials, endpoint checks, retry and Stop stay in the
+  service. The service checks each answer against its own durable snapshot too.
+- **Chosen decision model.** `kupo.decisionModelId` names the model that picks
+  the workflow and models for each request. It can be any ready model of the
+  profile, hosted or local, inside or outside the approved pool, because it only
+  routes. Absent or null keeps Kupo's own choice.
+- **Small question, small effort.** A chosen decision model runs at the lowest
+  thinking effort that fits its 512-token answer and at its own full window. The
+  chat's window setting and the Kupo mode apply to the models that answer.
+- **No replacement.** A decision model that is missing, needs hosted-data
+  consent, cannot read the chat's images or is too small stops the turn with
+  `routing_decision_model` and the reason. With one eligible model there is
+  nothing to decide and no call.
+- **Slow warning.** Each decision records its model, location, measured latency
+  and warnings on the routing turn. A local decision model always carries the
+  package's slow-model warning, and clients can show it before saving.
+- **Phones.** No new power. A paired phone sees the setting and each warning in
+  the snapshot it already gets. It cannot change the setting or run the new
+  query.
+- **Worker image.** The image installs public packages without a token, so its
+  bundles contain the decision package and its manifests leave it out.
+- **Unchanged.** Explicit Single and Compound policies keep their own
+  `classifierModelId`.

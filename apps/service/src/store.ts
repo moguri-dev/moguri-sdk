@@ -92,6 +92,8 @@ export const settingsFileSchemaMarker = "settings_file_schema";
 export const groupWorkSchemaMarker = "group_work_schema";
 /** Protocol 136 marker: group chats that prepare member worktrees only when a prompt needs them (D112). */
 export const lazyGroupSchemaMarker = "lazy_group_schema";
+/** Protocol 137 marker: the model a user chose for Kupo's routing decision, and each decision's latency and warnings (D115). */
+export const kupoDecisionSchemaMarker = "kupo_decision_schema";
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -960,6 +962,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=136; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 137 only adds an optional Kupo setting and an optional decision record on routing events (D115); no stored row changes.
+      if (version < 137) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(kupoDecisionSchemaMarker);
+          this.db.exec("PRAGMA user_version=137; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1338,6 +1348,13 @@ export class EventStore {
         .some((event) => event.event_type === "session.created" && event.payload.pendingRepositories !== undefined ||
           event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
         throw new Error("Actual lazy group chats cannot become a pre-136 lineage. Original state was preserved.");
+      }
+      if (version < 137 && marker(kupoDecisionSchemaMarker) !== undefined) throw new Error("Premature Kupo decision schema marker. Original state was preserved.");
+      if (version >= 137) require(kupoDecisionSchemaMarker, "Kupo decision");
+      if (version >= 4 && version < 137 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('settings.updated','routing.planned','routing.finished') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "settings.updated" && event.payload.settings.kupo?.workflow === "auto" && event.payload.settings.kupo.decisionModelId !== undefined ||
+          (event.event_type === "routing.planned" || event.event_type === "routing.finished") && event.payload.decision !== undefined)) {
+        throw new Error("Actual Kupo decision model settings or decision records cannot become a pre-137 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)

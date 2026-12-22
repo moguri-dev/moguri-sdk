@@ -2723,6 +2723,17 @@ With multiple models the bounded router selects an exact Single, Cascade or
 eligible Critique binding based on the task and inventory. Critique needs a
 current exact-model reviewed lineage claim; provider names cannot create it.
 
+Set `kupo.decisionModelId` to choose the model that makes this decision, for
+example a small hosted model or a local one; null returns the choice to Kupo
+(protocol 137, [D115](architecture/decisions.md#d115-kupo-decides-through-moguri-decision-with-a-decision-model-the-user-can-choose)).
+`sdk.routing.decisionModels()` returns the saved choice and every profile model
+with its `location`, usable `environments`, a `reason` when it cannot decide and
+a `warning` to show before saving a local model. After a turn,
+`RoutingTurn.decision` holds the deciding model, measured `latencyMs` and
+`warnings`; show each `warning.message` as it is. `/kupo decision` lists the
+choices, `/kupo decision MODEL_ID` saves one and prints its warning, and
+`/kupo decision auto` clears it.
+
 Each response proposal and read-only review is recorded with actual role/model
 usage. `routing.response_selected` points to the exact original result before
 the normal worker may process its tools. Rejected responses never become
@@ -2752,7 +2763,8 @@ actual user answer or permission.
 
 Only after saving, explicitly select `modelId: KUPO_MODEL_ID` through normal
 session controls, the picker or `/model kupo`. `/kupo status`,
-`/kupo set POLICY_JSON` and `/kupo history` use the same shared dispatcher.
+`/kupo decision [MODEL_ID|auto]`, `/kupo set POLICY_JSON` and `/kupo history`
+use the same shared dispatcher.
 The session stays labeled `kupo`; `snapshot.routings`, `session.usage` and
 `budgetEntries` retain actual roles/models, plans, outcomes and charges.
 Classifier output never enters solver context. Invalid, stale, unreported or

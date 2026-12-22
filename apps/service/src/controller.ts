@@ -72,7 +72,7 @@ import {
   interruptedSessions, type SessionInterruption,
   RECOVERY_DELAYS_MS, type ModelFailure, type RecoveryCycle,
   concreteKupoModes, kupoModes, kupoThinking, type KupoModeAvailability, type KupoOptionsReport, type ModelOptions,
-  defaultKupoAutomaticLimits, defaultKupoWorkflows, kupoPlanModelIds, type AutomaticKupoSettings, kupoWorkflowIds, kupoWorkflowNames,
+  defaultKupoAutomaticLimits, defaultKupoWorkflows, kupoPlanModelIds, type KupoDecisionModelsResponse, kupoWorkflowNames,
   type RoutingResponseReservation,
   ordinarySolverStep,
   OwnedModelTransportSchema, type OwnedModelTransport,
@@ -140,8 +140,9 @@ import { isModelReadinessReportCurrent, modelReadinessTargetsMatch, ModelReadine
   type ModelReadinessCollectionInput, type ModelReadinessReport } from "../../../packages/protocol/src/model-readiness.ts";
 import type { ModelReadinessTargetQuery, ModelReadinessBinding, ModelReadinessTransportRequest } from "../../../packages/protocol/src/model-readiness-transport.ts";
 import { RemoteRuntime, remoteFingerprint, remoteRootLease, remoteRootQuarantined } from "./remote.ts";
-import { kupoWorkflowAvailability, routedWorkflows, type AutomaticPool } from "@moguri-dev/decision";
-import { automaticPlan, automaticPool, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, kupoAvailability, kupoPool, routingPlan, ROUTER_PROMPT } from "./routing.ts";
+import { kupoWorkflowAvailability, parseRouterOutput, routerInput, routerOutputTokens, soleModelPlan, type AutomaticPool, type DecisionModelResponse } from "@moguri-dev/decision";
+import { decisionEffort, decisionModels, decisionPolicy, RouterCall, type RouterCallOptions } from "./kupo-decision.ts";
+import { automaticPool, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, kupoAvailability, kupoPool, ROUTER_PROMPT } from "./routing.ts";
 import { reportedModelUsage, modelOutputExceeded } from "./budgets.ts";
 import { McpKeychain } from "./gateway.ts";
 import { localWorker, type WorkerConnection, type WorkerFrame } from "./worker-connection.ts";
@@ -228,6 +229,8 @@ interface Run {
   generation?: { id: string; context: Message[]; current?: () => void };
   roleSequence?: { id: string; current?: () => void; deadline?: ReturnType<typeof setTimeout>; expired?: boolean };
   compound?: { id: string; timeoutMs: number; deadline?: ReturnType<typeof setTimeout>; parentRequestId?: string };
+  /** The routing decision whose model call this worker carries out. */
+  decision?: RouterCall;
   kupo?: {
     phase: import("../../../packages/protocol/src/index.ts").KupoResponsePhase; contextDigest: string;
     draft?: { stepId: string; contextDigest: string }; review?: { stepId: string; contextDigest: string };
@@ -667,6 +670,7 @@ export class ControlPlane extends EventEmitter {
       sharedGlobals: Boolean(this.profileHooks),
       commandQuery: (query) => this.queuedCommands.query(query),
       routingModes: (sessionId) => this.modeOptions(sessionId),
+      routingDecisionModels: () => this.decisionModelOptions(),
       routingOptions: (sessionId, options) => this.poolOptions(sessionId, options),
       modelReadiness: (query, signal) => this.modelReadiness(query, signal),
     }, platformOptions);
@@ -1094,6 +1098,12 @@ export class ControlPlane extends EventEmitter {
         return { mode, available: false, reason: error.message, modelIds: [] };
       }
     });
+  }
+  private decisionModelOptions(): KupoDecisionModelsResponse {
+    const policy = this.projection.settings.values.kupo;
+    if (policy.workflow !== "auto") throw new MoguriError("routing_mode", "A Kupo decision model belongs to automatic Kupo. Retained explicit Single/Compound selections name their own classifier.", 409);
+    return { type: "routing.decision-models", selectedModelId: policy.decisionModelId ?? null, models: decisionModels(policy, this.provider.state.models,
+      (modelId) => this.projection.routings.findLast((routing) => routing.decision?.modelId === modelId)?.decision?.latencyMs ?? null) };
   }
   private poolOptions(sessionId: string, options?: ModelOptions): KupoOptionsReport {
     const session = this.session(sessionId), policy = this.projection.settings.values.kupo;
@@ -8057,6 +8067,12 @@ export class ControlPlane extends EventEmitter {
       this.reply(run, { kind: "reply", requestId: request.requestId, value: { accepted: true, titleStatus: run.abort.signal.aborted ? "cancelled" : "rejected" } });
     }
   }
+  /** Hands this classifier step to the decision package. The package runs a sole model without a call, so a Single policy with one eligible model keeps its retained classifier check here. */
+  private async startDecision(run: Run, model: ModelInfo, candidates: number, options: Omit<RouterCallOptions, "model" | "signal">, input?: string): Promise<void> {
+    run.decision = undefined;
+    if (options.settings.workflow === "single" && candidates === 1) return;
+    run.decision = await RouterCall.start({ ...options, model, signal: run.abort.signal }, input);
+  }
   private async retryBoundary(run: Run, request: Extract<WorkerRequest, { kind: "boundary" }>): Promise<void> {
     const owned = run.retry!, failure = this.projection.modelFailures.find((failure) => failure.id === owned.failureId);
     if (!failure || failure.status !== "retrying" || failure.attemptStepId) throw new MoguriError("model_retry_owner", "The original retry attempt was stopped, replaced or already admitted. No second request was sent.", 409);
@@ -8070,7 +8086,9 @@ export class ControlPlane extends EventEmitter {
     const fresh = this.session(run.sessionId);
     this.retryInput(this.projection.modelFailures.find((entry) => entry.id === failure.id)!, true);
     const metadata = this.provider.state.models.find((model) => model.id === input.modelId)!;
-    if (input.controls.modelId === KUPO_MODEL_ID && input.controls.kupoMode) validateKupoThinking(prepared.model, input.controls.kupoMode, input.thinkingEffort, input.maxTokens, true);
+    const route = input.phase === "router" ? this.projection.routings.find((routing) => routing.turnId === run.turnId) : undefined;
+    if (route?.policy.workflow === "auto" && route.policy.decisionModelId) decisionEffort(metadata, input.maxTokens);
+    else if (input.controls.modelId === KUPO_MODEL_ID && input.controls.kupoMode) validateKupoThinking(prepared.model, input.controls.kupoMode, input.thinkingEffort, input.maxTokens, true);
     if (prepared.model.id !== (metadata.apiModelId ?? metadata.id)) throw new MoguriError("model_retry_model", "The exact prepared API model differs from its retained source. No substitute was dispatched.", 409);
     const direct = input.directMcpTools ?? [];
     for (const tool of direct) {
@@ -8089,6 +8107,9 @@ export class ControlPlane extends EventEmitter {
     if (original?.event_type !== "model.started") throw new MoguriError("model_retry_source", "The original model-start receipt is missing. No new call was authorized.", 409);
     const capturedRepository = await this.platform.repositories.capture(fresh, run.abort.signal);
     run.abort.signal.throwIfAborted();
+    // The retained request is sent unchanged, and its answer is checked against the retained routing snapshot.
+    if (route) await this.startDecision(run, metadata, route.candidateModelIds.length, { settings: route.policy, env: route.env, models: route.modelSnapshots ?? this.provider.state.models.filter((model) => route.candidateModelIds.includes(model.id)),
+      constraints: this.automaticConstraints(this.session(run.sessionId)), ...(route.mode ? { mode: route.mode } : {}) });
     this.retryInput(this.projection.modelFailures.find((entry) => entry.id === failure.id)!, true);
     const reservation = this.platform.budgets.reserve(this.session(run.sessionId), {
       stepId: request.stepId, turnId: run.turnId, providerId: metadata.providerId ?? prepared.model.provider, apiModelId: prepared.model.id,
@@ -8322,6 +8343,7 @@ export class ControlPlane extends EventEmitter {
           this.projection.coordinationMessages.find((message) => message.id === started.payload.item.origin?.messageId && !message.deliveredTo) : undefined;
         let canonicalContext = [...this.context(current.id), ...steers.map((item) => this.contextItem(item)), ...incomingContext];
         let routing: RoutingTurn | undefined, routedContext: Message[] | undefined, roleConstraints: KupoConstraints = {};
+        let decisionRequest: Pick<RouterCallOptions, "settings" | "estimatedTokens" | "constraints" | "mode"> | undefined;
         if (synthetic) {
           this.requireKupo(current.controls, current);
           const singlePolicy = this.projection.settings.values.kupo;
@@ -8357,16 +8379,11 @@ export class ControlPlane extends EventEmitter {
             incoming = this.coordination.pending(current.id); incomingContext = incoming.map((message) => coordinatedMessageContext(message));
             canonicalContext = [...this.context(current.id), ...steers.map((item) => this.contextItem(item)), ...incomingContext];
           }
-          if (phase === "router") routedContext = [...canonicalContext, { role: "user", content: JSON.stringify({ candidates: pool.candidates.map((model) => ({ id: model.id, name: model.name, source: model.source, endpointBoundary: model.endpointBoundary ?? "network", contextWindow: modelContextWindows(model).values[0], maxTokens: model.maxTokens })),
-            ...(automaticSnapshot ? { mode: current.controls.kupoMode ?? "legacy", capabilities: automaticSnapshot.capabilities.map(({ evaluation, ...capability }) => ({ ...capability,
-              ...(evaluation ? { evaluation: { category: evaluation.category, costClass: evaluation.costClass, evaluationSet: evaluation.evaluationSet,
-                scores: evaluation.scores, referencePrice: evaluation.referencePrice, sourceDigest: evaluation.sourceDigest, limitations: evaluation.limitations } } : {}) })),
-              eligibleCritiquePairs: automaticSnapshot.critiquePairs.map((pair) => [pair.modelId, pair.criticId]),
-              eligibleCascadePairs: automaticSnapshot.cascadePairs.map((pair) => [pair.modelId, pair.escalationId]),
-              ...(current.controls.kupoMode ? { eligibleCouncil: automaticSnapshot.council, longTask: automaticSnapshot.longTask,
-                workflows: routedWorkflows(singlePolicy as AutomaticKupoSettings, automaticSnapshot, current.controls.kupoMode),
-                ...(current.controls.kupoMode === "dynamic" ? { workflowsByMode: Object.fromEntries(concreteKupoModes.map((mode) => [mode, routedWorkflows(singlePolicy as AutomaticKupoSettings, automaticSnapshot, mode)])) } : {}) } :
-                { workflows: kupoWorkflowIds.filter((id) => id === "single" || id === "cascade" && (singlePolicy as AutomaticKupoSettings).workflows?.cascade.enabled !== false || id === "critique" && automaticSnapshot.critiquePairs.length) }) } : {}) }), timestamp: Date.now() }];
+          if (phase === "router") {
+            routedContext = [...canonicalContext, { role: "user", timestamp: Date.now(), content: routerInput(pool.candidates, automaticSnapshot && singlePolicy.workflow === "auto" ?
+              { policy: decisionPolicy(singlePolicy), pool: automaticSnapshot, ...(current.controls.kupoMode ? { mode: current.controls.kupoMode } : {}) } : undefined) }];
+            decisionRequest = { settings: singlePolicy, estimatedTokens, constraints, ...(current.controls.kupoMode ? { mode: current.controls.kupoMode } : {}) };
+          }
           if (route) {
             this.checkRoutingSnapshot(current, route);
             if (route.plan && !pool.candidates.some((model) => model.id === route.plan!.modelId)) throw new MoguriError("routing_model", "The chosen solver is no longer eligible for the current context. No fallback or truncation.", 409);
@@ -8396,8 +8413,7 @@ export class ControlPlane extends EventEmitter {
                 critiquePairs: automaticSnapshot.critiquePairs, cascadePairs: automaticSnapshot.cascadePairs,
                 ...(current.controls.kupoMode ? { mode: current.controls.kupoMode, council: automaticSnapshot.council, longTask: automaticSnapshot.longTask } : {}) } : {}),
               policy: structuredClone(singlePolicy), status: soleModel ? "ready" : "planning", classifierStepId: soleModel ? null : request.stepId,
-              plan: soleModel ? { pattern: "single", modelId: soleModel.id, basis: "only-model", complexity: null, confidence: null,
-                reason: "The only eligible configured model runs directly, without a classifier call." } : null, diagnostic: null };
+              plan: soleModel ? soleModelPlan(soleModel.id) : null, diagnostic: null };
           }
         }
         if (kupoPhase === "gate" || kupoPhase === "critic" || kupoPhase === "revision") {
@@ -8423,16 +8439,19 @@ export class ControlPlane extends EventEmitter {
           prepared.model.maxTokens !== metadata.maxTokens || metadata.imageInput && !prepared.model.input.includes("image"))) {
           throw new MoguriError("routing_model", "The prepared API model or output/input capability no longer matches its exact discovered Kupo binding. Refresh models; no request or substitute was dispatched.", 409);
         }
-        const outputBound = phase === "router" ? automatic ? 512 : 128 : kupoPhase === "gate" || kupoPhase === "critic" ? 512 : kupoPhase ? 8192 : prepared.model.maxTokens;
+        const outputBound = phase === "router" ? routerOutputTokens(automatic ? "auto" : "single") : kupoPhase === "gate" || kupoPhase === "critic" ? 512 : kupoPhase ? 8192 : prepared.model.maxTokens;
         const complexity = route?.plan && "complexity" in route.plan ? route.plan.complexity : null;
         const advised = route?.plan && "efforts" in route.plan ? route.plan.efforts?.[modelId] : undefined;
         // Dynamic (D55) applies the concrete mode its plan resolved; before planning, Balanced's rules apply.
         const ruleMode = (route?.plan && "mode" in route.plan ? route.plan.mode : undefined) ?? current.controls.kupoMode;
-        const options = synthetic ? kupoModelOptions(metadata, this.automaticConstraints(current), Math.min(outputBound, prepared.model.maxTokens)) : current.controls.modelOptions;
+        // The user's own decision model ignores the chat's window and the mode's effort, which belong to the models that answer.
+        const chosenDecision = phase === "router" && routingPolicy.workflow === "auto" && Boolean(routingPolicy.decisionModelId);
+        const options = chosenDecision ? undefined : synthetic ? kupoModelOptions(metadata, this.automaticConstraints(current), Math.min(outputBound, prepared.model.maxTokens)) : current.controls.modelOptions;
         const configured = modelRequest({ ...prepared.model, maxTokens: Math.min(outputBound, prepared.model.maxTokens) }, options, {
           systemPrompt: effectivePrompt, messages: routedContext ?? canonicalContext, tools,
         }, metadata);
-        if (synthetic && ruleMode) {
+        if (chosenDecision) configured.thinkingEffort = decisionEffort(metadata, configured.maxTokens);
+        else if (synthetic && ruleMode) {
           const effort = configured.thinkingEffort ?? (advised === "provider" ? undefined : advised ?? kupoThinking(metadata, ruleMode, complexity, configured.maxTokens));
           validateKupoThinking(prepared.model, ruleMode, effort, configured.maxTokens);
           configured.thinkingEffort = effort;
@@ -8442,6 +8461,7 @@ export class ControlPlane extends EventEmitter {
         const admissionScope = this.admissionSignature(current), modelBinding = JSON.stringify(metadata);
         const capturedRepository = await this.platform.repositories.capture(current, run.abort.signal);
         if (run.done || run.abort.signal.aborted) return;
+        if (decisionRequest) await this.startDecision(run, metadata, (routing ?? route!).candidateModelIds.length, { ...decisionRequest, env: this.session(run.sessionId).controls.env, models: this.provider.state.models }, String(routedContext!.at(-1)!.content));
         current = this.session(run.sessionId);
         if (routing?.policy.workflow === "auto") this.checkRoutingSnapshot(current, routing);
         if (admissionScope !== this.admissionSignature(current)) throw new MoguriError(synthetic ? "routing_stale" : "model_scope_changed", "Model root, controls or authority changed during repository attribution. No stale request was admitted.", 409);
@@ -8455,7 +8475,8 @@ export class ControlPlane extends EventEmitter {
         const reservation = synthetic && current.controls.kupoMode && phase !== "router" && this.platform.budgets.status(current.id).limits.length ?
           this.reserveKupoResponse(run, current, routing ?? route!, kupoPhase ?? "solver", modelId, configured, roleConstraints, reservationInput.repositoryCapture) :
           (() => { const ordinary = this.platform.budgets.reserve(current, reservationInput); return { events: [ordinary.event], maxTokens: ordinary.maxTokens }; })();
-        if (synthetic && ruleMode) validateKupoThinking(prepared.model, ruleMode, configured.thinkingEffort, reservation.maxTokens);
+        if (chosenDecision) decisionEffort(metadata, reservation.maxTokens);
+        else if (synthetic && ruleMode) validateKupoThinking(prepared.model, ruleMode, configured.thinkingEffort, reservation.maxTokens);
         run.inFlight = true;
         this.commit([
           ...reservation.events,
@@ -8484,6 +8505,7 @@ export class ControlPlane extends EventEmitter {
         run.modelInputDigest = undefined; run.modelFailureDiagnostic = undefined;
         this.reply(run, { kind: "reply", requestId: request.requestId, value });
       } catch (error) {
+        run.decision?.abandon();
         const budget = error instanceof MoguriError && error.code.startsWith("budget_");
         if (budget) {
           const current = this.session(run.sessionId), status = this.platform.budgets.status(current.id);
@@ -8651,23 +8673,27 @@ export class ControlPlane extends EventEmitter {
       const route = router ? this.projection.routings.find((value) => value.turnId === run.turnId) : undefined;
       let plan: RoutingTurn["plan"] = null, routingError: string | null = null;
       if (router) {
+        let accepted: RoutingTurn["plan"] = null;
         try {
-          if (run.abort.signal.aborted) throw new MoguriError("routing_cancelled", "The owning turn stopped the classifier. No solver was dispatched; unreported provider usage remains held.", 409);
-          if (!route || message.stopReason !== "stop" || calls.length) throw new MoguriError("routing_result", "The classifier did not return one complete tool-less plan. No solver or fallback was authorized.", 409);
-          if (!reportedModelUsage(usage)) throw new MoguriError("routing_usage", "Classifier metering is missing or invalid. Its reservation remains held; no solver or free usage was inferred.", 409);
-          const reservation = this.projection.budgetEntries.find((entry) => entry.id === request.stepId);
-          if (!reservation || modelOutputExceeded(reservation, usage)) throw new MoguriError("routing_output_limit", "Classifier output exceeded or lost its actual recorded bound. Reported usage was retained; no plan or solver was authorized.", 409);
-          this.checkRoutingSnapshot(session, route);
-          const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
-          if (Buffer.byteLength(text) > 16 * 1024) throw new MoguriError("routing_plan", "Classifier plan exceeded its bounded size. No solver was authorized.", 409);
-          let decoded: unknown;
-          try { decoded = JSON.parse(text); } catch { throw new MoguriError("routing_plan", "Classifier output was not exact JSON. No solver or fallback was authorized.", 409); }
-          plan = route.policy.workflow === "auto" ? automaticPlan(decoded, route) : routingPlan(decoded, route.candidateModelIds, route.policy.minimumConfidence);
+          const answer = (): DecisionModelResponse => {
+            if (run.abort.signal.aborted) throw new MoguriError("routing_cancelled", "The owning turn stopped the classifier. No solver was dispatched; unreported provider usage remains held.", 409);
+            if (!route || message.stopReason !== "stop" || calls.length) throw new MoguriError("routing_result", "The classifier did not return one complete tool-less plan. No solver or fallback was authorized.", 409);
+            if (!reportedModelUsage(usage)) throw new MoguriError("routing_usage", "Classifier metering is missing or invalid. Its reservation remains held; no solver or free usage was inferred.", 409);
+            const reservation = this.projection.budgetEntries.find((entry) => entry.id === request.stepId);
+            if (!reservation || modelOutputExceeded(reservation, usage)) throw new MoguriError("routing_output_limit", "Classifier output exceeded or lost its actual recorded bound. Reported usage was retained; no plan or solver was authorized.", 409);
+            this.checkRoutingSnapshot(session, route);
+            const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
+            accepted = parseRouterOutput(text, route);
+            return { text, model: message.model, usage: { inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null }, finish: "stop" };
+          };
+          if (run.decision) plan = await run.decision.settle(answer);
+          else { answer(); plan = accepted; }
         } catch (error) { routingError = error instanceof MoguriError ? error.message : "Routing validation failed. No solver or fallback was authorized."; }
       } else if (!run.compaction && !run.generation) for (const call of calls) {
         const resolved = resolveDirectMcpCall(call, run.directMcpTools ?? []);
         run.calls.set(resolved.id, resolved);
       }
+      const decision = router && run.decision?.outcome ? { decision: run.decision.outcome } : {};
       this.commit([this.event(session, "model.completed", {
         contextDigest,
         ...(run.generation ? { candidateGenerationId: run.generation.id } : {}),
@@ -8679,8 +8705,8 @@ export class ControlPlane extends EventEmitter {
         },
         usage,
       }, request.stepId), ...generationEvents, ...compactionEvents, ...(router && route ? [plan ?
-        this.event(session, "routing.planned", { routingId: route.id, classifierStepId: request.stepId, plan }, request.stepId) :
-        this.event(session, "routing.finished", { routingId: route.id, status: run.abort.signal.aborted ? "stopped" : "partial", diagnostic: routingError }, request.stepId)] : [])]);
+        this.event(session, "routing.planned", { routingId: route.id, classifierStepId: request.stepId, plan, ...decision }, request.stepId) :
+        this.event(session, "routing.finished", { routingId: route.id, status: run.abort.signal.aborted ? "stopped" : "partial", diagnostic: routingError, ...decision }, request.stepId)] : [])]);
       const metering = this.projection.budgetEntries.find((entry) => entry.id === request.stepId);
       this.reply(run, { kind: "reply", requestId: request.requestId, ...(metering?.outputLimitViolation ? { halt: true, error: "The provider exceeded its actual forwarded output limit. Reported usage was retained; finite admission for this model remains unqualified." } :
         generationError ? { halt: true, error: generationError } : compactionError ? { halt: true, error: compactionError } : router ? plan ? { value: { accepted: true, continue: true } } : { halt: true, error: routingError ?? "The routing plan was not accepted." } : { value: { accepted: true } }) });
@@ -9180,6 +9206,7 @@ export class ControlPlane extends EventEmitter {
     if (run.mcpControl) { this.finishMcpControl(run, outcome, diagnostic); return; }
     if (run.scriptControl) { this.finishScriptControl(run, outcome, diagnostic); return; }
     run.done = true;
+    run.decision?.abandon();
     run.nativePrepared?.clear();
     clearTimeout(run.stopTimer);
     clearTimeout(run.roleSequence?.deadline);

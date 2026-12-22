@@ -418,7 +418,16 @@ export function removeLazyGroupFixtureMarker(db: DatabaseSync, events: readonly 
     event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
     throw new Error("Generate genuine pre-136 history; actual lazy group chats cannot be relabelled.");
   }
+  removeKupoDecisionFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='lazy_group_schema'");
+}
+/** Genuine 137 history (a chosen Kupo decision model, a recorded decision) cannot be relabelled. */
+export function removeKupoDecisionFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "settings.updated" && event.payload.settings.kupo?.workflow === "auto" && event.payload.settings.kupo.decisionModelId !== undefined ||
+    (event.event_type === "routing.planned" || event.event_type === "routing.finished") && event.payload.decision !== undefined)) {
+    throw new Error("Generate genuine pre-137 history; an actual Kupo decision model or decision record cannot be relabelled.");
+  }
+  db.exec("DELETE FROM retention_metadata WHERE id='kupo_decision_schema'");
 }
 /** Genuine 134 history (settings restorations, the instructions repository, a phone's pane commands) cannot be relabelled. */
 export function removeSettingsFileFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
