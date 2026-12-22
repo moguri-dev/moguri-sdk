@@ -12,7 +12,7 @@ import { damageProtocol137Markers, removeProtocol137FixtureMarkers, retainedCiph
 import { routedFixture } from "./fixtures/single-routing.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(30_000) };
+const deadline = { timeout: ciTime(30_000) };
 const base = { contextWindow: 32768, maxTokens: 4096, imageInput: true, toolInput: true, environments: ["Local" as const] };
 const first: ModelInfo = { ...base, id: "generated-first", name: "Generated first" }, second: ModelInfo = { ...base, id: "generated-second", name: "Generated second" };
 const hosted: ModelInfo = { ...base, id: "generated-small-hosted", name: "Generated small hosted", source: "hosted", endpointBoundary: "network", imageInput: false, toolInput: false };
@@ -85,7 +85,7 @@ async function decided() {
   return { ...fixture, settings, configure };
 }
 
-test("a local model outside the pool decides, and the turn records its measured latency and warning", native, async () => {
+test("a local model outside the pool decides, and the turn records its measured latency and warning", deadline, async () => {
   const fixture = await decided();
   try {
     await fixture.configure(fixture.settings); await fixture.select();
@@ -107,7 +107,7 @@ test("a local model outside the pool decides, and the turn records its measured 
   } finally { await fixture.close(); }
 });
 
-test("without a chosen decision model the pool's own classifier still decides", native, async () => {
+test("without a chosen decision model the pool's own classifier still decides", deadline, async () => {
   const fixture = await decided();
   try {
     const { decisionModelId: _unset, ...settings } = fixture.settings;
@@ -121,7 +121,7 @@ test("without a chosen decision model the pool's own classifier still decides", 
   } finally { await fixture.close(); }
 });
 
-test("an invalid decision stops the turn without a solver and keeps its latency and charge", native, async () => {
+test("an invalid decision stops the turn without a solver and keeps its latency and charge", deadline, async () => {
   const fixture = await decided();
   try {
     fixture.thirdOptions!.replyText = plan("generated-unknown-model");
@@ -134,7 +134,7 @@ test("an invalid decision stops the turn without a solver and keeps its latency 
   } finally { await fixture.close(); }
 });
 
-test("Stop cancels a held decision without a solver", native, async () => {
+test("Stop cancels a held decision without a solver", deadline, async () => {
   const fixture = await decided();
   try {
     fixture.thirdOptions!.respond = () => ({ hold: true });
@@ -146,7 +146,7 @@ test("Stop cancels a held decision without a solver", native, async () => {
   } finally { await fixture.close(); }
 });
 
-test("a failed decision call retries unchanged and still records its decision", native, async () => {
+test("a failed decision call retries unchanged and still records its decision", deadline, async () => {
   const clock = new GeneratedIntakeClock(), fixture = await routedFixture({ configured: false, legacy: false, thirdModelId: "generated-decider-api", platform: { intakeClock: clock } });
   try {
     fixture.thirdOptions!.replyText = plan(fixture.solverId);
@@ -162,14 +162,14 @@ test("a failed decision call retries unchanged and still records its decision", 
   } finally { await fixture.close(); }
 });
 
-test("settings refuse Kupo or an agent harness as the decision model", native, async () => {
+test("settings refuse Kupo or an agent harness as the decision model", deadline, async () => {
   const fixture = await decided();
   try {
     for (const decisionModelId of ["kupo", "claude-agent.generated"]) await assert.rejects(fixture.configure({ ...fixture.settings, decisionModelId }), /decision/);
   } finally { await fixture.close(); }
 });
 
-test("the shared /kupo decision command lists, sets with the warning, refuses unknown models and returns to automatic", native, async () => {
+test("the shared /kupo decision command lists, sets with the warning, refuses unknown models and returns to automatic", deadline, async () => {
   const fixture = await decided(), run = (argument: string) => executeSlash(fixture.sdk, fixture.sessionId, `/kupo decision${argument}`, "cli");
   try {
     await fixture.configure({ ...fixture.settings, decisionModelId: null } as unknown as typeof fixture.settings);

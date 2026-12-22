@@ -20,7 +20,6 @@ import { harnessFixture } from "./fixtures/harness.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 type Call = { name: string; args: Record<string, unknown> };
-const darwin = { skip: process.platform !== "darwin" };
 const owner = "generated-owner", login = "generated-owner", organization = "generated-org";
 const create = (name: string, more: Record<string, unknown> = {}): Call => ({ name: "create_repository", args: { owner, name, visibility: "private", ...more } });
 function scripted(plan: Record<string, Call[]>) {
@@ -359,7 +358,7 @@ test("cloning, git init and commands never start a move, and unsuitable chats an
   } finally { await close(); }
 });
 
-test("a free chat in Home becomes a chat of its new project", darwin, async () => {
+test("a free chat in Home becomes a chat of its new project", async () => {
   const { fixture, sdk, github, session, events, approve, creation, automatic, close } = await project({ respond: scripted({ "generated home repository": [create("generated-home-repo")], "generated escape": [create("generated-escape", { folder: "../generated-escape" })] }) });
   try {
     const id = (await sdk.sessions.create(null, "Generated free chat", { modelId: fixture.modelId })).id!;
@@ -410,7 +409,7 @@ test("an agent harness creates a repository through the same review, and its nex
   } finally { await fixture.close(); }
 });
 
-test("a paired phone can deny but not approve creating a repository, and cannot retry one", { skip: process.platform !== "darwin" }, async () => {
+test("a paired phone can deny but not approve creating a repository, and cannot retry one", async () => {
   const { fixture, sdk, github, session, settled, close } = await project({ respond: scripted({ "generated phone repository": [create("generated-phone")] }) });
   try {
     const status = (await sdk.application.phone.status()).gateway, login = "owner@generated.invalid";
