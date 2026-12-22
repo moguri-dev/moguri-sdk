@@ -284,8 +284,10 @@ test("a request GitHub refused creates nothing, and a dismissed request leaves w
     assert.deepEqual([session().repositoryCreation?.status, github.requests.length], ["failed", 2], "a refused request is never sent or looked up again");
     github.control.create = "ok"; github.control.git = "init";
     await fixture.send("Create the generated dismissed one."); await approve();
-    const failed = await creation("failed"); await settled();
-    assert.equal(failed.name, "generated-dismissed");
+    // The refused request is still the chat's record until the new one is written, so wait for this one by name.
+    const failed = await waitFor(() => { const value = session().repositoryCreation; return value?.name === "generated-dismissed" && value.status === "failed" ? value : false; }, ciTime(30_000));
+    await settled();
+    assert.equal(failed.step, "prepare");
     await sdk.sessions.dismissRepositoryCreation(fixture.sessionId, session().repositoryCreation!);
     assert.equal(session().repositoryCreation?.status, "dismissed");
     assert.equal(sessionRepositoryCreation(session(), fixture.service.controller.snapshot()), null);
