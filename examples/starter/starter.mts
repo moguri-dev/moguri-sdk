@@ -207,7 +207,8 @@ async function main(): Promise<void> {
       });
       sdk.prompts.add(sessionId, prompt).catch(stop);
     }).finally(() => { interrupt = () => { void finish(130); }; });
-    console.log(`\n[turn ${outcome}]${outcome === "completed" ? "" : ` ${session().lastError ?? ""}`}`);
+    const problem = outcome === "completed" ? null : session().lastError;
+    console.log(`\n[turn ${outcome}]${problem ? ` ${problem}` : ""}`);
     const { diff } = await sdk.workspaces.git(sessionId, true);
     if (diff !== shown) console.log(`\nUncommitted changes in ${repo}:\n${diff.trimEnd() || "(none)"}`);
     shown = diff;
