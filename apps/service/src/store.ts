@@ -8,7 +8,7 @@ import { Value } from "typebox/value";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../../packages/protocol/src/milestone-models.ts";
 import { hasGithubPrCiHistory } from "../../../packages/protocol/src/github-workflows.ts";
 import { hasMyWorkHistory } from "../../../packages/protocol/src/my-work.ts";
-import { hasBackgroundServiceHistory } from "../../../packages/protocol/src/application.ts";
+import { hasBackgroundServiceHistory, PHONE_SESSION_COMMAND_TYPES } from "../../../packages/protocol/src/application.ts";
 import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } from "../../../packages/protocol/src/script-reviews.ts";
 import { hasRepositoryWorkflowHistory } from "../../../packages/protocol/src/repository-trust.ts";
 import { AUTOMATIONS_SCHEMA } from "../../../packages/protocol/src/automations.ts";
@@ -92,6 +92,8 @@ export const settingsFileSchemaMarker = "settings_file_schema";
 export const groupWorkSchemaMarker = "group_work_schema";
 /** Protocol 136 marker: group chats that prepare member worktrees only when a prompt needs them (D112). */
 export const lazyGroupSchemaMarker = "lazy_group_schema";
+/** Protocol 137 marker: a paired phone's session options, Ask Moguri chats and content attachments (D113). */
+export const phoneSessionSchemaMarker = "phone_session_schema";
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -960,6 +962,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=136; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 137 only widens the phone command scope and adds `attachment.upload.add` (D113); no stored row changes.
+      if (version < 137) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(phoneSessionSchemaMarker);
+          this.db.exec("PRAGMA user_version=137; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1338,6 +1348,12 @@ export class EventStore {
         .some((event) => event.event_type === "session.created" && event.payload.pendingRepositories !== undefined ||
           event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
         throw new Error("Actual lazy group chats cannot become a pre-136 lineage. Original state was preserved.");
+      }
+      if (version < 137 && marker(phoneSessionSchemaMarker) !== undefined) throw new Error("Premature phone session schema marker. Original state was preserved.");
+      if (version >= 137) require(phoneSessionSchemaMarker, "phone session");
+      if (version >= 4 && version < 137 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType))) {
+        throw new Error("A phone's session option or attachment commands cannot become a pre-137 lineage. Original state was preserved.");
       }
       if (version >= 4 && version < 134 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('watch.recorded','session.pr_detached','application.instructions_synced','application.settings_restored') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.configured','settings.updated','project.configured') ORDER BY seq").iterate(), true, version < 10)

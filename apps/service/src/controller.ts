@@ -2117,9 +2117,7 @@ export class ControlPlane extends EventEmitter {
     if (command.reference && (projectId || command.projectFolderId || command.workspaceId || command.workspaceMode)) throw new MoguriError("moguri_reference_scope", "Ask Moguri is a project-free chat in the bundled Moguri docs and code. It can't also use a project, folder or worktree.");
     const readOnly = projectId !== null && readOnlySource(this.projectRequired(projectId));
     if (readOnly && command.workspaceMode === "checkout") throw new MoguriError("project_read_only", "Projects from a workspace folder always use a new worktree. Moguri never works in the folder directly.", 409);
-    const overrides = command.overrides?.modelId === KUPO_MODEL_ID && command.overrides.kupoMode === undefined &&
-      this.projection.settings.values.kupo.workflow === "auto" ? { ...command.overrides, kupoMode: "balanced" as const } : command.overrides;
-    const startup = this.startup(projectId, overrides);
+    const startup = this.startup(projectId, this.startupOverrides(command.overrides));
     if (command.overrides?.modelId) this.available(startup.controls, false);
     let repositories: import("../../../packages/protocol/src/sessions.ts").SessionRepository[] | undefined;
     let groupRoot: import("../../../packages/protocol/src/sessions.ts").SessionGroupRoot | undefined;
@@ -2309,6 +2307,17 @@ export class ControlPlane extends EventEmitter {
     const automatic = this.projection.settings.values.interactions.continueAfterLimit !== false;
     return `${diagnostic ? `${diagnostic} ` : ""}${describeHarnessLimit(limit, automatic)}. ${limit.resumeAt && automatic ?
       "Dismiss the interruption, stop the chat or send another prompt to cancel that." : "Use Continue when you want Moguri to carry on."}`;
+  }
+  private startupOverrides(overrides?: ControlDefaults): ControlDefaults | undefined {
+    return overrides?.modelId === KUPO_MODEL_ID && overrides.kupoMode === undefined && this.projection.settings.values.kupo.workflow === "auto" ?
+      { ...overrides, kupoMode: "balanced" } : overrides;
+  }
+  /**
+   * Protocol 137 (D113): refuses a new session's choices that its first turn would refuse anyway (an Env outside the allowed-Env
+   * policy, an invalid budget, a model that is not on offer), for a caller that must not create the session first.
+   */
+  assertStartup(projectId: string | null, overrides: ControlDefaults): void {
+    this.available(this.startup(projectId, this.startupOverrides(overrides)).controls, false);
   }
   private startup(projectId: string | null, overrides: ControlDefaults = {}) {
     const configuration = projectId ? this.platform.sessions.projects.configuration(projectId) : null;

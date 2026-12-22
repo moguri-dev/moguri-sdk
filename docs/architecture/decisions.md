@@ -3806,3 +3806,55 @@ created with `lazyRepositories`.
   member up front.
 - **Reuse.** The D97/D101 group worktrees and the D111 project naming. No new
   library.
+
+## D113. A paired phone chooses session options, starts Ask Moguri and attaches content
+
+**Decision, 2026-12-21.** Owner request (#85). Protocol 137. Widens the D86
+phone scope; D99 and D109 are unchanged.
+
+- **Why.** The mobile client could start a session only with the defaults set
+  on the computer, could not change a running one, could not open Ask Moguri and
+  could not attach anything.
+- **Session options.** `session.create` takes `overrides` and
+  `session.configure` is in scope, both limited to model, effort, context
+  window, Kupo mode, Env and budget. The service checks them as it does for the
+  computer: the allowed-Env policy, the budget rules and the models on offer. A
+  disabled or missing model is refused and never replaced.
+- **Checked before creation.** A new session's choices are validated before the
+  session exists. The computer's `session.create` is unchanged.
+- **Autonomy stays on the computer.** Autonomous and Autopilot approve tools
+  without asking. A phone cannot change `autonomy`, `automaticApprovals` or
+  `verbosity`, `session.autonomy` and `session.yolo` stay refused, and so does
+  prompt text that is `/yolo` or `/autonomy`, which would do the same.
+- **No remembered model.** `rememberModelSelection` is refused. It changes the
+  model new chats on the computer start with.
+- **Model choices.** `snapshot.provider.models` is the source for fixed models.
+  `routing.options` and `routing.modes` are readable for a session that selected
+  Kupo, whose efforts and windows come from its pool.
+- **Ask Moguri.** `session.create` with `projectId: null` and
+  `reference: "moguri"`, the one command the desktop uses. The
+  `moguri.diagnostics` and `moguri.report` reads stay refused.
+- **Attachments by content.** `attachment.image.add`, `attachment.paste.add`,
+  `attachment.document.cancel` and the new `attachment.upload.add`, which takes
+  bytes and a plain file name, then routes by extension to the existing image
+  normalization, document parser or text rules. `queue.edit` may list
+  attachments and `attachment.staged` is readable. Paths, folders, GitHub
+  references and other sessions stay refused, and so does `attachment.read`.
+- **Body size.** Only the two commands that carry bytes may exceed 1 MiB, up to
+  12 MiB plus 64 KiB, after the device is authenticated.
+- **Versions.** The snapshot a phone reads carries `hostVersions`: the SDK
+  version and the installed app's version or null. Version strings only, and the
+  computer's own snapshot is unchanged.
+- **First connection.** `MoguriClient.connect({ retry: true })` keeps trying
+  when the first snapshot read misses its deadline, through the event stream's
+  existing reconnect loop. Without it `connect()` rejects as before, and the
+  `request_timeout` message no longer promises a retry that only an open event
+  stream makes.
+- **Open.** The phone snapshot stays unfiltered; trimming it is a separate
+  decision. Other slash commands a phone sends as text still run as they do on
+  the computer (D86); limiting them to the phone scope is a separate decision.
+- **Migration.** Protocol 137 adds the `phone_session_schema` marker. No stored
+  row changes. A phone's `session.configure` or attachment command cannot be
+  relabelled as older history.
+- **Reuse.** The D86 gateway, `ContextInputs` image normalization and document
+  parsers, the D105 staging and the D89 Ask Moguri chat. No new library.

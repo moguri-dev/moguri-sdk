@@ -164,6 +164,32 @@ test("a transient initial snapshot failure can authenticate the same profile wit
   } finally { t.mock.restoreAll(); client.disconnect(); await f.close(); }
 });
 
+test("a first read that misses its deadline ends connect unless the caller asked to keep trying", async (t) => {
+  // The first read's deadline, shortened as a phone client shortens it.
+  class Hurried extends MoguriClient {
+    protected override request(path: string, body?: unknown, signal?: AbortSignal, connection = this.connection): Promise<unknown> {
+      return path === "/v1/snapshot" ? super.request(path, body, signal, connection, 50) : super.request(path, body, signal, connection);
+    }
+  }
+  const f = await setupFixture(), original = globalThis.fetch;
+  let hung = 0;
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request, init?: RequestInit) => {
+    if (!String(input).endsWith("/v1/snapshot") || hung >= 2) return original(input, init);
+    hung++;
+    return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
+  });
+  const strict = new Hurried(f.service.connection), patient = new Hurried(f.service.connection);
+  try {
+    await assert.rejects(() => strict.connect(), (error: unknown) => error instanceof ClientError && error.code === "request_timeout" &&
+      !/retried/.test(error.message), "nothing retries this read, so the message must not promise it");
+    assert.equal(strict.getState().snapshot, null);
+    await patient.connect({ retry: true });
+    await waitFor(() => patient.getState().status === "connected");
+    assert.equal(hung, 2); assert.equal(patient.getState().snapshot?.sessions[0]?.id, f.sessionId);
+    assert.equal(patient.getState().error, null); assert.equal(f.requests.length, 0);
+  } finally { t.mock.restoreAll(); strict.disconnect(); patient.disconnect(); await f.close(); }
+});
+
 test("a missing profile is not a transient startup read or permission to fall back to Default", async () => {
   const f = await setupFixture(), client = new MoguriClient(f.service.connection, undefined, "generated-missing-profile");
   try {

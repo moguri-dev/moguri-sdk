@@ -116,7 +116,7 @@ export * from "./git-push.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
-import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads } from "./phone-gateway.ts";
+import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 export * from "./personas.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
 export * from "./model-recovery.ts";
@@ -141,7 +141,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
 /** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
 /** Protocol 136 (D112): a Local group chat prepares a member's worktree only when a prompt needs it (`Session.pendingRepositories`, reason `prepared`). */
-export const PROTOCOL_VERSION = 136;
+/** Protocol 137 (D113): a paired phone chooses a session's model, effort, Env and budget, starts Ask Moguri and attaches content; `attachment.upload.add`. */
+export const PROTOCOL_VERSION = 137;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -445,6 +446,8 @@ export interface ProviderState {
 }
 export interface Policy { revision: number; allowedEnvs: Controls["env"][] }
 export interface Snapshot extends PlatformSnapshot {
+  /** Set only on the snapshot a paired phone reads (D113). */
+  hostVersions?: PhoneHostVersions;
   chatTitles?: ChatTitleRecord[];
   sessionTelemetry: Record<string, SessionTelemetry>;
   protocolVersion: number;

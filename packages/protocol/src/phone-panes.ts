@@ -10,7 +10,13 @@ export const PHONE_PANE_QUERY_TYPES = [
   "session.git", "session.files", "session.file", "plan.read", "session.pr_status",
   "github.project", "github.source", "github.browse", "github.preview", "github.read",
 ] as const;
-export const PHONE_QUERY_TYPES = [...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES] as const;
+/**
+ * Protocol 137 (D113). `attachment.staged` lists what a phone's own capture produced, for the `draft.save` or `queue.edit` that keeps
+ * it. `routing.options` and `routing.modes` report the efforts, context windows and modes of a session that selected Kupo; a fixed
+ * model's are in `snapshot.provider.models`. None needs the `terminals` switch.
+ */
+export const PHONE_SESSION_QUERY_TYPES = ["attachment.staged", "routing.options", "routing.modes"] as const;
+export const PHONE_QUERY_TYPES = [...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES, ...PHONE_SESSION_QUERY_TYPES] as const;
 export type PhonePaneQueryType = (typeof PHONE_PANE_QUERY_TYPES)[number];
 /** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */
 export const PHONE_ACTIVITY_TOOL = "run_command";

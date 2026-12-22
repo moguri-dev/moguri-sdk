@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import type { Attention } from "./engagement.ts";
+import { phoneOverridesViolation, phoneSlashViolation } from "./phone-controls.ts";
 import { phonePaneCommandViolation } from "./phone-panes.ts";
 
 /**
@@ -19,14 +20,34 @@ export const PHONE_PANE_COMMAND_TYPES = [
 ] as const;
 
 /**
+ * Protocol 137 (D113): attachments a phone sends as content. None takes a path on the computer, a folder, a repository or another
+ * session. `attachment.upload.add` and `attachment.image.add` carry base64 bytes; the service checks their type and size.
+ */
+export const PHONE_ATTACHMENT_COMMAND_TYPES = ["attachment.image.add", "attachment.paste.add", "attachment.upload.add", "attachment.document.cancel"] as const;
+/** The largest command body the gateway reads for `PHONE_UPLOAD_COMMAND_TYPES`. Every other phone request stays within 1 MiB. */
+export const PHONE_UPLOAD_BODY_BYTES = 12 * 1024 * 1024 + 64 * 1024;
+export const PHONE_UPLOAD_COMMAND_TYPES: readonly string[] = ["attachment.image.add", "attachment.upload.add"];
+const PHONE_ATTACHMENT_FIELDS: Record<(typeof PHONE_ATTACHMENT_COMMAND_TYPES)[number], readonly string[]> = {
+  "attachment.image.add": ["sessionId", "expectedRevision", "queueItemId", "stage", "data", "name"],
+  "attachment.paste.add": ["sessionId", "expectedRevision", "queueItemId", "stage", "text"],
+  "attachment.upload.add": ["sessionId", "expectedRevision", "queueItemId", "stage", "data", "name", "captureId"],
+  "attachment.document.cancel": ["sessionId", "captureId"],
+};
+
+/** Protocol 137 (D113): a running session's options and content attachments. */
+export const PHONE_SESSION_COMMAND_TYPES = ["session.configure", ...PHONE_ATTACHMENT_COMMAND_TYPES] as const;
+
+/**
  * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
- * `approval.respond` with `remember`, `queue.edit` with `attachments`, `queue.add` with `client`, and `session.create` (protocol 131)
- * with anything beyond `projectId`.
+ * `approval.respond` with `remember`, `queue.add` with `client`, prompt text that is `/yolo` or `/autonomy`, and `session.create`
+ * with anything beyond `projectId`, the `overrides` of `phoneOverridesViolation` and, for a free chat, `reference: "moguri"`
+ * (protocol 137, D113). `session.configure` is further limited by `phoneControlsViolation`, which needs the session's controls.
  */
 export const PHONE_COMMAND_TYPES = [
   "session.create", "draft.save", "message.send", "queue.add", "queue.send-now", "queue.edit", "queue.reorder", "queue.remove",
   "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
   "terminal.open", "terminal.close",
+  ...PHONE_SESSION_COMMAND_TYPES,
   ...PHONE_PANE_COMMAND_TYPES,
 ] as const;
 /** Protocol 132 (D99): commands that need the gateway's `terminals` switch, which is off by default. */
@@ -66,17 +87,28 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   if (!phoneCommands.has(command.type)) return `A paired phone cannot send "${command.type}". Use Moguri on your computer for that.`;
   // Remembering an approval writes a lasting permission rule, which a phone may never change.
   if (command.type === "approval.respond" && command.remember !== undefined) return "A paired phone can allow or deny one tool call, but cannot save a permission rule.";
-  if (command.type === "queue.edit" && command.attachments !== undefined) return "A paired phone can edit the text of a queued prompt, but cannot change its attachments.";
-  // Which client queued a prompt is the gateway's provenance record, not the phone's claim.
   if (command.type === "queue.add" && command.client !== undefined) return "A paired phone can queue a prompt, but cannot name the client that sent it.";
-  // Only the project is the phone's choice, so a new session always gets the Env, model, autonomy and budget set on the computer.
-  if (command.type === "session.create") {
-    const { type: _type, projectId, ...options } = command;
-    if (projectId !== null && (typeof projectId !== "string" || !projectId) || Object.keys(options).length) {
-      return "A paired phone can start a session in an existing project or a free chat, but cannot change its defaults.";
-    }
+  if (command.type === "queue.add" || command.type === "queue.edit") {
+    const violation = phoneSlashViolation(command.text);
+    if (violation) return violation;
   }
-  // A phone terminal always opens in the session's own folder: no other root and no project script.
+  if (command.type === "session.create") {
+    const { type: _type, projectId, overrides, reference, ...options } = command;
+    if (projectId !== null && (typeof projectId !== "string" || !projectId) || Object.keys(options).length) {
+      return "A paired phone can start a session in an existing project or a free chat and choose its model, effort, Env and budget, but cannot change its other defaults.";
+    }
+    if (reference !== undefined && (reference !== "moguri" || projectId !== null)) return "A paired phone can start Ask Moguri only as a free chat.";
+    if (overrides !== undefined) return phoneOverridesViolation(overrides);
+  }
+  if (command.type === "session.configure") {
+    const { type: _type, sessionId: _sessionId, expectedRevision: _expectedRevision, controls: _controls, ...options } = command;
+    // Remembering the selection would change the model new chats on the computer start with, so a phone's choice stays in its session.
+    if (Object.keys(options).length) return "A paired phone can change a session's model, effort, Env and budget, but cannot save the choice as the default for new chats.";
+  }
+  const fields = (PHONE_ATTACHMENT_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
+  if (fields && Object.keys(command).some((key) => key !== "type" && !fields.includes(key))) {
+    return "A paired phone can attach an image, a file or pasted text by its content, but never by a path on your computer.";
+  }
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
   return phonePaneCommandViolation(command);
 }
@@ -102,6 +134,13 @@ export interface PhoneDevice {
 /** The durable device record. Only the SHA-256 digest of its bearer token is retained, never the token. */
 export interface PhoneDeviceRecord extends PhoneDevice { tokenDigest: string }
 
+/** What a paired phone learns about the computer's Moguri: version strings and nothing else (D113). */
+export interface PhoneHostVersions {
+  /** The service's SDK version, or `source` when it runs from unbuilt sources. */
+  sdk: string;
+  /** The installed Moguri app's version, or null when the service does not run inside one. */
+  app: string | null;
+}
 export interface PhoneGatewayStatus {
   revision: number;
   settings: PhoneGatewaySettings;

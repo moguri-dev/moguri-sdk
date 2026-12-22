@@ -32,9 +32,9 @@ export const documentDescriptor = (attachment: DocumentAttachment): DocumentDesc
 });
 export const ATTACHMENT_LIMITS = { count: 16, bytes: 12 * 1024 * 1024 } as const;
 export const attachmentBytes = (attachment: Attachment): number => attachment.bytes + (attachment.kind === "document" ? attachment.extractedBytes : 0);
-/** What an attachment was captured from. Clipboard content has no lasting source, so there it is the content itself. */
+/** What an attachment was captured from. Clipboard and uploaded content has no lasting source, so there it is the content itself. */
 const attachmentSource = (attachment: Attachment): string => !("source" in attachment) ? `${attachment.kind}\0${attachment.path}` :
-  ["clipboard", "paste"].includes(attachment.source.kind) ? `${attachment.kind}\0${attachment.digest}` : `${attachment.source.kind.split("-")[0]}\0${attachment.source.location}`;
+  ["clipboard", "paste", "upload"].includes(attachment.source.kind) ? `${attachment.kind}\0${attachment.digest}` : `${attachment.source.kind.split("-")[0]}\0${attachment.source.location}`;
 /**
  * Adds one capture to the attachments of a message. Content that is already there stays as it is, so a repeated click changes
  * nothing; a newer capture of the same source takes the old one's place, and so does one that replaces the attachment `replace`.
@@ -65,6 +65,12 @@ export const InputCommandSchema = Type.Union([
   Type.Object({ type: Type.Literal("attachment.file.add"), ...scope, path, mode: Type.Union([Type.Literal("text"), Type.Literal("image"), Type.Literal("document"), Type.Literal("video"), Type.Literal("auto")]), captureId: Type.Optional(id) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.document.cancel"), sessionId: id, captureId: id }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.image.add"), ...scope, data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }), name: Type.String({ minLength: 1, maxLength: 100 }) }, { additionalProperties: false }),
+  /**
+   * Protocol 137 (D113): a file sent as its bytes (canonical base64) with its own name, for a client that cannot name a path on the
+   * computer, such as a paired phone. The name's extension selects the kind as `attachment.file.add` does in `auto` mode: PDF, DOCX
+   * and XLSX become documents (up to 8 MiB), PNG, JPEG and WebP become images (up to 8 MiB), anything else is UTF-8 text (up to 128 KiB).
+   */
+  Type.Object({ type: Type.Literal("attachment.upload.add"), ...scope, data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }), name: Type.String({ minLength: 1, maxLength: 200 }), captureId: Type.Optional(id) }, { additionalProperties: false }),
   /** Text of more than 50 lines, kept as a file instead of inline text. */
   Type.Object({ type: Type.Literal("attachment.paste.add"), ...scope, text: Type.String({ minLength: 51, maxLength: 128 * 1024 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("attachment.folder.add"), ...scope, path, expectedDigest: hash, confirm: Type.Literal(true) }, { additionalProperties: false }),
