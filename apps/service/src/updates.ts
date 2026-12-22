@@ -585,6 +585,9 @@ export class ApplicationUpdates {
     if (this.closed || this.active || this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Finish original owned work or inspect its unconfirmed installation before a new install.", 409);
     const review = await this.installPreview(request.id);
     signal.throwIfAborted();
+    if (review.package === "appimage" && process.env.MOGURI_TEST_WINDOW !== "hidden" && !(request.session?.HOME && request.session.PATH && (request.session.DISPLAY || request.session.WAYLAND_DISPLAY))) {
+      throw new MoguriError("update_install_session", "Install this update from the Moguri window. Nothing else can say which display the new version opens on.", 409);
+    }
     if (review.digest !== request.expectedDigest) throw new MoguriError("update_install_review_changed", "The actual old/staged bundle bytes or destination changed. Review again before installation.", 409);
     if (this.installer || this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Another original installation was admitted during review. No duplicate helper was started.", 409);
     const value = this.read(request.id), helperDirectory = join(await realpath(this.root), `installer-${value.id}`), journal = join(helperDirectory, "journal.json");
@@ -610,7 +613,7 @@ export class ApplicationUpdates {
       const intent: UpdateInstallerIntent = { schemaVersion: 1, id: value.id, keyId: this.keyId, version: review.version, arch: value.release!.manifest.arch,
         destination: review.destination, candidate: review.candidateSibling, backup: review.backup, journal, oldBundleSha512: review.oldBundleSha512, bundleSha512: review.bundleSha512,
         servicePid: process.pid, desktopPid: request.desktopPid, runtime: { path: runtime, sha512: runtimeDigest }, helper: { path: helper, sha512: helperDigest },
-        ...(appImage ? { package: "appimage" as const, store: { path: await realpath(this.store.path), schema: Number(this.store.db.prepare("PRAGMA user_version").get()?.user_version) } } : {}) };
+        ...(appImage ? { package: "appimage" as const, session: request.session, store: { path: await realpath(this.store.path), schema: Number(this.store.db.prepare("PRAGMA user_version").get()?.user_version) } } : {}) };
       const text = JSON.stringify(intent), intentDigest = createHash("sha256").update(text).digest("hex"), intentPath = join(helperDirectory, "intent.json"), file = await open(intentPath, "wx", 0o600);
       try { await file.writeFile(text); await file.sync(); } finally { await file.close(); }
       await writeInstallJournal(journal, { schemaVersion: 1, id: value.id, intentDigest, state: "prepared", diagnostic: null });

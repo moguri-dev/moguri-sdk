@@ -1,4 +1,5 @@
 import { delimiter } from "node:path";
+import { DESKTOP_SESSION_VARIABLES, type DesktopSession } from "../../protocol/src/application-updates.ts";
 
 export const MACOS_TOOL_PATHS = ["/usr/local/bin", "/opt/homebrew/bin"] as const;
 
@@ -19,4 +20,9 @@ const LINUX_SESSION_VARIABLES = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", 
 export function hostSessionEnvironment(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> {
   if (platform !== "linux") return {};
   return Object.fromEntries(LINUX_SESSION_VARIABLES.flatMap((name) => env[name] ? [[name, env[name]]] : []));
+}
+
+/** The part of the desktop app's environment an AppImage update needs to open the new version. Undefined on hosts that open apps themselves. */
+export function desktopSession(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): DesktopSession | undefined {
+  return platform === "linux" ? Object.fromEntries(DESKTOP_SESSION_VARIABLES.flatMap((name) => env[name] ? [[name, env[name]]] : [])) : undefined;
 }

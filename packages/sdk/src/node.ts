@@ -37,6 +37,7 @@ export class ServiceUpgradeCancelled extends Error {
   constructor() { super("Service upgrade was declined. The original service, state and user terminals were left unchanged."); this.name = "ServiceUpgradeCancelled"; }
 }
 export { readDefaultStateLocation, readStateLocation, stateLocationDirectory, waitForStorageRelocation } from "../../client/src/state-location.ts";
+export { desktopSession } from "../../client/src/host-environment.ts";
 export { waitForUpdateInstallArm } from "../../../apps/service/src/update-installation.ts";
 export { LoopDelay } from "../../../apps/service/src/loop-delay.ts";
 const source = import.meta.url.endsWith(".ts");

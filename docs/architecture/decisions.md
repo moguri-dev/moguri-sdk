@@ -4012,6 +4012,11 @@ already under a project.
   source repository's numeric ID, because any repository can call a public
   reusable workflow and would sign under that workflow's name. The bundle is a
   release asset, so the check needs no GitHub API beyond the release itself.
+- **The app names its own display.** The installer opens the new version after
+  the old one quit. Chromium overwrites the environment block that
+  `/proc/<pid>/environ` shows, so the desktop sends an allowlisted set of session
+  variables with the install request. Other variables may hold secrets and are
+  refused.
 - **Reused.** `@sigstore/verify`, `@sigstore/bundle` and `@sigstore/tuf`
   (Apache-2.0), the libraries npm uses for provenance. `sigstore` itself was
   left out because it also signs. Tests sign with `@sigstore/mock`.

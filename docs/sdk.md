@@ -3391,8 +3391,11 @@ because Homebrew refreshes a tap by itself at most once a day.
 
 After actual human review, `application.updates.installPreview(id)` binds fresh
 old/new tree digests and the canonical owned packaged destination/backup.
-`install(id, review.digest, actualDesktopPid, true)` is a transient shutdown
-request, not a normal command followed by automatic reconnect. It waits up to
+`install(id, review.digest, actualDesktopPid, true, session)` is a transient shutdown
+request. For an AppImage it needs `session`, which is `desktopSession()` from
+`@moguri-dev/sdk/node`: the display, language and folder variables the new
+version opens with (`DESKTOP_SESSION_VARIABLES`), and no others. Without them it
+fails with `update_install_session`. It is not a normal command followed by automatic reconnect. It waits up to
 `UPDATE_INSTALL_REQUEST_TIMEOUT_MS` (10 minutes) because the service copies and
 verifies the whole bundle first. If its reply never reaches the client, the
 service cancels the unarmed installer and records the install as failed, so

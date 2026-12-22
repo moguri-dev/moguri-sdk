@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { bundleTreeSha512, fileSha512, verifyBundleIdentity } from "./bundle-tree.ts";
-import { desktopLaunchEnvironment } from "./linux-application.ts";
 import { installerIntent, readInstallJournal, readPrivateInstallerFile, writeInstallJournal } from "./update-installation.ts";
 import type { UpdateInstallJournal, UpdateInstallerIntent } from "../../../packages/protocol/src/index.ts";
 
@@ -135,8 +134,8 @@ async function main(): Promise<void> {
     dirname(path) !== dirname(intent.helper.path)) throw new Error("The current trusted installer/runtime lost its exact retained parent or byte identity.");
   if ((intent.package === "appimage") === (process.platform === "darwin") && process.env.MOGURI_TEST_WINDOW !== "hidden") throw new Error("This installer intent belongs to another platform.");
   const hidden = process.env.MOGURI_TEST_WINDOW === "hidden";
-  // Read while the app still runs: its display and session are gone from here once it quits.
-  const appEnvironment = intent.package === "appimage" && !hidden ? await desktopLaunchEnvironment(intent.desktopPid) : undefined;
+  const appEnvironment = hidden ? undefined : intent.session;
+  if (intent.package === "appimage" && !hidden && !appEnvironment) throw new Error("This AppImage installer does not know which display to open the new version on.");
   const previous = await readInstallJournal(intent.journal);
   if (previous.id !== intent.id || previous.intentDigest !== expectedDigest || previous.state !== "prepared") throw new Error("Installer intent was already consumed or changed. No replacement was replayed.");
   let armed = false, started = false;

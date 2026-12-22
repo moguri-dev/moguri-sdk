@@ -143,6 +143,12 @@ test("automatic checks skip a version that was rolled back, and a check the user
   assert.equal((await later.check()).status, "ready");
 });
 
+test("an AppImage is not replaced for a client that can't say which display the new version opens on", async (t) => {
+  const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")]), update = await host.check(), { review } = await host.sdk.application.updates.installPreview(update.id);
+  for (const session of [undefined, { HOME: "/home/generated", PATH: "/usr/bin" }]) await assert.rejects(host.sdk.application.updates.install(update.id, review.digest, process.pid, true, session), { code: "update_install_session" });
+  assert.deepEqual(await readFile(host.appImage), generatedAppImage("1.0.0")); assert.equal((await host.sdk.application.updates.status()).update.installable, true);
+});
+
 test("a running AppImage that was swapped underneath, or a download that changed, is not replaced", async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")]), update = await host.check();
   await writeFile(host.appImage, generatedAppImage("1.0.5")); await assert.rejects(host.sdk.application.updates.installPreview(update.id), /no longer the Moguri 1\.0\.0/);

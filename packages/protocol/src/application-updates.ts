@@ -87,9 +87,22 @@ export const isUpdateQuery = (value: { type: string }): value is UpdateQuery => 
 export type UpdateResponse = { type: "application.update.status"; update: UpdateStatus } |
   { type: "application.update.history"; updates: ApplicationUpdate[] } | { type: "application.update.read"; update: ApplicationUpdate } |
   { type: "application.update.install_preview"; review: UpdateInstallReview };
+/**
+ * What a Linux desktop session gives the app, so the new version opens on the same display with the same state folder and language. The
+ * client sends it because Chromium overwrites the environment that other processes see. Nothing else is accepted: the rest may hold secrets.
+ */
+export const DESKTOP_SESSION_VARIABLES = ["HOME", "PATH", "USER", "LOGNAME", "SHELL", "TZ", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_TIME", "LC_NUMERIC",
+  "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "DESKTOP_SESSION", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP", "XDG_CURRENT_DESKTOP",
+  "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "GTK_IM_MODULE", "XMODIFIERS", "GDK_SCALE", "GDK_DPI_SCALE",
+  "ELECTRON_OZONE_PLATFORM_HINT", "HOMEBREW_PREFIX", "MOGURI_STATE_DIR"] as const;
+export type DesktopSession = Partial<Record<typeof DESKTOP_SESSION_VARIABLES[number], string>>;
+const desktopSession = Type.Unsafe<DesktopSession>(Type.Object(Object.fromEntries(DESKTOP_SESSION_VARIABLES.map((name) => [name, Type.Optional(Type.String({ minLength: 1, maxLength: 16_384, pattern: "^[^\\u0000]*$" }))])),
+  { additionalProperties: false }));
 export const UpdateInstallRequestSchema = Type.Object({
   action: Type.Literal("update-install"), id: Type.String({ pattern: "^[a-f0-9-]{36}$" }), expectedDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
   desktopPid: Type.Integer({ minimum: 2 }), confirm: Type.Literal(true),
+  /** Required to replace an AppImage. */
+  session: Type.Optional(desktopSession),
 }, { additionalProperties: false });
 export type UpdateInstallRequest = Static<typeof UpdateInstallRequestSchema>;
 export const UpdateInstallerIntentSchema = Type.Object({
@@ -101,6 +114,7 @@ export const UpdateInstallerIntentSchema = Type.Object({
   helper: Type.Object({ path: Type.String(), sha512: hash }, { additionalProperties: false }),
   /** An AppImage is one file. Its installer also starts the new version, and puts the old one back when it does not start. */
   package: Type.Optional(Type.Literal("appimage")),
+  session: Type.Optional(desktopSession),
   /** The state database and its schema before the update. Once the new version has migrated it, the old one cannot read it. */
   store: Type.Optional(Type.Object({ path: Type.String(), schema: Type.Integer({ minimum: 0 }) }, { additionalProperties: false })),
 }, { additionalProperties: false });

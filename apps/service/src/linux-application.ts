@@ -132,15 +132,3 @@ export function shellArgument(value: string): string | null {
   if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return null;
   return /^[A-Za-z0-9_/.:=@%+,-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
-
-/**
- * The environment the user's own session gave the desktop app, so the new version opens on the same display. The AppImage runtime's
- * variables describe the old mount and are left out.
- */
-export async function desktopLaunchEnvironment(desktopPid: number): Promise<NodeJS.ProcessEnv> {
-  const entries = (await readFile(`/proc/${desktopPid}/environ`, "utf8")).split("\0").flatMap((entry) => { const at = entry.indexOf("="); return at > 0 ? [[entry.slice(0, at), entry.slice(at + 1)]] : []; });
-  const env: NodeJS.ProcessEnv = Object.fromEntries(entries);
-  if (!env.HOME || !env.PATH) throw new Error("The running app's environment could not be read, so Moguri could not reopen after the update.");
-  for (const name of ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "NODE_OPTIONS"]) delete env[name];
-  return env;
-}
