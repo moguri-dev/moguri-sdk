@@ -46,7 +46,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { localRootsOverlap } from "./project-clone.ts";
 import { repositoryIdentity } from "./project-identity.ts";
 import { RepositoryCreateFailure } from "./repository-creation.ts";
-import { asksForPublicRepository, CreateRepositorySchema, REPOSITORY_CREATION_TOOL, repositoryCreationFacts, repositoryCreationOpen, type CreateRepositoryInput, type RepositoryCreation } from "../../../packages/protocol/src/repository-creation.ts";
+import { asksForPublicRepository, CreateRepositorySchema, REPOSITORY_CREATION_TOOL, repositoryCreationFacts, repositoryCreationOpen, type CreatedRepository, type CreateRepositoryInput, type RepositoryCreation } from "../../../packages/protocol/src/repository-creation.ts";
 import { planProfileImport, previewProfileImport, type ProfileImportSource } from "./profile-imports.ts";
 import { nativeCandidateRootGrant } from "./native-candidate-identity.ts";
 import { captureRemoteCheckpoint, inspectRemoteCheckpointRewind, runRemoteCheckpointRewind, type RemoteCheckpointScope } from "./remote-checkpoint-workspace.ts";
@@ -2533,8 +2533,7 @@ export class ControlPlane extends EventEmitter {
         fromProjectId: session.projectId, diagnostic: null, revision: 0, requestedAt: now, updatedAt: now }, {});
       try {
         const repository = await this.platform.repositoryCreator.create(this.repositoryCreationCwd(creation), creation, run.abort.signal);
-        creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository,
-          diagnostic: repository.private === (creation.visibility === "private") ? null : `GitHub created ${repository.fullName} as ${repository.private ? "private" : "public"}, not ${creation.visibility} as approved.` });
+        creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository, diagnostic: this.repositoryVisibilityMismatch(creation, repository) });
         if (creation.diagnostic) return answer(this.recordRepositoryCreation(creation, { status: "failed" }));
       } catch (error) {
         const failure = error instanceof RepositoryCreateFailure ? error : new RepositoryCreateFailure(null, error instanceof Error ? error.message : "The request to GitHub failed.");
@@ -2543,6 +2542,11 @@ export class ControlPlane extends EventEmitter {
       }
       return answer(await this.continueRepositoryCreation(creation, run.abort.signal));
     } finally { this.repositoryCreationWork.delete(session.id); }
+  }
+  /** The user approved one visibility. A repository that came out different is reported before anything else happens to it. */
+  private repositoryVisibilityMismatch(creation: RepositoryCreation, repository: CreatedRepository): string | null {
+    return repository.private === (creation.visibility === "private") ? null :
+      `GitHub created ${repository.fullName} as ${repository.private ? "private" : "public"}, not ${creation.visibility} as approved. Change it on GitHub or dismiss this request; retry continues with it as it is.`;
   }
   /** gh and git run in a folder that exists whatever state the new folder is in. */
   private repositoryCreationCwd(creation: RepositoryCreation): string {
@@ -2587,7 +2591,8 @@ export class ControlPlane extends EventEmitter {
               `${creation.owner}/${creation.name} exists on GitHub but is older than this request, so it was not created here and is not used. Ask again with another name.` });
             return;
           }
-          creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository: found, diagnostic: null });
+          creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository: found, diagnostic: this.repositoryVisibilityMismatch(creation, found) });
+          if (creation.diagnostic) { this.recordRepositoryCreation(creation, { status: "failed" }); return; }
         } catch (error) {
           if (!(error instanceof MoguriError)) console.error("Looking up a requested repository failed:", error);
           this.recordRepositoryCreation(creation, { status: "unconfirmed", step: "create", diagnostic: `GitHub could not be asked whether ${creation.owner}/${creation.name} exists: ${error instanceof Error ? error.message : "unknown error"}`.slice(0, 2000) });
@@ -5306,6 +5311,7 @@ export class ControlPlane extends EventEmitter {
         this.revision(creation.revision, command.expectedRevision);
         if (this.repositoryCreationWork.has(session.id) || !["failed", "unconfirmed"].includes(creation.status)) throw new MoguriError("repository_creation_state", "This repository request is running or already finished. Nothing was changed.", 409);
         if (command.action === "dismiss") return finish([this.repositoryCreationEvent({ ...creation, status: "dismissed", diagnostic: creation.diagnostic })], { id: creation.id });
+        if (!repositoryCreationOpen(creation)) throw new MoguriError("repository_creation_state", "GitHub did not create this repository, so there is nothing left to retry. Ask again in the chat, or dismiss this request.", 409);
         await this.retryRepositoryCreation(session.id, owner?.signal ?? AbortSignal.timeout(5 * 60_000));
         return finish([], { id: creation.id });
       }

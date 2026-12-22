@@ -154,6 +154,15 @@ test("a chat under project X creates a private repository after one stated appro
     assert.deepEqual(after.projectConfigurations.find((value) => value.projectId === from), before.projectConfigurations.find((value) => value.projectId === from));
     assert.equal(sessionRepositoryCreation(session(), after)?.needsUser, false);
     assert.deepEqual(sessionRepositoryCreation(session(), after)?.facts.slice(0, 1), ["GitHub: the private repository generated-owner/generated-repo exists (https://github.com/generated-owner/generated-repo)."]);
+    // Removing the new project takes the chat that lives in it along; X stays, also after a restart.
+    await sdk.projects.remove(created.id, true, (await sdk.projects.configuration(created.id)).configuration.revision);
+    assert.deepEqual([fixture.service.controller.snapshot().sessions.some((value) => value.id === fixture.sessionId), fixture.service.controller.snapshot().projects.map((value) => value.id)], [false, [from]]);
+    const options = { stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
+      platform: { terminal: { defaultRoot: fixture.home, vault: fixture.terminalVault }, github: { runProgram: github.program } } };
+    sdk.disconnect(); await fixture.service.close();
+    const service = await startService(options);
+    try { assert.deepEqual(service.controller.snapshot().projects.map((value) => value.id), [from]); assert.equal(existsSync(target), true, "the folder is never deleted"); }
+    finally { await service.close(); }
   } finally { await close(); }
 });
 
@@ -238,7 +247,7 @@ test("when a later step fails the user is told exactly what exists, retry finish
     assert.match(result.text, /is not set up yet/);
     assert.match(result.text, /Project: not added to Moguri yet/);
     const shown = sessionRepositoryCreation(session(), fixture.service.controller.snapshot())!;
-    assert.deepEqual([shown.needsUser, shown.project, shown.facts.at(-1)], [true, null, "Chat: not moved."]);
+    assert.deepEqual([shown.needsUser, shown.canRetry, shown.project, shown.facts.at(-1)], [true, true, null, "Chat: not moved."]);
     assert.equal(session().projectId, from);
     assert.equal(repositoryCreationOpen(failed), true);
     // The chat cannot start a second repository while the first one is unfinished.
@@ -266,9 +275,10 @@ test("a request GitHub refused creates nothing, and a dismissed request leaves w
     assert.deepEqual([refused.step, refused.repository, repositoryCreationOpen(refused)], ["create", null, false]);
     assert.match(refused.diagnostic ?? "", /HTTP 422/);
     assert.equal(existsSync(join(fixture.directory, "generated-taken")), false, "no folder is made for a repository that was not created");
-    await retry();
-    assert.deepEqual([session().repositoryCreation?.status, session().repositoryCreation?.repository, github.creates().length], ["failed", null, 1], "a retry only looks; it never sends the request again");
-    assert.match(session().repositoryCreation?.diagnostic ?? "", /did not create one/);
+    const shown = sessionRepositoryCreation(session(), fixture.service.controller.snapshot())!;
+    assert.deepEqual([shown.needsUser, shown.canRetry, shown.facts[0]], [true, false, "GitHub: generated-owner/generated-taken was not created."]);
+    await assert.rejects(() => retry(), /nothing left to retry/);
+    assert.deepEqual([session().repositoryCreation?.status, github.requests.length], ["failed", 2], "a refused request is never sent or looked up again");
     github.control.create = "ok"; github.control.git = "init";
     await fixture.send("Create the generated dismissed one."); await approve();
     const failed = await creation("failed"); await settled();

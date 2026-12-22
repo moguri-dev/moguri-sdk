@@ -2990,6 +2990,41 @@ existing project. All three require a settled root chat without a parent. The
 service moves chats automatically when the project already exists, or when the
 profile saved `interactions.confirmRepositoryImport: false`.
 
+Protocol 137 lets a chat bootstrap a project
+([D114](architecture/decisions.md#d114-a-chat-that-creates-a-repository-becomes-a-chat-of-that-project),
+`docs/architecture/repository-creation.md`). When the user asks a chat for a new
+repository, the agent calls the `create_repository` tool. Moguri always asks
+first, and the approval states the owner, the name and the visibility. The
+repository is private unless the user's own prompt says "public". Moguri then
+sets up the local folder, adds it as a project and moves the chat under it when
+the turn ends, whether the chat was free or under another project. The other
+project is left as it is.
+
+- `Session.repositoryCreation` is the chat's request: what was approved, its
+  `status` and `step`, and exactly what exists (`repository`, `prepared`,
+  `projectId`).
+- `sessionRepositoryCreation(session, snapshot)` returns `{ creation, project,
+  facts, needsUser, canRetry }`, or `null` when there is nothing to show.
+  `facts` are four plain lines: GitHub, folder, project, chat.
+- `sessions.retryRepositoryCreation(sessionId)` runs only the steps that are
+  still missing. It never creates a second repository.
+- `sessions.dismissRepositoryCreation(sessionId)` closes a stopped request.
+  Nothing that exists is deleted.
+- `isRepositoryCreationCall(call)` tells a client that a pending approval is
+  this tool, from Moguri's own loop or from an agent harness.
+- The transcript gets a notice message, "Moved to project NAME.", so a client
+  needs no code to show the move. The chat keeps its ID, history, attachments,
+  queue, draft and usage.
+
+```ts
+const shown = sessionRepositoryCreation(session, snapshot);
+if (shown?.needsUser) {
+  // Show shown.facts and shown.creation.diagnostic, then let the user choose.
+  if (shown.canRetry) await sdk.sessions.retryRepositoryCreation(session.id);
+  else await sdk.sessions.dismissRepositoryCreation(session.id);
+}
+```
+
 ```ts
 const general = await sdk.sessions.create(null);
 const { preview } = await sdk.suggestions.preview(general.id!);

@@ -1,7 +1,7 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
-import { repositoryCreationFacts, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
+import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
@@ -71,14 +71,16 @@ export function sessionRepositoryProposal(session: Session | null | undefined, s
 }
 /**
  * Protocol 137 (D114): what to show for a chat's request for a new repository: plain statements of what exists, the project it became
- * and whether the user can retry or dismiss it. Null when the chat never asked or the request was dismissed.
+ * and whether it waits for the user. `needsUser` means it stopped and can be dismissed; `canRetry` that the remaining steps can also be
+ * run again (not when GitHub refused to create the repository). Null when the chat never asked or the request was dismissed.
  */
 export function sessionRepositoryCreation(session: Session | null | undefined, snapshot: Pick<Snapshot, "projects"> | null | undefined):
-  { creation: RepositoryCreation; project: Project | null; facts: string[]; needsUser: boolean } | null {
+  { creation: RepositoryCreation; project: Project | null; facts: string[]; needsUser: boolean; canRetry: boolean } | null {
   const creation = session?.repositoryCreation;
   if (!creation || !snapshot || creation.status === "dismissed") return null;
   const project = snapshot.projects.find((value) => value.id === creation.projectId) ?? null;
-  return { creation, project, facts: repositoryCreationFacts(creation, project?.name), needsUser: ["failed", "unconfirmed"].includes(creation.status) };
+  const needsUser = ["failed", "unconfirmed"].includes(creation.status);
+  return { creation, project, facts: repositoryCreationFacts(creation, project?.name), needsUser, canRetry: needsUser && repositoryCreationOpen(creation) };
 }
 export const attachmentStatus = (attachment: Attachment): string => attachment.kind !== "document" ? attachment.kind :
   `${attachment.format.toUpperCase()} / ${attachment.summary.status} / ${attachment.format === "pdf" ? `${attachment.summary.pages} pages` : attachment.format === "xlsx" ? `${attachment.summary.sheets.length} sheets, ${attachment.summary.cells} cells` : `${attachment.summary.sections} sections, ${attachment.summary.tables} tables`}`;

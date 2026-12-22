@@ -10,6 +10,10 @@ or after the user saved the "don't ask again" preference.
 This is a real rebind, not a client-side grouping. The service records which
 project now owns the chat, and the next turn runs in the repository root.
 
+A chat that creates a brand-new repository because the user asked for one is a
+separate path with its own approval, and it also works for a chat that is
+already under a project: see `repository-creation.md` (protocol 137, D114).
+
 ## Authority and reuse
 
 The local control plane is authoritative. TUI, desktop and SDK clients read

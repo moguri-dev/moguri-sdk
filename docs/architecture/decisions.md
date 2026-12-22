@@ -3806,3 +3806,50 @@ created with `lazyRepositories`.
   member up front.
 - **Reuse.** The D97/D101 group worktrees and the D111 project naming. No new
   library.
+
+## D114. A chat that creates a repository becomes a chat of that project
+
+**Decision, 2026-12-22.** Owner request. Protocol 137. Extends chat repository
+binding (protocol 105, `chat-repository-binding.md`, where a Home chat moves
+under a repository it wrote into) to new repositories and to chats that are
+already under a project. The number D113 belongs to the phone session options
+change.
+
+- **Why.** The owner wants Moguri to bootstrap projects: a chat that creates a
+  repository because the user asked should end up under that project.
+- **One reviewed tool.** `create_repository { owner, name, visibility, folder?,
+  description? }`, in Moguri's own loop and in the `moguri_session` MCP server.
+  The service creates the repository itself. Nothing is read from model text or
+  command output, so a clone, a fork or `git init` in a scratch folder never
+  moves a chat. `gh repo create` through `run_command` still asks (D90) but does
+  not move the chat.
+- **It always asks.** No autonomy level, allow rule, automatic approval or
+  remembered approval skips the question, and it cannot be remembered. Owner,
+  name and visibility are required arguments, so the approval always states
+  them. Deny rules still win.
+- **Private by default.** `public` is denied by policy unless the user's own
+  text for the running turn says "public" (the D111 rule for whose words
+  count).
+- **What happens.** GitHub repository, then `git init` and `origin` in the
+  local folder, then the project (the `project.add` checks), then the move at
+  the next queue pump. Nothing is committed or pushed.
+- **What moves.** The same chat with its history, attachments, queue, draft and
+  usage. The running turn finishes first. A chat under project X leaves X; X,
+  its branch and its worktree are not touched. Ordinary Local children in the
+  same project move along.
+- **Said in the chat.** `session.project_bound` with `creationId` adds the
+  notice "Moved to project NAME." to the transcript, so every client shows it.
+- **Failure.** `Session.repositoryCreation` records each step, so a failure says
+  exactly what exists. `session.repository.creation` retries the missing steps
+  or dismisses the request. A create request without an answer is only looked
+  up, never sent again, also after a restart. Nothing is deleted automatically.
+- **Phone.** A paired phone can deny the approval but cannot allow it, and
+  cannot retry or dismiss a request.
+- **Not included.** Group chats, child chats, Sandbox and Remote chats, a group
+  orchestrator, board task runs and chats linked to a pull request or a task
+  are refused. Publishing a folder that already is a project stays with
+  `gh repo create --source`. Project X cannot be removed while a chat that moved
+  out of it still exists.
+- **Reuse.** The GitHub CLI's credentials through `runProgram`, the protocol
+  105 move, the `project.add` checks and the D111 reading of the user's own
+  text. No new library.
