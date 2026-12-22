@@ -38,8 +38,8 @@ test("private SSH console uses the real Remote root and independent authenticate
   try {
     assert.notEqual(f.owner.pid, f.frontPid); assert.notEqual(f.frontPid, process.pid);
     const first = await f.openTerminal(f.peer);
-    const read = await output(f, f.peer, first.terminal, "GENERATED_REMOTE_CONSOLE_READY");
-    assert.match(read.data, new RegExp(f.workspace.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    // The shell prints its folder after the ready line, so a read right after that line can miss it.
+    const read = await output(f, f.peer, first.terminal, f.workspace);
     assert.equal(read.terminal.binding?.root, f.workspace); assert.equal(read.terminal.ownerId, f.owner.id);
     assert.notEqual(read.terminal.pid, f.owner.pid); assert.notEqual(read.terminal.pid, f.frontPid);
     await f.peer.request({ action: "input", terminalId: first.terminal.id, bindingDigest: f.intent.binding.digest, data: "GENERATED_REMOTE_INPUT\n" });
