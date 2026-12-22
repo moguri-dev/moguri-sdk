@@ -1,7 +1,9 @@
 import { getSupportedThinkingLevels, hasApi, normalizeContext, type Api, type Context, type Model, type Message } from "@earendil-works/pi-ai";
 import { clampMaxTokensToContext, DEFAULT_THINKING_BUDGETS, MIN_ANSWER_TOKENS } from "@earendil-works/pi-ai/api/simple-options";
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { modelContextWindows, supportsModelContextWindow, MoguriError, type KupoMode, type ModelInfo, type ModelOptions, type ModelWindowCapability, type ThinkingEffort } from "../../../packages/protocol/src/index.ts";
+import { modelContextWindows, MoguriError, type KupoMode, type ModelOptions, type ModelWindowCapability, type ThinkingEffort } from "../../../packages/protocol/src/index.ts";
+import { validateModelOptions } from "@moguri-dev/decision";
+export { validateModelOptions };
 
 export const CONTEXT_HEADROOM = 4096;
 export function supportedThinking(model: Model<Api>): ThinkingEffort[] {
@@ -40,13 +42,6 @@ export function validateKupoThinking(model: Model<Api>, mode: KupoMode, effort: 
     mode === "savings" && !["low", "medium", "high"].includes(effort)) {
     throw new MoguriError("routing_effort", "This mode has no exact qualified thinking option on the actual prepared transport. Kupo never chooses Max, Performance uses High or xhigh and Savings never exceeds High; no alias, clamp, paid request or fallback was dispatched.", 409);
   }
-}
-export function validateModelOptions(model: (ModelWindowCapability & Pick<ModelInfo, "thinkingLevels">) | undefined, options: ModelOptions | undefined): void {
-  if (!options) return;
-  if (!model) throw new MoguriError("model_options", "Choose an available model before configuring its context or thinking.");
-  if (options.contextWindow !== undefined && options.contextWindow > model.contextWindow) throw new MoguriError("model_context", "The working context cannot exceed the selected model's supported maximum.");
-  if (options.contextWindow !== undefined && !supportsModelContextWindow(model, options.contextWindow)) throw new MoguriError("model_context", "This working window is not supported by the selected model. Use a whole-token ceiling within its allowed range or an actual provider-declared window; saved settings and history were preserved.", 409);
-  if (options.thinkingEffort !== undefined && !model.thinkingLevels?.includes(options.thinkingEffort)) throw new MoguriError("model_thinking", "This thinking effort is not supported by the selected model's actual transport. No fallback was applied.");
 }
 export const estimateMessageContext = (messages: readonly Message[]): number => messages.reduce((total, message) => total + estimateMessageTokens(message), 0);
 // A retained report may describe an older prefix; it cannot lower current request sizing.

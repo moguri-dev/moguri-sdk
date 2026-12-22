@@ -72,7 +72,7 @@ import {
   interruptedSessions, type SessionInterruption,
   RECOVERY_DELAYS_MS, type ModelFailure, type RecoveryCycle,
   concreteKupoModes, kupoModes, kupoThinking, type KupoModeAvailability, type KupoOptionsReport, type ModelOptions,
-  defaultKupoAutomaticLimits, defaultKupoWorkflows, kupoPlanModelIds, type AutomaticKupoSettings, type KupoMode, type KupoWorkflowId, kupoRuleMode, kupoWorkflowAllowed, kupoWorkflowIds, kupoWorkflowNames, type KupoWorkflowAvailability,
+  defaultKupoAutomaticLimits, defaultKupoWorkflows, kupoPlanModelIds, type AutomaticKupoSettings, kupoWorkflowIds, kupoWorkflowNames,
   type RoutingResponseReservation,
   ordinarySolverStep,
   OwnedModelTransportSchema, type OwnedModelTransport,
@@ -140,6 +140,7 @@ import { isModelReadinessReportCurrent, modelReadinessTargetsMatch, ModelReadine
   type ModelReadinessCollectionInput, type ModelReadinessReport } from "../../../packages/protocol/src/model-readiness.ts";
 import type { ModelReadinessTargetQuery, ModelReadinessBinding, ModelReadinessTransportRequest } from "../../../packages/protocol/src/model-readiness-transport.ts";
 import { RemoteRuntime, remoteFingerprint, remoteRootLease, remoteRootQuarantined } from "./remote.ts";
+import { kupoWorkflowAvailability, routedWorkflows, type AutomaticPool } from "@moguri-dev/decision";
 import { automaticPlan, automaticPool, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, kupoAvailability, kupoPool, routingPlan, ROUTER_PROMPT } from "./routing.ts";
 import { reportedModelUsage, modelOutputExceeded } from "./budgets.ts";
 import { McpKeychain } from "./gateway.ts";
@@ -251,28 +252,6 @@ interface Run {
   /** An external harness (Claude Code, Codex) owns model calls and tools; Moguri owns approvals, records and cancellation. */
   agent?: { harness: AgentHarness; root: string; readOnly: boolean; binding: AgentSessionBinding | null; template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">;
     expected: { nativeSessionId: string; resumed: boolean } | null; processStepId: string; pid?: number; steps: Set<string>; unapproved?: true; hosted?: Set<string>; limit?: HarnessLimitReport };
-}
-/** Workflows the classifier may choose for this request under a mode (D56): allowed by the mode and settings, with eligible pairs. */
-function routedWorkflows(policy: AutomaticKupoSettings, pool: ReturnType<typeof automaticPool>, mode: KupoMode): KupoWorkflowId[] {
-  return kupoWorkflowIds.filter((id) => kupoWorkflowAllowed(kupoRuleMode(mode), id, policy.workflows) && (id === "single" ||
-    (id === "cascade" ? pool.cascadePairs.length > 0 : id === "critique" ? pool.critiquePairs.length > 0 : pool.council !== null)));
-}
-/** Which workflows a mode can run with this exact pool (D56), ignoring the size of a particular request. */
-function kupoWorkflowAvailability(policy: AutomaticKupoSettings, pool: ReturnType<typeof automaticPool>, mode: KupoMode): KupoWorkflowAvailability[] {
-  const rule = kupoRuleMode(mode), name = kupoModes.find((entry) => entry.id === mode)!.name, workflows = policy.workflows;
-  return kupoWorkflowIds.map((id): KupoWorkflowAvailability => {
-    if (id === "single") return { id, available: true, reason: pool.candidates.length === 1 ? "Runs the only qualified model directly." : "The classifier picks one qualified model." };
-    if (!kupoWorkflowAllowed(rule, id, defaultKupoWorkflows())) return { id, available: false, reason: `${name} does not use ${kupoWorkflowNames[id]}.` };
-    if (!kupoWorkflowAllowed(rule, id, workflows)) return { id, available: false, reason: "Switched off in Kupo settings." };
-    if (pool.candidates.length < 2) return { id, available: false, reason: "Needs at least two qualified models." };
-    if (id === "cascade") return pool.cascadePairs.length ? { id, available: true, reason: `${pool.cascadePairs.length} draft and escalation pair${pool.cascadePairs.length === 1 ? "" : "s"}.`,
-      pairs: pool.cascadePairs.map((pair) => [pair.modelId, pair.escalationId]) } : { id, available: false, reason: "Needs a model in a cheaper class than another (economy, standard, frontier), or a reviewed pair." };
-    if (id === "critique") return pool.critiquePairs.length ? { id, available: true, reason: `${pool.critiquePairs.length} draft and critic pair${pool.critiquePairs.length === 1 ? "" : "s"} from different AI labs.`,
-      pairs: pool.critiquePairs.map((pair) => [pair.modelId, pair.criticId]) } : { id, available: false, reason: "Needs models from two different AI labs (within any chosen lab pairs), or a reviewed lineage pair." };
-    const size = (workflows ?? defaultKupoWorkflows()).council.size;
-    return pool.council ? { id, available: true, reason: `${size} models from different AI labs; ${pool.council.members.length} eligible models.`, modelIds: pool.council.members.map((member) => member.modelId) } :
-      { id, available: false, reason: `Needs ${size} qualified models from ${size} different known AI labs (within any chosen labs).` };
-  });
 }
 export interface ProfileHooks {
   extendCommit(profileId: string, events: EventInput[]): EventInput[];
@@ -4325,7 +4304,7 @@ export class ControlPlane extends EventEmitter {
     return Boolean(model && !model.synthetic && !isAgentHarnessModel(model));
   }
   private async automaticCompactionBoundary(run: Run, request: Extract<WorkerRequest, { kind: "boundary" }>, estimatedTokens: number,
-    pool: ReturnType<typeof automaticPool>, routing?: RoutingTurn): Promise<boolean> {
+    pool: AutomaticPool<ModelInfo>, routing?: RoutingTurn): Promise<boolean> {
     const session = this.session(run.sessionId), authority = this.automaticCompactionAuthority(session);
     if (!authority || authority.policy.scope !== "kupo" || !session.controls.kupoMode ||
       !["agent", "side"].includes(session.kind) || run.kupo && run.kupo.phase !== "draft" || contextHasImages(this.context(session.id))) return false;

@@ -15,3 +15,4 @@ export function workerImagePayload(protocol: number): Promise<WorkerImagePayload
 export function verifyPrebuiltWorkerImage(options: {
   archive: string; receipt: string; digest: string; payload: WorkerImagePayload; directory: string; signal?: AbortSignal;
 }): Promise<{ image: OciImage; receipt: Record<string, unknown> }>;
+export function workerManifest(text: string): string;

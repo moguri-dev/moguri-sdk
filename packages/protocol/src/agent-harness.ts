@@ -1,13 +1,9 @@
 import { Type, type Static } from "typebox";
 import type { PublicMessage } from "./index.ts";
+import { AGENT_HARNESSES, agentHarnessOf, isAgentHarnessModel, type AgentHarness } from "@moguri-dev/decision/shared";
+export { AGENT_HARNESSES, agentHarnessOf, isAgentHarnessModel };
+export type { AgentHarness };
 
-/**
- * External agent harnesses (Claude Code, Codex) run the user's own installed CLI. The harness owns its
- * model calls and tool execution; Moguri owns sessions, approvals, cancellation records and history.
- * See docs/architecture/agent-harnesses.md.
- */
-export const AGENT_HARNESSES = ["claude-agent", "codex-agent", "antigravity-agent", "gemini-agent"] as const;
-export type AgentHarness = typeof AGENT_HARNESSES[number];
 export const AgentHarnessSchema = Type.Union([Type.Literal("claude-agent"), Type.Literal("codex-agent"), Type.Literal("antigravity-agent"), Type.Literal("gemini-agent")]);
 export const AgentTransportSchema = Type.Union([Type.Literal("sdk"), Type.Literal("stream-json"), Type.Literal("app-server"), Type.Literal("acp")]);
 export type AgentTransport = Static<typeof AgentTransportSchema>;
@@ -78,9 +74,4 @@ const HARNESS_LABELS: Record<AgentHarness, { name: string; product: string }> = 
   "gemini-agent": { name: "Gemini CLI Agent", product: "Gemini CLI" },
 };
 export const agentHarnessName = (harness: AgentHarness) => HARNESS_LABELS[harness].name;
-export const agentHarnessOf = (modelId: string | null | undefined): AgentHarness | null =>
-  AGENT_HARNESSES.find((harness) => modelId?.startsWith(`${harness}.`)) ?? null;
-/** Harness models are selectable chat sessions only, never naming, compaction, routing or helper models. */
-export const isAgentHarnessModel = (model: { id: string; source?: string } | null | undefined): boolean =>
-  Boolean(model && ((AGENT_HARNESSES as readonly string[]).includes(model.source ?? "") || agentHarnessOf(model.id)));
 export const agentHarnessProduct = (harness: AgentHarness) => HARNESS_LABELS[harness].product;
