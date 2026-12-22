@@ -38,7 +38,7 @@ export { sandboxHostEnvironment } from "../../../apps/service/src/sandbox-runtim
 export { startService } from "../../../apps/service/src/server.ts";
 export type { IntakeClock } from "../../../apps/service/src/session-intake.ts";
 export type { WorkspaceFinish } from "../../../apps/service/src/session-workspace.ts";
-export { EventStore, digest } from "../../../apps/service/src/store.ts";
+export { EventStore, digest, protocol137SchemaMarkers } from "../../../apps/service/src/store.ts";
 export { ToolSuggestionAutomation } from "../../../apps/service/src/tool-suggestion-automation.ts";
 export { effectiveTools } from "../../../apps/service/src/tools.ts";
 export { hdiutilDriver } from "../../../apps/service/src/virtual-disk.ts";
@@ -55,7 +55,7 @@ export type { UpdateManifest } from "../../protocol/src/application-updates.ts";
 export { hasBackgroundServiceHistory } from "../../protocol/src/application.ts";
 export { validateSpeechWav } from "../../protocol/src/audio.ts";
 export { hasNativeCandidateIdentityHistory } from "../../protocol/src/candidate-workspaces.ts";
-export { PHONE_PANE_COMMAND_TYPES } from "../../protocol/src/phone-gateway.ts";
+export { PHONE_PANE_COMMAND_TYPES, PHONE_SESSION_COMMAND_TYPES } from "../../protocol/src/phone-gateway.ts";
 export type { CompoundSettings } from "../../protocol/src/compound.ts";
 export { hasGithubPrCiHistory } from "../../protocol/src/github-workflows.ts";
 export type { GithubScope } from "../../protocol/src/github-workflows.ts";
