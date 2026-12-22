@@ -227,7 +227,11 @@ export class MoguriClient {
     try {
       const snapshot = await this.request("/v1/snapshot", undefined, undefined, connection);
       if (this.disposed || generation !== this.generation || connection !== this.connection) return;
-      if (!isSnapshot(snapshot, this.profileId)) throw new ClientError("protocol_incompatible", "The service protocol is incompatible. Update both clients.");
+      if (!isSnapshot(snapshot, this.profileId)) {
+        const served = isRecord(snapshot) && typeof snapshot.protocolVersion === "number" ? snapshot.protocolVersion : null;
+        throw new ClientError("protocol_incompatible", `The service protocol is incompatible. ${served !== null && served !== PROTOCOL_VERSION ?
+          `The service speaks protocol ${served}; this client speaks protocol ${PROTOCOL_VERSION}.` : `Its snapshot is not valid for protocol ${PROTOCOL_VERSION} and profile ${this.profileId}.`} Run the service and every client from the same @moguri-dev/sdk release. connectMoguri from @moguri-dev/sdk/node reviews the mismatch and can restart an older service; update the app on the older side otherwise.`);
+      }
       const projects = new Set(snapshot.projects.map((project) => project.id));
       const sessions = new Set(snapshot.sessions.map((session) => session.id));
       if (this.state.snapshot && snapshot.seq < this.state.snapshot.seq) { this.refreshAgain = true; return; }

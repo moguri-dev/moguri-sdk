@@ -2389,6 +2389,13 @@ an unapproved install notice is not proof that its postinstall ran.
 | `@moguri-dev/sdk/react` | Renderer-independent `useMoguri` subscription and `useLiveQuery` hooks |
 | `@moguri-dev/sdk/mcp` | The single outward native MCP server, bound to one session |
 
+`npm run verify:starter` packs the package, installs the archive into an empty
+folder outside the checkout with no registry token and no install-script
+approval, copies `examples/starter` out of the installed package, type-checks
+it and runs its demo in a real terminal. It types the approval answer and
+Ctrl+C, and checks the stream, the proposed diff, a denial that leaves the file
+unchanged and a turn that ends `stopped`.
+
 `npm run verify:sdk` packs and installs into a separate temporary consumer,
 type-checks all four entrypoints without the repository's tsconfig, and runs an
 embedded service with real vector retrieval and native MCP discovery. It also
@@ -2488,6 +2495,21 @@ provider/MCP/native PTY runtime; `createRuntime` explicitly loads its packaged
 `runtime.mjs` entry. Default provider initialization
 uses Moguri's OS-keychain backend; generated providers are injected only in tests.
 
+`createRuntime({ stateDir, secrets: "memory" })` never opens the OS keychain.
+It generates the store key in the process, keeps every credential namespace
+(models, MCP, terminals, remote and sandbox runs, telemetry, integrations,
+dependency registries) in memory for each profile, and starts GitHub Copilot
+signed out; a Copilot sign-in is refused with `provider_secrets`. Secret
+backends and a `retentionKey` you pass yourself are kept. The store key is gone
+when the process exits, so the runtime marks the directory and both secrets
+modes refuse to open it again without that key: use a new directory per run.
+The default is `secrets: "os-keychain"`. When the keychain cannot be opened or
+read, startup fails with the platform's cause and names this option.
+A `connectMoguri({ stateDir, autoStart: false })` for a directory that no
+service owns fails with `No Moguri service is running for <dir>` (code
+`ENOENT`). [Build your own app on the SDK](standalone.md) is the contract for
+third-party apps, and `examples/starter` in the package is a runnable one.
+
 ## Shared capability APIs
 
 | Facade | Operations and boundaries |
@@ -2509,7 +2531,7 @@ uses Moguri's OS-keychain backend; generated providers are injected only in test
 | `prices` | Originating-provider API-equivalent references, exact model/name matches and explicit official public refresh; no inference, authentication, historical repricing or billed-cost claim. |
 | `cache` | Local plan inspection, explicit metadata-sharing consent, integrity-verified archive preparation and script-free managed install. |
 | `linear` | Optional team-scoped read-only page import, status and user-only OS-keychain credential setup. |
-| `sessions` | Revisioned controls/modelOptions, local context preview, rename/mode/pin/unread/group/attach/delete, explicit side/agent children and work-item/verified-PR context. Side sessions cannot acquire write authority. |
+| `sessions` | Revisioned controls/modelOptions, local context preview, rename/mode/pin/unread/group/attach/delete, explicit side/agent children and work-item/verified-PR context. Side sessions cannot acquire write authority. `stop(sessionId)` requests cancellation of the running turn; the turn then finishes with outcome `stopped`. |
 | `projects` | Configuration, ordered folders/color, atomic reorder, relocation/removal, scoped Git/source reads, reviewed MCP imports and explicit default-file publication. |
 | `prompts` / `DraftEditor` | Copy queued/sent text, revisioned editing and explicit held release. `send("queue", true)` returns the admitted queue ID without starting work. |
 | `commands` | Service-owned slash intake through `submit`; archived `restore` preserves its saved draft. `read/claim/choose/complete` bind original input, root and private client ownership. `attach` supplies real UI handlers; `detachAll` awaits teardown without replay. |

@@ -192,6 +192,10 @@ jobs:
           MOGURI_TEST_TIME_SCALE: "4"
           MOGURI_LATENCY_BUDGETS: report
           MOGURI_LATENCY_REPORT: ${{ runner.temp }}/verify-sdk-latency.jsonl
+      # The README quick start from the packed tarball, in a clean folder outside the checkout.
+      - run: npm run verify:starter
+        env:
+          MOGURI_TEST_TIME_SCALE: "4"
       - if: always()
         run: npm run test:latency
         env:

@@ -428,6 +428,8 @@ export class MoguriSdk extends TransportClient {
       if (!failure) throw new ClientError("model_retry_missing", "This chat has no eligible original model failure. No prompt, tool or model request was replayed.");
       return this.command({ type: "session.retry", sessionId, failureId: failure.id, expectedRevision: expectedRevision ?? failure.revision });
     },
+    /** Cancels the running turn. Resolves once the request is recorded; the turn then finishes with outcome `stopped`. */
+    stop: (sessionId: string) => this.command({ type: "session.stop", sessionId }),
     /** Chats a quit, restart or crash interrupted (protocol 115). */
     interrupted: () => interruptedSessions(this.getState().snapshot?.sessions ?? []),
     /** Release the chat's waiting prompts and, when a turn was running, queue the continue workflow ahead of them. */

@@ -21,10 +21,10 @@ export interface ServiceUpgradeReview {
 export class ServiceProtocolMismatch extends Error {
   constructor(readonly review: ServiceUpgradeReview) {
     super(review.observedProtocol > review.requiredProtocol ?
-      `The running Moguri service uses newer protocol ${review.observedProtocol}; this app requires ${review.requiredProtocol}. Open a matching newer app. No service or state was replaced.` :
+      `The running Moguri service uses newer protocol ${review.observedProtocol}; this app requires ${review.requiredProtocol}. Open a matching newer app, or update @moguri-dev/sdk in this app to the release that service runs. An app that embeds its own runtime needs its own stateDir. No service or state was replaced.` :
       review.canRestart ?
-        `The running Moguri service uses older protocol ${review.observedProtocol}; this app requires ${review.requiredProtocol}. Explicitly restart the service with user terminals preserved, or run moguri service restart. Do not delete state.` :
-        `The running Moguri service uses protocol ${review.observedProtocol}, before authenticated terminal-preserving restart. Close it with its matching version before opening this app. No PID was signalled and no state was deleted.`);
+        `The running Moguri service uses older protocol ${review.observedProtocol}; this app requires ${review.requiredProtocol}. Explicitly restart the service with user terminals preserved: pass confirmUpgrade to connectMoguri or ensureConnection, call restartMoguriService, or run moguri service restart. Do not delete state.` :
+        `The running Moguri service uses protocol ${review.observedProtocol}, before authenticated terminal-preserving restart. Close it with its matching version before opening this app: quit the app or process that started it. No PID was signalled and no state was deleted.`);
     this.name = "ServiceProtocolMismatch";
   }
 }
@@ -52,7 +52,7 @@ export async function serviceUpgradeReview(connection: Connection, stateDir: str
 }
 export async function readConnection(stateDir = stateDirectory()): Promise<Connection> {
   const connection = await readPrivateConnection(stateDir);
-  if (connection.protocolVersion !== PROTOCOL_VERSION) throw new Error(`Moguri connection protocol ${connection.protocolVersion} does not match this client's ${PROTOCOL_VERSION}. Run moguri service restart or open the matching app; do not delete state.`);
+  if (connection.protocolVersion !== PROTOCOL_VERSION) throw new Error(`Moguri connection protocol ${connection.protocolVersion} does not match this client's ${PROTOCOL_VERSION}. Run moguri service restart or open the matching app; do not delete state. From an SDK app, connectMoguri or ensureConnection from @moguri-dev/sdk/node reviews the mismatch and can restart an older service.`);
   return connection;
 }
 function unavailable(error: unknown): boolean {
