@@ -7,6 +7,9 @@ export const slashed = (path: string): string => windows ? path.replaceAll("\\",
 /** node:path's relative, always with `/`: project paths are shown, stored and compared in one form on every platform. */
 export const relative: (from: string, to: string) => string = windows ? (from, to) => slashed(nativeRelative(from, to)) : nativeRelative;
 
+/** The Windows spelling of a path as Git Bash writes it, `/c/Users/...`. Other paths, and paths on other platforms, stay as they are. */
+export const fromShellPath = (path: string, platform: NodeJS.Platform = process.platform): string => platform === "win32" ? path.replace(/^\/([a-z])(?=\/|$)/i, (_, drive: string) => `${drive.toUpperCase()}:`) : path;
+
 /** Path spelling used to compare two paths on a disk that ignores letter case, as macOS and Windows disks do by default. */
 export const foldPath = (path: string, platform: NodeJS.Platform = process.platform): string =>
   platform === "darwin" ? path.normalize("NFC").toLowerCase() : platform === "win32" ? path.toLowerCase() : path;

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { parse } from "shell-quote";
 import { makePrivateDirectorySync } from "../../../packages/client/src/private-files.ts";
-import { relative } from "../../../packages/client/src/host-paths.ts";
+import { fromShellPath, relative, slashed } from "../../../packages/client/src/host-paths.ts";
 
 const run = promisify(execFile);
 const UNRESOLVED = "\u0000";
@@ -59,9 +59,9 @@ export function worktreeAddTargets(command: string, env: NodeJS.ProcessEnv = pro
 export function extraWorktreeDenial(command: string, env: NodeJS.ProcessEnv = process.env, preferences?: WorktreePreferences): string | null {
   const root = extraWorktreeRoot(env, preferences), inRepository = preferences?.mode === "repository";
   for (const target of worktreeAddTargets(command, env)) {
-    const absolute = target && isAbsolute(target) ? resolve(target) : null, parts = absolute ? relative(root, absolute).split("/") : [];
+    const absolute = target && isAbsolute(target) ? resolve(fromShellPath(target)) : null, parts = absolute ? relative(root, absolute).split("/") : [];
     if (parts.length === 2 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[0]!) && /^wt-[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[1]!)) continue;
-    if (inRepository && absolute && /\/\.moguri\/worktrees\/wt-[A-Za-z0-9][A-Za-z0-9._-]*$/.test(absolute)) continue;
+    if (inRepository && absolute && /\/\.moguri\/worktrees\/wt-[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slashed(absolute))) continue;
     const allowed = inRepository ? `<repository>/.moguri/worktrees/wt-<topic> or ${extraWorktreePattern(root)}` : extraWorktreePattern(root);
     return `Moguri only lets a session create its own Git worktree at the literal absolute path ${allowed}. ${target ? `"${target.slice(0, 200)}" is elsewhere` : "This command's worktree path is not one literal value"}. Run git worktree add again with that path; remove the worktree with git worktree remove when its work is pushed.`;
   }
@@ -79,7 +79,7 @@ export class ExtraWorktrees {
   /** Records the allowed worktree paths a session's command is about to create. */
   note(sessionId: string, command: string, preferences?: WorktreePreferences): void {
     if (extraWorktreeDenial(command, this.env, preferences)) return;
-    const targets = worktreeAddTargets(command, this.env).filter((path): path is string => path !== null).map((path) => resolve(path));
+    const targets = worktreeAddTargets(command, this.env).filter((path): path is string => path !== null).map((path) => resolve(fromShellPath(path)));
     if (!targets.length) return;
     try {
       const file = this.ledger(sessionId);

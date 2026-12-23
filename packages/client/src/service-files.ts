@@ -37,7 +37,9 @@ async function privateAtPath(path: string, metadata: Stats): Promise<boolean> {
   }
 }
 export async function readPrivateServiceFile(path: string): Promise<PrivateServiceFile> {
-  const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "ESTALE" ? new ServiceFileDisappeared(path, error) : error;
+  });
   try {
     const metadata = await file.stat();
     if (metadata.nlink === 0) throw new ServiceFileDisappeared(path, new Error("The original opened metadata was unlinked before inspection."));

@@ -63,6 +63,8 @@ export function makePrivateTemporarySync(prefix: string): string {
 }
 
 const linked = (path: string) => Object.assign(new Error(`ELOOP: too many symbolic links encountered, open '${path}'`), { code: "ELOOP", syscall: "open", path });
+/** The path stopped naming the object that was opened from it: its owner removed or replaced it meanwhile. */
+const moved = (path: string, cause?: unknown) => Object.assign(new Error(`ESTALE: the file was replaced while it was opened, open '${path}'`, { cause }), { code: "ESTALE", syscall: "open", path });
 const sameObject = (left: BigIntStats, right: BigIntStats) => left.ino === right.ino && left.dev === right.dev;
 /** Windows has no O_NOFOLLOW, so the path must name the opened object itself, before and after it is opened. */
 const nofollow = constants.O_NOFOLLOW ?? 0;
@@ -73,8 +75,10 @@ export async function openNoFollow(path: string, flags: number = constants.O_RDO
   if (before?.isSymbolicLink()) throw linked(path);
   const file = await open(path, flags, mode);
   try {
-    const opened = await file.stat({ bigint: true }), after = await lstat(path, { bigint: true });
-    if (after.isSymbolicLink() || !sameObject(opened, after) || before && !sameObject(before, opened)) throw linked(path);
+    const opened = await file.stat({ bigint: true });
+    const after = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => { throw error.code === "ENOENT" ? moved(path, error) : error; });
+    if (after.isSymbolicLink()) throw linked(path);
+    if (!sameObject(opened, after) || before && !sameObject(before, opened)) throw moved(path);
     return file;
   } catch (error) { await file.close(); throw error; }
 }

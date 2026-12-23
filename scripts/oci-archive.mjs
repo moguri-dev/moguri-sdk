@@ -95,7 +95,7 @@ export async function readImageFiles(image, paths, signal = AbortSignal.timeout(
     for await (const entry of entries(createReadStream(blob, { signal }), { strict: true })) {
       const path = entry.path.replace(/^\.?\//, "").replace(/\/$/, ""), name = path.split("/").at(-1), parent = path.split("/").slice(0, -1).join("/");
       if (name === ".wh..wh..opq" && parents.has(parent)) fail("An image layer replaces the workload directory.");
-      if (name.startsWith(".wh.") && (wanted.has(join(parent, name.slice(4))) || parents.has(join(parent, name.slice(4))))) fail("An image layer deletes workload files.");
+      if (name.startsWith(".wh.") && (wanted.has(`${parent}/${name.slice(4)}`) || parents.has(`${parent}/${name.slice(4)}`))) fail("An image layer deletes workload files.");
       if (parents.has(path) && entry.type !== "Directory") fail("A workload directory in the image is not a plain directory.");
       if (!wanted.has(path)) continue;
       if (entry.type !== "File" || entry.size > 64 * 1024 * 1024) fail("A workload file in the image is not a bounded regular file.");
