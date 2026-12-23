@@ -4,7 +4,7 @@ import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
@@ -44,7 +44,7 @@ async function tool(name, input, id, during) {
   }
   const decision = await control({ subtype: "can_use_tool", tool_name: name, input, tool_use_id: id, permission_suggestions: [] });
   if (decision?.behavior === "allow") {
-    if (name === "Write") writeFileSync(String(input.file_path).startsWith(`${process.cwd()}/`) ? String(input.file_path) : join(process.cwd(), String(input.file_path).split("/").at(-1)), String(input.content));
+    if (name === "Write") writeFileSync(String(input.file_path).startsWith(process.cwd() + sep) ? String(input.file_path) : join(process.cwd(), basename(String(input.file_path))), String(input.content));
     const output = await during?.();
     write({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: output?.isError === true,
       content: output?.text ?? (name === "Write" ? "File written." : "Generated read result.") }] } });
@@ -91,6 +91,13 @@ async function turn(full) {
     }
     await tools.close();
     result();
+  } else if (prompt.includes("generated claude create-repository")) {
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { owner: "generated-owner", name: "generated-harness-repo", visibility: "private" };
+    let output;
+    const allowed = await tool("mcp__moguri_session__create_repository", input, `toolu_${randomUUID()}`, async () => { output = await tools.call("create_repository", input); return output; });
+    text(`msg_done_${Date.now()}`, allowed ? `Generated repository result: ${output?.text}` : "Generated repository request refused.");
+    await tools.close();
+    result();
   } else if (prompt.includes("generated claude ask-moguri")) {
     const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { sections: ["versions"] };
     let output;
@@ -119,7 +126,7 @@ async function turn(full) {
   } else if (prompt.includes("generated claude own output")) {
     // Claude Code's own background-task and spilled tool-result folders for this native session, then another session's.
     const slug = process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), other = "00000000-0000-4000-8000-0000000000ff";
-    const tasks = (id) => join("/tmp", `claude-${process.getuid()}`, slug, id, "tasks", "generated.output");
+    const tasks = (id) => join("/tmp", `claude-${process.getuid?.() ?? 0}`, slug, id, "tasks", "generated.output");
     const reads = [await tool("Read", { file_path: tasks(sessionId) }, `toolu_${randomUUID()}`),
       await tool("Read", { file_path: join(process.env.HOME, ".claude", "projects", slug, sessionId, "tool-results", "generated.txt") }, `toolu_${randomUUID()}`),
       await tool("Read", { file_path: tasks(other) }, `toolu_${randomUUID()}`),

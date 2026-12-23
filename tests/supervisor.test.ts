@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { stopGroup } from "../apps/service/src/supervisor.ts";
+import { readdir, readlink } from "node:fs/promises";
+import { stopGroup } from "../apps/service/src/process-tree.ts";
 import * as pty from "node-pty";
 import { runProgram } from "../apps/service/src/program.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { posixSignals } from "./fixtures/windows.ts";
 
 const generatedPid = 987654;
 const signalError = (code: string) => Object.assign(new Error(`Generated ${code}`), { code });
 
-test("completed macOS PTYs release their owned allocator descriptors across more than the default host capacity", {
-  skip: process.platform !== "darwin", timeout: ciTime(60000),
+test("completed PTYs release their owned allocator descriptors across more than the default host capacity", { ...posixSignals, timeout: ciTime(60000),
 }, async () => {
   const completed = async () => {
     const terminal = pty.spawn("/usr/bin/true", [], { cwd: process.cwd(),
@@ -20,7 +21,15 @@ test("completed macOS PTYs release their owned allocator descriptors across more
     });
     assert.equal(outcome.exitCode, 0);
   };
-  const descriptors = async () => (await runProgram("/usr/sbin/lsof", ["-nP", "-a", "-p", String(process.pid), "-F", "n"], {
+  const linuxDescriptors = async () => {
+    let open = 0;
+    for (const descriptor of await readdir("/proc/self/fd")) {
+      try { if (/^\/dev\/(pts\/)?ptmx$/.test(await readlink(`/proc/self/fd/${descriptor}`))) open++; }
+      catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
+    }
+    return open;
+  };
+  const descriptors = process.platform === "linux" ? linuxDescriptors : async () => (await runProgram("/usr/sbin/lsof", ["-nP", "-a", "-p", String(process.pid), "-F", "n"], {
     cwd: process.cwd(), signal: AbortSignal.timeout(5000), timeoutMs: 5000, label: "Owned completed PTY descriptor accounting",
   })).split("\n").filter((line) => line === "n/dev/ptmx").length;
   await completed();
@@ -31,7 +40,7 @@ test("completed macOS PTYs release their owned allocator descriptors across more
   }
 });
 
-test("an inaccessible exiting PTY group is polled until absence is actually confirmed", async (t) => {
+test("an inaccessible exiting PTY group is polled until absence is actually confirmed", posixSignals, async (t) => {
   let probes = 0;
   const signals: (string | number | undefined)[] = [];
   t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
@@ -44,7 +53,7 @@ test("an inaccessible exiting PTY group is polled until absence is actually conf
   assert.equal(signals.includes("SIGKILL"), false);
 });
 
-test("persistent signal denial never becomes confirmed process cleanup", async (t) => {
+test("persistent signal denial never becomes confirmed process cleanup", posixSignals, async (t) => {
   t.mock.method(process, "kill", (pid: number) => {
     assert.equal(pid, -generatedPid);
     throw signalError("EPERM");

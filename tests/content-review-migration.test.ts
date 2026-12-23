@@ -34,7 +34,7 @@ test("genuine82 upgrades append both83 markers atomically and preserve ciphertex
   } finally { reopened?.close(); await fixture.close(); }
 });
 
-test("actual83 review history cannot be relabeled as82 or manufacture a missing current marker", { skip: process.platform !== "darwin" }, async (t) => {
+test("actual83 review history cannot be relabeled as82 or manufacture a missing current marker", async (t) => {
   for (const mode of ["downgrade", "missing"] as const) await t.test(mode, async () => {
     const fixture = await scriptReviewFixture({ unsafe: true }), path = fixture.service.store.path;
     try {

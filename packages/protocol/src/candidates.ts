@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 import type { CapabilityJob } from "./platform.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T, constraints: Record<string, unknown> = {}) => Type.Object(properties, { additionalProperties: false, ...constraints });
@@ -117,11 +117,11 @@ export function validCandidateRoots(source: CandidateRoot, stage: CandidateRoot,
   if (source.env !== stage.env || source.projectId !== projectId || stage.projectId !== projectId ||
     stage.workspaceId === null || source.workspaceId === stage.workspaceId || source.root === stage.root ||
     source.device === stage.device && source.inode === stage.inode ||
-    ![source.root, stage.root].every((value) => value.startsWith("/") && value.isWellFormed() && !value.includes("\0"))) return false;
+    ![source.root, stage.root].every((value) => isHostPath(value) && value.isWellFormed() && !value.includes("\0"))) return false;
   if (source.env === "Sandbox" && stage.env === "Sandbox") return source.version === stage.version && source.snapshotDigest === stage.snapshotDigest &&
     source.root === source.boundary.sourceRoot && JSON.stringify(source.boundary) === JSON.stringify(stage.boundary);
   if (source.env === "Sandbox" || stage.env === "Sandbox" || source.gitCommonDir !== stage.gitCommonDir || source.head !== stage.head ||
-    !source.gitCommonDir.startsWith("/") || source.gitCommonDir.includes("\0")) return false;
+    !isHostPath(source.gitCommonDir) || source.gitCommonDir.includes("\0")) return false;
   return source.env === "Local" && stage.env === "Local" || source.env === "Remote" && stage.env === "Remote" &&
     source.root === source.boundary.sourceRoot && JSON.stringify(source.boundary) === JSON.stringify(stage.boundary);
 }

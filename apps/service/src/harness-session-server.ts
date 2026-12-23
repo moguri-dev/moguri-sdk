@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import {  } from "node:fs/promises";
 import { createServer, type Server as SocketServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,8 @@ import { AgentHostToolReplySchema, type AgentApprovalReply, type AgentHostToolRe
 import { isAskMoguriTool } from "../../../packages/protocol/src/ask-moguri.ts";
 import { failPending, request } from "./agent-worker-runtime.ts";
 import { HARNESS_SESSION_SERVER, HARNESS_SESSION_TOOLS, harnessTurnTools, type HarnessSessionTool } from "./harness-session-tools.ts";
+import { listenPrivately, localEndpoint } from "./local-endpoint.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
 
 type Json = Record<string, unknown>;
 export interface SessionToolCommand { command: string; args: string[] }
@@ -27,11 +29,11 @@ export async function runSessionTool(tool: HarnessSessionTool, input: Json, call
 }
 export const stopSessionTools = () => failPending(pending, "The Moguri turn is stopping. Linked sessions keep their own state.");
 
-/** One per-turn MCP server on a socket in a private 0700 directory, reached by the harness through the stdio bridge. */
+/** One per-turn MCP server on a socket in a private 0700 directory, or a private pipe on Windows, reached by the harness through the stdio bridge. */
 export class HarnessSessionServer {
   private constructor(readonly command: SessionToolCommand, private readonly directory: string, private readonly listener: SocketServer, private readonly sockets: Set<Socket>) {}
   static async start(names: HarnessSessionTool[], execute: Execute): Promise<HarnessSessionServer> {
-    const directory = await mkdtemp(join(tmpdir(), "moguri-")), path = join(directory, "s"), sockets = new Set<Socket>();
+    const directory = await makePrivateTemporary(join(tmpdir(), "moguri-")), path = localEndpoint(directory, "s"), sockets = new Set<Socket>();
     try {
       const listener = createServer((socket) => {
         sockets.add(socket);
@@ -49,12 +51,12 @@ export class HarnessSessionServer {
           socket.destroy();
         });
       });
-      await new Promise<void>((resolve, reject) => { listener.once("error", reject); listener.listen(path, () => { listener.off("error", reject); resolve(); }); });
+      await listenPrivately(listener, path);
       listener.on("error", (error) => console.error(`Moguri session tool socket failed: ${error.message}`));
       const bridge = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./harness-mcp.ts" : "./harness-mcp.mjs", import.meta.url));
       return new HarnessSessionServer({ command: process.execPath, args: [bridge, path] }, directory, listener, sockets);
     } catch (error) {
-      await rm(directory, { recursive: true, force: true });
+      await removeTree(directory);
       throw error;
     }
   }
@@ -78,6 +80,6 @@ export class HarnessSessionServer {
   async close(): Promise<void> {
     for (const socket of this.sockets) socket.destroy();
     this.listener.close();
-    await rm(this.directory, { recursive: true, force: true }).catch((error: unknown) => console.error(`Moguri session tool cleanup failed: ${error instanceof Error ? error.message : "unknown error"}`));
+    await removeTree(this.directory).catch((error: unknown) => console.error(`Moguri session tool cleanup failed: ${error instanceof Error ? error.message : "unknown error"}`));
   }
 }

@@ -1,5 +1,5 @@
-import { mkdir, lstat, open, realpath } from "node:fs/promises";
-import { dirname, join, relative, isAbsolute } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { dirname, join, isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import { MoguriError, parse } from "../../../packages/protocol/src/core.ts";
 import { sameCandidateRoot, validCandidateRoots, type CandidatePatch, type CandidateRoot } from "../../../packages/protocol/src/candidates.ts";
@@ -13,6 +13,8 @@ import { CandidateWorkerOperationSchema, type CandidateWorkerResult, type Candid
 import { CandidateNativeRootGrantSchema, type CandidateNativeRootGrant } from "../../../packages/protocol/src/candidate-workspaces.ts";
 import { Value } from "typebox/value";
 import type { SourceRoot } from "./repository-source.ts";
+import { isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 const digest = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 const invalid = (message: string): never => { throw new MoguriError("candidate_transport", `${message} No alternate Env, source or Git checkout was adopted.`, 409); };
@@ -57,10 +59,9 @@ async function assertRoot(scope: CandidateWorkerScope, expected: CandidateRoot, 
 }
 async function privateDirectory(path: string, create: boolean) {
   if (!isAbsolute(path)) invalid("Owned candidate state must be an absolute private directory.");
-  if (create) await mkdir(path, { recursive: true, mode: 0o700 });
+  if (create) await makePrivateDirectory(path, { recursive: true });
   const metadata = await lstat(path);
-  if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() ||
-    metadata.mode & 0o077 || await realpath(path) !== path) invalid("Owned candidate state is aliased, replaced or no longer private.");
+  if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(path, metadata) || await realpath(path) !== path) invalid("Owned candidate state is aliased, replaced or no longer private.");
 }
 export function candidateStagePath(scope: CandidateWorkerScope, workspaceId: string): string {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(workspaceId) ||
@@ -131,18 +132,18 @@ export async function executeCandidateOperation(root: string, value: unknown, si
     await privateDirectory(dirname(directory), true);
     signal.throwIfAborted(); await boundary("attempt", null);
     await assertRoot(scope, source, signal, identities);
-    await mkdir(directory, { mode: 0o700 });
+    await makePrivateDirectory(directory);
     if (source.env === "Remote") {
       await readGit(root, ["worktree", "add", "--detach", "--", stagePath, source.head], signal);
     } else if (source.env === "Sandbox") {
       const tree = await captureNativeTree(root, scope.folders, signal);
       if (snapshotDigest(tree) !== source.snapshotDigest) invalid("Reviewed private snapshot changed before its copy.");
-      await mkdir(stagePath, { mode: 0o700 });
+      await makePrivateDirectory(stagePath);
       await identities.capture(stagePath);
       for (const file of tree.files) {
         signal.throwIfAborted();
         const destination = join(stagePath, file.path);
-        await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+        await makePrivateDirectory(dirname(destination), { recursive: true });
         await scopedPath(stagePath, file.path, true);
         const bytes = await readRegularFile(await scopedPath(root, file.path), file.bytes);
         if (digest(bytes) !== file.digest) invalid("Original private snapshot changed while copying approved bytes.");

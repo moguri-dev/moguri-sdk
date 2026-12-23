@@ -48,7 +48,7 @@ test("operation icons describe actual file, search, skill, issue, script and MCP
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("tool activity uses exact original starts, outcomes, arguments and retained UTF-8 result quantities", { skip: process.platform !== "darwin" }, async () => {
+test("tool activity uses exact original starts, outcomes, arguments and retained UTF-8 result quantities", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("generated tool activity"); await fixture.terminal();
@@ -79,7 +79,7 @@ test("tool activity uses exact original starts, outcomes, arguments and retained
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("turn info retains original model/context and captured prices; copy excludes provider reasoning and tool payloads", { skip: process.platform !== "darwin" }, async (t) => {
+test("turn info retains original model/context and captured prices; copy excludes provider reasoning and tool payloads", async (t) => {
   const fixture = await setupFixture({ reasoning: true, reasoningText: "Generated public provider reasoning.", contextWindow: 32768 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const settings = sdk.settings.get()!;
@@ -116,7 +116,7 @@ test("turn info retains original model/context and captured prices; copy exclude
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("provider output limits stay partial, not unknown or completed thought operations", { skip: process.platform !== "darwin" }, async () => {
+test("provider output limits stay partial, not unknown or completed thought operations", async () => {
   const fixture = await setupFixture({ reasoning: true, reasoningText: "Generated bounded provider reasoning.", finishReason: "length" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated bounded public response."); await fixture.terminal();
@@ -126,7 +126,7 @@ test("provider output limits stay partial, not unknown or completed thought oper
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("real file creation/editing and command arguments/results keep actual effects, failure status and captured byte counts", { skip: process.platform !== "darwin" }, async (t) => {
+test("real file creation/editing and command arguments/results keep actual effects, failure status and captured byte counts", async (t) => {
   for (const kind of ["create", "edit", "command"] as const) await t.test(kind, async () => {
     const options: GeneratedProviderOptions = kind === "create" ? { toolCall: { name: "write_file", args: { path: "generated-new.txt", text: "Generated new file.\n", expectedDigest: "absent" } } } :
       kind === "command" ? { toolCall: { name: "run_command", args: { command: "printf 'Generated script result\\n'", timeoutMs: 2000 } } } : {};
@@ -155,7 +155,7 @@ test("real file creation/editing and command arguments/results keep actual effec
   });
 });
 
-test("model and external MCP activity retains exact nested arguments/results and source deletion never falls back to the independent ledger", { skip: process.platform !== "darwin" }, async () => {
+test("model and external MCP activity retains exact nested arguments/results and source deletion never falls back to the independent ledger", async () => {
   const options: GeneratedProviderOptions = {}, fixture = await setupFixture(options), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const tool = (await sdk.mcp.tools("builtin", "grep", 0, fixture.sessionId)).tools.find((tool) => tool.name === "grep_logs")!;
@@ -247,7 +247,7 @@ test("reused call IDs, UTF-8 paging, latest-update pagination, ambiguous bodies 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an actual question stays waiting until its owning answer and stopped work never looks completed", { skip: process.platform !== "darwin" }, async () => {
+test("an actual question stays waiting until its owning answer and stopped work never looks completed", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("generated structured question");

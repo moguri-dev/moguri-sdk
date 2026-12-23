@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { fork, type ChildProcess } from "node:child_process";
 import { createServer, connect, type Socket } from "node:net";
-import { mkdir, lstat, readFile, writeFile, unlink, realpath } from "node:fs/promises";
+import { lstat, readFile, writeFile, unlink, realpath } from "node:fs/promises";
 import { join, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Value } from "typebox/value";
@@ -23,15 +23,16 @@ import { remoteCheckpoint } from "./remote-checkpoint.ts";
 import { executeModelReadinessQuery } from "./model-readiness-bridge.ts";
 import { assertCandidateBridgeStart } from "./candidate-bridge.ts";
 import { materializeSkillPackage } from "./remote-skill-package.ts";
+import { isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 const workerPath = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.mjs", import.meta.url));
 const ownPath = fileURLToPath(import.meta.url);
 const diagnosticCode = (error: unknown) => error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.name : "unknown_error";
 async function privateDirectory(path: string): Promise<string> {
   if (!isAbsolute(path)) throw new MoguriError("remote_state_path", "Remote state requires an explicit absolute private path.");
-  await mkdir(path, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(path, { recursive: true });
   const metadata = await lstat(path), canonical = await realpath(path);
-  if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || canonical !== path) throw new MoguriError("remote_state_permissions", "Remote state must be canonical, user-owned, non-symlink and mode 0700.");
+  if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(path, metadata) || canonical !== path) throw new MoguriError("remote_state_permissions", "Remote state must be canonical, user-owned, non-symlink and mode 0700.");
   return path;
 }
 async function runtimeInfo(init: BridgeInit): Promise<BridgeInfo> {
@@ -75,7 +76,7 @@ function runCredentials(init: BridgeInit): { id: string; key: Buffer } {
 }
 async function supervise(init: BridgeInit): Promise<void> {
   const { id, key } = runCredentials(init), info = await runtimeInfo(init), root = await privateDirectory(init.stateDir), directory = join(root, id);
-  try { await mkdir(directory, { mode: 0o700 }); }
+  try { await makePrivateDirectory(directory); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new MoguriError("remote_duplicate", "This run identity already exists. Inspect/reattach it; no second worker was created."); throw error; }
   let worker: ChildProcess | undefined, client: JsonLineChannel | undefined, queue = Promise.resolve(), bytes = 0, started = false, workerExited = false, closing = false, terminalAcknowledged = false, finalRequest: Extract<WorkerRequest, { kind: "finished" }> | undefined;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;

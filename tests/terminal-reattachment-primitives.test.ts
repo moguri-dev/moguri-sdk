@@ -5,9 +5,12 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { createConnection } from "node:net";
+import { isPrivateEndpoint } from "../apps/service/src/local-endpoint.ts";
 import { terminalPrototype, connectTerminalPrototype } from "./fixtures/terminal-broker-prototype.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(20_000) };
+// A named pipe leaves no file in the folder it belongs to.
+const endpointFiles = process.platform === "win32" ? [] : ["control.sock"];
+const native = { timeout: ciTime(20_000) };
 test("an actual controller SIGKILL preserves the same authenticated PTY and volatile output without relaunching or replaying input", native, async () => {
   const started = performance.now(), fixture = await terminalPrototype();
   const first = fixture.client;
@@ -36,9 +39,9 @@ test("private endpoint authentication rejects wrong keys/scope without exposing 
   try {
     await assert.rejects(() => connectTerminalPrototype({ ...fixture.connection, key: randomBytes(32).toString("base64") }), /auth|closed|proof/i);
     await assert.rejects(() => connectTerminalPrototype({ ...fixture.connection, scopeDigest: "f".repeat(64) }), /scope|auth|closed/i);
-    assert.equal((await stat(fixture.runtime)).mode & 0o077, 0);
-    assert.equal((await stat(fixture.connection.socket)).mode & 0o077, 0);
-    assert.deepEqual(await readdir(fixture.runtime), ["control.sock"]);
+    assert.equal(await isPrivateEndpoint(fixture.connection.socket), true);
+    if (process.platform !== "win32") assert.equal((await stat(fixture.runtime)).mode & 0o077, 0);
+    assert.deepEqual(await readdir(fixture.runtime), endpointFiles);
     const client = await connectTerminalPrototype(fixture.connection);
     try { assert.equal((await client.info()).status, "running"); } finally { client.disconnect(); }
   } finally { await fixture.close(); }
@@ -114,7 +117,7 @@ test("reattached output keeps an explicit bounded UTF-8-safe gap rather than a d
     assert.ok(Buffer.byteLength(following.data) <= 128 * 1024);
     assert.ok(Buffer.byteLength(previous.data + following.data) > 128 * 1024, "Pages from different live windows are not one bounded retained snapshot.");
     assert.equal(following.data.includes("\ufffd"), false);
-    assert.deepEqual(await readdir(fixture.runtime), ["control.sock"]);
+    assert.deepEqual(await readdir(fixture.runtime), endpointFiles);
   } finally { client.disconnect(); await fixture.close(); }
 });
 
@@ -134,7 +137,7 @@ test("broker loss is an explicit failed control outcome, never another shell or 
   const fixture = await terminalPrototype(), client = await connectTerminalPrototype(fixture.connection);
   try {
     process.kill(fixture.info.brokerPid, "SIGKILL");
-    await assert.rejects(() => client.info(), /closed|channel|connection|unconfirmed/i);
+    await assert.rejects(() => client.info(), /closed|channel|connection|unconfirmed|ECONNRESET/i);
     await assert.rejects(() => connectTerminalPrototype(fixture.connection), /connect|ENOENT|ECONNREFUSED|closed/i);
     assert.equal((await readFile(fixture.launches, "utf8")).trim(), "generated-start");
   } finally { client.disconnect(); await fixture.close(); }

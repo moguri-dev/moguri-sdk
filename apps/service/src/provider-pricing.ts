@@ -7,6 +7,9 @@ import {
   isAgentHarnessModel,
 } from "../../../packages/protocol/src/index.ts";
 
+import { publishedPrice, publishedPriceMatches, scheduledPrice } from "@moguri-dev/decision";
+export { publishedPrice, scheduledPrice };
+
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const day = 86400000;
 const p = (modelId: string, inputUsdPerMillion: number, outputUsdPerMillion: number,
@@ -89,13 +92,6 @@ export function effectivePriceCatalogs(snapshot: Pick<Snapshot, "providerPriceCa
   });
 }
 const dayStart = (date: string) => Date.parse(`${date}T00:00:00.000Z`);
-/** The price in force at `now`: a dated price's published successor from its effective day, else the listed price. */
-export function scheduledPrice(price: ProviderPrice, now: number): { price: ProviderPrice; effectiveFrom: string | null } {
-  const next = price.next;
-  if (!next || now < dayStart(next.effectiveFrom)) return { price, effectiveFrom: null };
-  const { effectiveFrom, ...costs } = next;
-  return { price: { modelId: price.modelId, ...costs }, effectiveFrom };
-}
 const catalogAgeOk = (catalog: ProviderPriceCatalog, maxAgeDays: number, now: number) => {
   const observed = dayStart(catalog.observedAt);
   return Number.isFinite(observed) && observed <= now && now - observed <= maxAgeDays * day;
@@ -103,27 +99,12 @@ const catalogAgeOk = (catalog: ProviderPriceCatalog, maxAgeDays: number, now: nu
 /** Providers whose catalog is too old or future-dated for current estimates. */
 export const stalePriceProviders = (catalogs: ProviderPriceCatalog[], maxAgeDays: number, now = Date.now()) =>
   catalogs.filter((catalog) => !catalogAgeOk(catalog, maxAgeDays, now)).map((catalog) => catalog.provider);
-const normalize = (value: string) => value.toLowerCase().trim().replace(/\s*\(latest\)\s*$/, "").replace(/^(?:(?:github-copilot|openrouter|anthropic|openai|google|xai|azure)\/)+/, "")
-  .replace(/[._\s]+/g, "-");
-const aliases = (value: string): string[] => {
-  const full = normalize(value), date = full.startsWith("claude-") ? full.replace(/-\d{8}$/, "") : full;
-  return [...new Set([full, date, ...date.startsWith("claude-") ? [date.slice("claude-".length)] : []])];
-};
 type ModelNames = Pick<ModelInfo, "id" | "name"> & Pick<Partial<ModelInfo>, "apiModelId">;
-const priceMatches = (model: ModelNames, catalogs: ProviderPriceCatalog[]) => {
-  const names = new Set([model.id, model.apiModelId ?? model.id, model.name].flatMap(aliases));
-  return catalogs.flatMap((catalog) => catalog.prices.filter((price) => aliases(price.modelId).some((id) => names.has(id))).map((price) => ({ catalog, price })));
-};
-/** The exact, unambiguous published price entry for a model in force at `now`, regardless of catalog age. Kupo uses it only to class models (D55). */
-export function publishedPrice(model: ModelNames, catalogs: ProviderPriceCatalog[], now = Date.now()): { catalog: ProviderPriceCatalog; price: ProviderPrice } | null {
-  const matches = priceMatches(model, catalogs);
-  return matches.length === 1 ? { catalog: matches[0]!.catalog, price: scheduledPrice(matches[0]!.price, now).price } : null;
-}
 export function matchProviderRate(model: ModelNames,
   catalogs: ProviderPriceCatalog[], maxAgeDays: number, now = Date.now()): { rate: BudgetRate | null; diagnostic: string | null } {
-  const matches = priceMatches(model, catalogs);
+  const matches = publishedPriceMatches(model, catalogs);
   if (matches.length !== 1) return { rate: null, diagnostic: matches.length ? "Ambiguous model ID/name matches; no cheaper provider rate was guessed." : "No exact published API-price match. Missing prices are not zero." };
-  const { catalog } = matches[0]!, { price, effectiveFrom } = scheduledPrice(matches[0]!.price, now);
+  const { catalog } = matches[0]!, scheduled = scheduledPrice(matches[0]!.price, now), price: ProviderPrice = scheduled.price, { effectiveFrom } = scheduled;
   if (!catalogAgeOk(catalog, maxAgeDays, now) || price.validUntil && now >= dayStart(price.validUntil) + day) {
     return { rate: null, diagnostic: "The official reference rate is stale, future-dated or expired. Refresh provider prices; no free or substitute rate was used." };
   }

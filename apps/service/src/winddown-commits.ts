@@ -18,6 +18,7 @@ import type { CandidateJobLifecycle } from "./candidates.ts";
 import { digest, type EventStore } from "./store.ts";
 import { remoteFingerprint, remoteRootLease, type RemoteRuntime } from "./remote.ts";
 import { frameDigest } from "./worker-wire.ts";
+import { gitFileModes } from "./git-checkin.ts";
 
 export interface WinddownCommitHost {
   snapshot(): Snapshot; record(id: string): WinddownRecord; input(record: WinddownRecord): WinddownDocument;
@@ -235,13 +236,14 @@ export class WinddownCommits {
     }
     const captured = await captureNativeSource(source.root, edits.map((edit) => edit.path), policy, signal);
     if (edits.some((edit) => !captured.files.some((file) => file.path === edit.path && file.text === edit.text && file.digest === digest(edit.text)))) throw new MoguriError("winddown_accepted_changed", "Actual source bytes changed after user acceptance. No old model result or accepted file was substituted.", 409);
+    const modes = await gitFileModes(source.root, captured.files, signal);
     const target = await this.host.projects().artifactCommitPreview(context.project, input.branch, signal);
     if (target.base !== source.head) throw new MoguriError("winddown_commit_base", "Actual source HEAD changed during review. No branch or reset.", 409);
     const origin = native && record.version === 3 ? { version: 2 as const, modelEnv: "Sandbox" as const, publicationEnv: "Local" as const,
       transport: record.transport!, nativePublications: native.accepted } : { version: 1 as const };
     const document: WinddownCommitDocument = { format: "moguri-budget-checkpoint-commit", ...origin, winddownId: record.id, sessionId: input.sessionId,
       source, policyDigest: context.policyDigest, sourceStateDigest: digest(await candidateGitState(source.root, signal)), branch: target.branch, base: target.base, message: input.message, candidates,
-      files: captured.files.map((file) => ({ path: file.path, text: file.text, digest: file.digest, mode: file.mode & 0o111 ? "100755" : "100644" })) };
+      files: captured.files.map((file) => ({ path: file.path, text: file.text, digest: file.digest, mode: modes.get(file.path)! })) };
     parse(WinddownCommitDocumentSchema, document);
     const text = JSON.stringify(document);
     if (!text.isWellFormed() || Buffer.byteLength(text) > 128 * 1024) throw new MoguriError("winddown_commit_limit", "The complete accepted-work/Git review exceeds lossless 128 KiB. Select fewer exact candidates; nothing was truncated.", 409);
@@ -315,10 +317,11 @@ export class WinddownCommits {
     const context = this.context(record, record.sessionId, jobId, this.source(document)), policy = folderPolicy(context.configuration.values);
     await this.host.assertRoot(context.session, signal);
     const captured = await captureNativeSource(document.source.root, document.files.map((file) => file.path), policy, signal);
+    const modes = await gitFileModes(document.source.root, captured.files, signal);
     const check = async () => {
       signal.throwIfAborted(); context.current(); await this.host.assertRoot(context.session, signal); await assertNativeSource(captured, signal);
       if (captured.files.some((file) => !document.files.some((expected) => expected.path === file.path && expected.digest === file.digest && expected.text === file.text &&
-        expected.mode === (file.mode & 0o111 ? "100755" : "100644"))) ||
+        expected.mode === modes.get(file.path))) ||
         !sameCandidateRoot(document.source, { ...document.source, ...sourceRootSync(document.source.root), ...await readGitBinding(document.source.root, signal) }) ||
         digest(await candidateGitState(document.source.root, signal)) !== document.sourceStateDigest) throw new MoguriError("winddown_commit_stale", "Actual source files, Git base/index state or root changed after user review. Preserve all inputs; no reset or substitution.", 409);
       for (const original of document.candidates) {
@@ -391,12 +394,13 @@ export class WinddownCommits {
     } else {
       const context = this.context(record, record.sessionId, commit.jobId, this.source(document), true);
       const captured = await captureNativeSource(document.source.root, document.files.map((file) => file.path), folderPolicy(context.configuration.values), signal);
+      const modes = await gitFileModes(document.source.root, captured.files, signal);
       const check = async () => {
         context.current(); await this.host.assertRoot(context.session, signal); await assertNativeSource(captured, signal);
         if (!sameDurableRoot(document.source, sourceRootSync(document.source.root)) ||
           JSON.stringify({ ...document.source, ...await readGitBinding(document.source.root, signal) }) !== JSON.stringify(document.source) ||
           digest(await candidateGitState(document.source.root, signal)) !== document.sourceStateDigest ||
-          JSON.stringify(captured.files.map((file) => ({ path: file.path, text: file.text, digest: file.digest, mode: file.mode & 0o111 ? "100755" : "100644" }))) !== JSON.stringify(document.files)) {
+          JSON.stringify(captured.files.map((file) => ({ path: file.path, text: file.text, digest: file.digest, mode: modes.get(file.path)! }))) !== JSON.stringify(document.files)) {
           throw new MoguriError("winddown_inspection_stale", "Exact original Local source, root, HEAD/index or modes changed. No historical receipt became current cleanup or success.", 409);
         }
       };

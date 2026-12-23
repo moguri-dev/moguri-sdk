@@ -111,7 +111,7 @@ test("a changed task binding invalidates an in-flight progress read instead of s
   } finally { release(); await fixture.close(); }
 });
 
-test("an actual long-running solver reports metered untrusted progress and periodic checklist comparison starts no hidden model", { skip: process.platform !== "darwin", timeout: ciTime(85_000) }, async () => {
+test("an actual long-running solver reports metered untrusted progress and periodic checklist comparison starts no hidden model", { timeout: ciTime(85_000) }, async () => {
   const text = "- [x] Generated initial step\n- [ ] Generated remaining step\n";
   const fixture = await setupFixture({ holdAfterTool: true, progressDelayMs: 60_100,
     taskProgress: { action: "report", percent: 85, summary: "Generated model estimate, not task acceptance.", planDigest: digest(text) } });

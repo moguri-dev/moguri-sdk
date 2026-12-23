@@ -8,6 +8,7 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { ManagedWorkspaces } from "../apps/service/src/managed-workspaces.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
+import { insideHostPath } from "../packages/protocol/src/core.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid",
   "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
@@ -37,7 +38,7 @@ test("a Local group chat gets one worktree per Git member in one Moguri folder, 
     const workspaces = fixture.service.controller.snapshot().managedWorkspaces;
     for (const binding of session.repositories!) {
       const workspace = workspaces.find((value) => value.id === binding.workspaceId)!;
-      assert.deepEqual([workspace.status, workspace.group?.sessionId, workspace.path, binding.root.root.startsWith(`${session.groupRoot!.root}/`)],
+      assert.deepEqual([workspace.status, workspace.group?.sessionId, workspace.path, insideHostPath(binding.root.root, session.groupRoot!.root)],
         ["ready", session.id, binding.root.root, true]);
       assert.notEqual(workspace.branch, "main");
     }
@@ -113,7 +114,7 @@ test("a lazy group chat prepares only the repositories a prompt names, or every 
     await idle(named);
     const prepared = session(named);
     assert.deepEqual([prepared.repositories?.map((binding) => binding.projectId), prepared.pendingRepositories?.map((member) => member.projectId)], [[second], [first]]);
-    assert.ok(prepared.repositories![0]!.root.root.startsWith(`${prepared.groupRoot!.root}/`));
+    assert.ok(insideHostPath(prepared.repositories![0]!.root.root, prepared.groupRoot!.root));
     assert.ok((await sdk.workspaces.files(named, ".", second)).entries.includes("member.txt"));
     assert.deepEqual([git(secondPath, "status", "--porcelain").trim(), git(secondPath, "branch", "--show-current").trim()], ["", "main"]);
 
@@ -161,7 +162,7 @@ test("a repository added to an idle group chat gets its own worktree in the chat
     assert.deepEqual(after.repositories?.map((binding) => binding.projectId), [first, second, added]);
     assert.deepEqual(after.repositories!.slice(0, 2), before.repositories, "earlier members are untouched");
     const binding = after.repositories![2]!;
-    assert.ok(binding.workspaceId && binding.root.root.startsWith(`${after.groupRoot!.root}/`));
+    assert.ok(binding.workspaceId && insideHostPath(binding.root.root, after.groupRoot!.root));
     assert.ok((await sdk.workspaces.files(created.id!, ".", added)).entries.includes("added.txt"));
     assert.deepEqual([git(addedPath, "status", "--porcelain").trim(), git(addedPath, "branch", "--show-current").trim()], ["", "main"]);
     await assert.rejects(() => sdk.sessions.addRepository(created.id!, added, session().revision), { code: "repository_scope" });

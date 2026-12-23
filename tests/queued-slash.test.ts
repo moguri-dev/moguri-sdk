@@ -32,7 +32,7 @@ test("one service queue runs held model and theme commands in order after every 
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("commands share prompt ordering and never enter either model request as raw slash text", { skip: process.platform !== "darwin" }, async () => {
+test("commands share prompt ordering and never enter either model request as raw slash text", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
@@ -119,7 +119,7 @@ test("a disconnected text client ignores a late real invalidation instead of sch
   } finally { sdk.disconnect(); for (const socket of sockets) socket.release(); globalThis.WebSocket = OriginalSocket; await fixture.close(); }
 });
 
-test("one compatible client claims a UI-only result and later prompts wait for its exact real acknowledgement", { skip: process.platform !== "darwin" }, async () => {
+test("one compatible client claims a UI-only result and later prompts wait for its exact real acknowledgement", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready(), peer = await new MoguriSdk(fixture.service.connection).ready();
   const editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft), gate = Promise.withResolvers<void>(), errors: string[] = [];
   let first: CommandClientAttachment | undefined, second: CommandClientAttachment | undefined, applied = 0;
@@ -191,7 +191,7 @@ test("non-model commands preserve composer attachments rather than silently cons
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("a queued side question uses original input context without consuming the newer main draft", { skip: process.platform !== "darwin" }, async () => {
+test("a queued side question uses original input context without consuming the newer main draft", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
     await fixture.configure(); await sdk.refresh(); await editor.attach("fixture.txt");
@@ -209,7 +209,7 @@ test("a queued side question uses original input context without consuming the n
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("typed interrupt stays ordered and derives its exact follow-up without interrupting an earlier model or consuming a newer draft", { skip: process.platform !== "darwin" }, async () => {
+test("typed interrupt stays ordered and derives its exact follow-up without interrupting an earlier model or consuming a newer draft", async () => {
   const fixture = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
     await fixture.configure(); await sdk.refresh(); await fixture.send("generated slow original follow-up boundary");

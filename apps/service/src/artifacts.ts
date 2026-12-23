@@ -1,8 +1,8 @@
+import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { readOnlySource } from "../../../packages/protocol/src/workspace-folders.ts";
 import { basename, join } from "node:path";
-import { lstat, mkdir, open, realpath } from "node:fs/promises";
-import { constants } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import {
   activeCompound, activeDecision, activeWinddown, canonicalModelResponse, decisionEvidence, legacyArtifact, normalizeArtifact, parse, ArtifactMaterializationSchema, MoguriError, type ArtifactCommand, type ArtifactExport, type ArtifactKind, type ArtifactQuery,
   type ArtifactResponse, type ArtifactSource, type ArtifactSourcePreview, type CommandResult, type EventInput, type ProjectArtifactChoice,
@@ -15,6 +15,7 @@ import type { ProjectService } from "./project-service.ts";
 import { assertFolderName, folderPolicy } from "./project-policy.ts";
 import { writeArtifactExport } from "./artifact-export.ts";
 import { candidateTransportUnsettled } from "./candidate-envs.ts";
+import { isUserPrivate, makePrivateDirectory, openNoFollow, syncDirectory } from "../../../packages/client/src/private-files.ts";
 
 interface Host {
   snapshot(): Snapshot; events(): StoredEvent[]; closingProject(id: string): boolean; wake(): void;
@@ -416,18 +417,18 @@ export class ArtifactRuntime {
     const path = join(project.path, expected.path);
     const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
     if (!existing?.isFile() || existing.isSymbolicLink()) throw new MoguriError("artifact_copy_changed", "The exact materialized copy is missing or changed. Stored documents were preserved.", 409);
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Windows flushes only a handle that may write.
+    const file = await openNoFollow(path, process.platform === "win32" ? constants.O_RDWR : constants.O_RDONLY);
     try {
-      const metadata = await file.stat({ bigint: true }), owner = process.getuid?.();
-      if (!metadata.isFile() || owner === undefined || metadata.uid !== BigInt(owner) || metadata.mode & 0o077n || metadata.size !== BigInt(expected.bytes) || metadata.size > 8n * 1024n * 1024n) throw new MoguriError("artifact_copy_changed", "The materialized copy is not the exact private user-owned file. Stored documents were preserved.", 409);
+      const metadata = await file.stat({ bigint: true });
+      if (!metadata.isFile() || !isUserPrivate(path, metadata) || metadata.size !== BigInt(expected.bytes) || metadata.size > 8n * 1024n * 1024n) throw new MoguriError("artifact_copy_changed", "The materialized copy is not the exact private user-owned file. Stored documents were preserved.", 409);
       const bytes = Buffer.alloc(Number(metadata.size) + 1), { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
       if (bytesRead > 8 * 1024 * 1024 || createHash("sha256").update(bytes.subarray(0, bytesRead)).digest("hex") !== expected.fileDigest) throw new MoguriError("artifact_copy_changed", "The materialized copy's bytes changed. Stored documents were preserved.", 409);
       await file.sync();
       const current = await lstat(path, { bigint: true });
       if (current.dev !== metadata.dev || current.ino !== metadata.ino || current.size !== metadata.size || current.mtimeNs !== metadata.mtimeNs || current.uid !== metadata.uid || current.mode !== metadata.mode || current.isSymbolicLink()) throw new MoguriError("artifact_copy_changed", "The materialized copy was replaced or changed during verification. Stored documents were preserved.", 409);
     } finally { await file.close(); }
-    const directory = await open(join(project.path, "artifacts"), "r");
-    try { await directory.sync(); } finally { await directory.close(); }
+    await syncDirectory(join(project.path, "artifacts"));
   }
   private async materializePreview(projectId: string, options: ArtifactMaterializeOptions): Promise<ArtifactMaterializationPreview> {
     const preview = this.preview(projectId);
@@ -492,7 +493,7 @@ export class ArtifactRuntime {
             const document = this.export(this.preview(preview.projectId).artifacts.map(({ id }) => this.artifact(id)), "moguri-project-artifacts.json");
             if (document.digest !== preview.fileDigest) throw new MoguriError("artifact_review_changed", "Artifact source content changed before effects.", 409);
             signal.throwIfAborted(); attempted = true;
-            await mkdir(join(preview.root, "artifacts"), { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+            await makePrivateDirectory(join(preview.root, "artifacts")).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
             const root = await this.destination(preview.projectId, preview.workspaceId);
             if (root.rootIdentity !== preview.rootIdentity) throw new MoguriError("artifact_root_changed", "Repository root identity changed before publication.", 409);
             const existing = await lstat(join(preview.root, preview.path)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });

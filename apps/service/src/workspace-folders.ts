@@ -11,6 +11,9 @@ import {
 import { sameDurableRoot, sourceRoot, type SourceRoot } from "./repository-source.ts";
 import { digest } from "./store.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { hostNoun } from "./host-platform.ts";
+import { assertDiskPath } from "../../../packages/client/src/host-paths.ts";
+import { insideHostPath } from "../../../packages/protocol/src/core.ts";
 
 export interface DiscoveredRepository { path: string; relative: string; name: string }
 export interface FolderDiscovery {
@@ -20,7 +23,7 @@ export interface DiscoveryLimits { depth: number; entries: number; ms: number; r
 const DEFAULT_LIMITS: DiscoveryLimits = { depth: WORKSPACE_FOLDER_SCAN_DEPTH, entries: 20_000, ms: 10_000, repositories: WORKSPACE_FOLDER_MAX_REPOSITORIES };
 const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".moguri", ".Trash", ".cache", ".npm"]);
 const missing = (error: unknown) => error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code));
-const inside = (root: string, path: string) => path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
+const inside = (root: string, path: string) => insideHostPath(path, root);
 
 /** A directory is a repository when it holds a real `.git` directory with HEAD and objects. `.git` files are linked worktrees or submodules. */
 async function gitMarker(directory: string): Promise<"repository" | "linked" | null> {
@@ -45,6 +48,7 @@ export async function discoverRepositories(path: string, skip: readonly string[]
     if (missing(error)) throw new MoguriError("workspace_folder_missing", "This folder doesn't exist.", 404);
     throw error;
   }
+  assertDiskPath(canonical);
   const root = await sourceRoot(canonical).catch(() => { throw new MoguriError("workspace_folder_path", "Choose a real folder, not a file or link.", 400); });
   const deadline = Date.now() + limits.ms, repositories: DiscoveredRepository[] = [], pending: { directory: string; depth: number; hidden?: boolean }[] = [{ directory: canonical, depth: 0 }];
   let entries = 0, linkedWorktrees = 0, complete = true, diagnostic: string | null = null;
@@ -130,7 +134,7 @@ export class WorkspaceFolders {
     return { event_type: "workspace_folder.saved", profile_id: folder.profileId, payload: { folder } };
   }
   private allowed(snapshot: Snapshot): void {
-    if (!snapshot.policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_folder_policy", "Your execution policy blocks Local, so Moguri can't read folders on this Mac.", 403);
+    if (!snapshot.policy.allowedEnvs.includes("Local")) throw new MoguriError("workspace_folder_policy", `Your execution policy blocks Local, so Moguri can't read folders on ${hostNoun()}.`, 403);
   }
   private projects(snapshot: Snapshot, folder: WorkspaceFolder, entries: { path: string }[]): EventInput[] {
     const names = snapshot.projects.map((project) => project.name), events: EventInput[] = [];

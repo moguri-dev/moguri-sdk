@@ -9,9 +9,10 @@ import { startService } from "../apps/service/src/server.ts";
 import { MoguriSdk, PROTOCOL_VERSION, projectEvents, sessionRepositoryProposal, type ChatWriter, type StoredEvent } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { removeChatRepositoryBindingFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
+import { slashed } from "../packages/client/src/host-paths.ts";
+import { printFolder } from "./fixtures/generated-program.ts";
 
 type Call = { name: string; args: Record<string, unknown> };
-const darwin = { skip: process.platform !== "darwin" };
 const write = (path: string): Call => ({ name: "write_file", args: { path, text: "export const generated = true;\n", expectedDigest: "absent" } });
 function scripted(plan: Record<string, Call[]>) {
   return (request: Record<string, unknown>) => {
@@ -42,7 +43,7 @@ const settled = (sdk: MoguriSdk, id: string) => waitFor(() => {
   return session && !session.turnId && !session.queue.length && session.status === "completed" ? session : false;
 });
 
-test("only successful writes inside a nested Git repository propose it; Home, plain folders and a dismissed root never are", darwin, async () => {
+test("only successful writes inside a nested Git repository propose it; Home, plain folders and a dismissed root never are", async () => {
   const fixture = await setupFixture({ respond: scripted({
     "generated home write": [write("generated-notes/plain.txt"), write("top-level.txt")],
     "generated repo write": [write("generated-notes/plain.txt"), write("code/generated-repo/src/main.ts"), write("generated-notes/later.txt")],
@@ -77,10 +78,10 @@ test("only successful writes inside a nested Git repository propose it; Home, pl
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an already imported repository moves the chat tree automatically before its next queued turn runs in the repository", darwin, async () => {
+test("an already imported repository moves the chat tree automatically before its next queued turn runs in the repository", async () => {
   const fixture = await setupFixture({ respond: scripted({
     "generated repo write": [write("generated-existing/src/main.ts")],
-    "generated pwd": [{ name: "run_command", args: { command: "pwd", timeoutMs: 2000 } }],
+    "generated pwd": [{ name: "run_command", args: { command: printFolder, timeoutMs: 2000 } }],
   }) });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -101,11 +102,11 @@ test("an already imported repository moves the chat tree automatically before it
     await settled(sdk, id);
     const pwd = fixture.service.controller.events(0).findLast((event) => event.event_type === "tool.completed" && event.session_id === id && event.payload.call.name === "run_command");
     assert.ok(pwd?.event_type === "tool.completed"); assert.equal(pwd.project_id, projectId);
-    assert.equal(String(JSON.parse(pwd.payload.text).output).split(/\r?\n/)[0], repo);
+    assert.equal(String(JSON.parse(pwd.payload.text).output).split(/\r?\n/)[0], slashed(repo));
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("confirmed import adds and binds atomically, and the saved preference imports automatically without asking", darwin, async () => {
+test("confirmed import adds and binds atomically, and the saved preference imports automatically without asking", async () => {
   const fixture = await setupFixture({ respond: scripted({
     "generated first write": [write("first-repo/src/main.ts")],
     "generated second write": [write("second-repo/src/main.ts")],

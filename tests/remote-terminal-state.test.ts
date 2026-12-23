@@ -13,6 +13,7 @@ import { MoguriSdk, parse, projectEvents, TerminalOwnerSchema, type EventInput, 
 import { setupFixture } from "./fixture.ts";
 import { writeLegacyState, assertCurrentSchema, removePost44FixtureMarkers } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
 const hash = "a".repeat(64), other = "b".repeat(64);
 const remote = {
@@ -66,7 +67,7 @@ test("Remote terminal projection requires the original owner/peer and cannot rew
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("unready Remote owner reconciliation preserves nullable preparation without any Local filesystem or key fallback", { skip: process.platform !== "darwin" }, async () => {
+test("unready Remote owner reconciliation preserves nullable preparation without any Local filesystem or key fallback", async () => {
   let reads = 0;
   const f = await setupFixture({ platform: { terminal: { vault: { read: async () => { reads++; throw new Error("No Local key read for a Remote owner."); }, write: async () => {}, remove: async () => {} } } } });
   const sdk = await new MoguriSdk(f.service.connection).ready();
@@ -80,8 +81,8 @@ test("unready Remote owner reconciliation preserves nullable preparation without
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("schema-24 Local console state migrates without replacing the original owner/PTY or ciphertext", { skip: process.platform !== "darwin", timeout: ciTime(25_000) }, async () => {
-  const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_SCHEMA24_OWNER\\n'; exec cat"] };
+test("schema-24 Local console state migrates without replacing the original owner/PTY or ciphertext", { timeout: ciTime(25_000) }, async () => {
+  const program = shellTerminal("printf 'GENERATED_SCHEMA24_OWNER\\n'; exec cat");
   const f = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(f.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

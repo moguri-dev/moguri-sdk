@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath } from "node:fs/promises";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { GLOBAL_PROFILE_ID, MoguriError, type StateLocation, type StorageMove, type StorageMoveRequest, type StorageMoveReview, type StorageStatus } from "../../../packages/protocol/src/index.ts";
 import { readStateLocation, setDefaultStateLocation, writeStateLocation } from "../../../packages/client/src/state-location.ts";
 import { digest, EventStore } from "./store.ts";
 import { localRootsOverlap } from "./project-clone.ts";
+import { isUserOwned, isUserPrivate, makePrivateDirectory, openNoFollow } from "../../../packages/client/src/private-files.ts";
 
 export interface StorageOptions { locatorDirectory: string; explicitOverride: boolean }
 export interface MaintenanceFacts { profiles: string[]; activeOwners: string[]; roots: string[] }
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
 export async function stateDatabaseDigest(path: string): Promise<string> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW), hash = createHash("sha512");
+  const file = await openNoFollow(path), hash = createHash("sha512");
   try {
     const original = await file.stat(), buffer = Buffer.alloc(64 * 1024);
-    if (!original.isFile() || original.uid !== process.getuid?.() || original.mode & 0o077 || original.nlink !== 1) throw new Error("The encrypted database is not a private regular owned file.");
+    if (!original.isFile() || !isUserPrivate(path, original) || original.nlink !== 1) throw new Error("The encrypted database is not a private regular owned file.");
     let offset = 0;
     while (true) { const read = await file.read(buffer, 0, buffer.length, offset); if (!read.bytesRead) break; offset += read.bytesRead; hash.update(buffer.subarray(0, read.bytesRead)); }
     const final = await file.stat();
@@ -87,13 +87,13 @@ export class StorageRelocation {
     if (!isAbsolute(input) || resolve(input) !== input) throw new MoguriError("storage_destination", "Review an absolute normalized destination, not a relative path or alias.");
     const parent = await realpath(dirname(input)), destination = join(parent, basename(input)), source = await realpath(this.source);
     const parentStat = await lstat(parent);
-    if (!parentStat.isDirectory() || parentStat.uid !== process.getuid?.()) throw new MoguriError("storage_destination", "Choose a real destination under a user-owned directory.");
+    if (!parentStat.isDirectory() || !isUserOwned(parent, parentStat)) throw new MoguriError("storage_destination", "Choose a real destination under a user-owned directory.");
     const facts = this.facts(), resources = await realpath(this.resourceBase), locator = await realpath(this.options.locatorDirectory);
     if ([source, resources, locator, ...facts.roots].some((root) => localRootsOverlap(root, destination))) throw new MoguriError("storage_overlap", "Choose a destination outside existing data, locator, project and worktree roots. Those resources are not moved.", 409);
     let destinationIdentity = `${parentStat.dev}:${parentStat.ino}:missing`;
     try {
       const target = await lstat(destination);
-      if (!target.isDirectory() || target.isSymbolicLink() || target.uid !== process.getuid?.() || target.mode & 0o077 || (await readdir(destination)).length) throw new MoguriError("storage_destination", "The destination must be absent or an empty private user-owned directory. Nothing there was removed or adopted.", 409);
+      if (!target.isDirectory() || target.isSymbolicLink() || !isUserPrivate(destination, target) || (await readdir(destination)).length) throw new MoguriError("storage_destination", "The destination must be absent or an empty private user-owned directory. Nothing there was removed or adopted.", 409);
       destinationIdentity = `${parentStat.dev}:${parentStat.ino}:${target.dev}:${target.ino}:${target.mode}`;
     } catch (error) { if (!missing(error)) throw error; }
     const body = { source, destination, resourceBase: resources, keyId: this.keyId, profiles: [...facts.profiles].sort(), activeOwners: [...facts.activeOwners].sort(), copySet: ["state.sqlite"] as ["state.sqlite"], destinationIdentity };
@@ -127,13 +127,13 @@ export class StorageRelocation {
     try {
       const parent = await lstat(dirname(review.destination));
       if (!review.destinationIdentity.startsWith(`${parent.dev}:${parent.ino}:`)) throw new Error("The reviewed destination parent changed.");
-      try { await mkdir(review.destination, { mode: 0o700 }); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+      try { await makePrivateDirectory(review.destination); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
       const target = await lstat(review.destination);
-      if (!target.isDirectory() || target.isSymbolicLink() || target.uid !== process.getuid?.() || target.mode & 0o077 || await realpath(review.destination) !== review.destination || (await readdir(review.destination)).length ||
+      if (!target.isDirectory() || target.isSymbolicLink() || !isUserPrivate(review.destination, target) || await realpath(review.destination) !== review.destination || (await readdir(review.destination)).length ||
         !review.destinationIdentity.endsWith(":missing") && review.destinationIdentity !== `${parent.dev}:${parent.ino}:${target.dev}:${target.ino}:${target.mode}`) throw new Error("The reviewed destination changed or is no longer empty/private. It was retained.");
       const source = join(review.source, "state.sqlite"), destination = join(review.destination, "state.sqlite");
       try { if ((await lstat(`${source}-wal`)).size) throw new Error("The encrypted database still has an uncheckpointed WAL. No incomplete snapshot was copied."); } catch (error) { if (!missing(error)) throw error; }
-      const expected = await stateDatabaseDigest(source), input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const expected = await stateDatabaseDigest(source), input = await openNoFollow(source);
       try {
         const output = await open(destination, "wx", 0o600);
         try {

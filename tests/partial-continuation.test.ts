@@ -5,7 +5,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-test("confirmed native deadline cleanup keeps the solver and later tool execution running while retaining the original partial result", { skip: process.platform !== "darwin" }, async () => {
+test("confirmed native deadline cleanup keeps the solver and later tool execution running while retaining the original partial result", async () => {
   const f = await setupFixture({ respond: (_request, index) => index === 1 ?
     { tool: { name: "run_command", args: { command: "printf GENERATED_PARTIAL; sleep 30", timeoutMs: 1000 } } } :
     index === 2 ? { tool: { name: "run_command", args: { command: "printf GENERATED_AFTER_PARTIAL", timeoutMs: 2000 } } } :
@@ -31,7 +31,7 @@ test("confirmed native deadline cleanup keeps the solver and later tool executio
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("unconfirmed MCP effects keep the model inspecting read-only, deny a later process and never replay the original call", { skip: process.platform !== "darwin" }, async () => {
+test("unconfirmed MCP effects keep the model inspecting read-only, deny a later process and never replay the original call", async () => {
   let digest = "";
   const f = await setupFixture({ respond: (_request, index) => index === 1 ?
     { tool: { name: "mcp_gateway", args: { action: "call", serverId: "generated-drop", tool: "echo", schemaDigest: digest, arguments: { text: "Generated original effect." } } } } :
@@ -59,7 +59,7 @@ test("unconfirmed MCP effects keep the model inspecting read-only, deny a later 
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("actual Stop still cancels a running command and cannot use cleanup confirmation to start another model", { skip: process.platform !== "darwin" }, async () => {
+test("actual Stop still cancels a running command and cannot use cleanup confirmation to start another model", async () => {
   const f = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf GENERATED_STARTED; sleep 30", timeoutMs: 30_000 } } });
   const sdk = await new MoguriSdk(f.service.connection).ready();
   try {
@@ -72,7 +72,7 @@ test("actual Stop still cancels a running command and cannot use cleanup confirm
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("a project-free Home writer's wider uncertainty remains read-only and partial even when its native process group stopped", { skip: process.platform !== "darwin" }, async () => {
+test("a project-free Home writer's wider uncertainty remains read-only and partial even when its native process group stopped", async () => {
   const f = await setupFixture({ respond: (_request, index) => index === 1 ?
     { tool: { name: "run_command", args: { command: "printf GENERATED_HOME_PARTIAL; sleep 30", timeoutMs: 1000 } } } :
     index === 2 ? { tool: { name: "read_file", args: { path: "generated-inspection.txt" } } } :

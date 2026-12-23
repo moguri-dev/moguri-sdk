@@ -1,17 +1,20 @@
 import { build } from "esbuild";
-import { cp, mkdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { prepareSpeech, prepareTranscribe } from "./prepare-speech.mjs";
-import { buildCache, cacheImports } from "./build-cache.mjs";
+import { buildCache, cacheImports, inlineDecision } from "./build-cache.mjs";
+import { workerManifest } from "./worker-image-payload.mjs";
 import { writeThirdPartyNotices } from "./third-party-notices.mjs";
+import { tsc } from "./tool-commands.mjs";
 import { dirname, relative, resolve, sep } from "node:path";
 
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist", { recursive: true });
-const speech = await prepareSpeech(), transcribe = await prepareTranscribe();
+// Voice is not qualified on Windows, so no native speech runtime is downloaded or packaged there.
+const speech = process.platform === "win32" ? null : await prepareSpeech(), transcribe = speech && await prepareTranscribe();
 // npm pack drops symlinks, so the runtimes' versioned library links are copied as regular files.
-await cp(new URL("../.native/speech", import.meta.url), "dist/native/speech", { recursive: true, dereference: true });
-await cp(new URL("../.native/transcribe", import.meta.url), "dist/native/transcribe", { recursive: true, dereference: true });
+if (speech) await cp(new URL("../.native/speech", import.meta.url), "dist/native/speech", { recursive: true, dereference: true });
+if (speech) await cp(new URL("../.native/transcribe", import.meta.url), "dist/native/transcribe", { recursive: true, dereference: true });
 const version = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 // The exact source commit, so About can name it. CI and release builds set MOGURI_BUILD_COMMIT; a local build reads Git.
 const commit = (() => {
@@ -24,7 +27,7 @@ await buildCache();
 // D108: clients that bundle the Ask Moguri reference copy this exact source, so it needs no network and always matches the running code.
 await Promise.all(["apps/service/src", ...["client", "protocol", "sdk"].map((name) => `packages/${name}/src`)].map((path) => cp(path, `dist/source/${path}`, { recursive: true })));
 await mkdir("dist/worker-image", { recursive: true });
-for (const manifest of ["package.json", "package-lock.json"]) await cp(manifest, `dist/worker-image/${manifest}`);
+for (const manifest of ["package.json", "package-lock.json"]) await writeFile(`dist/worker-image/${manifest}`, workerManifest(await readFile(manifest, "utf8")));
 const nodeSdkImports = {
   name: "moguri-node-sdk-location",
   setup(build) {
@@ -51,6 +54,7 @@ const sharedRoot = (modules = ["packages/sdk/src/index.ts", "packages/protocol/s
 });
 const bundle = (options) => build({ ...options, metafile: true });
 const nodeBuild = { bundle: true, platform: "node", format: "esm", target: "node26", packages: "external", define, plugins: [cacheImports, nodeSdkImports] };
+const workerImageBuild = { ...nodeBuild, plugins: [...nodeBuild.plugins, inlineDecision] };
 const bundled = await Promise.all([
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/main.ts"], outfile: "dist/service.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/update-installer.ts"], outfile: "dist/update-installer.mjs", packages: "bundle" }),
@@ -60,19 +64,19 @@ const bundled = await Promise.all([
   // Test support sits beside the service bundles because the service resolves its workers next to itself.
   bundle({ ...nodeBuild, entryPoints: ["packages/sdk/src/testing.ts"], outfile: "dist/testing.mjs",
     plugins: [...nodeBuild.plugins, sharedRoot(["packages/sdk/src/index.ts", "packages/protocol/src/index.ts", "packages/protocol/src/core.ts"])] }),
-  bundle({ entryPoints: ["apps/service/src/worker.ts"], outfile: "dist/worker.mjs", bundle: true, platform: "node", format: "esm", target: "node26", packages: "external", plugins: [cacheImports] }),
-  bundle({ ...nodeBuild, entryPoints: ["apps/service/src/mcp-worker.ts"], outfile: "dist/mcp-worker.mjs" }),
+  bundle({ entryPoints: ["apps/service/src/worker.ts"], outfile: "dist/worker.mjs", bundle: true, platform: "node", format: "esm", target: "node26", packages: "external", plugins: [cacheImports, inlineDecision] }),
+  bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/mcp-worker.ts"], outfile: "dist/mcp-worker.mjs" }),
   // The Claude Agent SDK is a pinned devDependency bundled here; its optional bundled Claude binaries are stubbed out and never shipped.
   bundle({ entryPoints: ["apps/service/src/claude-agent-worker.ts"], outfile: "dist/claude-agent-worker.mjs", bundle: true, platform: "node", format: "esm", target: "node26", packages: "bundle",
     banner: { js: "import { createRequire as __moguriCreateRequire } from 'node:module'; const require = __moguriCreateRequire(import.meta.url);" } }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/harness-mcp.ts"], outfile: "dist/harness-mcp.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/codex-agent-worker.ts"], outfile: "dist/codex-agent-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/acp-agent-worker.ts"], outfile: "dist/acp-agent-worker.mjs" }),
-  bundle({ ...nodeBuild, entryPoints: ["apps/service/src/remote-bridge.ts"], outfile: "dist/remote-bridge.mjs" }),
+  bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/remote-bridge.ts"], outfile: "dist/remote-bridge.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/terminal-broker.ts"], outfile: "dist/terminal-broker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/terminal-bridge.ts"], outfile: "dist/terminal-bridge.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/document-worker.ts"], outfile: "dist/document-worker.mjs" }),
-  bundle({ ...nodeBuild, entryPoints: ["apps/service/src/data-worker.ts"], outfile: "dist/data-worker.mjs" }),
+  bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/data-worker.ts"], outfile: "dist/data-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/playwright-worker.ts"], outfile: "dist/playwright-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/speech-host.ts"], outfile: "dist/speech-host.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/transcribe-host.ts"], outfile: "dist/transcribe-host.mjs" }),
@@ -86,6 +90,6 @@ const bundledIds = bundled.flatMap((result) => [
   ...[result].flat().flatMap((output) => output?.output ?? []).flatMap((chunk) => chunk.moduleIds ?? Object.keys(chunk.modules ?? {})),
 ]);
 const notices = await writeThirdPartyNotices(bundledIds, "dist/THIRD_PARTY_NOTICES.md");
-execFileSync("node_modules/.bin/tsc", ["-p", "tsconfig.sdk.json"], { stdio: "inherit" });
+tsc(["-p", "tsconfig.sdk.json"], { stdio: "inherit" });
 console.log(`Third-party notices: ${notices.length} bundled packages in dist/THIRD_PARTY_NOTICES.md.`);
-console.log(`Built the SDK entrypoints/types, service, runtime and workers. Pinned local speech runtimes: ${speech}, ${transcribe}. No model weights downloaded.`);
+console.log(`Built the SDK entrypoints/types, service, runtime and workers. ${speech ? `Pinned local speech runtimes: ${speech}, ${transcribe}. No model weights downloaded.` : "No speech runtime on Windows."}`);

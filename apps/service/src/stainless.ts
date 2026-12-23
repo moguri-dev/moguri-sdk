@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { lstat, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -11,6 +11,7 @@ import { STAINLESS_BUNDLE_ID, STAINLESS_EXECUTABLE_NAME, isTestedStainless, type
   type StainlessSettings, type StainlessStatus } from "../../../packages/protocol/src/stainless.ts";
 import type { Session } from "../../../packages/protocol/src/index.ts";
 import { runDataTask } from "./data-tools.ts";
+import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
 
 const run = promisify(execFile);
 export interface StainlessOptions {
@@ -87,7 +88,7 @@ export class StainlessIntegration {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       response.end(`<!doctype html><title>Moguri Stainless check</title><main>Generated check ${marker}</main><script>console.info("moguri-check")</script>`);
     });
-    const root = await mkdtemp(join(tmpdir(), "moguri-stainless-check-"));
+    const root = await makePrivateTemporary(join(tmpdir(), "moguri-stainless-check-"));
     const started = performance.now();
     let check: StainlessCheck;
     try {

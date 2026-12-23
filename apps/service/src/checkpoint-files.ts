@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join, relative } from "node:path";
+import { join, sep } from "node:path";
 import { homedir } from "node:os";
 import {
   CHECKPOINT_FILE_BYTES, CHECKPOINT_WORKSPACE_BYTES, MoguriError, type CheckpointBoundary, type CheckpointFile, type CheckpointRoot, type CheckpointWorkspace,
@@ -10,21 +10,24 @@ import { bytesDigest, isPrivateContextPath, readRegularFileSync, scopedPathSync 
 import { ignoredPath, readIgnoreScopeSync, type IgnoreScope } from "./ignore-rules.ts";
 import { matchesFolder } from "./project-policy.ts";
 import { digest } from "./store.ts";
+import { isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
+import { hostVariables } from "../../../packages/client/src/host-environment.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface CheckpointRootInput { binding: SourceRoot; repositoryId: string | null; denied: string[]; home?: boolean }
 function gitIdentity(root: string): CheckpointRoot["git"] {
   try { lstatSync(join(root, ".git")); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return null; throw error; }
   const run = (args: string[], unborn = false) => {
-    const result = spawnSync("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--literal-pathspecs", ...args], {
-      cwd: root, env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+    const result = spawnSync("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", NO_HOOKS, "--literal-pathspecs", ...args], {
+      cwd: root, windowsHide: true, env: { ...hostVariables(), PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(), GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
       timeout: 5000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8",
     });
     if (unborn && result.status === 1) return null;
     if (result.error || result.status !== 0) throw new MoguriError("checkpoint_git", "Exact root HEAD/index inspection failed. No parent repository or partial Git state was substituted.", 409);
     return result.stdout;
   };
-  if (run(["rev-parse", "--path-format=absolute", "--show-toplevel"])?.trim() !== root) throw new MoguriError("checkpoint_git", "Checkpoint Git metadata belongs to another root.", 409);
+  if (run(["rev-parse", "--path-format=absolute", "--show-toplevel"])?.trim().replaceAll("/", sep) !== root) throw new MoguriError("checkpoint_git", "Checkpoint Git metadata belongs to another root.", 409);
   return { head: run(["rev-parse", "--verify", "--quiet", "HEAD"], true)?.trim() ?? null, indexDigest: digest(run(["ls-files", "--stage", "-z"])!) };
 }
 export function checkpointWorkspace(inputs: CheckpointRootInput[]): CheckpointWorkspace {

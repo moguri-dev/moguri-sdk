@@ -13,12 +13,12 @@ import { isRecord, parse, PROTOCOL_VERSION, SandboxConfigurationSchema, type San
 import { nativeConfiguration } from "./fixtures/native-target.ts";
 import { GeneratedFileVault } from "./fixtures/generated-vault.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { posixPaths, sandboxStage } from "./fixtures/windows.ts";
 
 const configuration = await nativeConfiguration();
 const legacyConfiguration = configuration && process.env.MOGURI_NATIVE_LEGACY_CONFIGURATION ?
   parse(SandboxConfigurationSchema, JSON.parse(await readFile(process.env.MOGURI_NATIVE_LEGACY_CONFIGURATION, "utf8"))) : null;
-test("the private native PTY never reflects parent control after child raw-mode restoration and preserves exact argv", {
-  skip: process.platform !== "darwin", timeout: ciTime(10000),
+test("the private native PTY never reflects parent control after child raw-mode restoration and preserves exact argv", { ...sandboxStage, timeout: ciTime(10000),
 }, async (t) => {
   const marker = "GENERATED_PARENT_CONTROL_FRAME", argument = "Generated exact argument; not shell code.";
   const script = `process.stdin.setRawMode(true);process.stdout.write(JSON.stringify(process.argv[1])+"\\n");
@@ -40,8 +40,7 @@ setImmediate(()=>{process.stdin.setRawMode(false);process.stdout.write("GENERATE
   assert.ok(output.includes(JSON.stringify(argument))); assert.ok(output.includes("GENERATED_PEER_ACK"));
   assert.equal(output.includes(marker), false, "A reflected parent packet cannot be mistaken for an authenticated worker frame.");
 });
-test("the nested private guest PTY never reflects late parent control after the guest restores raw mode", {
-  skip: process.platform !== "darwin", timeout: ciTime(10000),
+test("the nested private guest PTY never reflects late parent control after the guest restores raw mode", { ...sandboxStage, timeout: ciTime(10000),
 }, async (t) => {
   const marker = "GENERATED_LATE_PARENT_CONTROL", argument = "Generated nested argument; not shell code.";
   const guest = `import {preparePrivateControlTty} from "./apps/service/src/private-control.ts";
@@ -115,7 +114,7 @@ test("an actual older pinned native workload fails before initialization while i
     else console.error("Generated legacy-bootstrap diagnostics retained:", root);
   }
 });
-test("native host tools include macOS installation paths without replacing explicit PATH order or forwarding secrets", () => {
+test("native host tools include macOS installation paths without replacing explicit PATH order or forwarding secrets", posixPaths, () => {
   const environment = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: "/generated/home", GENERATED_SECRET: "generated-not-forwarded" };
   assert.deepEqual(sandboxHostEnvironment(environment), {
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin", HOME: "/generated/home",

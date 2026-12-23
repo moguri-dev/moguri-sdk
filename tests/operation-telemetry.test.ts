@@ -6,7 +6,7 @@ import { reviewNativeTools, setupFixture, waitFor, type GeneratedProviderOptions
 import { startService } from "../apps/service/src/server.ts";
 import { assertCurrentSchema, writeLegacyState } from "./fixtures/legacy-state.ts";
 
-test("actual SDK tool outcomes separate completed, denied and failed results without retaining private source contents", { skip: process.platform !== "darwin" }, async () => {
+test("actual SDK tool outcomes separate completed, denied and failed results without retaining private source contents", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await reviewNativeTools(fixture);
@@ -36,7 +36,7 @@ test("actual SDK tool outcomes separate completed, denied and failed results wit
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("independent sanitized outcomes survive deletion, schema-20 upgrade and service restart without replay", { skip: process.platform !== "darwin" }, async () => {
+test("independent sanitized outcomes survive deletion, schema-20 upgrade and service restart without replay", async () => {
   const fixture = await setupFixture({ legacyTurnCheckpointJournal: true }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -61,7 +61,7 @@ test("independent sanitized outcomes survive deletion, schema-20 upgrade and ser
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("stopping owned work with no retained tool result preserves unconfirmed outcome and no invented timing sample", { skip: process.platform !== "darwin" }, async () => {
+test("stopping owned work with no retained tool result preserves unconfirmed outcome and no invented timing sample", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("generated command GENERATED_PRIVATE_SENTINEL"); await fixture.approve();
@@ -75,7 +75,7 @@ test("stopping owned work with no retained tool result preserves unconfirmed out
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("actual model and external MCP attempts are not inflated by gateway discovery or retained-result jobs", { skip: process.platform !== "darwin" }, async () => {
+test("actual model and external MCP attempts are not inflated by gateway discovery or retained-result jobs", async () => {
   const options: GeneratedProviderOptions = {}, fixture = await setupFixture(options), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await reviewNativeTools(fixture, ["mcp_gateway"]);

@@ -13,6 +13,7 @@ import { profileFixture } from "./fixtures/profiles.ts";
 import { setupFixture } from "./fixture.ts";
 import { terminalBinding } from "../apps/service/src/terminal-identity.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
 test("Local and Remote version-1 root bindings retain their exact pre-upgrade digest encoding", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-binding-v1-"));
@@ -51,8 +52,8 @@ test("migration 44 rolls back its marker atomically and preserves exact encrypte
   } finally { store?.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a schema-43 session console survives upgrade without changing its owner, process or bound project", { skip: process.platform !== "darwin" }, async () => {
-  const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_ENTRY_UPGRADE\\n'; exec cat"] };
+test("a schema-43 session console survives upgrade without changing its owner, process or bound project", async () => {
+  const program = shellTerminal("printf 'GENERATED_ENTRY_UPGRADE\\n'; exec cat");
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let service: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
   try {
@@ -67,8 +68,8 @@ test("a schema-43 session console survives upgrade without changing its owner, p
   } finally { sdk.disconnect(); peer?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
-test("global consoles and their authentication remain profile-owned rather than cross-profile null-session singletons", { skip: process.platform !== "darwin" }, async () => {
-  const fixture = await profileFixture(() => ({ terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_PROFILE_GLOBAL\\n'; exec cat"] } }));
+test("global consoles and their authentication remain profile-owned rather than cross-profile null-session singletons", async () => {
+  const fixture = await profileFixture(() => ({ terminal: shellTerminal("printf 'GENERATED_PROFILE_GLOBAL\\n'; exec cat") }));
   try {
     const other = await fixture.create("Generated console profile");
     const first = await fixture.sdk.terminal.openGlobal(fixture.directory), second = await other.client.terminal.openGlobal(fixture.directory);

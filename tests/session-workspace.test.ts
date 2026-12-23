@@ -6,8 +6,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DraftEditor, MoguriSdk, isRecord } from "../packages/sdk/src/index.ts";
 import { reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(20_000) };
+const mac = { timeout: ciTime(20_000) };
 test("held queue admission is explicit even when idle or no model is configured", mac, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -123,7 +124,7 @@ test("session deletion destroys its retained payloads but preserves project arti
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 test("Ghostty transport owns PTYs and never persists terminal input/output or its command hashes", mac, async () => {
-  const fixture = await setupFixture({ platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_TERMINAL_READY\\n'; exec cat"] } } });
+  const fixture = await setupFixture({ platform: { terminal: shellTerminal("printf 'GENERATED_TERMINAL_READY\\n'; exec cat") } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const terminal = await sdk.terminal.open(fixture.sessionId, 80, 24);

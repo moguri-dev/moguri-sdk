@@ -7,6 +7,7 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { discoverVoiceModels, expandHome, defaultModelRoots } from "../apps/service/src/voice-discovery.ts";
 import { generatedGguf, legacyWhisperBin, nemoOfflineGguf, nemoStreamingGguf, transcribeStreamingGguf, transcribeWhisperGguf } from "./fixtures/voice-models.ts";
+import { speechRuntime } from "./fixtures/windows.ts";
 
 async function write(path: string, bytes: Buffer) { await mkdir(dirname(path), { recursive: true }); await writeFile(path, bytes); return path; }
 /** A generated home with Handy's folder, a Hugging Face hub snapshot layout and files discovery must skip or reject. */
@@ -49,7 +50,7 @@ test("default discovery finds speech models in Handy and Hugging Face caches onl
   } finally { await fixture.close(); }
 });
 
-test("an explicit file or folder is searched on its own, with ~ expansion, missing paths and limits reported", async () => {
+test("an explicit file or folder is searched on its own, with ~ expansion, missing paths and limits reported", speechRuntime, async () => {
   const fixture = await generatedHome();
   try {
     assert.equal(expandHome("'~/models'", "/generated/home"), "/generated/home/models");

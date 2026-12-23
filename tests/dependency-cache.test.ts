@@ -78,7 +78,7 @@ test("concurrent preparation shares one in-flight immutable artifact", async () 
   } finally { release?.(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("a managed install owns the project lease until cancellation settles", { skip: process.platform !== "darwin", timeout: ciTime(15_000) }, async () => {
+test("a managed install owns the project lease until cancellation settles", { timeout: ciTime(15_000) }, async () => {
   let fetching = false;
   const fixture = await setupFixture({ platform: { cache: { fetch: async (url, init) => {
     if (String(url).includes("api.osv.dev")) return Response.json({ results: [{}] });

@@ -1,7 +1,8 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
-import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
+import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
+import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
 import { kupoProfileDraft, lineageDraft } from "./compound.ts";
@@ -67,6 +68,19 @@ export function sessionRepositoryProposal(session: Session | null | undefined, s
   if (!snapshot || proposal?.status !== "pending") return null;
   return { root: proposal.root, project: snapshot.projects.find((project) => project.path === proposal.root.root) ?? null,
     confirm: snapshot.settings.values.interactions.confirmRepositoryImport !== false };
+}
+/**
+ * Protocol 137 (D114): what to show for a chat's request for a new repository: plain statements of what exists, the project it became
+ * and whether it waits for the user. `needsUser` means it stopped and can be dismissed; `canRetry` that the remaining steps can also be
+ * run again (not when GitHub refused to create the repository). Null when the chat never asked or the request was dismissed.
+ */
+export function sessionRepositoryCreation(session: Session | null | undefined, snapshot: Pick<Snapshot, "projects"> | null | undefined):
+  { creation: RepositoryCreation; project: Project | null; facts: string[]; needsUser: boolean; canRetry: boolean } | null {
+  const creation = session?.repositoryCreation;
+  if (!creation || !snapshot || creation.status === "dismissed") return null;
+  const project = snapshot.projects.find((value) => value.id === creation.projectId) ?? null;
+  const needsUser = ["failed", "unconfirmed"].includes(creation.status);
+  return { creation, project, facts: repositoryCreationFacts(creation, project?.name), needsUser, canRetry: needsUser && repositoryCreationOpen(creation) };
 }
 export const attachmentStatus = (attachment: Attachment): string => attachment.kind !== "document" ? attachment.kind :
   `${attachment.format.toUpperCase()} / ${attachment.summary.status} / ${attachment.format === "pdf" ? `${attachment.summary.pages} pages` : attachment.format === "xlsx" ? `${attachment.summary.sheets.length} sheets, ${attachment.summary.cells} cells` : `${attachment.summary.sections} sections, ${attachment.summary.tables} tables`}`;
@@ -291,6 +305,11 @@ export class MoguriSdk extends TransportClient {
     if (session && session.projectId === null && !session.repositories && !session.readOnly && ["agent", "side"].includes(session.kind) &&
       session.controls.env === "Local" && !session.homeRoot) await this.sessions.home(id, session.revision);
   }
+  private repositoryCreation(sessionId: string): RepositoryCreation {
+    const creation = this.getState().snapshot?.sessions.find((session) => session.id === sessionId)?.repositoryCreation;
+    if (!creation) throw new ClientError("repository_creation_missing", "This chat has no repository request.");
+    return creation;
+  }
   private sessionRevision(id: string): number {
     const session = this.getState().snapshot?.sessions.find((session) => session.id === id);
     if (!session) throw new ClientError("session_missing", "Connect and choose an existing session.");
@@ -339,6 +358,9 @@ export class MoguriSdk extends TransportClient {
     searchDocument: (sessionId: string, attachmentId: string, options: DocumentSearchOptions) => this.query({ ...options, type: "attachment.document.search", sessionId, attachmentId }),
     original: (sessionId: string, attachmentId: string) => this.query({ type: "attachment.document.original", sessionId, attachmentId }),
     image: (sessionId: string, data: string, name = "Clipboard image", expectedRevision = this.draftRevision(sessionId)) => this.command({ type: "attachment.image.add", sessionId, data, name, expectedRevision }),
+    /** Protocol 137 (D113): a file sent as canonical base64 bytes with its own name, for a client that cannot name a path on the computer. */
+    upload: (sessionId: string, data: string, name: string, options: { captureId?: string; expectedRevision?: number } = {}) => this.command({ type: "attachment.upload.add", sessionId, data, name,
+      ...(options.captureId ? { captureId: options.captureId } : {}), expectedRevision: options.expectedRevision ?? this.draftRevision(sessionId) }),
     folderPreview: (sessionId: string, path: string) => this.query({ type: "attachment.folder.preview", sessionId, path }),
     folder: (sessionId: string, path: string, expectedDigest: string, confirm: true, expectedRevision = this.draftRevision(sessionId)) => this.command({ type: "attachment.folder.add", sessionId, path, expectedDigest, confirm, expectedRevision }),
     githubPreview: (sessionId: string, url: string, access: AttachmentAccess = "public") => this.query({ type: "attachment.github.preview", sessionId, url, access }),
@@ -354,6 +376,8 @@ export class MoguriSdk extends TransportClient {
         this.stageQueued(sessionId, queueItemId, { type: "attachment.file.add", sessionId, queueItemId, path, mode: "document", captureId, expectedRevision: this.queueRevision(sessionId) }),
       image: (sessionId: string, queueItemId: string, data: string, name = "Clipboard image") =>
         this.stageQueued(sessionId, queueItemId, { type: "attachment.image.add", sessionId, queueItemId, data, name, expectedRevision: this.queueRevision(sessionId) }),
+      upload: (sessionId: string, queueItemId: string, data: string, name: string, captureId?: string) =>
+        this.stageQueued(sessionId, queueItemId, { type: "attachment.upload.add", sessionId, queueItemId, data, name, ...(captureId ? { captureId } : {}), expectedRevision: this.queueRevision(sessionId) }),
       folder: (sessionId: string, queueItemId: string, path: string, expectedDigest: string, confirm: true) =>
         this.stageQueued(sessionId, queueItemId, { type: "attachment.folder.add", sessionId, queueItemId, path, expectedDigest, confirm, expectedRevision: this.queueRevision(sessionId) }),
       github: (sessionId: string, queueItemId: string, url: string, access: AttachmentAccess, expectedDigest: string, confirm: true) =>
@@ -404,6 +428,8 @@ export class MoguriSdk extends TransportClient {
       if (!failure) throw new ClientError("model_retry_missing", "This chat has no eligible original model failure. No prompt, tool or model request was replayed.");
       return this.command({ type: "session.retry", sessionId, failureId: failure.id, expectedRevision: expectedRevision ?? failure.revision });
     },
+    /** Cancels the running turn. Resolves once the request is recorded; the turn then finishes with outcome `stopped`. */
+    stop: (sessionId: string) => this.command({ type: "session.stop", sessionId }),
     /** Chats a quit, restart or crash interrupted (protocol 115). */
     interrupted: () => interruptedSessions(this.getState().snapshot?.sessions ?? []),
     /** Release the chat's waiting prompts and, when a turn was running, queue the continue workflow ahead of them. */
@@ -431,6 +457,12 @@ export class MoguriSdk extends TransportClient {
       this.command({ type: "session.project.bind", sessionId, projectId, expectedRevision }),
     importRepository: (sessionId: string, path: string, confirm: true, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.repository.import", sessionId, expectedRevision, path, confirm }),
+    /** Protocol 137 (D114): run the remaining steps of this chat's failed or unconfirmed repository request. It never creates a second repository. */
+    retryRepositoryCreation: (sessionId: string, creation = this.repositoryCreation(sessionId)) =>
+      this.command({ type: "session.repository.creation", sessionId, creationId: creation.id, expectedRevision: creation.revision, action: "retry" }),
+    /** Protocol 137 (D114): close a failed or unconfirmed repository request. Nothing that exists is deleted. */
+    dismissRepositoryCreation: (sessionId: string, creation = this.repositoryCreation(sessionId)) =>
+      this.command({ type: "session.repository.creation", sessionId, creationId: creation.id, expectedRevision: creation.revision, action: "dismiss" }),
     dismissRepository: (sessionId: string, expectedRevision = this.sessionRevision(sessionId)) =>
       this.command({ type: "session.repository.dismiss", sessionId, expectedRevision }),
     /** D90. Starts a linked session in another project (at group level when both are in one group) that this session orchestrates. */
@@ -772,6 +804,8 @@ export class MoguriSdk extends TransportClient {
   readonly routing = {
     options: (sessionId: string, options?: ModelOptions) => this.query({ type: "routing.options", sessionId, ...(options ? { options } : {}) }),
     modes: (sessionId: string) => this.query({ type: "routing.modes", sessionId }),
+    /** Every model that could make Kupo's routing decision, with the slow local model warning to show before saving `decisionModelId`. */
+    decisionModels: () => this.query({ type: "routing.decision-models" }),
     profileDraft: (input: import("../../protocol/src/kupo-modes.ts").KupoModelProfileInput) => kupoProfileDraft(this.profileId, () => this.getState().snapshot?.provider.models ?? [], input),
     policy: () => this.settings.get()?.values.kupo ?? null,
     capabilities: (env?: Controls["env"]) => structuredClone((this.getState().snapshot?.routingCapabilities ?? [])
@@ -1179,9 +1213,9 @@ export class MoguriSdk extends TransportClient {
       check: (automatic = false, commandId?: string) => this.command({ type: "application.update.check", automatic }, commandId),
       cancel: (id: string) => this.command({ type: "application.update.cancel", id }),
       installPreview: (id: string) => this.query({ type: "application.update.install_preview", id }),
-      install: async (id: string, expectedDigest: string, desktopPid: number, confirm: true): Promise<{ id: string; journal: string; intentDigest: string }> => {
+      install: async (id: string, expectedDigest: string, desktopPid: number, confirm: true, session?: DesktopSession): Promise<{ id: string; journal: string; intentDigest: string }> => {
         // The service copies and verifies the whole bundle before replying; if this reply is lost it cancels the unarmed installer and records the install as failed.
-        const value = await this.request("/v1/application", { action: "update-install", id, expectedDigest, desktopPid, confirm }, undefined, this.connection, UPDATE_INSTALL_REQUEST_TIMEOUT_MS);
+        const value = await this.request("/v1/application", { action: "update-install", id, expectedDigest, desktopPid, confirm, ...(session ? { session } : {}) }, undefined, this.connection, UPDATE_INSTALL_REQUEST_TIMEOUT_MS);
         if (!isRecord(value) || value.id !== id || value.accepted !== true || typeof value.journal !== "string" || typeof value.intentDigest !== "string" || !/^[a-f0-9]{64}$/.test(value.intentDigest)) throw new ClientError("update_install_ack", "The exact original installation was not acknowledged. Inspect retained intent; no install or restart was replayed.");
         return { id, journal: value.journal, intentDigest: value.intentDigest };
       },

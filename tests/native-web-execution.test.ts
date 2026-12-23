@@ -8,7 +8,7 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { automaticHome, homeCommand, reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-test("actual Manual and Guided turns read and edit through policy without an approval response", { skip: process.platform !== "darwin" }, async (t) => {
+test("actual Manual and Guided turns read and edit through policy without an approval response", async (t) => {
   for (const autonomy of ["Manual", "Guided"] as const) await t.test(autonomy, async () => {
     const fixture = await setupFixture({ toolBatches: [[{ name: "read_file", args: { path: "fixture.txt" } }],
       [{ name: "edit_file", args: { path: "fixture.txt", expectedDigest: digest("generated original\n"), edits: [{ oldText: "generated original", newText: "generated native update" }] } }]] });
@@ -28,7 +28,7 @@ test("actual Manual and Guided turns read and edit through policy without an app
   });
 });
 
-test("native defaults retain an explicitly stricter review rule and scripts still require an actual user response", { skip: process.platform !== "darwin" }, async () => {
+test("native defaults retain an explicitly stricter review rule and scripts still require an actual user response", async () => {
   const fixture = await setupFixture({ toolBatches: [[{ name: "read_file", args: { path: "fixture.txt" } }],
     [{ name: "run_command", args: { command: "printf 'Generated reviewed script\\n'", timeoutMs: 2000 } }]] });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -47,7 +47,7 @@ test("native defaults retain an explicitly stricter review rule and scripts stil
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a native policy grant cannot survive a stricter review rule arriving while Home writer admission waits", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("a native policy grant cannot survive a stricter review rule arriving while Home writer admission waits", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture({ toolCall: { name: "write_file", args: { path: "generated-must-not-write.txt", text: "Generated stale permission.", expectedDigest: "absent" } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let changed: Promise<unknown> | undefined, target: string | undefined;

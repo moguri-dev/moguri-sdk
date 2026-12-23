@@ -138,7 +138,7 @@ test("protocol 119 adds both markers atomically and refuses persona or roundup h
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${personasSchemaMarker}','${dependencyRoundupsSchemaMarker}','${hostedCloudAcpSchemaMarker}','${questionBatchesSchemaMarker}','${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema'); PRAGMA user_version=118;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${personasSchemaMarker}','${dependencyRoundupsSchemaMarker}','${hostedCloudAcpSchemaMarker}','${questionBatchesSchemaMarker}','${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema','phone_session_schema','repository_creation_schema','kupo_decision_schema'); PRAGMA user_version=118;`); raw.close();
     let store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.deepEqual(store.db.prepare(`SELECT id,value FROM retention_metadata WHERE id IN ('${personasSchemaMarker}','${dependencyRoundupsSchemaMarker}') ORDER BY id`).all().map((row) => ({ ...row })),
@@ -146,7 +146,7 @@ test("protocol 119 adds both markers atomically and refuses persona or roundup h
     store.commit([{ event_type: "persona.recorded", profile_id: "default", payload: { persona: persona({ revision: 0, status: "disabled" }) } }]);
     store.close();
     raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${personasSchemaMarker}','${dependencyRoundupsSchemaMarker}','${hostedCloudAcpSchemaMarker}','${questionBatchesSchemaMarker}','${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema'); PRAGMA user_version=118;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${personasSchemaMarker}','${dependencyRoundupsSchemaMarker}','${hostedCloudAcpSchemaMarker}','${questionBatchesSchemaMarker}','${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema','phone_session_schema','repository_creation_schema','kupo_decision_schema'); PRAGMA user_version=118;`); raw.close();
     assert.throws(() => new EventStore(path, key), /personas or persona runs cannot become a pre-119 lineage/);
     raw = new DatabaseSync(path); raw.exec(`INSERT INTO retention_metadata(id,value) VALUES ('${hostedCloudAcpSchemaMarker}','1'); PRAGMA user_version=124;`); raw.close();
     assert.throws(() => new EventStore(path, key), /schema/i, "a missing marker fails closed");
@@ -160,7 +160,7 @@ const childOf = (snapshot: Snapshot, runId: string) => {
   return value?.childSessionId ? snapshot.sessions.find((session) => session.id === value.childSessionId) : undefined;
 };
 
-test("tagging an enabled persona starts one scoped Manual subsession attributed to it; disabled, out-of-scope and code mentions start nothing", { skip: process.platform !== "darwin", timeout: ciTime(60000) }, async () => {
+test("tagging an enabled persona starts one scoped Manual subsession attributed to it; disabled, out-of-scope and code mentions start nothing", { timeout: ciTime(60000) }, async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -201,7 +201,7 @@ test("tagging an enabled persona starts one scoped Manual subsession attributed 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("stops, time limits and human intervention settle the exact persona task and never claim more than happened", { skip: process.platform !== "darwin", timeout: ciTime(60000) }, async () => {
+test("stops, time limits and human intervention settle the exact persona task and never claim more than happened", { timeout: ciTime(60000) }, async () => {
   const clock = new GeneratedIntakeClock();
   const fixture = await setupFixture({ platform: { intakeClock: clock }, respond: (request) => {
     const text = JSON.stringify(request);
@@ -245,7 +245,7 @@ test("stops, time limits and human intervention settle the exact persona task an
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a restarted service never re-dispatches a tagged persona", { skip: process.platform !== "darwin", timeout: ciTime(60000) }, async () => {
+test("a restarted service never re-dispatches a tagged persona", { timeout: ciTime(60000) }, async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let reopened: Awaited<ReturnType<typeof startService>> | undefined;
@@ -265,7 +265,7 @@ test("a restarted service never re-dispatches a tagged persona", { skip: process
   } finally { await reopened?.close(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("an automation prompt step that tags a persona records the automation run as its actual trigger", { skip: process.platform !== "darwin", timeout: ciTime(60000) }, async () => {
+test("an automation prompt step that tags a persona records the automation run as its actual trigger", { timeout: ciTime(60000) }, async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

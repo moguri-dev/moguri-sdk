@@ -10,9 +10,11 @@ import { remoteFixture } from "./fixtures/remote-service.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { waitFor } from "./fixture.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(30_000) };
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_CONCURRENT_REMOTE_CONSOLE\\n'; exec cat"] };
+const native = { ...remoteHost, timeout: ciTime(30_000) };
+const program = shellTerminal("printf 'GENERATED_CONCURRENT_REMOTE_CONSOLE\\n'; exec cat");
 
 test("concurrent Remote admissions create one profile/peer broker and preserve exact per-session capacity", native, async () => {
   const f = await remoteFixture({ exposeModels: false, platform: { terminal: program } }), sdk = await new MoguriSdk(f.service.connection).ready();

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chmod, lstat, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { defaultSettings, type SettingsFile, type UserSettings } from "../packages/protocol/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { parseSettingsFile, restoredSettings } from "../apps/service/src/settings-file.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { assertPrivate } from "./fixtures/private-mode.ts";
+import { allowWriting, denyWriting } from "./fixtures/access.ts";
 
 async function eventually<T>(read: () => Promise<T>, accept: (value: T) => boolean): Promise<T> {
   let value = await read();
@@ -26,16 +28,16 @@ test("every setting is mirrored to the global file and a clean install restores 
   let service: Awaited<ReturnType<typeof startService>> | undefined, sdk: MoguriSdk | undefined;
   const here = join(fixture.directory, "repository-here"), later = join(fixture.directory, "repository-later");
   try {
-    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    await assertPrivate(path, 0o600);
     assert.equal((await file()).profiles.length, 1);
     await mkdir(here); await mkdir(later);
     const { client: beta, profile } = await fixture.create("Generated Beta");
     for (const folder of [here, later]) await fixture.sdk.command({ type: "project.add", path: folder });
     await fixture.sdk.refresh();
-    const projects = fixture.sdk.getState().snapshot!.projects, project = (folder: string) => projects.find((entry) => entry.path.endsWith(folder.split("/").at(-1)!))!;
+    const projects = fixture.sdk.getState().snapshot!.projects, project = (folder: string) => projects.find((entry) => entry.path.endsWith(basename(folder)!))!;
     for (const folder of [here, later]) {
       const { configuration } = await fixture.sdk.projects.configuration(project(folder).id);
-      await fixture.sdk.projects.configure(project(folder).id, { ...configuration.values, instructions: `Generated rules for ${folder.split("/").at(-1)}`, repo: { ...configuration.values.repo, pushMethod: "https" },
+      await fixture.sdk.projects.configure(project(folder).id, { ...configuration.values, instructions: `Generated rules for ${basename(folder)}`, repo: { ...configuration.values.repo, pushMethod: "https" },
         mcpServers: [{ id: `p-${project(folder).id.slice(0, 8)}-docs`, name: "docs", enabled: false, projectIds: [project(folder).id], transport: { type: "stdio", command: "generated-mcp", args: [] } }] }, configuration.revision);
     }
     await change(fixture.sdk, (settings) => {
@@ -126,14 +128,14 @@ test("an unusable file never blocks a clean start and is kept; a folder that can
     const { settings } = await sdk.application.settingsFile.status();
     assert.equal(settings.restoration, null); assert.equal(await readFile(settings.previousPath!, "utf8"), future);
     await assert.rejects(() => sdk!.application.settingsFile.preview(settings.previousPath!), /different Moguri version/);
-    await chmod(folder, 0o500);
+    denyWriting(folder);
     await change(sdk, (value) => { value.instructions = "Generated unsaved guidance."; });
     if (process.getuid?.() !== 0) await eventually(async () => (await sdk!.application.settingsFile.status()).settings.diagnostic, (value) => /could not save/.test(value ?? ""));
-    await chmod(folder, 0o700);
+    allowWriting(folder);
     await change(sdk, (value) => { value.instructions = "Generated saved guidance."; });
     await eventually(async () => (await sdk!.application.settingsFile.status()).settings.diagnostic, (value) => value === null);
     await eventually(() => readFile(path, "utf8"), (value) => value.includes("Generated saved guidance."));
-  } finally { await chmod(folder, 0o700); sdk?.disconnect(); await service?.close(); await fixture.close(); }
+  } finally { allowWriting(folder); sdk?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
 test("a restored file can't add trust, accounts, a speech model or an unqualified sandbox", () => {

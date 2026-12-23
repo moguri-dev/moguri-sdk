@@ -3,7 +3,7 @@ import { Value } from "typebox/value";
 import { ModelRoleSchema, type BudgetEntry } from "./budgets.ts";
 import { RoleSequenceStepSchema, validateRoleLedger } from "./role-sequences.ts";
 import { LocalCandidateRecordSchema as CandidateRecordSchema, LocalCandidateRootSchema as CandidateRootSchema } from "./candidates.ts";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 import type { BudgetPlan } from "./budget-plans.ts";
 import { OwnedModelTransportSchema } from "./owned-model-transports.ts";
 import { SandboxPublicationSchema, SandboxPublicationDocumentSchema } from "./sandbox.ts";
@@ -98,7 +98,7 @@ export function projectWinddown(previous: WinddownRecord | undefined, value: unk
   }
   if (![next.createdAt, next.updatedAt].every((value) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) ||
     step.role !== "checkpoint" || !step.providerId || next.source && (next.source.projectId !== next.projectId || next.source.workspaceId !== next.workspaceId ||
-      !next.source.root.startsWith("/") || !next.source.root.isWellFormed() || next.source.root.includes("\0")) ||
+      !isHostPath(next.source.root) || !next.source.root.isWellFormed() || next.source.root.includes("\0")) ||
     next.projectId === null && (next.source !== null || next.workspaceId !== null)) corrupt("Wind-down source, actual role, scope or timestamps disagree.");
   if (["held", "unused"].includes(next.status) && step.state !== "pending" || next.status === "running" && !["started", "recorded"].includes(step.state) ||
     ["ready", "committing", "completed", "declined"].includes(next.status) && (step.state !== "recorded" || step.outcome !== "stop" || !step.resultDigest) ||

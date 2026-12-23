@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   CHECKPOINT_SESSION_BYTES, CHECKPOINT_SESSION_COUNT, CHECKPOINT_STATE_BYTES, CHECKPOINT_FILE_BYTES,
   CheckpointStateSchema, CheckpointWorkspaceSchema, CheckpointRestorePlansSchema, MoguriError, parse,
@@ -19,6 +19,7 @@ import { localRootsOverlap } from "./project-clone.ts";
 import { sameDurableRoot } from "./repository-source.ts";
 import type { WorkerFrame } from "./worker-connection.ts";
 import type { WorkerRequest } from "./worker-protocol.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface CheckpointTransportCallbacks {
   execution(execution: RemoteExecution, frame?: WorkerFrame, request?: WorkerRequest): Promise<void>;

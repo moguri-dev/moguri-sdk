@@ -11,7 +11,6 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
-const darwin = { skip: process.platform !== "darwin" };
 const run = (cwd: string, args: string[]) => execFileSync("git", ["--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Generated fixture",
   "-c", "user.email=fixture@example.invalid", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const hasRef = (cwd: string, ref: string) => run(cwd, ["for-each-ref", "--format=%(refname)", ref]) === ref;
@@ -33,7 +32,7 @@ async function fixture() {
   return { f, sdk, remote, session, workspace, commit, close: async () => { sdk.disconnect(); await f.close(); await rm(remote, { recursive: true, force: true }); } };
 }
 
-test("archiving removes a clean pushed worktree and its local branch, and restoring recreates it from the remote branch", darwin, async () => {
+test("archiving removes a clean pushed worktree and its local branch, and restoring recreates it from the remote branch", async () => {
   const t = await fixture();
   try {
     const { id, workspace } = await t.session("Generated pushed archive");
@@ -63,7 +62,7 @@ test("archiving removes a clean pushed worktree and its local branch, and restor
   } finally { await t.close(); }
 });
 
-test("archiving keeps unpushed, dirty and untracked work with a visible reason, and the setting can turn cleanup off", darwin, async () => {
+test("archiving keeps unpushed, dirty and untracked work with a visible reason, and the setting can turn cleanup off", async () => {
   const t = await fixture();
   try {
     const unpushed = await t.session("Generated unpushed archive");
@@ -94,7 +93,7 @@ test("archiving keeps unpushed, dirty and untracked work with a visible reason, 
   } finally { await t.close(); }
 });
 
-test("a different local branch with the parked name blocks restoring instead of replacing it", darwin, async () => {
+test("a different local branch with the parked name blocks restoring instead of replacing it", async () => {
   const t = await fixture();
   try {
     const { id, workspace } = await t.session("Generated restore conflict");
@@ -114,7 +113,7 @@ test("a different local branch with the parked name blocks restoring instead of 
   } finally { await t.close(); }
 });
 
-test("archive cleanup keeps ignored files that may not be rebuildable but removes rebuildable dependency folders", darwin, async () => {
+test("archive cleanup keeps ignored files that may not be rebuildable but removes rebuildable dependency folders", async () => {
   const t = await fixture();
   try {
     const secret = await t.session("Generated ignored secret");
@@ -134,7 +133,7 @@ test("archive cleanup keeps ignored files that may not be rebuildable but remove
   } finally { await t.close(); }
 });
 
-test("restoring a session while its worktree is still being removed recreates it once the removal settles", darwin, async () => {
+test("restoring a session while its worktree is still being removed recreates it once the removal settles", async () => {
   const t = await fixture();
   try {
     const { id, workspace } = await t.session("Generated restore during park");

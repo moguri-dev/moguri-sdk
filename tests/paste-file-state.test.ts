@@ -39,7 +39,7 @@ test("schema-35 migration rollback preserves exact ciphertext, receipts, queued 
   } finally { reopened?.close(); await fixture.close(); }
 });
 
-test("queue edits retain file grants through restart and old queued multiline text is captured only on explicit release", { skip: process.platform !== "darwin" }, async () => {
+test("queue edits retain file grants through restart and old queued multiline text is captured only on explicit release", async () => {
   const fixture = await setupFixture();
   let sdk = await new MoguriSdk(fixture.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

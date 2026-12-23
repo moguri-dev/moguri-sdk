@@ -29,7 +29,7 @@ These decisions define the implementation stack and constraints for the [impleme
 | D05 | Moguri owns a thin agent loop and uses `pi-ai` for providers and authentication. | `pi-ai` stops supporting a required provider, or its API churn costs more than an own adapter. |
 | D06 | Rust helpers handle process control, PTYs, file search and Git reads. | A spike shows Node equivalents meet the budgets with less complexity. |
 | D07 | The local client API is HTTP on loopback plus WebSocket events, protected by a token; Remote workers use a separate scoped SSH channel. | Non-SSH network clients require a different authenticated transport. |
-| D08 | macOS ships first, Linux next, Windows later. | Windows users become a priority. |
+| D08 | macOS ships first, Linux next, then Windows. The Local runtime is qualified on macOS, Linux and Windows x64 (revised 2026-12-23, below). | A packaged Windows app exists. |
 | D09 | The VS Code and `vslocal` extension follows a stable TUI and desktop protocol. | The protocol stays unstable after the first release. |
 | D10 | Env defaults to Local; Sandbox uses native SendBox. User-only allowed-env policy may permit only Sandbox or Remote for new turns. | Phase 0 cannot prove the worker boundary, transport, or required containment on a supported host. |
 | D11 | Users choose a fixed model or `kupo`, a synthetic router/orchestrator spanning approved local and hosted models with single, cascade, and critique/revision workflows. | Evaluation cannot meet the chosen quality, cost, latency, or isolation budgets. |
@@ -290,13 +290,17 @@ cancellation passed the recorded macOS budgets. The development checkpoint uses
 a separate Node worker, `node-pty`, and explicit process-group escalation instead
 of claiming that unbuilt Rust helpers work. Workers stop owned commands on parent
 disconnect. A service restart marks interrupted work partial and does not replay
-effects or assume that cleanup succeeded. Large-repository native search,
-Linux supervision and the Rust implementation
-remain unvalidated. Revisit this exception before release.
+effects or assume that cleanup succeeded. Large-repository native search and
+the Rust implementation remain unvalidated; Linux supervision was qualified
+with the same Node worker and `node-pty` (D08, revised 2026-12-21). Revisit
+this exception before release.
 Because process groups do not contain arbitrarily detached descendants, shell
 cancellation/deadlines remain partial and pause admission even after the known
 group exits. Do not treat the measured nested-process fixture as proof of
-complete containment or enable background execution.
+complete containment or enable background execution. On Linux a stopped or
+timed-out command also stops the user's processes that still carry the
+command's environment mark, wherever they were reparented; a process that
+replaced its environment escapes, so the result stays partial there too.
 
 The later [user-terminal reattachment prerequisite](terminal-reattachment-primitives.md)
 qualifies a separate generated Node/Node-PTY broker on macOS: a controller
@@ -343,6 +347,104 @@ qualification gates; old passing package/image receipts cannot qualify it.
 **Decision.** macOS ships first, signed and notarized. Linux follows. Windows is deferred.
 
 **Consequences.** Avoid Unix-only assumptions where they are cheap to avoid, because the D06 Rust libraries already support Windows. The first release has no Windows acceptance checks.
+
+**Revision, 2026-12-21 (no protocol change).** Linux is
+phase 1 of [moguri#161](https://github.com/moguri-dev/moguri/issues/161), and
+the Local runtime is now qualified there
+([moguri-sdk#30](https://github.com/moguri-dev/moguri-sdk/issues/30),
+[moguri-sdk#15](https://github.com/moguri-dev/moguri-sdk/issues/15) R4).
+[Platform support](../platform-support.md) is the support matrix; it keeps
+client imports apart from the local runtime.
+
+- **One explicit switch.** `apps/service/src/host-platform.ts` names the
+  qualified hosts. Local reports ready on macOS and Linux; any other platform
+  reports not ready with a reason and starts nothing locally.
+- **Credentials.** Linux uses the Secret Service over D-Bus through the same
+  keyring module as the macOS Keychain. There is no plain-text fallback: with
+  no keyring the service does not start, and the client that launched it
+  gets the service's own reason and the fix. The client passes the service
+  the session bus address and the XDG runtime and state bases, and nothing
+  else from its environment.
+- **State.** Private state follows `XDG_STATE_HOME`, with the macOS owner and
+  mode rules unchanged. `~/.moguri` stays where it is on every platform.
+- **Process trees.** A stopped or timed-out command also stops descendants
+  that left its process group, found by an environment mark in `/proc`. A
+  command that finishes keeps the macOS rule.
+- **No port, said plainly.** Sandbox, virtual disks, Stainless and updates
+  report that they are unsupported on the host with a reason, and Sandbox
+  never falls back to Local. Keep awake holds a logind idle lock where
+  `systemd-inhibit` exists and reports why not otherwise.
+- **Proof.** The suite runs on Linux without its macOS-only skips, and a CI
+  job drives the packed, installed SDK on a Linux runner with a real keyring.
+
+Considered and not done: a systemd user unit (macOS does not use launchd
+either, so clients start the service on both), a sleep lock for keep awake
+(polkit refuses it outside an active local session), a file-backed key store
+for headless hosts (it would be plain text at rest), and any Windows work
+(phase 2). Revisit when a packaged Linux app exists, when a desktop is found
+that ignores the idle lock, or when Windows starts.
+
+**Revision, 2026-12-23 (protocol 137, no new field).** Windows is phase 2 of
+[moguri#161](https://github.com/moguri-dev/moguri/issues/161). The Local
+runtime is qualified natively on Windows x64; WSL is not used.
+[Platform support](../platform-support.md) has the matrix and the limits.
+
+- **Shell.** Agents get Bash from Git for Windows, the shell they already write
+  for. Without it Local is not ready and names what to install. There is no
+  fallback to PowerShell or `cmd.exe`, and WSL's `bash.exe` is never taken.
+- **Windows calls.** `koffi`, a prebuilt foreign function interface, calls the
+  Win32 API from `packages/client/src/windows-native.ts` and is loaded on
+  Windows only. It needs no compiler and no install script. A helper program of
+  our own would need signing and a build for each architecture, and a
+  PowerShell helper is slow to start and can be blocked by policy.
+- **Private state.** Mode bits mean nothing on Windows, so the check reads the
+  access list of the opened object. The owner is the user, SYSTEM or
+  Administrators, and any entry that lets another account in refuses the file.
+  Administrators stay allowed because Windows lets them take ownership anyway.
+  New private folders are created with a protected list in one step, and a
+  replaced file keeps the list the user had set.
+- **Process trees.** Each child joins a Job Object right after it starts, in
+  the same tick, with "kill on close" and no breakaway. Stopping ends the job,
+  and the job also ends with the service. `taskkill` and parent-ID walks were
+  rejected: they race with reused process IDs and miss orphans. What a child
+  started before it joined is found by parent and creation time. A process ID
+  without a job is never signalled. The limits are that there is no gentle stop
+  and that work handed to a Windows service or Task Scheduler is not contained.
+- **Terminals and local sockets.** Terminals use ConPTY through `node-pty`.
+  Unix sockets become named pipes with a random name, created as the first
+  instance, with an access list for this user, SYSTEM and Administrators. A
+  client checks the pipe's owner and list before it sends anything. The
+  existing key proof on each connection is unchanged.
+- **Reviewed scripts.** The reviewed bytes go to the interpreter over a pipe,
+  never through a file that could change after review. The command review reads
+  Windows spellings like the portable ones: `NODE.EXE` is `node`, and `cmd`,
+  `wscript`, `mshta`, `py` and `wsl` are interpreters too. Commands that install
+  software, elevate, schedule a task, add a service or write the registry ask
+  like their counterparts elsewhere.
+- **Credentials.** Credential Manager holds at most 2,560 bytes per entry, so a
+  longer value is split. The parts are written first and the entry that names
+  them, with their digest, last. Nothing is stored in plain text.
+- **Programs.** Only absolute `PATH` folders are searched, never the current
+  one. Batch files get only arguments that `cmd.exe` cannot interpret, and
+  other arguments are refused rather than escaped.
+- **Git.** The isolated Git configuration keeps the user's line-ending
+  settings. Reviews and commits use the bytes `git add` would store.
+- **Paths.** Only local disk paths with a drive letter. Network paths are
+  refused, because their access lists and file identities are the server's
+  claims.
+- **Remote.** Windows' own OpenSSH client works because Moguri never needed
+  connection multiplexing. The Remote host itself stays Mac or Linux.
+- **No port, said plainly.** Sandbox, virtual disks, Stainless, updates and
+  speech report that they are unsupported, with the reason.
+
+Considered and not done: Windows on Arm (nothing checks it), PowerShell as a
+second shell, updates (they need a packaged, signed app first) and speech (its
+upstream runtimes publish Windows builds that nobody has qualified here).
+
+**Revision, 2026-12-23.** The desktop app ships for Linux as a `.deb` and an
+AppImage, and updates work there
+([D116](#d116-linux-updates-an-appimage-replaces-itself-everything-else-gets-a-command)).
+The client also passes `APPIMAGE`, `APPDIR` and `HOMEBREW_PREFIX`.
 
 ## D09. VS Code and `vslocal` extension
 
@@ -2782,7 +2884,11 @@ entrypoints is not executable by a standalone Node process.
   `scripts/release.mjs`, which runs the full checks and merges the release PR.
 - **Build identity.** `SDK_BUILD` carries the exact version and full commit,
   and `/about` shows it with the protocol version.
-
+- **npmjs, 2026-12-22.** The owner approved publishing the SDK to npmjs, so
+  third-party apps install it without a token (#15). The first publish is by
+  hand; then `release.yml` publishes the same tarball through npm trusted
+  publishing, with no stored token. GitHub Packages stays for Moguri's own
+  clients.
 
 ## D86. Phone gateway over Tailscale Serve
 
@@ -3806,3 +3912,185 @@ created with `lazyRepositories`.
   member up front.
 - **Reuse.** The D97/D101 group worktrees and the D111 project naming. No new
   library.
+
+## D113. A paired phone chooses session options, starts Ask Moguri and attaches content
+
+**Decision, 2026-12-21.** Owner request (#85). Protocol 137. Widens the D86
+phone scope; D99 and D109 are unchanged.
+
+- **Why.** The mobile client could start a session only with the defaults set
+  on the computer, could not change a running one, could not open Ask Moguri and
+  could not attach anything.
+- **Session options.** `session.create` takes `overrides` and
+  `session.configure` is in scope, both limited to model, effort, context
+  window, Kupo mode, Env and budget. The service checks them as it does for the
+  computer: the allowed-Env policy, the budget rules and the models on offer. A
+  disabled or missing model is refused and never replaced.
+- **Checked before creation.** A new session's choices are validated before the
+  session exists. The computer's `session.create` is unchanged.
+- **Autonomy stays on the computer.** Autonomous and Autopilot approve tools
+  without asking. A phone cannot change `autonomy`, `automaticApprovals` or
+  `verbosity`, `session.autonomy` and `session.yolo` stay refused, and so does
+  prompt text that is `/yolo` or `/autonomy`, which would do the same. Typed
+  `/approve` is refused too: it could remember an approval or allow what D114
+  leaves to the computer.
+- **No remembered model.** `rememberModelSelection` is refused. It changes the
+  model new chats on the computer start with.
+- **Model choices.** `snapshot.provider.models` is the source for fixed models.
+  `routing.options` and `routing.modes` are readable for a session that selected
+  Kupo, whose efforts and windows come from its pool.
+- **Ask Moguri.** `session.create` with `projectId: null` and
+  `reference: "moguri"`, the one command the desktop uses. The
+  `moguri.diagnostics` and `moguri.report` reads stay refused.
+- **Attachments by content.** `attachment.image.add`, `attachment.paste.add`,
+  `attachment.document.cancel` and the new `attachment.upload.add`, which takes
+  bytes and a plain file name, then routes by extension to the existing image
+  normalization, document parser or text rules. `queue.edit` may list
+  attachments and `attachment.staged` is readable. Paths, folders, GitHub
+  references and other sessions stay refused, and so does `attachment.read`.
+- **Body size.** Only the two commands that carry bytes may exceed 1 MiB, up to
+  12 MiB plus 64 KiB, after the device is authenticated.
+- **Versions.** The snapshot a phone reads carries `hostVersions`: the SDK
+  version and the installed app's version or null. Version strings only, and the
+  computer's own snapshot is unchanged.
+- **First connection.** `MoguriClient.connect({ retry: true })` keeps trying
+  when the first snapshot read misses its deadline, through the event stream's
+  existing reconnect loop. Without it `connect()` rejects as before, and the
+  `request_timeout` message no longer promises a retry that only an open event
+  stream makes.
+- **Open.** The phone snapshot stays unfiltered; trimming it is a separate
+  decision. Other slash commands a phone sends as text still run as they do on
+  the computer (D86); limiting them to the phone scope is a separate decision.
+- **Migration.** Protocol 137 adds the `phone_session_schema` marker. No stored
+  row changes. A phone's `session.configure` or attachment command cannot be
+  relabelled as older history.
+- **Reuse.** The D86 gateway, `ContextInputs` image normalization and document
+  parsers, the D105 staging and the D89 Ask Moguri chat. No new library.
+
+## D114. A chat that creates a repository becomes a chat of that project
+
+**Decision, 2026-12-22.** Owner request. Protocol 137. Extends chat repository
+binding (protocol 105, `chat-repository-binding.md`, where a Home chat moves
+under a repository it wrote into) to new repositories and to chats that are
+already under a project.
+
+- **Why.** The owner wants Moguri to bootstrap projects: a chat that creates a
+  repository because the user asked should end up under that project.
+- **One reviewed tool.** `create_repository { owner, name, visibility, folder?,
+  description? }`, in Moguri's own loop and in the `moguri_session` MCP server.
+  The service creates the repository itself. Nothing is read from model text or
+  command output, so a clone, a fork or `git init` in a scratch folder never
+  moves a chat. `gh repo create` through `run_command` still asks (D90) but does
+  not move the chat.
+- **It always asks.** No autonomy level, allow rule, automatic approval or
+  remembered approval skips the question, and it cannot be remembered. Owner,
+  name and visibility are required arguments, so the approval always states
+  them. Deny rules still win.
+- **Private by default.** `public` is denied by policy unless the user's own
+  text for the running turn says "public" (the D111 rule for whose words
+  count).
+- **What happens.** GitHub repository, then `git init` and `origin` in the
+  local folder, then the project (the `project.add` checks), then the move at
+  the next queue pump. Nothing is committed or pushed.
+- **What moves.** The same chat with its history, attachments, queue, draft and
+  usage. The running turn finishes first. A chat under project X leaves X; X,
+  its branch and its worktree are not touched. Ordinary Local children in the
+  same project move along.
+- **Said in the chat.** `session.project_bound` with `creationId` adds the
+  notice "Moved to project NAME." to the transcript, so every client shows it.
+- **Failure.** `Session.repositoryCreation` records each step, so a failure says
+  exactly what exists. `session.repository.creation` retries the missing steps
+  or dismisses the request. A create request without an answer is only looked
+  up, never sent again, also after a restart. Nothing is deleted automatically.
+- **Phone.** A paired phone can deny the approval but cannot allow it, and
+  cannot retry or dismiss a request.
+- **Not included.** Group chats, child chats, Sandbox and Remote chats, a group
+  orchestrator, board task runs and chats linked to a pull request or a task
+  are refused. Publishing a folder that already is a project stays with
+  `gh repo create --source`. Project X cannot be removed while a chat that moved
+  out of it still exists.
+- **Reuse.** The GitHub CLI's credentials through `runProgram`, the protocol
+  105 move, the `project.add` checks and the D111 reading of the user's own
+  text. No new library.
+
+## D115. Kupo decides through moguri-decision, with a decision model the user can choose
+
+**Decision, 2026-12-22.** Owner request. Protocol 137.
+
+- **One package.** Kupo's model classes, routing policy, prompts, router
+  contract and typed decision contracts moved to
+  [`@moguri-dev/decision`](https://github.com/moguri-dev/moguri-decision). The
+  SDK re-exports them under the same names, so clients change nothing.
+- **Same call, new owner.** The router call goes through the package's
+  `decideRoute`. The owned worker still sends the request, so the budget
+  reservation, ledger, credentials, endpoint checks, retry and Stop stay in the
+  service. The service checks each answer against its own durable snapshot too.
+- **Chosen decision model.** `kupo.decisionModelId` names the model that picks
+  the workflow and models for each request. It can be any ready model of the
+  profile, hosted or local, inside or outside the approved pool, because it only
+  routes. Absent or null keeps Kupo's own choice.
+- **Small question, small effort.** A chosen decision model runs at the lowest
+  thinking effort that fits its 512-token answer and at its own full window. The
+  chat's window setting and the Kupo mode apply to the models that answer.
+- **No replacement.** A decision model that is missing, needs hosted-data
+  consent, cannot read the chat's images or is too small stops the turn with
+  `routing_decision_model` and the reason. With one eligible model there is
+  nothing to decide and no call.
+- **Slow warning.** Each decision records its model, location, measured latency
+  and warnings on the routing turn. A local decision model always carries the
+  package's slow-model warning, and clients can show it before saving.
+- **Phones.** No new power. A paired phone sees the setting and each warning in
+  the snapshot it already gets. It cannot change the setting, also not with
+  `/kupo` text, or run the new query.
+- **Worker image.** The image installs public packages without a token, so its
+  bundles contain the decision package and its manifests leave it out.
+- **Installing the SDK.** The SDK package lists the decision package in
+  `bundleDependencies` and carries it. GitHub Packages needs a token even for
+  public packages, and a third party installs the release tarball without one
+  (#15). It also means npm never looks for the name on npmjs, where the scope
+  is not ours. Only developing the SDK itself needs the token.
+- **Unchanged.** Explicit Single and Compound policies keep their own
+  `classifierModelId`.
+
+## D116. Linux updates: an AppImage replaces itself, everything else gets a command
+
+**Decision, 2026-12-23.** Owner request. Protocol 137. The rules are in
+[platform support](../platform-support.md#app-updates-on-linux).
+
+- **One updater.** Linux uses the macOS service, setting, schedule, records,
+  journal and shutdown. Only the package, the proof of origin and the
+  replacement differ.
+- **Who installs.** Moguri replaces only an AppImage whose file and folder the
+  user can write. For the rest it gives the exact command, because asking for
+  root from an app that runs agents is a power it should not have. A `.deb` is
+  downloaded and verified first, so apt installs bytes that Moguri checked.
+- **Found by its runtime, not by a variable.** The service looks at where its
+  own Node runs from. `APPIMAGE` counts only when `APPDIR` contains that
+  runtime, because a terminal inside another AppImage passes its own value on.
+  A cask owns an AppImage only when the Caskroom links to that file.
+- **Keyless signature.** The release workflow already made GitHub artifact
+  attestations. The updater now requires one. It pins the workflow and also the
+  source repository's numeric ID, because any repository can call a public
+  reusable workflow and would sign under that workflow's name. The bundle is a
+  release asset, so the check needs no GitHub API beyond the release itself.
+- **The app names its own display.** The installer opens the new version after
+  the old one quit. Chromium overwrites the environment block that
+  `/proc/<pid>/environ` shows, so the desktop sends an allowlisted set of session
+  variables with the install request. Other variables may hold secrets and are
+  refused.
+- **Reused.** `@sigstore/verify`, `@sigstore/bundle` and `@sigstore/tuf`
+  (Apache-2.0), the libraries npm uses for provenance. `sigstore` itself was
+  left out because it also signs. Tests sign with `@sigstore/mock`.
+- **Rollback.** The helper starts the new version and waits for its service to
+  write `started` to the journal. A rollback needs a failed exit. A slow start
+  or a normal quit is not proof of failure and keeps both files.
+- **Manual updates never block.** A verified package that only the user can
+  install does not stop automatic checks, so a newer version still shows.
+- **Late packages.** Linux packages are attached after the release is
+  published. The updater takes the newest release that has its architecture's
+  manifest, which the workflow uploads last.
+- **Old versions are unaffected.** The new assets have new names, and the macOS
+  manifest and `SHA256SUMS` do not change.
+
+**Not done.** macOS updates have no attestation check, there is no apt
+repository, and Linux updates are whole files, not patches.

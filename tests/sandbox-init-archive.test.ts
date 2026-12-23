@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { prepareAppleInitArchive } from "../scripts/prepare-apple-init.mjs";
+import { sandboxStage } from "./fixtures/windows.ts";
 
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 async function fixture(options: { badRange?: boolean; corrupt?: boolean; redirect?: string; platform?: string } = {}) {
@@ -43,7 +44,7 @@ async function fixture(options: { badRange?: boolean; corrupt?: boolean; redirec
     close: () => rm(root, { recursive: true, force: true }) };
 }
 
-test("the public init archive binds every ranged byte, platform, original index and license without credentials or runtime execution", async () => {
+test("the public init archive binds every ranged byte, platform, original index and license without credentials or runtime execution", sandboxStage, async () => {
   const f = await fixture();
   try {
     const result = await f.prepare("first");
@@ -65,7 +66,7 @@ test("the public init archive binds every ranged byte, platform, original index 
 });
 
 for (const options of [{ badRange: true }, { corrupt: true }, { platform: "amd64" }, { redirect: "http://127.0.0.1/private" }]) {
-  test(`invalid public prerequisite input cannot publish an archive: ${JSON.stringify(options)}`, async () => {
+  test(`invalid public prerequisite input cannot publish an archive: ${JSON.stringify(options)}`, sandboxStage, async () => {
     const f = await fixture(options);
     try {
       await assert.rejects(() => f.prepare("rejected"), /range|digest|platform|linux\/arm64|HTTPS|artifact hosts/i);
@@ -75,7 +76,7 @@ for (const options of [{ badRange: true }, { corrupt: true }, { platform: "amd64
   });
 }
 
-test("modified cached init bytes fail explicitly instead of borrowing the filename or downloading a success-shaped replacement", async () => {
+test("modified cached init bytes fail explicitly instead of borrowing the filename or downloading a success-shaped replacement", sandboxStage, async () => {
   const f = await fixture();
   try {
     await f.prepare("first");
@@ -87,7 +88,7 @@ test("modified cached init bytes fail explicitly instead of borrowing the filena
   } finally { await f.close(); }
 });
 
-test("the public CDN receives no anonymous registry authorization header", async () => {
+test("the public CDN receives no anonymous registry authorization header", sandboxStage, async () => {
   const options: { redirect?: string } = {}, f = await fixture(options);
   options.redirect = `https://pkg-containers.githubusercontent.com/generated/sha256:${hash(f.layer)}`;
   try {

@@ -1,10 +1,11 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
   ARTIFACT_LIBRARY_LIMITS, ARTIFACT_OUTPUT_DIRECTORIES, ARTIFACT_WRITE_TOOLS, artifactFileKind, MoguriError,
   type ArtifactFile, type ArtifactLibrary, type ArtifactLibraryRoot, type Session, type Snapshot,
 } from "../../../packages/protocol/src/index.ts";
 import { isProtectedProjectPath } from "./files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 const outputDirectories = new Set<string>(ARTIFACT_OUTPUT_DIRECTORIES);
 const writeTools = new Set<string>(ARTIFACT_WRITE_TOOLS);
@@ -63,7 +64,7 @@ async function walk(root: string, directory: string, depth: number, sessionId: s
 /** True when every folder between the canonical root and the file is a real directory, never a symlink to elsewhere. */
 async function realParents(root: string, path: string): Promise<boolean> {
   let current = root;
-  for (const part of relative(root, dirname(path)).split(sep).filter(Boolean)) {
+  for (const part of relative(root, dirname(path)).split("/").filter(Boolean)) {
     current = join(current, part);
     const metadata = await lstat(current).catch(() => null);
     if (!metadata?.isDirectory() || metadata.isSymbolicLink()) return false;

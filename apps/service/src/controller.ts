@@ -38,12 +38,15 @@ import { DRAFT_STAGE } from "./context-inputs.ts";
 import { completedChatTitle, newChatTitle, refreshChatTitle, titleContext, titleModel, TITLE_OUTPUT_LIMIT } from "./chat-titles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { browserUrl, isBrowserTool } from "../../../packages/protocol/src/browser.ts";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpath, stat } from "node:fs/promises";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { localRootsOverlap } from "./project-clone.ts";
+import { repositoryIdentity } from "./project-identity.ts";
+import { RepositoryCreateFailure } from "./repository-creation.ts";
+import { asksForPublicRepository, CreateRepositorySchema, REPOSITORY_CREATION_TOOL, repositoryCreationFacts, repositoryCreationOpen, type CreatedRepository, type CreateRepositoryInput, type RepositoryCreation } from "../../../packages/protocol/src/repository-creation.ts";
 import { planProfileImport, previewProfileImport, type ProfileImportSource } from "./profile-imports.ts";
 import { nativeCandidateRootGrant } from "./native-candidate-identity.ts";
 import { captureRemoteCheckpoint, inspectRemoteCheckpointRewind, runRemoteCheckpointRewind, type RemoteCheckpointScope } from "./remote-checkpoint-workspace.ts";
@@ -72,7 +75,7 @@ import {
   interruptedSessions, type SessionInterruption,
   RECOVERY_DELAYS_MS, type ModelFailure, type RecoveryCycle,
   concreteKupoModes, kupoModes, kupoThinking, type KupoModeAvailability, type KupoOptionsReport, type ModelOptions,
-  defaultKupoAutomaticLimits, defaultKupoWorkflows, kupoPlanModelIds, type AutomaticKupoSettings, type KupoMode, type KupoWorkflowId, kupoRuleMode, kupoWorkflowAllowed, kupoWorkflowIds, kupoWorkflowNames, type KupoWorkflowAvailability,
+  defaultKupoAutomaticLimits, defaultKupoWorkflows, kupoPlanModelIds, type KupoDecisionModelsResponse, kupoWorkflowNames,
   type RoutingResponseReservation,
   ordinarySolverStep,
   OwnedModelTransportSchema, type OwnedModelTransport,
@@ -140,9 +143,12 @@ import { isModelReadinessReportCurrent, modelReadinessTargetsMatch, ModelReadine
   type ModelReadinessCollectionInput, type ModelReadinessReport } from "../../../packages/protocol/src/model-readiness.ts";
 import type { ModelReadinessTargetQuery, ModelReadinessBinding, ModelReadinessTransportRequest } from "../../../packages/protocol/src/model-readiness-transport.ts";
 import { RemoteRuntime, remoteFingerprint, remoteRootLease, remoteRootQuarantined } from "./remote.ts";
-import { automaticPlan, automaticPool, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, kupoAvailability, kupoPool, routingPlan, ROUTER_PROMPT } from "./routing.ts";
+import { kupoWorkflowAvailability, parseRouterOutput, routerInput, routerOutputTokens, soleModelPlan, type AutomaticPool, type DecisionModelResponse } from "@moguri-dev/decision";
+import { decisionEffort, decisionModels, decisionPolicy, RouterCall, type RouterCallOptions } from "./kupo-decision.ts";
+import { automaticPool, automaticReview, AUTOMATIC_COUNCIL_PROMPT, AUTOMATIC_CRITIC_PROMPT, AUTOMATIC_GATE_PROMPT, AUTOMATIC_ROUTER_PROMPT, councilPlanEligible, kupoAvailability, kupoPool, ROUTER_PROMPT } from "./routing.ts";
 import { reportedModelUsage, modelOutputExceeded } from "./budgets.ts";
 import { McpKeychain } from "./gateway.ts";
+import { localEnvReadiness } from "./host-platform.ts";
 import { localWorker, type WorkerConnection, type WorkerFrame } from "./worker-connection.ts";
 import { OwnedModelConnection } from "./owned-model-connection.ts";
 import { frameDigest } from "./worker-wire.ts";
@@ -178,6 +184,9 @@ import type { DecisionSource } from "../../../packages/protocol/src/decisions.ts
 import type { HookBinding } from "../../../packages/protocol/src/extensions.ts";
 import { githubRootQuarantined } from "../../../packages/protocol/src/github-workflows.ts";
 import type { CandidateBinding, CandidateLaunch, CandidateTransportHost } from "./candidate-transports.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { assertDiskPath, relative } from "../../../packages/client/src/host-paths.ts";
+import { isHostPath } from "../../../packages/protocol/src/core.ts";
 
 interface McpDispatch { id: string; scopeDigest: string; callDigest: string; hadAccess: boolean; access: string[] }
 
@@ -227,6 +236,8 @@ interface Run {
   generation?: { id: string; context: Message[]; current?: () => void };
   roleSequence?: { id: string; current?: () => void; deadline?: ReturnType<typeof setTimeout>; expired?: boolean };
   compound?: { id: string; timeoutMs: number; deadline?: ReturnType<typeof setTimeout>; parentRequestId?: string };
+  /** The routing decision whose model call this worker carries out. */
+  decision?: RouterCall;
   kupo?: {
     phase: import("../../../packages/protocol/src/index.ts").KupoResponsePhase; contextDigest: string;
     draft?: { stepId: string; contextDigest: string }; review?: { stepId: string; contextDigest: string };
@@ -251,28 +262,6 @@ interface Run {
   /** An external harness (Claude Code, Codex) owns model calls and tools; Moguri owns approvals, records and cancellation. */
   agent?: { harness: AgentHarness; root: string; readOnly: boolean; binding: AgentSessionBinding | null; template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">;
     expected: { nativeSessionId: string; resumed: boolean } | null; processStepId: string; pid?: number; steps: Set<string>; unapproved?: true; hosted?: Set<string>; limit?: HarnessLimitReport };
-}
-/** Workflows the classifier may choose for this request under a mode (D56): allowed by the mode and settings, with eligible pairs. */
-function routedWorkflows(policy: AutomaticKupoSettings, pool: ReturnType<typeof automaticPool>, mode: KupoMode): KupoWorkflowId[] {
-  return kupoWorkflowIds.filter((id) => kupoWorkflowAllowed(kupoRuleMode(mode), id, policy.workflows) && (id === "single" ||
-    (id === "cascade" ? pool.cascadePairs.length > 0 : id === "critique" ? pool.critiquePairs.length > 0 : pool.council !== null)));
-}
-/** Which workflows a mode can run with this exact pool (D56), ignoring the size of a particular request. */
-function kupoWorkflowAvailability(policy: AutomaticKupoSettings, pool: ReturnType<typeof automaticPool>, mode: KupoMode): KupoWorkflowAvailability[] {
-  const rule = kupoRuleMode(mode), name = kupoModes.find((entry) => entry.id === mode)!.name, workflows = policy.workflows;
-  return kupoWorkflowIds.map((id): KupoWorkflowAvailability => {
-    if (id === "single") return { id, available: true, reason: pool.candidates.length === 1 ? "Runs the only qualified model directly." : "The classifier picks one qualified model." };
-    if (!kupoWorkflowAllowed(rule, id, defaultKupoWorkflows())) return { id, available: false, reason: `${name} does not use ${kupoWorkflowNames[id]}.` };
-    if (!kupoWorkflowAllowed(rule, id, workflows)) return { id, available: false, reason: "Switched off in Kupo settings." };
-    if (pool.candidates.length < 2) return { id, available: false, reason: "Needs at least two qualified models." };
-    if (id === "cascade") return pool.cascadePairs.length ? { id, available: true, reason: `${pool.cascadePairs.length} draft and escalation pair${pool.cascadePairs.length === 1 ? "" : "s"}.`,
-      pairs: pool.cascadePairs.map((pair) => [pair.modelId, pair.escalationId]) } : { id, available: false, reason: "Needs a model in a cheaper class than another (economy, standard, frontier), or a reviewed pair." };
-    if (id === "critique") return pool.critiquePairs.length ? { id, available: true, reason: `${pool.critiquePairs.length} draft and critic pair${pool.critiquePairs.length === 1 ? "" : "s"} from different AI labs.`,
-      pairs: pool.critiquePairs.map((pair) => [pair.modelId, pair.criticId]) } : { id, available: false, reason: "Needs models from two different AI labs (within any chosen lab pairs), or a reviewed lineage pair." };
-    const size = (workflows ?? defaultKupoWorkflows()).council.size;
-    return pool.council ? { id, available: true, reason: `${size} models from different AI labs; ${pool.council.members.length} eligible models.`, modelIds: pool.council.members.map((member) => member.modelId) } :
-      { id, available: false, reason: `Needs ${size} qualified models from ${size} different known AI labs (within any chosen labs).` };
-  });
 }
 export interface ProfileHooks {
   extendCommit(profileId: string, events: EventInput[]): EventInput[];
@@ -344,6 +333,8 @@ export class ControlPlane extends EventEmitter {
   /** D112: group chats preparing member worktrees before their next turn. */
   private readonly groupPreparations = new Map<string, AbortController>();
   private readonly repositoryBindDiagnostics = new Set<string>();
+  /** Chats whose repository request is running a step right now, so a retry never overlaps the tool call or another retry. */
+  private readonly repositoryCreationWork = new Set<string>();
   private readonly dispatching = new Map<string, { digest: string; result: Promise<CommandResult> }>();
   private shuttingDown = false;
   private providerMetadata = "";
@@ -688,6 +679,7 @@ export class ControlPlane extends EventEmitter {
       sharedGlobals: Boolean(this.profileHooks),
       commandQuery: (query) => this.queuedCommands.query(query),
       routingModes: (sessionId) => this.modeOptions(sessionId),
+      routingDecisionModels: () => this.decisionModelOptions(),
       routingOptions: (sessionId, options) => this.poolOptions(sessionId, options),
       modelReadiness: (query, signal) => this.modelReadiness(query, signal),
     }, platformOptions);
@@ -916,6 +908,8 @@ export class ControlPlane extends EventEmitter {
     if (scriptNotifications.length) this.commit(scriptNotifications);
     const interruptedGroupStops = this.recoverGroupStops();
     if (interruptedGroupStops.length) this.commit(interruptedGroupStops);
+    const interruptedRepositories = this.recoverRepositoryCreations();
+    if (interruptedRepositories.length) this.commit(interruptedRepositories);
     const interruptedCommands = this.queuedCommands.recover();
     if (interruptedCommands.length) this.commit(interruptedCommands);
     this.candidateCleanup.migrate();
@@ -1033,7 +1027,7 @@ export class ControlPlane extends EventEmitter {
       ...this.projection, provider: { ...this.provider.state, models: [...this.provider.state.models, routing.model] }, routingDiagnostics: routing.diagnostics, routingCapabilities: routing.capabilities,
       modelPrices: this.modelPrices(),
       capabilities: [
-        { env: "Local", ready: process.platform === "darwin", reason: process.platform === "darwin" ? "Runs directly on this Mac. Shell commands are not sandboxed." : "Local supervision is validated on macOS only in this checkpoint." },
+        { env: "Local", ...localEnvReadiness() },
         { env: "Sandbox", ready: this.sandbox.readiness.ready, reason: this.sandbox.readiness.diagnostic },
         { env: "Remote", ready: this.remote.readiness.ready && this.remote.readiness.configDigest === frameDigest(this.projection.settings.values.remote), reason: this.remote.readiness.diagnostic },
       ],
@@ -1115,6 +1109,12 @@ export class ControlPlane extends EventEmitter {
         return { mode, available: false, reason: error.message, modelIds: [] };
       }
     });
+  }
+  private decisionModelOptions(): KupoDecisionModelsResponse {
+    const policy = this.projection.settings.values.kupo;
+    if (policy.workflow !== "auto") throw new MoguriError("routing_mode", "A Kupo decision model belongs to automatic Kupo. Retained explicit Single/Compound selections name their own classifier.", 409);
+    return { type: "routing.decision-models", selectedModelId: policy.decisionModelId ?? null, models: decisionModels(policy, this.provider.state.models,
+      (modelId) => this.projection.routings.findLast((routing) => routing.decision?.modelId === modelId)?.decision?.latencyMs ?? null) };
   }
   private poolOptions(sessionId: string, options?: ModelOptions): KupoOptionsReport {
     const session = this.session(sessionId), policy = this.projection.settings.values.kupo;
@@ -1682,7 +1682,7 @@ export class ControlPlane extends EventEmitter {
     } else {
       root = this.platform.managed.project(session).path;
       const state = lstatSync(root, { bigint: true });
-      if (!state.isDirectory() || state.isSymbolicLink() || realpathSync(root) !== root) throw new MoguriError("repository_scope", "The bound repository directory is no longer canonical. Inspect it; no alternate checkout was used.", 409);
+      if (!state.isDirectory() || state.isSymbolicLink() || canonicalPathSync(root) !== root) throw new MoguriError("repository_scope", "The bound repository directory is no longer canonical. Inspect it; no alternate checkout was used.", 409);
       identity = { device: String(state.dev), inode: String(state.ino) };
     }
     const key = [this.profileId, session.projectId, session.workspaceId, env];
@@ -1751,7 +1751,7 @@ export class ControlPlane extends EventEmitter {
     } : {}) };
     const project = this.platform.managed.project(session);
     if (!session.workspaceId) assertProjectFolder(project);
-    const root = project.path, canonical = realpathSync(root), metadata = lstatSync(canonical);
+    const root = project.path, canonical = canonicalPathSync(root), metadata = lstatSync(canonical);
     return { ...scope, env: "Local", root: canonical, fileIdentity: { device: String(metadata.dev), inode: String(metadata.ino) } };
   }
   private parentSnapshot(sessionId: string): string {
@@ -2117,9 +2117,7 @@ export class ControlPlane extends EventEmitter {
     if (command.reference && (projectId || command.projectFolderId || command.workspaceId || command.workspaceMode)) throw new MoguriError("moguri_reference_scope", "Ask Moguri is a project-free chat in the bundled Moguri docs and code. It can't also use a project, folder or worktree.");
     const readOnly = projectId !== null && readOnlySource(this.projectRequired(projectId));
     if (readOnly && command.workspaceMode === "checkout") throw new MoguriError("project_read_only", "Projects from a workspace folder always use a new worktree. Moguri never works in the folder directly.", 409);
-    const overrides = command.overrides?.modelId === KUPO_MODEL_ID && command.overrides.kupoMode === undefined &&
-      this.projection.settings.values.kupo.workflow === "auto" ? { ...command.overrides, kupoMode: "balanced" as const } : command.overrides;
-    const startup = this.startup(projectId, overrides);
+    const startup = this.startup(projectId, this.startupOverrides(command.overrides));
     if (command.overrides?.modelId) this.available(startup.controls, false);
     let repositories: import("../../../packages/protocol/src/sessions.ts").SessionRepository[] | undefined;
     let groupRoot: import("../../../packages/protocol/src/sessions.ts").SessionGroupRoot | undefined;
@@ -2310,6 +2308,17 @@ export class ControlPlane extends EventEmitter {
     return `${diagnostic ? `${diagnostic} ` : ""}${describeHarnessLimit(limit, automatic)}. ${limit.resumeAt && automatic ?
       "Dismiss the interruption, stop the chat or send another prompt to cancel that." : "Use Continue when you want Moguri to carry on."}`;
   }
+  private startupOverrides(overrides?: ControlDefaults): ControlDefaults | undefined {
+    return overrides?.modelId === KUPO_MODEL_ID && overrides.kupoMode === undefined && this.projection.settings.values.kupo.workflow === "auto" ?
+      { ...overrides, kupoMode: "balanced" } : overrides;
+  }
+  /**
+   * Protocol 137 (D113): refuses a new session's choices that its first turn would refuse anyway (an Env outside the allowed-Env
+   * policy, an invalid budget, a model that is not on offer), for a caller that must not create the session first.
+   */
+  assertStartup(projectId: string | null, overrides: ControlDefaults): void {
+    this.available(this.startup(projectId, this.startupOverrides(overrides)).controls, false);
+  }
   private startup(projectId: string | null, overrides: ControlDefaults = {}) {
     const configuration = projectId ? this.platform.sessions.projects.configuration(projectId) : null;
     const settings = this.projection.settings;
@@ -2338,6 +2347,7 @@ export class ControlPlane extends EventEmitter {
     return project;
   }
   private projectAddition(path: string, name?: string): { project: Project; added: boolean } {
+    assertDiskPath(path);
     if (this.projection.jobs.some((job) => job.projectClone?.path === path && ["running", "waiting_input"].includes(job.status))) throw new MoguriError("clone_pending", "This destination still belongs to its original clone job. Finish or cancel it before explicitly importing its files.", 409);
     if (this.projection.repositoryImports.some((batch) => batch.status === "running" && batch.items.some((item) =>
       item.path === path && ["pending", "running"].includes(item.status)) || batch.items.some((item) => item.path === path && item.status === "partial" && !item.inspection))) throw new MoguriError("repository_import_pending", "This destination belongs to its original import batch or uninspected partial intent. Inspect that exact owner before explicitly importing its files.", 409);
@@ -2345,6 +2355,13 @@ export class ControlPlane extends EventEmitter {
     if (existing) return { project: existing, added: false };
     if (name && this.projection.projects.some((project) => project.name.toLowerCase() === name.toLowerCase())) throw new MoguriError("project_name", "Choose a unique local project name containing only letters, numbers, hyphens or underscores.", 409);
     return { project: { id: randomUUID(), name: name ?? projectIdentifier(basename(path), this.projection.projects.map((project) => project.name)), path }, added: true };
+  }
+  /** The checks every project gets, however it is added: an existing local directory, one project per repository, a unique name. */
+  private async projectForDirectory(directory: string, name?: string): Promise<{ project: Project; added: boolean }> {
+    if (!isAbsolute(directory)) throw new MoguriError("invalid_project", "Use an absolute project directory. Relative paths depend on the client, not the service.");
+    const path = await realpath(directory);
+    if (!(await stat(path)).isDirectory()) throw new MoguriError("invalid_project", "A project must be an existing local directory.");
+    return this.projectAddition(path, name);
   }
   private projectAddedEvent(project: Project): EventInput {
     return { event_type: "project.added", profile_id: this.profileId, project_id: project.id, payload: { project } };
@@ -2419,7 +2436,7 @@ export class ControlPlane extends EventEmitter {
         for (let directory = dirname(written); insideLocalRoot(home, directory); directory = dirname(directory)) {
           const marker = lstatSync(join(directory, ".git"), { throwIfNoEntry: false });
           if (!marker?.isDirectory() && !marker?.isFile()) continue;
-          const canonical = realpathSync(directory);
+          const canonical = canonicalPathSync(directory);
           const root = sourceRootSync(canonical);
           if (!insideLocalRoot(home, canonical) || !Value.Check(SessionHomeRootSchema, root) ||
             target.repositoryProposal?.root.root === canonical || dismissed(canonical)) return [];
@@ -2451,6 +2468,202 @@ export class ControlPlane extends EventEmitter {
         if (this.repositoryBindDiagnostics.has(key)) continue;
         this.repositoryBindDiagnostics.add(key);
         console.error("Automatic chat repository move was skipped:", error instanceof MoguriError ? error.code : "chat_repository_binding");
+      }
+    }
+  }
+  /**
+   * D114. Whether this chat may ask for a new repository, and the local folder it would get. Checked before the user is asked and again
+   * before anything is created.
+   */
+  private repositoryCreationPlan(session: Session, args: ToolCall["arguments"]): { input: CreateRepositoryInput; path: string } {
+    const input = parse(CreateRepositorySchema, args), open = session.repositoryCreation;
+    if (session.parentSessionId || session.kind !== "agent" || session.repositories || session.controls.env !== "Local" || session.status === "archived" ||
+      this.toolMode(session) === "read-only" || isAskMoguriSession(session) || session.orchestrator || session.purpose === "kanban" ||
+      this.projection.projectWorkRuns.some((run) => run.sessionId === session.id) || session.projectId === null && !homeWorkspace(session)) {
+      throw new MoguriError("repository_creation_scope", "Only a writable top-level Local chat, in Home or in one project, can create a repository and move under it. Ask from the parent chat or start a new chat; nothing was created.", 409);
+    }
+    if (session.prUrl || session.workItemId || session.workItemUrl) throw new MoguriError("repository_creation_scope", "This chat is linked to a pull request or a task of its project, so it stays there. Start a new chat to create a repository; nothing was created.", 409);
+    if (open && repositoryCreationOpen(open)) throw new MoguriError("repository_creation_open", `This chat's request for ${open.owner}/${open.name} is not finished (${open.status}). The user retries or dismisses it in Moguri before this chat creates another repository.`, 409);
+    const project = session.projectId ? this.projectRequired(session.projectId) : null, base = project ? dirname(project.path) : assertChatHome(session.homeRoot!);
+    // The deepest existing folder is made canonical, so the folder created later is the one that was checked.
+    let existing = resolve(base, input.folder ?? input.name);
+    const missing: string[] = [];
+    while (!lstatSync(existing, { throwIfNoEntry: false }) && dirname(existing) !== existing) { missing.unshift(basename(existing)); existing = dirname(existing); }
+    const path = join(canonicalPathSync(existing), ...missing), refuse = (reason: string) => new MoguriError("repository_folder", `${reason} Nothing was created.`, 409);
+    if (!project && !insideLocalRoot(base, path)) throw refuse(`A chat in Home creates its repository in a folder inside Home (${base}).`);
+    const taken = this.projection.projects.find((value) => localRootsOverlap(value.path, path));
+    if (taken) throw refuse(`${path} is or overlaps the project ${taken.name}. Choose a folder outside every existing project.`);
+    if (localRootsOverlap(this.platform.stateDir, path) || this.projection.managedWorkspaces.some((workspace) => workspace.status !== "removed" && localRootsOverlap(workspace.path, path))) {
+      throw refuse(`${path} overlaps a folder Moguri manages.`);
+    }
+    if (!missing.length) {
+      if (!lstatSync(path).isDirectory()) throw refuse(`${path} is not a directory.`);
+      if (lstatSync(join(path, ".git"), { throwIfNoEntry: false }) && repositoryIdentity(path).origin) throw refuse(`${path} already has an origin remote, so it belongs to an existing repository.`);
+    }
+    return { input, path };
+  }
+  private repositoryCreationEvent(creation: RepositoryCreation): EventInput {
+    const session = this.session(creation.sessionId), previous = session.repositoryCreation?.id === creation.id ? session.repositoryCreation : undefined;
+    return { event_type: "repository.creation_recorded", profile_id: this.profileId, project_id: session.projectId, session_id: session.id,
+      payload: { creation: { ...creation, revision: previous ? previous.revision + 1 : 0, updatedAt: new Date().toISOString() } } };
+  }
+  private recordRepositoryCreation(creation: RepositoryCreation, changes: Partial<RepositoryCreation>): RepositoryCreation {
+    this.commit([this.repositoryCreationEvent({ ...creation, ...changes })]);
+    return this.session(creation.sessionId).repositoryCreation!;
+  }
+  private repositoryCreationResult(creation: RepositoryCreation) {
+    const project = creation.projectId ? this.projection.projects.find((value) => value.id === creation.projectId) : undefined;
+    return { status: creation.status, repository: creation.repository, folder: creation.path, project: project ? { id: project.id, name: project.name } : null,
+      facts: repositoryCreationFacts(creation, project?.name), ...(creation.diagnostic ? { problem: creation.diagnostic } : {}),
+      next: creation.status === "moving" ? "This chat moves under the new project when this turn ends, and its next turn works in the new folder. Until then your tools still work in the current folder. Tell the user what was created and end this turn." :
+        creation.status === "moved" ? "This chat already works in the new project." :
+        "Tell the user exactly what exists and what does not. They retry the remaining steps or dismiss the request in Moguri. Do not create the repository another way and do not delete anything." };
+  }
+  /** D114. Runs one approved create_repository call. The same call never runs twice, and the answer always says exactly what exists. */
+  private async createRepositoryTool(run: Run, session: Session, call: ToolCall, id: string): Promise<{ result: ReturnType<ControlPlane["repositoryCreationResult"]>; isError: boolean }> {
+    const answer = (creation: RepositoryCreation) => ({ result: this.repositoryCreationResult(creation), isError: !["moving", "moved"].includes(creation.status) });
+    if (session.repositoryCreation?.id === id) return answer(session.repositoryCreation);
+    const authorization = this.authorization(session, call, null);
+    if (authorization.decision === "deny") throw new MoguriError("tool_denied", authorization.reason, 403);
+    const { input, path } = this.repositoryCreationPlan(session, call.arguments);
+    if (this.repositoryCreationWork.has(session.id)) throw new MoguriError("repository_creation_open", "This chat is already creating a repository. Nothing else was created.", 409);
+    this.repositoryCreationWork.add(session.id);
+    try {
+      const now = new Date().toISOString();
+      // The request is on record before GitHub is called, so a crash in between is reported as unconfirmed and never replayed.
+      let creation = this.recordRepositoryCreation({ id, sessionId: session.id, turnId: run.turnId, owner: input.owner, name: input.name, visibility: input.visibility, path,
+        ...(input.description ? { description: input.description } : {}), status: "creating", step: "create", repository: null, prepared: false, projectId: null,
+        fromProjectId: session.projectId, diagnostic: null, revision: 0, requestedAt: now, updatedAt: now }, {});
+      try {
+        const repository = await this.platform.repositoryCreator.create(this.repositoryCreationCwd(creation), creation, run.abort.signal);
+        creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository, diagnostic: this.repositoryVisibilityMismatch(creation, repository) });
+        if (creation.diagnostic) return answer(this.recordRepositoryCreation(creation, { status: "failed" }));
+      } catch (error) {
+        const failure = error instanceof RepositoryCreateFailure ? error : new RepositoryCreateFailure(null, error instanceof Error ? error.message : "The request to GitHub failed.");
+        if (!(error instanceof MoguriError)) console.error("Creating a GitHub repository failed:", error);
+        return answer(this.recordRepositoryCreation(creation, { status: failure.created === false ? "failed" : "unconfirmed", diagnostic: failure.message.slice(0, 2000) }));
+      }
+      return answer(await this.continueRepositoryCreation(creation, run.abort.signal));
+    } finally { this.repositoryCreationWork.delete(session.id); }
+  }
+  /** The user approved one visibility. A repository that came out different is reported before anything else happens to it. */
+  private repositoryVisibilityMismatch(creation: RepositoryCreation, repository: CreatedRepository): string | null {
+    return repository.private === (creation.visibility === "private") ? null :
+      `GitHub created ${repository.fullName} as ${repository.private ? "private" : "public"}, not ${creation.visibility} as approved. Change it on GitHub or dismiss this request; retry continues with it as it is.`;
+  }
+  /** gh and git run in a folder that exists whatever state the new folder is in. */
+  private repositoryCreationCwd(creation: RepositoryCreation): string {
+    let cwd = dirname(creation.path);
+    while (!existsSync(cwd) && dirname(cwd) !== cwd) cwd = dirname(cwd);
+    return cwd;
+  }
+  /** The steps after GitHub: the local folder, then the project. Each finished step is recorded, so a retry starts at the first missing one. */
+  private async continueRepositoryCreation(creation: RepositoryCreation, signal: AbortSignal): Promise<RepositoryCreation> {
+    let step: "prepare" | "register" = "prepare";
+    try {
+      if (!creation.prepared) {
+        creation = this.recordRepositoryCreation(creation, { status: "preparing", step, diagnostic: null });
+        await this.platform.repositoryCreator.prepare(creation.path, creation.repository!.remoteUrl, signal);
+        creation = this.recordRepositoryCreation(creation, { prepared: true, step: "register" });
+      }
+      step = "register";
+      if (!creation.projectId || !this.projection.projects.some((project) => project.id === creation.projectId)) {
+        if (creation.projectId) throw new MoguriError("repository_project_removed", "The project was removed from Moguri after it was added. It is not added again; dismiss this request.", 409);
+        const { project, added } = await this.projectForDirectory(creation.path);
+        this.commit([...(added ? [this.projectAddedEvent(project)] : []), this.repositoryCreationEvent({ ...creation, projectId: project.id, status: "moving", step: "move", diagnostic: null })]);
+        return this.session(creation.sessionId).repositoryCreation!;
+      }
+      return this.recordRepositoryCreation(creation, { status: "moving", step: "move", diagnostic: null });
+    } catch (error) {
+      if (!(error instanceof MoguriError)) console.error("Setting up a created repository failed:", error);
+      return this.recordRepositoryCreation(this.session(creation.sessionId).repositoryCreation!, { status: "failed", step,
+        diagnostic: (error instanceof Error ? error.message : "The step failed.").slice(0, 2000) });
+    }
+  }
+  /** The user's retry: only the steps that are still missing. An unconfirmed request is looked up, never sent again. */
+  private async retryRepositoryCreation(sessionId: string, signal: AbortSignal): Promise<void> {
+    this.repositoryCreationWork.add(sessionId);
+    try {
+      let creation = this.session(sessionId).repositoryCreation!;
+      if (!creation.repository) {
+        try {
+          const found = await this.platform.repositoryCreator.find(this.repositoryCreationCwd(creation), creation, creation.requestedAt, signal);
+          if (typeof found === "string") {
+            this.recordRepositoryCreation(creation, { status: "failed", step: "create", diagnostic: found === "absent" ?
+              `GitHub has no repository ${creation.owner}/${creation.name}, so the request did not create one. Ask again in the chat to create it.` :
+              `${creation.owner}/${creation.name} exists on GitHub but is older than this request, so it was not created here and is not used. Ask again with another name.` });
+            return;
+          }
+          creation = this.recordRepositoryCreation(creation, { status: "preparing", step: "prepare", repository: found, diagnostic: this.repositoryVisibilityMismatch(creation, found) });
+          if (creation.diagnostic) { this.recordRepositoryCreation(creation, { status: "failed" }); return; }
+        } catch (error) {
+          if (!(error instanceof MoguriError)) console.error("Looking up a requested repository failed:", error);
+          this.recordRepositoryCreation(creation, { status: "unconfirmed", step: "create", diagnostic: `GitHub could not be asked whether ${creation.owner}/${creation.name} exists: ${error instanceof Error ? error.message : "unknown error"}`.slice(0, 2000) });
+          return;
+        }
+      }
+      await this.continueRepositoryCreation(creation, signal);
+      this.wake();
+    } finally { this.repositoryCreationWork.delete(sessionId); }
+  }
+  /** A request the service stopped in the middle of is never run again by itself: the user sees what is known and retries. */
+  private recoverRepositoryCreations(): EventInput[] {
+    return this.projection.sessions.flatMap((session) => {
+      const creation = session.repositoryCreation;
+      if (!creation || !["creating", "preparing"].includes(creation.status)) return [];
+      return [this.repositoryCreationEvent({ ...creation, status: creation.repository ? "failed" : "unconfirmed", step: creation.repository ? creation.step ?? "prepare" : "create",
+        diagnostic: creation.repository ? "Moguri stopped before this request finished. Retry runs the remaining steps." :
+          `Moguri stopped while GitHub was creating ${creation.owner}/${creation.name}. Retry checks whether it exists; it is never created a second time.` })];
+    });
+  }
+  /** The chats that move with `root` out of its project: the chat and its ordinary Local children there. Children elsewhere stay where they are. */
+  private repositoryMoveMembers(root: Session): Session[] {
+    return sessionSubtree(this.projection.sessions, root.id).filter((session) => session.id === root.id || session.projectId === root.projectId && !session.repositories &&
+      !session.sandboxWorkspaceId && session.controls.env === "Local" && ["agent", "side", "subagent"].includes(session.kind));
+  }
+  /**
+   * D114. Moves a chat that works in one project under the project of the repository it created. The old project, its worktree and its
+   * branch are not touched: the chat only stops pointing at them.
+   */
+  private repositoryMoveEvents(root: Session, project: Project, identity: SessionHomeRoot, creationId: string): EventInput[] {
+    const from = root.projectId;
+    if (!from || root.parentSessionId || root.repositories || root.sandboxWorkspaceId || root.controls.env !== "Local" || root.kind !== "agent" || root.orchestrator) {
+      throw new MoguriError("chat_repository_scope", "Only a top-level Local chat in one project can move under the repository it created. No session was moved.", 409);
+    }
+    if (readOnlySource(project)) throw new MoguriError("project_read_only", "The new repository's folder became a read-only project from a workspace folder, so a chat can't work in it directly. Start a new session in that project.", 409);
+    if (project.path !== identity.root || this.deletingProjects.has(project.id) || this.projection.blockedProjects.includes(project.id)) {
+      throw new MoguriError("chat_repository_project", "The new project is changing or has unconfirmed effects. Inspect it, then retry the move.", 409);
+    }
+    const members = this.repositoryMoveMembers(root);
+    if (members.some((session) => session.prUrl || session.workItemId || session.workItemUrl)) {
+      throw new MoguriError("chat_repository_scope", "A chat in this tree is linked to a pull request or a task of its project. Unlink it, then retry the move. No session was moved.", 409);
+    }
+    return members.flatMap((session): EventInput[] => {
+      // A session group belongs to the old project, so the chat leaves it.
+      return [...(session.groupId ? [this.event(session, "session.organized", { changes: { groupId: null } })] : []),
+        { event_type: "session.project_bound", profile_id: this.profileId, project_id: project.id, session_id: session.id,
+          payload: { projectId: project.id, root: identity, actor: "service", previousHomeRoot: null, previousProjectId: from, previousWorkspaceId: session.workspaceId ?? null, creationId } }];
+    });
+  }
+  /** Between turns: a chat whose repository became a project moves under it once its whole tree is settled. */
+  private moveCreatedRepositories(): void {
+    for (const session of this.projection.sessions) {
+      const creation = session.repositoryCreation;
+      if (creation?.status !== "moving" || !creation.projectId || this.paused.has(session.id) || this.repositoryCreationWork.has(session.id)) continue;
+      try {
+        const project = this.projection.projects.find((value) => value.id === creation.projectId);
+        if (!project) { this.recordRepositoryCreation(creation, { status: "dismissed", diagnostic: "The project was removed from Moguri before this chat moved. The repository and its folder were left as they are." }); continue; }
+        if (session.projectId === project.id) { this.recordRepositoryCreation(creation, { status: "moved", step: null, diagnostic: null }); continue; }
+        const members = session.projectId ? this.repositoryMoveMembers(session) : sessionSubtree(this.projection.sessions, session.id);
+        if (members.some((value) => this.repositoryBindBlocker(value))) continue;
+        const identity = sourceRootSync(project.path);
+        const events = session.projectId ? this.repositoryMoveEvents(session, project, identity, creation.id) :
+          this.repositoryBindEvents(session, project, identity, "service").map((event) => event.event_type === "session.project_bound" ? { ...event, payload: { ...event.payload, creationId: creation.id } } : event);
+        this.commit([...events, { ...this.repositoryCreationEvent({ ...creation, status: "moved", step: null, diagnostic: null }), project_id: project.id }]);
+      } catch (error) {
+        if (!(error instanceof MoguriError)) console.error("Moving a chat under its new project failed:", error);
+        try { this.recordRepositoryCreation(creation, { status: "failed", step: "move", diagnostic: (error instanceof Error ? error.message : "The move failed.").slice(0, 2000) }); }
+        catch (failure) { console.error("A failed chat move could not be recorded:", failure instanceof MoguriError ? failure.code : failure); }
       }
     }
   }
@@ -2548,6 +2761,7 @@ export class ControlPlane extends EventEmitter {
       ...(native ? { enforcedWebDomains: native.networkScope?.allowedDomains ?? native.config.qualification?.allowedDomains ?? [] } : {}),
       ...(session.controls.env === "Remote" && call.name === "run_command" ? { trustedScripts: this.platform.skillAdmissions.remoteScripts(session).paths } : {}),
       ...(call.name === "start_project_session" && this.projectNamedByUser(session, call) ? { projectNamedByUser: true } : {}),
+      ...(call.name === REPOSITORY_CREATION_TOOL && this.publicRepositoryAsked(session) ? { publicRepositoryAsked: true } : {}),
       ...(this.scratchEnabled(session) ? { scratch: ensureSessionScratch(session.id) } : {}) };
   }
   /** D111: the running turn's own user text names the one project this call targets. A board task's text comes from its issue, so it never counts. */
@@ -2555,6 +2769,11 @@ export class ControlPlane extends EventEmitter {
     if (!session.turnId || typeof call.arguments.project !== "string" || this.projection.projectWorkRuns.some((run) => run.sessionId === session.id)) return false;
     const matches = this.projectsNamed(call.arguments.project);
     return matches.length === 1 && namesProject(userTurnText(this.history, session.id, session.turnId), matches[0]!.name);
+  }
+  /** D114: the running turn's own user text says public. A board task's text comes from its issue, so it never counts. */
+  private publicRepositoryAsked(session: Session): boolean {
+    return Boolean(session.turnId) && !this.projection.projectWorkRuns.some((run) => run.sessionId === session.id) &&
+      asksForPublicRepository(userTurnText(this.history, session.id, session.turnId!));
   }
   private projectsNamed(project: string): Project[] {
     const wanted = project.trim().toLowerCase();
@@ -2650,6 +2869,14 @@ export class ControlPlane extends EventEmitter {
     catch (error) {
       if (!(error instanceof MoguriError)) throw error;
       return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
+    }
+    if (call.name === REPOSITORY_CREATION_TOOL) {
+      // A request this chat cannot make is refused before the user is asked, so a refusal never costs an approval.
+      try { this.repositoryCreationPlan(session, call.arguments); }
+      catch (error) {
+        if (!(error instanceof MoguriError)) throw error;
+        return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
+      }
     }
     const context = this.permissionContext(session, call), actual = authorizeTool(this.projection.settings.values, call, root, context);
     if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command, this.projection.settings.values.workspace);
@@ -2784,6 +3011,7 @@ export class ControlPlane extends EventEmitter {
   }
   private rememberApproval(session: Session, call: ToolCall, remember?: RememberApproval): EventInput[] {
     if (!remember) return [];
+    if (call.name === REPOSITORY_CREATION_TOOL) throw new MoguriError("approval_remember", "Creating a repository is approved one exact request at a time. It can't be remembered.", 409);
     if (session.controls.env === "Remote" && call.name === "mcp_gateway" && call.arguments.action === "call" && !this.mcpCatalogs.has(String(call.arguments.schemaDigest))) {
       throw new MoguriError("remote_mcp_catalog", "Rediscover this exact Remote tool before remembering approval. No scope or schema was inferred.", 409);
     }
@@ -3377,6 +3605,10 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.sessions.some((session) => session.repositories?.some((repository) => repository.projectId === id))) throw new MoguriError("repository_sessions", "A retained folder session still captures this exact repository. Settle and remove those sessions before removing the member project; no root or context was silently retargeted.", 409);
     if (this.projection.managedWorkspaces.some((workspace) => workspace.projectId === id && workspace.status !== "removed")) throw new MoguriError("managed_workspaces", "Remove each clean owned worktree explicitly before removing the project. Its filesystem/branch was not silently deleted.", 409);
     if (this.deletingProjects.has(id)) throw new MoguriError("project_busy", "This project is already being removed.", 409);
+    // D114: a chat that moved out under a repository it created wrote its earlier history as this project's, and removing the project forgets that.
+    const leftIds = new Set(this.history.flatMap((event) => event.event_type === "session.project_bound" && event.payload.previousProjectId === id && event.session_id ? [event.session_id] : []));
+    const left = this.projection.sessions.filter((session) => leftIds.has(session.id) && session.projectId !== id);
+    if (left.length) throw new MoguriError("project_moved_chats", `${left.length === 1 ? "A chat that moved" : `${left.length} chats that moved`} to another project still keep${left.length === 1 ? "s its" : " their"} earlier history in this one: ${left.slice(0, 5).map((session) => session.title).join(", ")}. Delete ${left.length === 1 ? "that chat" : "those chats"} first; the project was not removed.`, 409);
     await this.platform.artifacts.removal(id, choice);
     this.deletingProjects.add(id);
     const cleanups: import("../../../packages/protocol/src/index.ts").CandidateCleanup[] = [];
@@ -4325,7 +4557,7 @@ export class ControlPlane extends EventEmitter {
     return Boolean(model && !model.synthetic && !isAgentHarnessModel(model));
   }
   private async automaticCompactionBoundary(run: Run, request: Extract<WorkerRequest, { kind: "boundary" }>, estimatedTokens: number,
-    pool: ReturnType<typeof automaticPool>, routing?: RoutingTurn): Promise<boolean> {
+    pool: AutomaticPool<ModelInfo>, routing?: RoutingTurn): Promise<boolean> {
     const session = this.session(run.sessionId), authority = this.automaticCompactionAuthority(session);
     if (!authority || authority.policy.scope !== "kupo" || !session.controls.kupoMode ||
       !["agent", "side"].includes(session.kind) || run.kupo && run.kupo.phase !== "draft" || contextHasImages(this.context(session.id))) return false;
@@ -4995,7 +5227,7 @@ export class ControlPlane extends EventEmitter {
     if (command.type === "tooling.execute") {
       const session = this.session(command.sessionId);
       if (session.controls.env !== "Local") throw new MoguriError("tool_env", "Standalone tool jobs are qualified only for Local. Remote/Sandbox use their owned model worker; no controller fallback was used.", 409);
-      if (["review_script", "run_script", "git_write", "github_write", "ask_user", "task_progress", "run_subagent", "debug", "discover_tools", "query_state", "mutate_state", "create_issue", "project_work", "session_context", "session_message", "session_control", "wait_session", "session_watch", "start_project_session", "open_pull_requests"].includes(command.name) || command.name.startsWith("propose_")) {
+      if (["create_repository", "review_script", "run_script", "git_write", "github_write", "ask_user", "task_progress", "run_subagent", "debug", "discover_tools", "query_state", "mutate_state", "create_issue", "project_work", "session_context", "session_message", "session_control", "wait_session", "session_watch", "start_project_session", "open_pull_requests"].includes(command.name) || command.name.startsWith("propose_")) {
         throw new MoguriError("tool_owner", "This tool needs its owning model turn, not a standalone user job.", 403);
       }
       const declared = this.nativeCatalog(session).find((tool) => tool.name === command.name);
@@ -5076,11 +5308,18 @@ export class ControlPlane extends EventEmitter {
     }
     if (isPlatformCommand(command)) return this.platform.execute(command, finish);
     switch (command.type) {
+      case "session.repository.creation": {
+        const session = this.session(command.sessionId), creation = session.repositoryCreation;
+        if (!creation || creation.id !== command.creationId) throw new MoguriError("repository_creation", "This chat has no such repository request.", 404);
+        this.revision(creation.revision, command.expectedRevision);
+        if (this.repositoryCreationWork.has(session.id) || !["failed", "unconfirmed"].includes(creation.status)) throw new MoguriError("repository_creation_state", "This repository request is running or already finished. Nothing was changed.", 409);
+        if (command.action === "dismiss") return finish([this.repositoryCreationEvent({ ...creation, status: "dismissed", diagnostic: creation.diagnostic })], { id: creation.id });
+        if (!repositoryCreationOpen(creation)) throw new MoguriError("repository_creation_state", "GitHub did not create this repository, so there is nothing left to retry. Ask again in the chat, or dismiss this request.", 409);
+        await this.retryRepositoryCreation(session.id, owner?.signal ?? AbortSignal.timeout(5 * 60_000));
+        return finish([], { id: creation.id });
+      }
       case "project.add": {
-        if (!isAbsolute(command.path)) throw new MoguriError("invalid_project", "Use an absolute project directory. Relative paths depend on the client, not the service.");
-        const path = await realpath(command.path);
-        if (!(await stat(path)).isDirectory()) throw new MoguriError("invalid_project", "A project must be an existing local directory.");
-        const { project, added } = this.projectAddition(path, command.name);
+        const { project, added } = await this.projectForDirectory(command.path, command.name);
         return finish(added ? [this.projectAddedEvent(project)] : [], { id: project.id });
       }
       case "session.create": return this.createSession(command, finish);
@@ -6159,6 +6398,7 @@ export class ControlPlane extends EventEmitter {
     this.coordination.reconcileWaits();
     this.settleHomeBackgroundWriters();
     this.bindObservedRepositories();
+    this.moveCreatedRepositories();
     if (!this.provider.discovering) this.pumpRetries();
     for (let session of this.projection.sessions) {
       if (session.workspaceId && this.projection.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId)?.status === "creating") continue;
@@ -6629,7 +6869,7 @@ export class ControlPlane extends EventEmitter {
    */
   private gitWritableRoots(session: Session): string[] {
     const ids = session.repositories ? session.repositories.flatMap((binding) => binding.workspaceId ? [binding.workspaceId] : []) : session.workspaceId ? [session.workspaceId] : [];
-    return [...new Set(ids.flatMap((id) => this.projection.managedWorkspaces.find((value) => value.id === id)?.gitCommonDir ?? []))].filter((path) => path.startsWith("/")).slice(0, 8);
+    return [...new Set(ids.flatMap((id) => this.projection.managedWorkspaces.find((value) => value.id === id)?.gitCommonDir ?? []))].filter(isHostPath).slice(0, 8);
   }
   /** Protocol 133 (D101): the reasons a group chat on this project group would be refused with these controls, checked without preparing anything. */
   private groupReadiness(projectFolderId: string, overrides?: import("../../../packages/protocol/src/controls.ts").ControlDefaults): GroupReadiness {
@@ -7110,6 +7350,10 @@ export class ControlPlane extends EventEmitter {
       let result: unknown;
       switch (request.tool) {
         case "start_project_session": result = await this.startProjectSessionTool(session, call.arguments, origin, intentId, run.abort.signal); break;
+        case "create_repository": {
+          const outcome = await this.createRepositoryTool(run, session, { id: call.id, name: request.tool, arguments: call.arguments }, intentId);
+          reply(JSON.stringify(outcome.result), outcome.isError); return;
+        }
         case "session_context": result = this.coordination.read(session.id, parse(SessionContextSchema, call.arguments)); break;
         case "session_control": {
           const finish: WorkspaceFinish = Object.assign((events: EventInput[], value: CommandResult = {}) => { this.commit(events); return value; }, { intent: { id: intentId, digest: frameDigest(call.arguments) } });
@@ -8078,6 +8322,12 @@ export class ControlPlane extends EventEmitter {
       this.reply(run, { kind: "reply", requestId: request.requestId, value: { accepted: true, titleStatus: run.abort.signal.aborted ? "cancelled" : "rejected" } });
     }
   }
+  /** Hands this classifier step to the decision package. The package runs a sole model without a call, so a Single policy with one eligible model keeps its retained classifier check here. */
+  private async startDecision(run: Run, model: ModelInfo, candidates: number, options: Omit<RouterCallOptions, "model" | "signal">, input?: string): Promise<void> {
+    run.decision = undefined;
+    if (options.settings.workflow === "single" && candidates === 1) return;
+    run.decision = await RouterCall.start({ ...options, model, signal: run.abort.signal }, input);
+  }
   private async retryBoundary(run: Run, request: Extract<WorkerRequest, { kind: "boundary" }>): Promise<void> {
     const owned = run.retry!, failure = this.projection.modelFailures.find((failure) => failure.id === owned.failureId);
     if (!failure || failure.status !== "retrying" || failure.attemptStepId) throw new MoguriError("model_retry_owner", "The original retry attempt was stopped, replaced or already admitted. No second request was sent.", 409);
@@ -8091,7 +8341,9 @@ export class ControlPlane extends EventEmitter {
     const fresh = this.session(run.sessionId);
     this.retryInput(this.projection.modelFailures.find((entry) => entry.id === failure.id)!, true);
     const metadata = this.provider.state.models.find((model) => model.id === input.modelId)!;
-    if (input.controls.modelId === KUPO_MODEL_ID && input.controls.kupoMode) validateKupoThinking(prepared.model, input.controls.kupoMode, input.thinkingEffort, input.maxTokens, true);
+    const route = input.phase === "router" ? this.projection.routings.find((routing) => routing.turnId === run.turnId) : undefined;
+    if (route?.policy.workflow === "auto" && route.policy.decisionModelId) decisionEffort(metadata, input.maxTokens);
+    else if (input.controls.modelId === KUPO_MODEL_ID && input.controls.kupoMode) validateKupoThinking(prepared.model, input.controls.kupoMode, input.thinkingEffort, input.maxTokens, true);
     if (prepared.model.id !== (metadata.apiModelId ?? metadata.id)) throw new MoguriError("model_retry_model", "The exact prepared API model differs from its retained source. No substitute was dispatched.", 409);
     const direct = input.directMcpTools ?? [];
     for (const tool of direct) {
@@ -8110,6 +8362,9 @@ export class ControlPlane extends EventEmitter {
     if (original?.event_type !== "model.started") throw new MoguriError("model_retry_source", "The original model-start receipt is missing. No new call was authorized.", 409);
     const capturedRepository = await this.platform.repositories.capture(fresh, run.abort.signal);
     run.abort.signal.throwIfAborted();
+    // The retained request is sent unchanged, and its answer is checked against the retained routing snapshot.
+    if (route) await this.startDecision(run, metadata, route.candidateModelIds.length, { settings: route.policy, env: route.env, models: route.modelSnapshots ?? this.provider.state.models.filter((model) => route.candidateModelIds.includes(model.id)),
+      constraints: this.automaticConstraints(this.session(run.sessionId)), ...(route.mode ? { mode: route.mode } : {}) });
     this.retryInput(this.projection.modelFailures.find((entry) => entry.id === failure.id)!, true);
     const reservation = this.platform.budgets.reserve(this.session(run.sessionId), {
       stepId: request.stepId, turnId: run.turnId, providerId: metadata.providerId ?? prepared.model.provider, apiModelId: prepared.model.id,
@@ -8343,6 +8598,7 @@ export class ControlPlane extends EventEmitter {
           this.projection.coordinationMessages.find((message) => message.id === started.payload.item.origin?.messageId && !message.deliveredTo) : undefined;
         let canonicalContext = [...this.context(current.id), ...steers.map((item) => this.contextItem(item)), ...incomingContext];
         let routing: RoutingTurn | undefined, routedContext: Message[] | undefined, roleConstraints: KupoConstraints = {};
+        let decisionRequest: Pick<RouterCallOptions, "settings" | "estimatedTokens" | "constraints" | "mode"> | undefined;
         if (synthetic) {
           this.requireKupo(current.controls, current);
           const singlePolicy = this.projection.settings.values.kupo;
@@ -8378,16 +8634,11 @@ export class ControlPlane extends EventEmitter {
             incoming = this.coordination.pending(current.id); incomingContext = incoming.map((message) => coordinatedMessageContext(message));
             canonicalContext = [...this.context(current.id), ...steers.map((item) => this.contextItem(item)), ...incomingContext];
           }
-          if (phase === "router") routedContext = [...canonicalContext, { role: "user", content: JSON.stringify({ candidates: pool.candidates.map((model) => ({ id: model.id, name: model.name, source: model.source, endpointBoundary: model.endpointBoundary ?? "network", contextWindow: modelContextWindows(model).values[0], maxTokens: model.maxTokens })),
-            ...(automaticSnapshot ? { mode: current.controls.kupoMode ?? "legacy", capabilities: automaticSnapshot.capabilities.map(({ evaluation, ...capability }) => ({ ...capability,
-              ...(evaluation ? { evaluation: { category: evaluation.category, costClass: evaluation.costClass, evaluationSet: evaluation.evaluationSet,
-                scores: evaluation.scores, referencePrice: evaluation.referencePrice, sourceDigest: evaluation.sourceDigest, limitations: evaluation.limitations } } : {}) })),
-              eligibleCritiquePairs: automaticSnapshot.critiquePairs.map((pair) => [pair.modelId, pair.criticId]),
-              eligibleCascadePairs: automaticSnapshot.cascadePairs.map((pair) => [pair.modelId, pair.escalationId]),
-              ...(current.controls.kupoMode ? { eligibleCouncil: automaticSnapshot.council, longTask: automaticSnapshot.longTask,
-                workflows: routedWorkflows(singlePolicy as AutomaticKupoSettings, automaticSnapshot, current.controls.kupoMode),
-                ...(current.controls.kupoMode === "dynamic" ? { workflowsByMode: Object.fromEntries(concreteKupoModes.map((mode) => [mode, routedWorkflows(singlePolicy as AutomaticKupoSettings, automaticSnapshot, mode)])) } : {}) } :
-                { workflows: kupoWorkflowIds.filter((id) => id === "single" || id === "cascade" && (singlePolicy as AutomaticKupoSettings).workflows?.cascade.enabled !== false || id === "critique" && automaticSnapshot.critiquePairs.length) }) } : {}) }), timestamp: Date.now() }];
+          if (phase === "router") {
+            routedContext = [...canonicalContext, { role: "user", timestamp: Date.now(), content: routerInput(pool.candidates, automaticSnapshot && singlePolicy.workflow === "auto" ?
+              { policy: decisionPolicy(singlePolicy), pool: automaticSnapshot, ...(current.controls.kupoMode ? { mode: current.controls.kupoMode } : {}) } : undefined) }];
+            decisionRequest = { settings: singlePolicy, estimatedTokens, constraints, ...(current.controls.kupoMode ? { mode: current.controls.kupoMode } : {}) };
+          }
           if (route) {
             this.checkRoutingSnapshot(current, route);
             if (route.plan && !pool.candidates.some((model) => model.id === route.plan!.modelId)) throw new MoguriError("routing_model", "The chosen solver is no longer eligible for the current context. No fallback or truncation.", 409);
@@ -8417,8 +8668,7 @@ export class ControlPlane extends EventEmitter {
                 critiquePairs: automaticSnapshot.critiquePairs, cascadePairs: automaticSnapshot.cascadePairs,
                 ...(current.controls.kupoMode ? { mode: current.controls.kupoMode, council: automaticSnapshot.council, longTask: automaticSnapshot.longTask } : {}) } : {}),
               policy: structuredClone(singlePolicy), status: soleModel ? "ready" : "planning", classifierStepId: soleModel ? null : request.stepId,
-              plan: soleModel ? { pattern: "single", modelId: soleModel.id, basis: "only-model", complexity: null, confidence: null,
-                reason: "The only eligible configured model runs directly, without a classifier call." } : null, diagnostic: null };
+              plan: soleModel ? soleModelPlan(soleModel.id) : null, diagnostic: null };
           }
         }
         if (kupoPhase === "gate" || kupoPhase === "critic" || kupoPhase === "revision") {
@@ -8444,16 +8694,19 @@ export class ControlPlane extends EventEmitter {
           prepared.model.maxTokens !== metadata.maxTokens || metadata.imageInput && !prepared.model.input.includes("image"))) {
           throw new MoguriError("routing_model", "The prepared API model or output/input capability no longer matches its exact discovered Kupo binding. Refresh models; no request or substitute was dispatched.", 409);
         }
-        const outputBound = phase === "router" ? automatic ? 512 : 128 : kupoPhase === "gate" || kupoPhase === "critic" ? 512 : kupoPhase ? 8192 : prepared.model.maxTokens;
+        const outputBound = phase === "router" ? routerOutputTokens(automatic ? "auto" : "single") : kupoPhase === "gate" || kupoPhase === "critic" ? 512 : kupoPhase ? 8192 : prepared.model.maxTokens;
         const complexity = route?.plan && "complexity" in route.plan ? route.plan.complexity : null;
         const advised = route?.plan && "efforts" in route.plan ? route.plan.efforts?.[modelId] : undefined;
         // Dynamic (D55) applies the concrete mode its plan resolved; before planning, Balanced's rules apply.
         const ruleMode = (route?.plan && "mode" in route.plan ? route.plan.mode : undefined) ?? current.controls.kupoMode;
-        const options = synthetic ? kupoModelOptions(metadata, this.automaticConstraints(current), Math.min(outputBound, prepared.model.maxTokens)) : current.controls.modelOptions;
+        // The user's own decision model ignores the chat's window and the mode's effort, which belong to the models that answer.
+        const chosenDecision = phase === "router" && routingPolicy.workflow === "auto" && Boolean(routingPolicy.decisionModelId);
+        const options = chosenDecision ? undefined : synthetic ? kupoModelOptions(metadata, this.automaticConstraints(current), Math.min(outputBound, prepared.model.maxTokens)) : current.controls.modelOptions;
         const configured = modelRequest({ ...prepared.model, maxTokens: Math.min(outputBound, prepared.model.maxTokens) }, options, {
           systemPrompt: effectivePrompt, messages: routedContext ?? canonicalContext, tools,
         }, metadata);
-        if (synthetic && ruleMode) {
+        if (chosenDecision) configured.thinkingEffort = decisionEffort(metadata, configured.maxTokens);
+        else if (synthetic && ruleMode) {
           const effort = configured.thinkingEffort ?? (advised === "provider" ? undefined : advised ?? kupoThinking(metadata, ruleMode, complexity, configured.maxTokens));
           validateKupoThinking(prepared.model, ruleMode, effort, configured.maxTokens);
           configured.thinkingEffort = effort;
@@ -8463,6 +8716,7 @@ export class ControlPlane extends EventEmitter {
         const admissionScope = this.admissionSignature(current), modelBinding = JSON.stringify(metadata);
         const capturedRepository = await this.platform.repositories.capture(current, run.abort.signal);
         if (run.done || run.abort.signal.aborted) return;
+        if (decisionRequest) await this.startDecision(run, metadata, (routing ?? route!).candidateModelIds.length, { ...decisionRequest, env: this.session(run.sessionId).controls.env, models: this.provider.state.models }, String(routedContext!.at(-1)!.content));
         current = this.session(run.sessionId);
         if (routing?.policy.workflow === "auto") this.checkRoutingSnapshot(current, routing);
         if (admissionScope !== this.admissionSignature(current)) throw new MoguriError(synthetic ? "routing_stale" : "model_scope_changed", "Model root, controls or authority changed during repository attribution. No stale request was admitted.", 409);
@@ -8476,7 +8730,8 @@ export class ControlPlane extends EventEmitter {
         const reservation = synthetic && current.controls.kupoMode && phase !== "router" && this.platform.budgets.status(current.id).limits.length ?
           this.reserveKupoResponse(run, current, routing ?? route!, kupoPhase ?? "solver", modelId, configured, roleConstraints, reservationInput.repositoryCapture) :
           (() => { const ordinary = this.platform.budgets.reserve(current, reservationInput); return { events: [ordinary.event], maxTokens: ordinary.maxTokens }; })();
-        if (synthetic && ruleMode) validateKupoThinking(prepared.model, ruleMode, configured.thinkingEffort, reservation.maxTokens);
+        if (chosenDecision) decisionEffort(metadata, reservation.maxTokens);
+        else if (synthetic && ruleMode) validateKupoThinking(prepared.model, ruleMode, configured.thinkingEffort, reservation.maxTokens);
         run.inFlight = true;
         this.commit([
           ...reservation.events,
@@ -8505,6 +8760,7 @@ export class ControlPlane extends EventEmitter {
         run.modelInputDigest = undefined; run.modelFailureDiagnostic = undefined;
         this.reply(run, { kind: "reply", requestId: request.requestId, value });
       } catch (error) {
+        run.decision?.abandon();
         const budget = error instanceof MoguriError && error.code.startsWith("budget_");
         if (budget) {
           const current = this.session(run.sessionId), status = this.platform.budgets.status(current.id);
@@ -8672,23 +8928,27 @@ export class ControlPlane extends EventEmitter {
       const route = router ? this.projection.routings.find((value) => value.turnId === run.turnId) : undefined;
       let plan: RoutingTurn["plan"] = null, routingError: string | null = null;
       if (router) {
+        let accepted: RoutingTurn["plan"] = null;
         try {
-          if (run.abort.signal.aborted) throw new MoguriError("routing_cancelled", "The owning turn stopped the classifier. No solver was dispatched; unreported provider usage remains held.", 409);
-          if (!route || message.stopReason !== "stop" || calls.length) throw new MoguriError("routing_result", "The classifier did not return one complete tool-less plan. No solver or fallback was authorized.", 409);
-          if (!reportedModelUsage(usage)) throw new MoguriError("routing_usage", "Classifier metering is missing or invalid. Its reservation remains held; no solver or free usage was inferred.", 409);
-          const reservation = this.projection.budgetEntries.find((entry) => entry.id === request.stepId);
-          if (!reservation || modelOutputExceeded(reservation, usage)) throw new MoguriError("routing_output_limit", "Classifier output exceeded or lost its actual recorded bound. Reported usage was retained; no plan or solver was authorized.", 409);
-          this.checkRoutingSnapshot(session, route);
-          const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
-          if (Buffer.byteLength(text) > 16 * 1024) throw new MoguriError("routing_plan", "Classifier plan exceeded its bounded size. No solver was authorized.", 409);
-          let decoded: unknown;
-          try { decoded = JSON.parse(text); } catch { throw new MoguriError("routing_plan", "Classifier output was not exact JSON. No solver or fallback was authorized.", 409); }
-          plan = route.policy.workflow === "auto" ? automaticPlan(decoded, route) : routingPlan(decoded, route.candidateModelIds, route.policy.minimumConfidence);
+          const answer = (): DecisionModelResponse => {
+            if (run.abort.signal.aborted) throw new MoguriError("routing_cancelled", "The owning turn stopped the classifier. No solver was dispatched; unreported provider usage remains held.", 409);
+            if (!route || message.stopReason !== "stop" || calls.length) throw new MoguriError("routing_result", "The classifier did not return one complete tool-less plan. No solver or fallback was authorized.", 409);
+            if (!reportedModelUsage(usage)) throw new MoguriError("routing_usage", "Classifier metering is missing or invalid. Its reservation remains held; no solver or free usage was inferred.", 409);
+            const reservation = this.projection.budgetEntries.find((entry) => entry.id === request.stepId);
+            if (!reservation || modelOutputExceeded(reservation, usage)) throw new MoguriError("routing_output_limit", "Classifier output exceeded or lost its actual recorded bound. Reported usage was retained; no plan or solver was authorized.", 409);
+            this.checkRoutingSnapshot(session, route);
+            const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
+            accepted = parseRouterOutput(text, route);
+            return { text, model: message.model, usage: { inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null }, finish: "stop" };
+          };
+          if (run.decision) plan = await run.decision.settle(answer);
+          else { answer(); plan = accepted; }
         } catch (error) { routingError = error instanceof MoguriError ? error.message : "Routing validation failed. No solver or fallback was authorized."; }
       } else if (!run.compaction && !run.generation) for (const call of calls) {
         const resolved = resolveDirectMcpCall(call, run.directMcpTools ?? []);
         run.calls.set(resolved.id, resolved);
       }
+      const decision = router && run.decision?.outcome ? { decision: run.decision.outcome } : {};
       this.commit([this.event(session, "model.completed", {
         contextDigest,
         ...(run.generation ? { candidateGenerationId: run.generation.id } : {}),
@@ -8700,8 +8960,8 @@ export class ControlPlane extends EventEmitter {
         },
         usage,
       }, request.stepId), ...generationEvents, ...compactionEvents, ...(router && route ? [plan ?
-        this.event(session, "routing.planned", { routingId: route.id, classifierStepId: request.stepId, plan }, request.stepId) :
-        this.event(session, "routing.finished", { routingId: route.id, status: run.abort.signal.aborted ? "stopped" : "partial", diagnostic: routingError }, request.stepId)] : [])]);
+        this.event(session, "routing.planned", { routingId: route.id, classifierStepId: request.stepId, plan, ...decision }, request.stepId) :
+        this.event(session, "routing.finished", { routingId: route.id, status: run.abort.signal.aborted ? "stopped" : "partial", diagnostic: routingError, ...decision }, request.stepId)] : [])]);
       const metering = this.projection.budgetEntries.find((entry) => entry.id === request.stepId);
       this.reply(run, { kind: "reply", requestId: request.requestId, ...(metering?.outputLimitViolation ? { halt: true, error: "The provider exceeded its actual forwarded output limit. Reported usage was retained; finite admission for this model remains unqualified." } :
         generationError ? { halt: true, error: generationError } : compactionError ? { halt: true, error: compactionError } : router ? plan ? { value: { accepted: true, continue: true } } : { halt: true, error: routingError ?? "The routing plan was not accepted." } : { value: { accepted: true } }) });
@@ -8837,6 +9097,18 @@ export class ControlPlane extends EventEmitter {
         } catch (error) {
           console.error("Opening pull requests for a group chat failed:", error instanceof MoguriError ? error.code : error);
           this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The pull requests could not be opened.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
+        }
+        return;
+      }
+      if (request.call.name === REPOSITORY_CREATION_TOOL) {
+        try {
+          await this.assertCurrentTool(session, request.call);
+          const outcome = await this.createRepositoryTool(run, session, request.call, frameDigest([run.turnId, request.stepId, request.call.id]));
+          // A failed request is not an unconfirmed tool effect: its record says exactly what exists and the user retries from there.
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: JSON.stringify(outcome.result), isError: outcome.isError, outcome: outcome.isError ? "failed" : "completed" } });
+        } catch (error) {
+          if (!(error instanceof MoguriError)) console.error("Creating a repository for a chat failed:", error);
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The repository request failed before anything was created.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
         }
         return;
       }
@@ -9201,6 +9473,7 @@ export class ControlPlane extends EventEmitter {
     if (run.mcpControl) { this.finishMcpControl(run, outcome, diagnostic); return; }
     if (run.scriptControl) { this.finishScriptControl(run, outcome, diagnostic); return; }
     run.done = true;
+    run.decision?.abandon();
     run.nativePrepared?.clear();
     clearTimeout(run.stopTimer);
     clearTimeout(run.roleSequence?.deadline);

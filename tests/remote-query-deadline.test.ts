@@ -9,8 +9,9 @@ import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { RemoteRuntime } from "../apps/service/src/remote.ts";
 import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("a Remote query stopped by its caller deadline reports the deadline, not an unexplained SSH loss", { timeout: ciTime(30_000) }, async () => {
+test("a Remote query stopped by its caller deadline reports the deadline, not an unexplained SSH loss", { ...remoteHost, timeout: ciTime(30_000) }, async () => {
   const directory = resolve(".test-output", `remote-deadline-${randomUUID()}`), workers = join(directory, "workers");
   for (const path of [join(directory, "ssh"), workers]) await mkdir(path, { recursive: true, mode: 0o700 });
   const ssh = await createSshTarget(join(directory, "ssh"));

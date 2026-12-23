@@ -1,8 +1,13 @@
-import { basename } from "node:path";
 import { parse, type ParseEntry } from "shell-quote";
+import { programName } from "../../../packages/client/src/host-paths.ts";
 
 const runtimes = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "node", "nodejs", "python", "python3", "ruby", "perl", "php", "bun", "deno", "pwsh", "powershell", "osascript", "eval", "source", "."]);
-const wrappers = new Set(["env", "command", "exec", "sudo", "doas", "nohup", "nice", "timeout", "stdbuf"]);
+const windowsRuntimes = new Set(["cmd", "py", "pyw", "pythonw", "wscript", "cscript", "mshta", "wsl", "start"]);
+const isRuntime = (program: string, platform: NodeJS.Platform) => runtimes.has(program) || platform === "win32" && windowsRuntimes.has(program);
+const scriptFile = /\.(?:sh|bash|zsh|py|[cm]?js|ts|rb|pl|php|ps1)$/i, windowsScriptFile = /\.(?:psm1|vb[se]|jse|ws[fh]|hta)$|[\\/][^\\/]*\.(?:cmd|bat)$/i;
+/** A bare `npm.cmd` is a program found on PATH, but a batch file named by its path is a script. */
+const isScriptFile = (word: string, platform: NodeJS.Platform) => scriptFile.test(word) || platform === "win32" && windowsScriptFile.test(word);
+const wrappers = new Set(["winpty", "env", "command", "exec", "sudo", "doas", "nohup", "nice", "timeout", "stdbuf"]);
 const dataPipes = new Set(["jq", "grep", "rg", "cat", "head", "tail", "wc", "printf", "echo", "tee"]);
 const reason = "This command contains unreviewed script execution or dynamic executable selection. Inspect the entire exact source with review_script, assess suspicious payloads/API calls, then use run_script under normal tool policy. Unsafe findings must be reported without asking to execute; only an actual user can force the exact reviewed source.";
 const redirections = new Set([">", ">>", "<", ">&", "<&", "<>", ">|", "<<", "<<<"]);
@@ -30,7 +35,7 @@ function withoutHeredocBodies(command: string): string {
  * `trusted` holds exact absolute paths of files the service already verified (Remote admitted skill packages). Running one of them
  * directly or as an interpreter's script argument is not unreviewed script execution; normal command approval still applies.
  */
-export function unreviewedScriptCommand(command: string, depth = 0, trusted: ReadonlySet<string> = new Set()): string | null {
+export function unreviewedScriptCommand(command: string, depth = 0, trusted: ReadonlySet<string> = new Set(), platform: NodeJS.Platform = process.platform): string | null {
   if (depth > 4) return reason;
   let tokens: Token[];
   try { tokens = parse<{ unresolved: true }>(withoutHeredocBodies(command), () => ({ unresolved: true })); }
@@ -52,15 +57,15 @@ export function unreviewedScriptCommand(command: string, depth = 0, trusted: Rea
   }).filter((words) => words.length);
   for (const words of commands) {
     if (typeof words[0] !== "string") return reason;
-    const program = basename(words[0]), args = words.slice(1);
-    if (trusted.has(words[0]) || runtimes.has(program) && !["eval", "source", "."].includes(program) && typeof args[0] === "string" && trusted.has(args[0])) continue;
-    if (runtimes.has(program)) {
+    const program = programName(words[0], platform), args = words.slice(1);
+    if (trusted.has(words[0]) || isRuntime(program, platform) && !["eval", "source", "."].includes(program) && typeof args[0] === "string" && trusted.has(args[0])) continue;
+    if (isRuntime(program, platform)) {
       if (args.length === 1 && typeof args[0] === "string" && ["--version", "-V", "-v", "--help", "-h"].includes(args[0])) continue;
       const inline = args.findIndex((argument) => typeof argument === "string" && ["-c", "-e", "--eval", "-p", "--print"].includes(argument));
       const source = args[inline + 1];
       if (inline >= 0 && typeof source === "string") {
         if (["sh", "bash", "zsh", "dash", "ksh"].includes(program)) {
-          const nested = unreviewedScriptCommand(source, depth + 1, trusted);
+          const nested = unreviewedScriptCommand(source, depth + 1, trusted, platform);
           if (nested) return nested;
         }
         continue;
@@ -78,12 +83,12 @@ export function unreviewedScriptCommand(command: string, depth = 0, trusted: Rea
           /\/(?:raw|blob|releases\/download)\//.test(url.pathname) || url.pathname.includes("/-/raw/")) return reason;
       }
     }
-    if (words[0].startsWith("./") || words[0].startsWith("../") || /\.(?:sh|bash|zsh|py|[cm]?js|ts|rb|pl|php|ps1)$/i.test(program)) return reason;
-    if (wrappers.has(program) && args.some((word) => typeof word !== "string" || runtimes.has(basename(word)) || /\.(?:sh|py|[cm]?js|ts|rb|pl|php|ps1)$/i.test(word))) return reason;
+    if (/^\.\.?\//.test(words[0]) || platform === "win32" && /^\.\.?\\/.test(words[0]) || isScriptFile(words[0], platform)) return reason;
+    if (wrappers.has(program) && args.some((word) => typeof word !== "string" || isRuntime(programName(word, platform), platform) || isScriptFile(word, platform))) return reason;
   }
-  const downloader = commands.some((words) => typeof words[0] === "string" && ["curl", "wget"].includes(basename(words[0])));
+  const downloader = commands.some((words) => typeof words[0] === "string" && ["curl", "wget"].includes(programName(words[0], platform)));
   if (downloader && commands.length > 1 && commands.some((words) => typeof words[0] !== "string" ||
-    !["curl", "wget"].includes(basename(words[0])) && !dataPipes.has(basename(words[0])))) return reason;
+    !["curl", "wget"].includes(programName(words[0], platform)) && !dataPipes.has(programName(words[0], platform)))) return reason;
   return null;
 }
 
@@ -91,18 +96,24 @@ const PERMANENT_CHANGES: [RegExp, string][] = [
   [/(?:^|[\s;&|(`])(?:sudo|doas)\s/, "runs a command as an administrator"],
   [/(?:^|[\s;&|(`])brew\s+(?:install|reinstall|upgrade|tap|link|services\s+start)\b/, "installs software with Homebrew"],
   [/(?:^|[\s;&|(`])(?:port|mas)\s+install\b|(?:^|[\s;&|(`])(?:softwareupdate|installer)\s|(?:^|[\s;&|(`])xcode-select\s+--install\b/, "installs software on this Mac"],
+  [/(?:^|[\s;&|(`])(?:apt|apt-get|dnf|yum|zypper|snap|flatpak)\s+(?:-\S+\s+)*(?:install|reinstall|upgrade|dist-upgrade|full-upgrade)\b|(?:^|[\s;&|(`])pacman\s+-S\w*\b|(?:^|[\s;&|(`])apk\s+add\b/, "installs software with the system package manager"],
   [/(?:^|[\s;&|(`])(?:npm|pnpm|bun)\s+(?:i|install|add)\b[^;&|]*(?:\s-g\b|\s--global\b|\s--location[= ]global\b)|(?:^|[\s;&|(`])yarn\s+global\s+add\b/, "installs a global package"],
   [/(?:^|[\s;&|(`])(?:pipx|uv\s+tool|cargo|go|gem)\s+install\b|(?:^|[\s;&|(`])pip3?\s+install\b[^;&|]*\s--user\b/, "installs a tool for the whole user account"],
   [/(?:^|[\s;&|(`])gh\s+repo\s+(?:create|fork|delete|archive|rename)\b|(?:^|[\s;&|(`])gh\s+api\b[^;&|]*\b(?:user|orgs\/[^\s/]+)\/repos\b/, "creates or changes a GitHub repository"],
   [/(?:^|[\s;&|(`])(?:curl|wget)\b[^;&]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/, "pipes a downloaded script into a shell"],
-  [/(?:^|[\s;&|(`])launchctl\s+(?:load|bootstrap|enable)\b|(?:^|[\s;&|(`])crontab\s/, "installs a background job"],
+  [/(?:^|[\s;&|(`])launchctl\s+(?:load|bootstrap|enable)\b|(?:^|[\s;&|(`])systemctl\s+(?:-\S+\s+)*enable\b|(?:^|[\s;&|(`])crontab\s/, "installs a background job"],
+  [/(?:^|[\s;&|(`])(?:runas|gsudo)\s/, "runs a command as an administrator"],
+  [/(?:^|[\s;&|(`])(?:winget|choco|scoop)\s+(?:-\S+\s+)*(?:install|add|upgrade|update|import)\b|(?:^|[\s;&|(`])msiexec\s/, "installs software on this computer"],
+  [/(?:^|[\s;&|(`])(?:schtasks\s[^;&|]*\/create|sc\s+(?:create|config)|reg\s+(?:add|import)|setx)\b/, "changes Windows settings or installs a background job"],
 ];
 /**
  * Autopilot runs ordinary commands without asking (D90). It still asks for the few that change the computer or the user's
  * accounts beyond the project: administrator commands, permanent software installs, background jobs and repository creation.
  */
-export function permanentChange(command: string): string | null {
-  const match = PERMANENT_CHANGES.find(([pattern]) => pattern.test(command));
+export function permanentChange(command: string, platform: NodeJS.Platform = process.platform): string | null {
+  // Windows runs `NPM.CMD` as `npm`, so both spellings are checked. Git Bash writes a `/create` option as `//create`.
+  const spellings = platform === "win32" ? [command, command.toLowerCase().replace(/\.(?:exe|com|cmd|bat)(?=["'\s;&|)]|$)/g, "").replaceAll("//", "/")] : [command];
+  const match = PERMANENT_CHANGES.find(([pattern]) => spellings.some((text) => pattern.test(text)));
   return match ? `This command ${match[1]}, so it needs your approval even on Autopilot.` : null;
 }
 

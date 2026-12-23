@@ -5,12 +5,15 @@ import { MoguriSdk } from "./index.ts";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, open, stat } from "node:fs/promises";
-import { constants } from "node:fs";
-import { isRecord, PROTOCOL_VERSION, type ArtifactExport, type Connection, type RuntimeCloseOptions, type SkillSource } from "../../protocol/src/index.ts";
+import { randomBytes } from "node:crypto";
+import { isRecord, MoguriError, PROFILE_ID, PROTOCOL_VERSION, type ArtifactExport, type Connection, type RuntimeCloseOptions, type SkillSource } from "../../protocol/src/index.ts";
 import { writeArtifactExport } from "../../../apps/service/src/artifact-export.ts";
+import type { SecretVault } from "../../../apps/service/src/gateway.ts";
 import type { PlatformOptions } from "../../../apps/service/src/platform.ts";
+import type { ProviderAdapter } from "../../../apps/service/src/provider.ts";
 import { MAX_NOTIFICATION_AUDIO_BYTES, validateNotificationWav } from "../../protocol/src/notification-sounds.ts";
 import { missingServiceFile, ServiceFileDisappeared } from "../../client/src/service-files.ts";
+import { makePrivateDirectory, openNoFollow } from "../../client/src/private-files.ts";
 
 export { readConnection, stateDirectory };
 export function globalSkillSources(home = homedir()): Array<Extract<SkillSource, { kind: "local" }>> {
@@ -34,6 +37,7 @@ export class ServiceUpgradeCancelled extends Error {
   constructor() { super("Service upgrade was declined. The original service, state and user terminals were left unchanged."); this.name = "ServiceUpgradeCancelled"; }
 }
 export { readDefaultStateLocation, readStateLocation, stateLocationDirectory, waitForStorageRelocation } from "../../client/src/state-location.ts";
+export { desktopSession } from "../../client/src/host-environment.ts";
 export { waitForUpdateInstallArm } from "../../../apps/service/src/update-installation.ts";
 export { LoopDelay } from "../../../apps/service/src/loop-delay.ts";
 const source = import.meta.url.endsWith(".ts");
@@ -59,23 +63,89 @@ export async function restartMoguriService(options: Parameters<typeof ensureTran
   await stopMoguriService(stateDir, { preserveTerminals: true, ...(expectedConnection ? { expectedConnection } : {}) }, expected);
   return ensureTransportConnection(selected);
 }
-export async function createRuntime(options: ServiceOptions) {
+/**
+ * Where an embedded runtime keeps credentials and its store key. `os-keychain` (the default) is durable and shared by every Moguri
+ * runtime of this OS user. `memory` never opens the OS keychain: the store key and every credential die with the process, so the
+ * state directory must be new each time.
+ */
+export type RuntimeSecrets = "os-keychain" | "memory";
+const MEMORY_STATE_MARKER = "memory-secrets";
+function memoryVault(): SecretVault {
+  const values = new Map<string, string>();
+  return { read: async (id) => values.get(id) ?? null, write: async (id, value) => { values.set(id, value); }, remove: async (id) => { values.delete(id); } };
+}
+function signedOutProvider(): ProviderAdapter {
+  const unavailable = () => new MoguriError("provider_secrets", "GitHub Copilot sign-in stores its credential in the OS keychain, and this runtime was started with secrets: \"memory\". Configure an endpoint in settings.localModels or a hosted provider key, or start the runtime with the default OS keychain secrets.", 409);
+  const provider: ProviderAdapter = {
+    state: { status: "disconnected", models: [], login: null, diagnostic: null }, onChange: () => {},
+    refresh: async () => provider.onChange(), login: () => { throw unavailable(); }, cancel: async () => {}, logout: async () => {},
+    prepare: async () => { throw unavailable(); },
+  };
+  return provider;
+}
+/** Fills every secret backend the service would otherwise open in the OS keychain; explicitly configured backends are kept. */
+function memoryPlatform(configured: PlatformOptions, vault: (namespace: string) => SecretVault): PlatformOptions {
+  return {
+    ...configured, vault: configured.vault ?? vault("mcp"),
+    models: { ...configured.models, vault: configured.models?.vault ?? vault("models") },
+    remote: { ...configured.remote, vault: configured.remote?.vault ?? vault("remote-runs"), modelsVault: configured.remote?.modelsVault ?? vault("remote-models") },
+    sandbox: { ...configured.sandbox, vault: configured.sandbox?.vault ?? vault("sandbox-runs") },
+    terminal: { ...configured.terminal, vault: configured.terminal?.vault ?? vault("terminal-owners") },
+    telemetry: { ...configured.telemetry, vault: configured.telemetry?.vault ?? vault("telemetry") },
+    integrations: { ...configured.integrations, vault: configured.integrations?.vault ?? vault("integrations") },
+    cache: { ...configured.cache, vault: configured.cache?.vault ?? vault("dependency-cache") },
+  };
+}
+export async function createRuntime(options: ServiceOptions & { secrets?: RuntimeSecrets }) {
+  const { secrets = "os-keychain", ...service } = options;
+  if (secrets !== "os-keychain" && secrets !== "memory") throw new Error(`Unknown runtime secrets "${String(secrets)}". Use "os-keychain" (the default) or "memory".`);
   const runtime: typeof import("../../../apps/service/src/server.ts") = await import(new URL(source ? "../../../apps/service/src/server.ts" : "../runtime.mjs", import.meta.url).href);
-  const profilePlatform = options.profiles?.platform;
+  const profilePlatform = service.profiles?.platform;
   const platform = (configured: PlatformOptions | undefined): PlatformOptions => ({
     ...configured, mcpWorkerPath: configured?.mcpWorkerPath ?? worker("mcp-worker"),
     terminal: { ...configured?.terminal, brokerPath: configured?.terminal?.brokerPath ?? worker("terminal-broker") },
     speech: { ...configured?.speech, executable: configured?.speech?.executable ?? fileURLToPath(new URL(source ? "../../../.native/speech/bin/nemo-speech" : "../native/speech/bin/nemo-speech", import.meta.url)) },
   });
-  return runtime.startService({
-    ...options, workerPath: options.workerPath ?? worker("worker"),
-    platform: platform(options.platform),
-    ...(profilePlatform ? { profiles: { ...options.profiles, platform: (id: string) => platform(profilePlatform(id) ?? options.platform) } } : {}),
-  });
+  const started = { ...service, workerPath: service.workerPath ?? worker("worker"), platform: platform(service.platform) };
+  const marker = join(service.stateDir, MEMORY_STATE_MARKER);
+  const exists = async (path: string) => {
+    try { await lstat(path); return true; }
+    catch (error) { if (!missingServiceFile(error)) throw error; return false; }
+  };
+  if (!service.retentionKey && (secrets === "memory" ? await exists(join(service.stateDir, "state.sqlite")) : await exists(marker))) {
+    throw new Error(`${service.stateDir} holds Moguri state ${secrets === "memory" ? "already" : "written by a runtime with secrets: \"memory\""}. A runtime with secrets: "memory" generates a store key that is gone when its process exits, so its state cannot be opened again. Use a new state directory for each run, or start every runtime of a directory with the default OS keychain secrets to keep state between runs. No existing state was changed.`);
+  }
+  if (secrets === "os-keychain") {
+    return runtime.startService({ ...started,
+      ...(profilePlatform ? { profiles: { ...service.profiles, platform: (id: string) => platform(profilePlatform(id) ?? service.platform) } } : {}) });
+  }
+  const vaults = new Map<string, SecretVault>();
+  const vault = (profileId: string) => (namespace: string) => {
+    const key = `${profileId}.${namespace}`;
+    if (!vaults.has(key)) vaults.set(key, memoryVault());
+    return vaults.get(key)!;
+  };
+  const providers = new Map<string, ProviderAdapter>();
+  await makePrivateDirectory(service.stateDir, { recursive: true });
+  await (await open(marker, "a", 0o600)).close();
+  return runtime.startService({ ...started, retentionKey: service.retentionKey ?? randomBytes(32),
+    platform: memoryPlatform(started.platform, vault(PROFILE_ID)),
+    ...(service.updates ? { updates: { ...service.updates, vault: service.updates.vault ?? vault("application")("updates") } } : {}),
+    profiles: { ...service.profiles,
+      provider: (id: string) => {
+        const configured = service.profiles?.provider?.(id) ?? (id === PROFILE_ID ? service.provider : undefined);
+        if (configured) return configured;
+        if (!providers.has(id)) providers.set(id, signedOutProvider());
+        return providers.get(id);
+      },
+      platform: (id: string) => memoryPlatform(platform(profilePlatform ? profilePlatform(id) ?? service.platform : id === PROFILE_ID ? service.platform : undefined), vault(id)) } });
 }
 export async function connectMoguri(options: { stateDir?: string; runtime?: string; autoStart?: boolean; profileId?: string; confirmUpgrade?: (review: ServiceUpgradeReview) => Promise<boolean> } = {}): Promise<MoguriSdk> {
   const stateDir = options.stateDir ?? stateDirectory();
-  const connection = options.autoStart === false ? await readConnection(stateDir) : await ensureConnection({
+  const connection = options.autoStart === false ? await readConnection(stateDir).catch((error: unknown) => {
+    if (!missingServiceFile(error)) throw error;
+    throw Object.assign(new Error(`No Moguri service is running for ${stateDir}. With autoStart: false nothing is started: first start a runtime for that directory (createRuntime({ stateDir }) in this process, or the app that owns it), or omit autoStart: false to start the shared service.`, { cause: error }), { code: "ENOENT" });
+  }) : await ensureConnection({
     stateDir, explicitStateDir: Boolean(options.stateDir || process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0"),
     runtime: options.runtime, confirmUpgrade: options.confirmUpgrade, servicePath: sdkServicePath(),
   });
@@ -88,10 +158,11 @@ async function serviceFilesAbsent(stateDir: string): Promise<boolean> {
   }
   return true;
 }
+// Windows retries a refused loopback connection for about two seconds before it reports it.
 async function capturedServiceGone(stateDir: string, connection: Connection, acknowledged = false): Promise<boolean> {
   if (!await serviceFilesAbsent(stateDir)) return false;
   try {
-    const response = await fetch(`${connection.baseUrl}/v1/health`, { headers: { Authorization: `Bearer ${connection.token}` }, redirect: "error", signal: AbortSignal.timeout(2000) });
+    const response = await fetch(`${connection.baseUrl}/v1/health`, { headers: { Authorization: `Bearer ${connection.token}` }, redirect: "error", signal: AbortSignal.timeout(process.platform === "win32" ? 6000 : 2000) });
     await response.body?.cancel();
     return false;
   } catch (error) {
@@ -182,7 +253,7 @@ export async function saveArtifactExport(path: string, document: ArtifactExport)
   return writeArtifactExport(path, document);
 }
 export async function loadNotificationSoundFile(path: string): Promise<{ name: string; audio: string }> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openNoFollow(path);
   try {
     const metadata = await file.stat();
     if (!metadata.isFile() || metadata.size > MAX_NOTIFICATION_AUDIO_BYTES) throw new Error("Select a regular mono 16-kHz PCM16 WAV up to ten seconds. No compressed or oversized audio was decoded.");

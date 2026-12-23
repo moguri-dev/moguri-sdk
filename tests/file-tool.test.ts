@@ -11,6 +11,7 @@ import { digest } from "../apps/service/src/store.ts";
 import { isRecord, type ToolCall } from "../packages/protocol/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { directorySync } from "./fixtures/windows.ts";
 
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-owned-file-tool-"))), abort = new AbortController();
@@ -52,7 +53,7 @@ test("a stop after the actual file rename is partial, not a completed or effect-
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await f.close(); }
 });
 
-test("a directory-sync failure after publication retains a truthful partial file-tool result", async (t) => {
+test("a directory-sync failure after publication retains a truthful partial file-tool result", directorySync, async (t) => {
   const f = await fixture(), originalOpen = fs.promises.open;
   t.mock.method(fs.promises, "open", async (...args: Parameters<typeof originalOpen>) => {
     if (String(args[0]) === f.root && args[1] === "r") throw Object.assign(new Error("Generated directory sync unavailable."), { code: "EIO" });
@@ -81,7 +82,7 @@ test("an unacknowledged rename remains explicitly possible while an early base c
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await f.close(); }
 });
 
-test("the actual owned worker retains a partial file result, permits metered read-only recovery and cannot claim a completed turn", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("the actual owned worker retains a partial file result, permits metered read-only recovery and cannot claim a completed turn", { ...directorySync, timeout: ciTime(20_000) }, async () => {
   const f = await setupFixture({ workerPath: fileURLToPath(new URL("./fixtures/file-tool-worker.ts", import.meta.url)) });
   try {
     await f.configure(); await f.send("generated write");

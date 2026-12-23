@@ -1,6 +1,5 @@
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   COMPLETE_SOURCE_ENVELOPE_BYTES, describeSourceIndicators, gatedFindings, isRecord, MoguriError, scanSourceIndicators, skillSignaturePayload,
   SOURCE_INDICATOR_SCANNER, SOURCE_INDICATOR_VERSION, skillSourceTrustedByDefault, skillSwitchFor, type EventInput, type Session, type SkillAdmission,
@@ -17,6 +16,8 @@ import { resolveSkillPath, skillTreeProblem, walkSkillTree } from "./skill-tree.
 import type { SkillGateway } from "./skill-gateway.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import type { SkillPackageRequest, SkillPackageResult } from "./remote-skill-package.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { relative, slashed } from "../../../packages/client/src/host-paths.ts";
 
 /** SPKI SHA-256 fingerprint of an Ed25519 public key; throws for any other key type. */
 export function ed25519Fingerprint(publicKey: string): { fingerprint: string; pem: string } {
@@ -58,7 +59,7 @@ export class SkillAdmissions {
     for (const file of captured.files) if (file.path.endsWith("/SKILL.md") || file.path === "SKILL.md") skillMetadata(file.text);
     captured.origin.version = metadata.version;
     for (const dependency of metadata.dependencies) {
-      const path = join(dirname(captured.mainPath), dependency.path);
+      const path = slashed(join(dirname(captured.mainPath), dependency.path));
       if (!captured.files.some((file) => file.path === path && file.digest === dependency.digest)) throw new MoguriError("skill_dependencies", `Required dependency ${dependency.path} is missing, protected, outside the package or changed. Complete-review admission is blocked.`, 409);
     }
     const externalReferences = [...new Set(captured.files.flatMap((file) => file.text.match(/https?:\/\/[^\s<>"'`)\]}]+/g) ?? []))];
@@ -152,7 +153,7 @@ export class SkillAdmissions {
       if (!grant.origin.configurationDigest || digest(JSON.stringify(source)) !== grant.origin.configurationDigest) throw new MoguriError("skill_source_changed", "The exact reviewed source configuration changed or lacks its original binding. Fresh review is required; no acceptance followed a replacement path or archive URL.", 409);
       if (skillSwitchFor(snapshot.settings.values.skillSwitches, source.id, grant.origin.entryPath)?.enabled === false) throw new MoguriError("skill_revoked", "This skill was turned off in Capabilities / Skills. Future loads and effects in this chat are blocked; already delivered instructions cannot be retracted.", 403);
       if (source.kind === "local") {
-        if (!grant.origin.root || !sameDurableRoot(grant.origin.root, sourceRootSync(realpathSync(source.path)))) throw new MoguriError("skill_source_changed", "The admitted Local source directory identity changed.", 409);
+        if (!grant.origin.root || !sameDurableRoot(grant.origin.root, sourceRootSync(canonicalPathSync(source.path)))) throw new MoguriError("skill_source_changed", "The admitted Local source directory identity changed.", 409);
         const sourceRoot = grant.origin.root.root, names: string[] = [];
         walkSkillTree(sourceRoot, dirname(grant.origin.entryPath), (entry) => {
           if (isPrivateContextPath(entry.path)) return false;
@@ -281,7 +282,7 @@ export class SkillAdmissions {
       if (!readTools.has(call.name) && !(grant.access === "native-files" && writeTools.has(call.name))) throw new MoguriError("skill_privilege", "Consumed Local skill context is limited to reviewed native file tools. Commands, scripts, installers, credentials, authentication, delegation and network are unavailable; no manifest can grant them.", 403);
       if (["read_file", "list_files", "search_files", "find_files", ...writeTools].includes(call.name)) {
         // A Remote root is a canonical path on the pinned SSH host, already bound with the peer in the grant; it is never resolved locally.
-        if (!root || (session.controls.env === "Remote" ? root : realpathSync(root)) !== grant.root.root || typeof call.arguments.path !== "string") throw new MoguriError("skill_privilege", "This skill tool needs an explicit path at the exact reviewed root.", 403);
+        if (!root || (session.controls.env === "Remote" ? root : canonicalPathSync(root)) !== grant.root.root || typeof call.arguments.path !== "string") throw new MoguriError("skill_privilege", "This skill tool needs an explicit path at the exact reviewed root.", 403);
         const path = relative(grant.root.root, resolve(grant.root.root, call.arguments.path));
         if (isAbsolute(path) || path === ".." || path.startsWith("../") || isPrivateContextPath(path) ||
           !grant.paths.some((prefix) => prefix === "." || path === prefix || path.startsWith(`${prefix}/`))) throw new MoguriError("skill_privilege", "The file is outside this skill's user-reviewed least-privilege paths.", 403);

@@ -7,8 +7,9 @@ import { startService } from "../apps/service/src/server.ts";
 import { resolveReleaseRepository } from "../apps/service/src/updates.ts";
 import { generatedApplication, generatedUpdateFeed } from "./fixtures/updates.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
 
-test("a token saved by an earlier version is deleted from the keychain and never sent; updates stage exact public bytes", { skip: process.platform !== "darwin" }, async () => {
+test("a token saved by an earlier version is deleted from the keychain and never sent; updates stage exact public bytes", macOnly("updates replace a packaged macOS app"), async () => {
   const fixture = await setupFixture(); await fixture.service.close();
   const token = `ghp_${"g".repeat(30)}`, values = new Map<string, string>([["private-github-release", token]]);
   const generated = await generatedApplication(join(fixture.directory, "release")), { fetcher, requests } = generatedUpdateFeed(generated);
@@ -38,7 +39,7 @@ test("a token saved by an earlier version is deleted from the keychain and never
   } finally { global.close(); sdk.disconnect(); await service.close(); await fixture.close(); }
 });
 
-test("a keychain failure while deleting the old update token does not block startup or checks", { skip: process.platform !== "darwin" }, async () => {
+test("a keychain failure while deleting the old update token does not block startup or checks", macOnly("updates replace a packaged macOS app"), async () => {
   const fixture = await setupFixture(); await fixture.service.close();
   const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated);
   const service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
@@ -50,7 +51,7 @@ test("a keychain failure while deleting the old update token does not block star
   } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
 });
 
-test("updates stage exact public release bytes and never send a credential", { skip: process.platform !== "darwin" }, async () => {
+test("updates stage exact public release bytes and never send a credential", macOnly("updates replace a packaged macOS app"), async () => {
   const fixture = await setupFixture(); await fixture.service.close();
   const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated, "public");
   let quarantined = 0;
@@ -70,7 +71,7 @@ test("updates stage exact public release bytes and never send a credential", { s
   } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
 });
 
-test("updates follow GitHub's single ID redirect and stage releases that name the pre-transfer repository", { skip: process.platform !== "darwin" }, async () => {
+test("updates follow GitHub's single ID redirect and stage releases that name the pre-transfer repository", macOnly("updates replace a packaged macOS app"), async () => {
   const fixture = await setupFixture(); await fixture.service.close();
   const generated = await generatedApplication(join(fixture.directory, "release"));
   generated.manifest = { ...generated.manifest, repository: "mbianchidev/moguri" }; generated.manifestBytes = Buffer.from(JSON.stringify(generated.manifest));
@@ -117,7 +118,7 @@ test("release repository resolution rejects foreign redirects and unknown names"
   assert.deepEqual(moved, { id: 42, fullName: "MBianchiDev/Moguri", base: "https://api.github.com/repositories/42" });
 });
 
-test("a Homebrew-managed app reports newer releases without downloading and never replaces itself", { skip: process.platform !== "darwin" }, async () => {
+test("a Homebrew-managed app reports newer releases without downloading and never replaces itself", macOnly("updates replace a packaged macOS app"), async () => {
   const fixture = await setupFixture(); await fixture.service.close();
   const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated, "public");
   const installed = await generatedApplication(join(fixture.directory, "Applications"), "0.30.0-alpha.1"), prefix = join(fixture.directory, "homebrew");
@@ -137,16 +138,18 @@ test("a Homebrew-managed app reports newer releases without downloading and neve
     await mkdir(join(prefix, "Caskroom", "moguri"), { recursive: true });
     await assert.rejects(() => sdk.application.updates.installPreview(before.id!), /brew upgrade --cask moguri/);
     const status = (await sdk.application.updates.status()).update;
-    assert.equal(status.manager, "homebrew"); assert.equal(status.installable, false); assert.match(status.diagnostic!, /brew upgrade --cask moguri/);
+    assert.equal(status.manager, "homebrew"); assert.equal(status.installable, false); assert.match(status.diagnostic!, /brew upgrade --cask moguri/); assert.equal(status.package, "macos");
+    assert.deepEqual({ ...status.manual, reason: "" }, { version: generated.manifest.version, method: "homebrew", command: "brew update && brew upgrade --cask moguri", reason: "",
+      releaseNotesUrl: `https://github.com/moguri-dev/moguri/releases/tag/v${generated.manifest.version}` });
     const requests = feed.requests.length, after = await sdk.application.updates.check(false, "generated-homebrew-check");
     const reported = await settled(after.id!, "completed");
     assert.match(reported.diagnostic!, new RegExp(`Moguri ${generated.manifest.version} is available.*brew upgrade --cask moguri.*Nothing was downloaded`));
-    assert.equal(reported.stagedBundle, null);
+    assert.equal(reported.stagedBundle, null); assert.equal(reported.available, generated.manifest.version);
     assert.deepEqual(feed.requests.slice(requests).map((request) => request.url), [feed.original, `${feed.base}/releases?per_page=10`]);
   } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
 });
 
-test("anonymous checks of a private or rate-limited upstream fail with the next step and stage nothing", { skip: process.platform !== "darwin" }, async () => {
+test("anonymous checks of a private or rate-limited upstream fail with the next step and stage nothing", macOnly("updates replace a packaged macOS app"), async () => {
   for (const mode of ["private", "rate-limited"] as const) {
     const fixture = await setupFixture(); await fixture.service.close();
     const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated, mode === "private" ? "private" : "public");
@@ -166,7 +169,7 @@ test("anonymous checks of a private or rate-limited upstream fail with the next 
   }
 });
 
-test("foreign redirects and corrupt assets never stage code", { skip: process.platform !== "darwin" }, async () => {
+test("foreign redirects and corrupt assets never stage code", macOnly("updates replace a packaged macOS app"), async () => {
   for (const mode of ["redirect", "digest"] as const) {
     const fixture = await setupFixture(); await fixture.service.close();
     const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated);
@@ -188,7 +191,7 @@ test("foreign redirects and corrupt assets never stage code", { skip: process.pl
   }
 });
 
-test("actual cancellation and restart retain original update work without replay, and automatic checks honor the current root flag", { skip: process.platform !== "darwin" }, async () => {
+test("actual cancellation and restart retain original update work without replay, and automatic checks honor the current root flag", macOnly("updates replace a packaged macOS app"), async () => {
   const fixture = await setupFixture(); await fixture.service.close();
   const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated);
   let waiting = false;

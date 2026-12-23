@@ -6,7 +6,7 @@ import { envelope } from "../apps/service/src/controller.ts";
 import { claudeLimit, codexLimit, harnessLimit, LIMIT_RESUME_MARGIN_MS } from "../apps/service/src/harness-limits.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { MoguriSdk, describePlanLimits, executeInterruptedCommand, sessionPlanLimits } from "../packages/sdk/src/index.ts";
-import { generatedNodeSupervision, waitFor } from "./fixture.ts";
+import { waitFor } from "./fixture.ts";
 import { harnessFixture, type Harness } from "./fixtures/harness.ts";
 import { GeneratedIntakeClock } from "./fixtures/intake-clock.ts";
 import { removeHarnessLimitsFixtureMarker } from "./fixtures/legacy-state.ts";
@@ -139,8 +139,6 @@ test("a pending continuation survives a service restart", { timeout: ciTime(120_
     await fixture.service.close();
     clock.advanceBy(3 * HOUR);
     service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey, platform: fixture.platform, phone: { port: 0 } });
-    // Like the original fixture service: on Linux, Local supervision is only qualified for generated Node-primitive fixtures.
-    generatedNodeSupervision(service);
     const session = () => service!.controller.snapshot().sessions.find((value) => value.id === fixture.sessionId)!;
     assert.ok(service.controller.events(0).some((event) => event.event_type === "session.interruption_recorded" && event.payload.interruption?.turnId === interruption.turnId));
     // A harness probe may still run at startup; the continuation then looks again a few generated seconds later.

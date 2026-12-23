@@ -7,7 +7,7 @@ import { PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { nativeConfiguration } from "./fixtures/native-target.ts";
 
 test("native fixtures preserve the explicitly selected release and reject versionless installation receipts", {
-  skip: process.platform !== "darwin" || process.arch !== "arm64",
+  skip: (process.platform !== "darwin" || process.arch !== "arm64") && "The native fixtures are built for Apple silicon Macs.",
 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-native-receipts-"));
   const original = { installation: process.env.MOGURI_NATIVE_INSTALLATION, workload: process.env.MOGURI_NATIVE_WORKLOAD,

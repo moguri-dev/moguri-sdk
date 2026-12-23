@@ -20,7 +20,7 @@ import { readNativeCompletion, readNativeNetwork } from "../apps/service/src/nat
 import { defaultSandboxManagement, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { nativeApiFixture } from "../tests/fixtures/native-api.ts";
 import { reviewNativeTools, waitFor } from "../tests/fixture.ts";
-import { cacheRuntimeFiles } from "./build-cache.mjs";
+import { cacheRuntimeFiles, sdkSource } from "./build-cache.mjs";
 import { APPLE_INIT } from "./prepare-apple-init.mjs";
 
 const { values } = parseArgs({ options: {
@@ -120,7 +120,7 @@ await gate("artifacts", [], async () => {
   const inputs = ["package.json", "package-lock.json", "dist/worker.mjs", "dist/remote-bridge.mjs", "dist/mcp-worker.mjs", "dist/data-worker.mjs", ...cacheRuntimeFiles], current = {};
   assert.deepEqual(Object.keys(workload.payload.files).sort(), [...inputs].sort());
   for (const path of inputs) {
-    current[path] = hash(await readFile(path)); assert.equal(current[path], workload.payload.files[path], `Current payload changed: ${path}`);
+    current[path] = hash(await readFile(sdkSource(path))); assert.equal(current[path], workload.payload.files[path], `Current payload changed: ${path}`);
   }
   const recipe = await readFile("scripts/worker-image/Containerfile", "utf8");
   current["scripts/worker-image/Containerfile"] = hash(recipe);

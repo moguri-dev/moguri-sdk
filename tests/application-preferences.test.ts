@@ -5,6 +5,7 @@ import { profileFixture } from "./fixtures/profiles.ts";
 import { assertCurrentSchema, removePost44FixtureMarkers, writeLegacyState } from "./fixtures/legacy-state.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
+import { globalEvents } from "./fixture.ts";
 
 test("application preferences have one revision-bound root owner across isolated profiles", async () => {
   const fixture = await profileFixture();
@@ -21,7 +22,7 @@ test("application preferences have one revision-bound root owner across isolated
     const actual = await fixture.sdk.application.status();
     assert.equal(actual.configuration.revision, 1);
     assert.deepEqual((await beta.application.status()).configuration, actual.configuration);
-    assert.ok(fixture.service.store.view(GLOBAL_PROFILE_ID).events().some((event) => event.event_type === "application.configured"));
+    assert.ok(globalEvents(fixture.service.store).some((event) => event.event_type === "application.configured"));
     assert.equal(Object.hasOwn(fixture.sdk.settings.get()!.values, "application"), false);
     assert.equal(Object.hasOwn(beta.settings.get()!.values, "application"), false);
     assert.ok(fixture.providers.every((provider) => provider.requests.length === 0));

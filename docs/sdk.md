@@ -542,7 +542,34 @@ for a free chat), `queue.add` (without `client`), `queue.edit` (without
 panes: `PHONE_PANE_COMMAND_TYPES`, `PHONE_QUERY_TYPES` with `phoneQueryViolation`,
 `PHONE_GITHUB_RESOURCES` and `PHONE_GITHUB_ACTIONS`. `PhoneNotification` gains the
 kind `stopped` and, while `notifications.previewContent` is on, `title` and
-`body`; `phoneNotificationKind` now takes the attention entry. Routes, events and threat model:
+`body`; `phoneNotificationKind` now takes the attention entry.
+
+Protocol 137 (D113) widens the scope in three ways:
+
+- **Session options.** `session.create` accepts `overrides` and
+  `session.configure` is in scope, both limited to `PHONE_CONTROL_KEYS` (`env`,
+  `modelId`, `modelOptions`, `preferredThinkingEffort`, `budget`, `kupoMode`).
+  `phoneOverridesViolation(overrides)` and
+  `phoneControlsViolation(current, requested)` say why a choice is refused;
+  the second needs the session's controls, because `PHONE_LOCKED_CONTROL_KEYS`
+  (`autonomy`, `automaticApprovals`, `verbosity`) must keep their values.
+  `rememberModelSelection`, `session.autonomy`, `session.yolo` and prompt text
+  that is `/yolo`, `/autonomy`, `/approve` or a `/kupo` change
+  (`phoneSlashViolation`) stay refused.
+  `modelsForEnv(snapshot.provider.models, env)` lists the selectable models;
+  the reads `routing.options` and `routing.modes` cover a Kupo session.
+- **Ask Moguri.** `session.create` with `projectId: null` and
+  `reference: "moguri"`, the command behind `sessions.askMoguri()`.
+- **Versions.** The snapshot a phone reads carries
+  `hostVersions: { sdk, app }` (`PhoneHostVersions`): the service's SDK version
+  and the installed app's version or null. Version strings only.
+- **Attachments.** `PHONE_ATTACHMENT_COMMAND_TYPES`: `attachment.image.add`,
+  `attachment.paste.add`, `attachment.document.cancel` and the new
+  `attachment.upload.add`, plus the read `attachment.staged` and `queue.edit`
+  with `attachments`. Only `PHONE_UPLOAD_COMMAND_TYPES` may exceed 1 MiB, up
+  to `PHONE_UPLOAD_BODY_BYTES`.
+
+Routes, limits, error codes and threat model:
 [phone gateway](architecture/phone-gateway.md).
 
 ### Session group overview and Stop group (protocol 126)
@@ -1470,6 +1497,14 @@ when it commits; it never sends the command again. While disconnected,
 event connection before refusing with `disconnected`. A missed deadline is
 `request_timeout` (D98).
 
+`connect()` rejects when its first snapshot read is refused or misses its
+deadline, and then nothing reconnects. `connect({ retry: true })` treats a
+missed deadline like a busy service instead: it resolves, the event stream
+opens and reconnects with its usual backoff until `disconnect()`, and the
+stream delivers the snapshot when the service answers. A refusal such as a
+missing profile or a revoked device still rejects. It is meant for a client
+whose computer may still be waking up, such as the mobile client.
+
 Reads use the service's deadline from `queryTimeoutMs(type)`: 30 seconds, or
 `NETWORK_QUERY_TIMEOUT_MS` (90 seconds) for `github.*`, `linear.*`, `kanban.*`
 and `marketplace.*` reads, plus a separate two-second delivery allowance, rather than
@@ -1688,7 +1723,17 @@ gives a queued prompt's editor the same behavior: `start(source, options)`
 returns the capture, whose `captured` promise holds the attachments to pass to
 `addCapture` and `prompts.edit`.
 
+`attachments.upload(sessionId, data, name)`, `attachments.queued.upload(...)` and
+the `DraftEditor` source `{ kind: "upload", data, name }` send a file as
+canonical base64 bytes with its own name (`attachment.upload.add`, protocol
+137). They are for a client that cannot name a path on the computer, such as the
+mobile client. The name's extension selects the kind as `attachments.file` does
+in `auto` mode: PDF, DOCX and XLSX become documents (8 MiB), PNG, JPEG and WebP
+become images (8 MiB), anything else is UTF-8 text (128 KiB). Videos and names
+with a folder are refused (`attachment_upload`).
+
 At protocol level, the capture commands (`attachment.file.add`,
+`attachment.upload.add`,
 `attachment.image.add`, `attachment.paste.add`, `attachment.folder.add`,
 `attachment.github.add`, `attachment.session.add` and `attachment.add`) accept
 `stage: "draft"`. The draft is then unchanged until a `draft.save` lists what
@@ -2345,6 +2390,13 @@ an unapproved install notice is not proof that its postinstall ran.
 | `@moguri-dev/sdk/react` | Renderer-independent `useMoguri` subscription and `useLiveQuery` hooks |
 | `@moguri-dev/sdk/mcp` | The single outward native MCP server, bound to one session |
 
+`npm run verify:starter` packs the package, installs the archive into an empty
+folder outside the checkout with no registry token and no install-script
+approval, copies `examples/starter` out of the installed package, type-checks
+it and runs its demo in a real terminal. It types the approval answer and
+Ctrl+C, and checks the stream, the proposed diff, a denial that leaves the file
+unchanged and a turn that ends `stopped`.
+
 `npm run verify:sdk` packs and installs into a separate temporary consumer,
 type-checks all four entrypoints without the repository's tsconfig, and runs an
 embedded service with real vector retrieval and native MCP discovery. It also
@@ -2361,6 +2413,14 @@ with those clients and are not part of this package's verification. Historical
 archives retain their separately
 recorded qualification; protocol-16/17/18/19/20/21 SSH receipts remain inspectable without
 reattaching or continuing an old worker.
+
+## Paths of the service's computer
+
+Paths in snapshots and events are written the way the service's computer writes
+them: `/Users/me/app` on macOS and Linux, `C:\Users\me\app` on Windows. Do not
+test them with `startsWith("/")` or split them on `/`. `isHostPath(path)` tells
+whether a path is absolute there, and `insideHostPath(path, root)` whether it is
+`root` or inside it. Paths relative to a project always use `/`.
 
 ## Connect to the shared service
 
@@ -2444,6 +2504,21 @@ provider/MCP/native PTY runtime; `createRuntime` explicitly loads its packaged
 `runtime.mjs` entry. Default provider initialization
 uses Moguri's OS-keychain backend; generated providers are injected only in tests.
 
+`createRuntime({ stateDir, secrets: "memory" })` never opens the OS keychain.
+It generates the store key in the process, keeps every credential namespace
+(models, MCP, terminals, remote and sandbox runs, telemetry, integrations,
+dependency registries) in memory for each profile, and starts GitHub Copilot
+signed out; a Copilot sign-in is refused with `provider_secrets`. Secret
+backends and a `retentionKey` you pass yourself are kept. The store key is gone
+when the process exits, so the runtime marks the directory and both secrets
+modes refuse to open it again without that key: use a new directory per run.
+The default is `secrets: "os-keychain"`. When the keychain cannot be opened or
+read, startup fails with the platform's cause and names this option.
+A `connectMoguri({ stateDir, autoStart: false })` for a directory that no
+service owns fails with `No Moguri service is running for <dir>` (code
+`ENOENT`). [Build your own app on the SDK](standalone.md) is the contract for
+third-party apps, and `examples/starter` in the package is a runnable one.
+
 ## Shared capability APIs
 
 | Facade | Operations and boundaries |
@@ -2465,7 +2540,7 @@ uses Moguri's OS-keychain backend; generated providers are injected only in test
 | `prices` | Originating-provider API-equivalent references, exact model/name matches and explicit official public refresh; no inference, authentication, historical repricing or billed-cost claim. |
 | `cache` | Local plan inspection, explicit metadata-sharing consent, integrity-verified archive preparation and script-free managed install. |
 | `linear` | Optional team-scoped read-only page import, status and user-only OS-keychain credential setup. |
-| `sessions` | Revisioned controls/modelOptions, local context preview, rename/mode/pin/unread/group/attach/delete, explicit side/agent children and work-item/verified-PR context. Side sessions cannot acquire write authority. |
+| `sessions` | Revisioned controls/modelOptions, local context preview, rename/mode/pin/unread/group/attach/delete, explicit side/agent children and work-item/verified-PR context. Side sessions cannot acquire write authority. `stop(sessionId)` requests cancellation of the running turn; the turn then finishes with outcome `stopped`. |
 | `projects` | Configuration, ordered folders/color, atomic reorder, relocation/removal, scoped Git/source reads, reviewed MCP imports and explicit default-file publication. |
 | `prompts` / `DraftEditor` | Copy queued/sent text, revisioned editing and explicit held release. `send("queue", true)` returns the admitted queue ID without starting work. |
 | `commands` | Service-owned slash intake through `submit`; archived `restore` preserves its saved draft. `read/claim/choose/complete` bind original input, root and private client ownership. `attach` supplies real UI handlers; `detachAll` awaits teardown without replay. |
@@ -2723,6 +2798,17 @@ With multiple models the bounded router selects an exact Single, Cascade or
 eligible Critique binding based on the task and inventory. Critique needs a
 current exact-model reviewed lineage claim; provider names cannot create it.
 
+Set `kupo.decisionModelId` to choose the model that makes this decision, for
+example a small hosted model or a local one; null returns the choice to Kupo
+(protocol 137, [D115](architecture/decisions.md#d115-kupo-decides-through-moguri-decision-with-a-decision-model-the-user-can-choose)).
+`sdk.routing.decisionModels()` returns the saved choice and every profile model
+with its `location`, usable `environments`, a `reason` when it cannot decide and
+a `warning` to show before saving a local model. After a turn,
+`RoutingTurn.decision` holds the deciding model, measured `latencyMs` and
+`warnings`; show each `warning.message` as it is. `/kupo decision` lists the
+choices, `/kupo decision MODEL_ID` saves one and prints its warning, and
+`/kupo decision auto` clears it.
+
 Each response proposal and read-only review is recorded with actual role/model
 usage. `routing.response_selected` points to the exact original result before
 the normal worker may process its tools. Rejected responses never become
@@ -2752,7 +2838,8 @@ actual user answer or permission.
 
 Only after saving, explicitly select `modelId: KUPO_MODEL_ID` through normal
 session controls, the picker or `/model kupo`. `/kupo status`,
-`/kupo set POLICY_JSON` and `/kupo history` use the same shared dispatcher.
+`/kupo decision [MODEL_ID|auto]`, `/kupo set POLICY_JSON` and `/kupo history`
+use the same shared dispatcher.
 The session stays labeled `kupo`; `snapshot.routings`, `session.usage` and
 `budgetEntries` retain actual roles/models, plans, outcomes and charges.
 Classifier output never enters solver context. Invalid, stale, unreported or
@@ -2989,6 +3076,41 @@ projectId, expectedRevision?)` explicitly moves a Home chat tree into any
 existing project. All three require a settled root chat without a parent. The
 service moves chats automatically when the project already exists, or when the
 profile saved `interactions.confirmRepositoryImport: false`.
+
+Protocol 137 lets a chat bootstrap a project
+([D114](architecture/decisions.md#d114-a-chat-that-creates-a-repository-becomes-a-chat-of-that-project),
+`docs/architecture/repository-creation.md`). When the user asks a chat for a new
+repository, the agent calls the `create_repository` tool. Moguri always asks
+first, and the approval states the owner, the name and the visibility. The
+repository is private unless the user's own prompt says "public". Moguri then
+sets up the local folder, adds it as a project and moves the chat under it when
+the turn ends, whether the chat was free or under another project. The other
+project is left as it is.
+
+- `Session.repositoryCreation` is the chat's request: what was approved, its
+  `status` and `step`, and exactly what exists (`repository`, `prepared`,
+  `projectId`).
+- `sessionRepositoryCreation(session, snapshot)` returns `{ creation, project,
+  facts, needsUser, canRetry }`, or `null` when there is nothing to show.
+  `facts` are four plain lines: GitHub, folder, project, chat.
+- `sessions.retryRepositoryCreation(sessionId)` runs only the steps that are
+  still missing. It never creates a second repository.
+- `sessions.dismissRepositoryCreation(sessionId)` closes a stopped request.
+  Nothing that exists is deleted.
+- `isRepositoryCreationCall(call)` tells a client that a pending approval is
+  this tool, from Moguri's own loop or from an agent harness.
+- The transcript gets a notice message, "Moved to project NAME.", so a client
+  needs no code to show the move. The chat keeps its ID, history, attachments,
+  queue, draft and usage.
+
+```ts
+const shown = sessionRepositoryCreation(session, snapshot);
+if (shown?.needsUser) {
+  // Show shown.facts and shown.creation.diagnostic, then let the user choose.
+  if (shown.canRetry) await sdk.sessions.retryRepositoryCreation(session.id);
+  else await sdk.sessions.dismissRepositoryCreation(session.id);
+}
+```
 
 ```ts
 const general = await sdk.sessions.create(null);
@@ -3249,12 +3371,39 @@ running work on the disk and turning off refuses worktrees still on it. See
 update state. Releases are public and always read anonymously; no credential is
 sent. Protocol 130 removed the update token: a token saved by an earlier
 version is deleted from the keychain when the service starts. Inspection and
-staging do not execute downloaded code.
+staging do not execute downloaded code, with one exception: reading an
+AppImage's version runs its own extractor, after its digest and signature
+passed.
+
+Protocol 137 adds what a client needs on Linux and for Homebrew
+([D116](architecture/decisions.md#d116-linux-updates-an-appimage-replaces-itself-everything-else-gets-a-command)).
+All of it is optional in the response:
+
+- `status().update.package` is `macos`, `appimage`, `deb` or `directory`.
+- `status().update.manual` is present while a newer version waits for the user:
+  `version`, `method` (`homebrew`, `apt`, `replace` or `download`), `command`
+  (null when there is only something to download), `reason` and
+  `releaseNotesUrl`. Show the command and let the user run it. It is quoted
+  already, so do not change it.
+- `installable` is true only when Moguri can replace the app itself, so use
+  `installPreview` and `install` only then.
+- A verified `.deb` or read-only AppImage has a `ready` operation too. A
+  Homebrew or folder install downloads nothing: its operation is `completed`
+  with `available` set to the version.
+- `UpdateRelease.manifest` is a `LinuxUpdateManifest` for a Linux package.
+  `version` and `arch` are on both kinds.
+- An update whose new version did not start has `rolledBack: true`.
+
+`HOMEBREW_UPGRADE_COMMAND` is `brew update && brew upgrade --cask moguri`,
+because Homebrew refreshes a tap by itself at most once a day.
 
 After actual human review, `application.updates.installPreview(id)` binds fresh
 old/new tree digests and the canonical owned packaged destination/backup.
-`install(id, review.digest, actualDesktopPid, true)` is a transient shutdown
-request, not a normal command followed by automatic reconnect. It waits up to
+`install(id, review.digest, actualDesktopPid, true, session)` is a transient shutdown
+request. For an AppImage it needs `session`, which is `desktopSession()` from
+`@moguri-dev/sdk/node`: the display, language and folder variables the new
+version opens with (`DESKTOP_SESSION_VARIABLES`), and no others. Without them it
+fails with `update_install_session`. It is not a normal command followed by automatic reconnect. It waits up to
 `UPDATE_INSTALL_REQUEST_TIMEOUT_MS` (10 minutes) because the service copies and
 verifies the whole bundle first. If its reply never reaches the client, the
 service cancels the unarmed installer and records the install as failed, so

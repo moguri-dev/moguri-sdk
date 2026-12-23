@@ -57,7 +57,7 @@ test("session ordering is atomic, optimistic, sibling-scoped and shared with eve
 test("project names are unique safe identifiers and project shortcuts keep exact local source policy", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const first = join(fixture.directory, "Generated project !"), second = join(fixture.directory, "Generated project ?");
+    const first = join(fixture.directory, "Generated project !"), second = join(fixture.directory, "Generated project #");
     await mkdir(first); await mkdir(second);
     const a = (await sdk.projects.add(first)).id!, b = (await sdk.projects.add(second)).id!;
     assert.equal(sdk.getState().snapshot!.projects.find((project) => project.id === a)?.name, "Generated-project");
@@ -121,7 +121,7 @@ test("automatic GitHub attachment access discloses public fallback without borro
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("global consoles are profile-owned Local HOME terminals, independent of project/session deletion and restart", { skip: process.platform !== "darwin" }, async () => {
+test("global consoles are profile-owned Local HOME terminals, independent of project/session deletion and restart", async () => {
   const program = { executable: process.execPath, args: ["-e", "process.stdout.write('GENERATED_GLOBAL_READY\\n'); process.stdin.resume();"], brokerPath: resolve("dist/terminal-broker.mjs") };
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;

@@ -11,6 +11,7 @@ import { readServiceLock } from "../packages/client/src/service-files.ts";
 import { MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { usedFolder } from "./fixtures/windows.ts";
 
 test("the real 60-second deadline retains original readiness intent and concurrent explicit reconnects authenticate only that late owner", {
   timeout: ciTime(90_000),
@@ -73,7 +74,7 @@ test("the real 60-second deadline retains original readiness intent and concurre
 });
 
 test("captured startup review rejects a changed root, lock or private connection before adopting a different endpoint", async (t) => {
-  for (const change of ["lock", "connection", "root"] as const) await t.test(change, async () => {
+  for (const change of ["lock", "connection", "root"] as const) await t.test(change, change === "root" ? usedFolder : {}, async () => {
     const f = await setupFixture(), stateDir = join(f.directory, "state"), review = await reviewServiceStartup(stateDir);
     const target = change === "lock" ? join(stateDir, "service.lock") : join(stateDir, "connection.json");
     const preserved = `${target}.generated-original`;
@@ -137,7 +138,7 @@ test("cancelling discovery does not stop or replace the original initializing ow
   }
 });
 
-test("the first authenticated health timeout cannot create a fresh review for a replacement root", async (t) => {
+test("the first authenticated health timeout cannot create a fresh review for a replacement root", usedFolder, async (t) => {
   const f = await setupFixture(), stateDir = join(f.directory, "state"), original = `${stateDir}-generated-original`;
   const fetch = globalThis.fetch;
   let changed = false;

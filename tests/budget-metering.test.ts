@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setupFixture } from "./fixture.ts";
 
-test("budget primitive: the maintained adapter's cached input is not double-counted in provider totals", { skip: process.platform !== "darwin" }, async () => {
+test("budget primitive: the maintained adapter's cached input is not double-counted in provider totals", async () => {
   const fixture = await setupFixture({ maxOutputTokens: 128, usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   try {
     await fixture.configure(); await fixture.send("Generated metering primitive."); await fixture.terminal();
@@ -16,7 +16,7 @@ test("budget primitive: the maintained adapter's cached input is not double-coun
   } finally { await fixture.close(); }
 });
 
-test("budget primitive: omitted provider telemetry stays unknown rather than inheriting zero usage or free cost", { skip: process.platform !== "darwin" }, async () => {
+test("budget primitive: omitted provider telemetry stays unknown rather than inheriting zero usage or free cost", async () => {
   const fixture = await setupFixture({ omitUsage: true, maxOutputTokens: 128 });
   try {
     await fixture.configure(); await fixture.send("Generated omitted metering primitive."); await fixture.terminal();
@@ -28,7 +28,7 @@ test("budget primitive: omitted provider telemetry stays unknown rather than inh
   } finally { await fixture.close(); }
 });
 
-test("actual owned model calls retain observed stream timing and explicit cache categories in their independent ledger", { skip: process.platform !== "darwin" }, async () => {
+test("actual owned model calls retain observed stream timing and explicit cache categories in their independent ledger", async () => {
   const fixture = await setupFixture({ stream: { chunks: ["Generated ", "owned ", "stream."], delayMs: 25 }, maxOutputTokens: 128,
     usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42, prompt_tokens_details: { cached_tokens: 10 } } });
   try {

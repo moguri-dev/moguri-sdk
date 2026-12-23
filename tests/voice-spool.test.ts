@@ -6,8 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { withSpeechSpool } from "../apps/service/src/voice-spool.ts";
 import { encodeSpeechWav } from "../packages/protocol/src/audio.ts";
+import { speechRuntime } from "./fixtures/windows.ts";
 
-for (const fail of [false, true]) test(`the owned generated WAV is removed and its memory wiped after ${fail ? "failed" : "completed"} recognition`, async () => {
+for (const fail of [false, true]) test(`the owned generated WAV is removed and its memory wiped after ${fail ? "failed" : "completed"} recognition`, speechRuntime, async () => {
   const root = await mkdtemp(join(tmpdir(), "moguri-generated-wav-cleanup-")), bytes = encodeSpeechWav(new Float32Array(1600).fill(0.1));
   try {
     const expected = Buffer.from(bytes);

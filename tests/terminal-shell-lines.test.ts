@@ -5,9 +5,10 @@ import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 import { MoguriSdk, parseAttachmentTrigger, parseShellCommand } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(30_000) };
-const shell = { platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_TERMINAL_READY\\n'; exec /bin/sh"] } } };
+const native = { timeout: ciTime(30_000) };
+const shell = { platform: { terminal: shellTerminal("printf 'GENERATED_TERMINAL_READY\\n'; exec /bin/sh") } };
 async function output(sdk: MoguriSdk, id: string, marker: string) {
   for (let index = 0; index < 300; index++) {
     const result = await sdk.terminal.read(id);

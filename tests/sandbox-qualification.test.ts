@@ -6,10 +6,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { isRecord } from "../packages/sdk/src/index.ts";
 import { generatedSandboxDistribution } from "./fixtures/sandbox-distribution.ts";
+import { notOnWindows } from "./fixtures/windows.ts";
 
-test("failed current-artifact qualification retains explicit failed/skipped gates without contacting a release service or native runtime", {
-  skip: process.platform === "win32",
-}, async () => {
+test("failed current-artifact qualification retains explicit failed/skipped gates without contacting a release service or native runtime", notOnWindows("the Sandbox distribution is built and qualified on a Mac."), async () => {
   const fixture = await generatedSandboxDistribution(), bin = join(fixture.directory, "bin");
   const marker = join(fixture.directory, "forbidden-execution.txt");
   let retained: string | undefined;

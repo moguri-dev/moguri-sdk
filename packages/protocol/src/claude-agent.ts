@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { HOST_PATH } from "./core.ts";
 import type { ModelInfo } from "./index.ts";
 
 /**
@@ -13,7 +14,7 @@ export type ClaudeAgentTransport = Static<typeof ClaudeAgentTransportSchema>;
 export const ClaudeAgentSettingsSchema = Type.Object({
   enabled: Type.Boolean(),
   transport: ClaudeAgentTransportSchema,
-  executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), Type.Null()]),
+  executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), Type.Null()]),
 }, { additionalProperties: false });
 export type ClaudeAgentSettings = Static<typeof ClaudeAgentSettingsSchema>;
 /** Off by default: enabling is the user's explicit consent to run their own Claude Code install. */

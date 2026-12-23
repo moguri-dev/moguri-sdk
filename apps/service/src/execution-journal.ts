@@ -1,12 +1,12 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, open, readdir, realpath, unlink } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Value } from "typebox/value";
 import { MoguriError, parse } from "../../../packages/protocol/src/index.ts";
 import { BridgeEnvelopeSchema, SavedStatusSchema, type BridgeFrame, type BridgeInfo, type BridgeStatus, type SavedStatus } from "./remote-protocol.ts";
 import type { WorkerRequest } from "./worker-protocol.ts";
 import { frameDigest, MAX_WORKER_FRAME } from "./worker-wire.ts";
+import { isUserPrivate, makePrivateDirectory, openNoFollow, replaceFile, syncDirectory } from "../../../packages/client/src/private-files.ts";
 
 export const executionFrameName = (sequence: number) => `${String(sequence).padStart(12, "0")}.bin`;
 const fail = (message: string): never => { throw new MoguriError("execution_journal", `${message} No execution or effect was replayed.`, 409); };
@@ -14,14 +14,13 @@ const proof = (key: Buffer, value: Omit<SavedStatus, "proof">) => createHmac("sh
 const json = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 async function privateRoot(directory: string): Promise<void> {
   const metadata = await lstat(directory);
-  if (!isAbsolute(directory) || !metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() ||
-    metadata.mode & 0o077 || await realpath(directory) !== directory) fail("Execution journal ownership/path is invalid.");
+  if (!isAbsolute(directory) || !metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(directory, metadata) || await realpath(directory) !== directory) fail("Execution journal ownership/path is invalid.");
 }
 async function readBounded(path: string, maximum: number): Promise<Buffer> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openNoFollow(path);
   try {
     const before = await file.stat();
-    if (!before.isFile() || before.uid !== process.getuid?.() || before.mode & 0o077 || before.size > maximum) fail("Execution journal file is not private, regular or bounded.");
+    if (!before.isFile() || !isUserPrivate(path, before) || before.size > maximum) fail("Execution journal file is not private, regular or bounded.");
     const chunks: Buffer[] = []; let total = 0;
     while (true) {
       const chunk = Buffer.alloc(Math.min(64 * 1024, maximum + 1 - total)), read = await file.read(chunk, 0, chunk.length, null);
@@ -38,10 +37,6 @@ async function readBounded(path: string, maximum: number): Promise<Buffer> {
 async function writeSynced(path: string, value: string | Buffer): Promise<void> {
   const file = await open(path, "wx", 0o600);
   try { await file.writeFile(value); await file.sync(); } finally { await file.close(); }
-}
-async function syncDirectory(directory: string): Promise<void> {
-  const file = await open(directory, "r");
-  try { await file.sync(); } finally { await file.close(); }
 }
 export function encryptExecutionFrame(key: Buffer, value: unknown): Buffer {
   if (key.length !== 32) return fail("Execution journal key must contain exactly 32 bytes.");
@@ -62,7 +57,7 @@ export async function saveExecutionStatus(directory: string, key: Buffer, status
   if (!Value.Check(SavedStatusSchema, value)) fail("Execution status has incompatible schema or identity.");
   const temporary = join(directory, `status-${randomBytes(8).toString("hex")}.tmp`);
   await writeSynced(temporary, JSON.stringify(value));
-  await rename(temporary, join(directory, "status.json")); await syncDirectory(directory);
+  await replaceFile(temporary, join(directory, "status.json")); await syncDirectory(directory);
 }
 export function decodeExecutionStatus(key: Buffer, bytes: Uint8Array): SavedStatus {
   const value = json(bytes);
@@ -113,7 +108,7 @@ export class ExecutionJournal {
   private constructor(private readonly directory: string, private readonly key: Buffer, private readonly info: BridgeInfo, private state: BridgeStatus) {}
   static async create(directory: string, key: Buffer, info: BridgeInfo, status: BridgeStatus): Promise<ExecutionJournal> {
     if (key.length !== 32 || status.sequence !== 0 || status.acknowledged !== 0) fail("A new execution journal needs its exact key and initial cursor.");
-    await mkdir(directory, { recursive: true, mode: 0o700 }); await privateRoot(directory);
+    await makePrivateDirectory(directory, { recursive: true }); await privateRoot(directory);
     await writeSynced(join(directory, "owner.json"), JSON.stringify({ format: "moguri-execution-journal", version: 1, runId: status.runId }));
     const journal = new ExecutionJournal(directory, Buffer.from(key), structuredClone(info), structuredClone(status));
     await saveExecutionStatus(directory, key, status, info); return journal;

@@ -8,8 +8,10 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { RemoteTarget } from "../../packages/protocol/src/index.ts";
 
-const execute = promisify(execFile);
-export async function createSshTarget(directory: string): Promise<{ target: RemoteTarget; incorrectHostKey: string; readonly diagnostic: string; close(): Promise<void> }> {
+const execute = promisify(execFile), windows = process.platform === "win32";
+/** Windows runs its own OpenSSH server as this account. The target's own worker does not run there, so such a test answers with `windowsPeer`. */
+export async function createSshTarget(directory: string, windowsPeer?: string): Promise<{ target: RemoteTarget; incorrectHostKey: string; readonly diagnostic: string; close(): Promise<void> }> {
+  if (windows && !windowsPeer) throw new Error("This computer is no Remote host. Skip the test on Windows with remoteHost from tests/fixtures/windows.ts.");
   const root = await realpath(directory);
   for (const name of ["host", "client", "incorrect-host"]) await execute("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(root, name)], { timeout: ciTime(5000) });
   const authorizations = resolve(".test-output", "ssh-authorizations");
@@ -28,11 +30,11 @@ export async function createSshTarget(directory: string): Promise<{ target: Remo
     await writeFile(config, [
       `Port ${address.port}`, "ListenAddress 127.0.0.1", `HostKey "${join(root, "host")}"`,
       `PidFile "${join(root, "sshd.pid")}"`, `AuthorizedKeysFile "${join(authorizationRoot, "authorized_keys")}"`,
-      "PasswordAuthentication no", "KbdInteractiveAuthentication no", "UsePAM no",
+      "PasswordAuthentication no", "KbdInteractiveAuthentication no", ...(windows ? ["StrictModes no", `ForceCommand "${process.execPath}" "${windowsPeer}"`] : ["UsePAM no"]),
       "AuthenticationMethods publickey", "PermitRootLogin no", "AllowAgentForwarding no",
       "AllowTcpForwarding no", "PermitTunnel no", "X11Forwarding no", "PermitUserRC no", "PrintMotd no", "LogLevel ERROR",
     ].join("\n"), { mode: 0o600 });
-    const daemon = spawn("/usr/sbin/sshd", ["-D", "-e", "-f", config], { stdio: ["ignore", "ignore", "pipe"] });
+    const daemon = spawn(windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "OpenSSH", "sshd.exe") : "/usr/sbin/sshd", ["-D", "-e", "-f", config], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     let ended = false, failure = "";
     const done = new Promise<void>((resolve) => { daemon.once("error", (error) => { failure = error.message; ended = true; resolve(); }); daemon.once("exit", () => { ended = true; resolve(); }); });
     daemon.stderr.on("data", (data: Buffer) => { failure = (failure + data.toString()).slice(-4096); });
@@ -68,7 +70,7 @@ export async function createSshTarget(directory: string): Promise<{ target: Remo
       target: {
         id: "generated-ssh", name: "Generated loopback SSH", host: "127.0.0.1", port: address.port, user: userInfo().username,
         hostKey: (await readFile(join(root, "host.pub"), "utf8")).trim().split(" ").slice(0, 2).join(" "),
-        identityFile: join(root, "client"), stateDir: join(root, "remote-runs"),
+        identityFile: join(root, "client"), stateDir: windowsPeer ? "/generated/remote-runs" : join(root, "remote-runs"),
         command: [process.execPath, "--import", pathToFileURL(resolve("node_modules/tsx/dist/loader.mjs")).href, resolve("apps/service/src/remote-bridge.ts")],
         allowCopilot: true, models: [],
       },

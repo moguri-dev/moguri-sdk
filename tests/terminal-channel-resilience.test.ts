@@ -2,7 +2,7 @@ import { ciTime } from "./fixtures/time-scale.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
-import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -13,6 +13,7 @@ import { TERMINAL_FRAME_BYTES, type TerminalControlChannel, type TerminalOwnerIn
 import { JsonLineChannel } from "../apps/service/src/worker-wire.ts";
 import { TerminalManager } from "../apps/service/src/terminals.ts";
 import type { SecretVault } from "../apps/service/src/gateway.ts";
+import { listenPrivately, localEndpoint } from "../apps/service/src/local-endpoint.ts";
 
 const PROFILE = "generated-profile";
 const timeout = { timeout: ciTime(15_000) };
@@ -24,7 +25,7 @@ async function until(predicate: () => boolean, ms = ciTime(5000)) {
 function generatedOwner(directory: string, pid = process.pid): LocalTerminalOwner {
   const id = randomUUID(), now = new Date().toISOString();
   return { id, profileId: PROFILE, protocol: 1, buildDigest: "a".repeat(64), scopeDigest: terminalOwnerScope({ id, profileId: PROFILE }), directory,
-    endpoint: join(directory, "control.sock"), pid, status: "running", cleanup: "retained", createdAt: now, updatedAt: now, diagnostic: null };
+    endpoint: localEndpoint(directory, "control.sock"), pid, status: "running", cleanup: "retained", createdAt: now, updatedAt: now, diagnostic: null };
 }
 function fakeClock() {
   let wall = 0, monotonic = 0;
@@ -66,8 +67,7 @@ async function fakeBroker(handle: (request: Record<string, unknown>, reply: (val
       handle(frame, (reply) => { if (!socket.destroyed) wire.send(reply); });
     });
   });
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(owner.endpoint, () => resolve()); });
-  await chmod(owner.endpoint, 0o600);
+  await listenPrivately(server, owner.endpoint);
   return {
     owner, key, info,
     drop: () => { for (const socket of sockets) socket.destroy(); },

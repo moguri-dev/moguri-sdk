@@ -5,6 +5,7 @@ import { defaultKupoSettings, type Controls } from "../packages/sdk/src/index.ts
 import { routedFixture } from "./fixtures/single-routing.ts";
 import { generatedKupoProfile } from "./fixtures/kupo-profiles.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 const cases: Array<{
   env: "Local" | "Remote"; pattern: "single" | "cascade" | "critique";
@@ -18,8 +19,8 @@ const cases: Array<{
   { env: "Remote", pattern: "critique", autonomy: "Manual", cap: "usd", image: false },
 ];
 
-for (const selected of cases) test(`finite ${selected.env} ${selected.pattern}/${selected.autonomy}/${selected.cap}${selected.image ? "/image" : ""} retains every real role, context and charge`, {
-  skip: process.platform !== "darwin", timeout: ciTime(40_000),
+for (const selected of cases) test(`finite ${selected.env} ${selected.pattern}/${selected.autonomy}/${selected.cap}${selected.image ? "/image" : ""} retains every real role, context and charge`, { ...(selected.env === "Remote" ? remoteHost : {}),
+  timeout: ciTime(40_000),
 }, async () => {
   const fixture = await routedFixture({ env: selected.env, configured: false, legacy: false, imageInput: selected.image, toolInput: true });
   try {

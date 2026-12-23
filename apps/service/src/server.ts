@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
-import { chmod, lstat, mkdir, open, realpath, rename } from "node:fs/promises";
+import { chmod, lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { Type } from "typebox";
@@ -21,10 +21,11 @@ import { pinnedInstalledApplication } from "./bundle-tree.ts";
 import type { CommandEnvironment, CommandOwner } from "./queued-commands.ts";
 import type { CommandEnvelope, CommandResult, PlatformQuery, PlatformResponse } from "../../../packages/protocol/src/index.ts";
 import { assertOwnedServiceFile, readPrivateServiceFile, readServiceGeneration, readServiceLock, removeOwnedServiceFile, rotateServiceGeneration, type PrivateServiceFile, type ServiceLaunch } from "../../../packages/client/src/service-files.ts";
-import { processMayExist } from "../../../packages/client/src/state-location.ts";
+import { processMayExist } from "../../../packages/client/src/process-exists.ts";
 import { LoopDelay } from "./loop-delay.ts";
 import { PhoneGateway, queryCancelled, type PhoneGatewayOptions } from "./phone-gateway.ts";
 import { SettingsFileRuntime } from "./settings-file.ts";
+import { isUserPrivate, makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 const authenticateSchema = Type.Object({
   type: Type.Literal("authenticate"), protocolVersion: Type.Literal(PROTOCOL_VERSION),
@@ -117,9 +118,9 @@ export function startupHealth(health: ReturnType<EventStore["historyHealth"]>, r
 }
 export async function startService(options: ServiceOptions) {
   const startedAt = Date.now();
-  await mkdir(options.stateDir, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(options.stateDir, { recursive: true });
   const directory = await lstat(options.stateDir);
-  if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid?.() || (directory.mode & 0o077) !== 0) {
+  if (!directory.isDirectory() || directory.isSymbolicLink() || !isUserPrivate(options.stateDir, directory)) {
     throw new Error("Moguri's state directory must be a user-owned, non-symlink directory with mode 0700.");
   }
   if (options.storage) {
@@ -180,7 +181,7 @@ export async function startService(options: ServiceOptions) {
     const nativeDistribution = options.platform?.sandbox?.distribution ?? (packagedRoot ? join(packagedRoot, "Contents", "Resources", "moguri-native") : undefined);
     if (stored.resourceBase) {
       const resources = await lstat(stored.resourceBase);
-      if (!resources.isDirectory() || resources.isSymbolicLink() || resources.uid !== process.getuid?.() || resources.mode & 0o077) throw new Error("The retained original resource root changed. No cache, worktree, profile or terminal directory was rebound.");
+      if (!resources.isDirectory() || resources.isSymbolicLink() || !isUserPrivate(stored.resourceBase, resources)) throw new Error("The retained original resource root changed. No cache, worktree, profile or terminal directory was rebound.");
     }
     const authenticated = new Map<WebSocket, string>();
     const authenticating = new Set<WebSocket>();
@@ -286,6 +287,7 @@ export async function startService(options: ServiceOptions) {
       receipt: readReceipt,
       query: async (profileId, query, signal) => (await rootProfiles.control(profileId)).platform.query(query, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(queryTimeoutMs(query.type))])),
       terminalInput: async (profileId, input) => (await rootProfiles.control(profileId)).platform.sessions.input(input),
+      startup: async (profileId, projectId, overrides) => (await rootProfiles.control(profileId)).assertStartup(projectId, overrides),
     }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
     const phoneGateway = phone;
     application = new ApplicationRuntime(store, () => changed(GLOBAL_PROFILE_ID, []), {
@@ -572,7 +574,7 @@ export async function startService(options: ServiceOptions) {
       });
       return closeTask;
     };
-    await rename(pendingConnection, connectionPath);
+    await replaceFile(pendingConnection, connectionPath);
     publishedConnection = ownedConnection; pendingConnectionFile = undefined;
     await assertOwnedServiceFile(connectionPath, ownedConnection);
     await phoneGateway.start();

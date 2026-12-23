@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isRecord } from "../../packages/protocol/src/index.ts";
 import { MoguriSdk } from "../../packages/sdk/src/index.ts";
@@ -8,6 +8,7 @@ import { envelope } from "../../apps/service/src/controller.ts";
 import type { SecretVault } from "../../apps/service/src/gateway.ts";
 import type { ProviderAdapter } from "../../apps/service/src/provider.ts";
 import { startService } from "../../apps/service/src/server.ts";
+import { removeGenerated } from "./access.ts";
 
 export const linearFixtureUuid = (value: number) => `${value.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
 export const linearFixtureIds = {
@@ -204,9 +205,9 @@ export async function linearServiceFixture() {
         await connected.issues.configure(project.id!, { ...board, autoRefreshPrs: false, linear: { enabled: true, teamId: ids.team } }, board.revision);
         await connected.linear.setToken(LINEAR_FIXTURE_TOKEN);
       },
-      close: async () => { connected.disconnect(); second.disconnect(); await running.close(); await rm(directory, { recursive: true, force: true }); },
+      close: async () => { connected.disconnect(); second.disconnect(); await running.close(); await removeGenerated(directory); },
     };
   } catch (error) {
-    sdk?.disconnect(); other?.disconnect(); await service?.close(); await rm(directory, { recursive: true, force: true }); throw error;
+    sdk?.disconnect(); other?.disconnect(); await service?.close(); await removeGenerated(directory); throw error;
   }
 }

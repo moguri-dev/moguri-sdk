@@ -1,4 +1,3 @@
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultProjectConfiguration, defaultSettings, MoguriError, type WinddownCommitResult } from "../../../packages/protocol/src/index.ts";
 import { ExecutionJournal, inspectExecutionJournal } from "./execution-journal.ts";
@@ -6,6 +5,7 @@ import type { BridgeInfo, BridgeInit, BridgeStatus } from "./remote-protocol.ts"
 import { readWorkspace } from "./workspace-reads.ts";
 import { ProjectService } from "./project-service.ts";
 import { durableIdentity, sameDurableIdentity, sourceRootSync } from "./repository-source.ts";
+import { makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 export async function remoteCheckpoint(init: BridgeInit, info: BridgeInfo, signal: AbortSignal) {
   if (!init.runId || !init.key || !info.root || info.native || !init.checkpoint || init.checkpoint.document.version !== 3) {
@@ -68,7 +68,7 @@ export async function remoteCheckpoint(init: BridgeInit, info: BridgeInfo, signa
     await check();
     return { kind: "checkpoint-inspection" as const, info, status: saved.status, frames: saved.frames, actualCommit, operationSettled: true as const };
   }
-  try { await mkdir(directory, { mode: 0o700 }); }
+  try { await makePrivateDirectory(directory); }
   catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new MoguriError("checkpoint_no_replay", "This original checkpoint already retained intent. Inspect it; no Git publication was replayed.", 409);
     throw error;

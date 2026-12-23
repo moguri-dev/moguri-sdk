@@ -9,6 +9,7 @@ import {
 import { ProgramFailure, runProgram } from "./program.ts";
 import type { EventStore } from "./store.ts";
 import type { WorkspaceVolume } from "./managed-workspaces.ts";
+import { virtualDiskHostUnsupported } from "./host-platform.ts";
 
 const GIB = 1024 ** 3;
 const MARKER = ".moguri-disk";
@@ -174,7 +175,7 @@ export class VirtualDiskRuntime implements WorkspaceVolume {
       worktrees: disk && disk.status !== "off" ? this.hooks.worktrees(disk.id) : 0 };
   }
   configure(command: VirtualDiskCommand, finish: Finish): CommandResult {
-    if (!this.driver.supported) throw new MoguriError("virtual_disk_unsupported", "Virtual disks need macOS. Nothing was created.", 409);
+    if (!this.driver.supported) throw new MoguriError("virtual_disk_unsupported", virtualDiskHostUnsupported() ?? "Virtual disks need macOS. Nothing was created.", 409);
     if (this.operation) throw new MoguriError("virtual_disk_busy", "The virtual disk is still being changed. Wait for it to finish.", 409);
     const disk = this.disk, active = disk && disk.status !== "off" ? disk : null;
     if ((disk?.revision ?? 0) !== command.expectedRevision) throw new MoguriError("virtual_disk_changed", "The virtual disk changed. Reload its status before changing it.", 409);

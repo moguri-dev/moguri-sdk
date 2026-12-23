@@ -8,7 +8,7 @@ import { MoguriSdk, projectCandidateRecord } from "../packages/sdk/src/index.ts"
 import { ownedSequenceFixture } from "./fixtures/owned-sequence-api.ts";
 import { roleProposalPatch as patch } from "./fixtures/role-proposal-api.ts";
 
-test("actual final role proposal reads canonical model/context/result evidence without another model, root write or acceptance", { skip: process.platform !== "darwin" }, async () => {
+test("actual final role proposal reads canonical model/context/result evidence without another model, root write or acceptance", async () => {
   const f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) });
   try {
     const created = await f.start(), sequence = await f.settled(created.id), result = await f.sdk.candidates.roleProposal(sequence.id);
@@ -26,7 +26,7 @@ test("actual final role proposal reads canonical model/context/result evidence w
   } finally { await f.close(); }
 });
 
-test("exact role origin is review-bound, immutable through separate stage/apply and independent of source report deletion", { skip: process.platform !== "darwin" }, async () => {
+test("exact role origin is review-bound, immutable through separate stage/apply and independent of source report deletion", async () => {
   const f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) });
   try {
     const created = await f.start(); await f.settled(created.id);
@@ -58,7 +58,7 @@ test("exact role origin is review-bound, immutable through separate stage/apply 
   } finally { await f.close(); }
 });
 
-test("edited role bytes cannot borrow canonical model origin, even if current root/base preview is valid", { skip: process.platform !== "darwin" }, async () => {
+test("edited role bytes cannot borrow canonical model origin, even if current root/base preview is valid", async () => {
   const f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) });
   try {
     const created = await f.start(); await f.settled(created.id);
@@ -72,7 +72,7 @@ test("edited role bytes cannot borrow canonical model origin, even if current ro
   } finally { await f.close(); }
 });
 
-test("a final critic cannot be promoted into a code proposer and invalid patch text remains unaccepted charged data", { skip: process.platform !== "darwin" }, async () => {
+test("a final critic cannot be promoted into a code proposer and invalid patch text remains unaccepted charged data", async () => {
   for (const invalid of ["critic", "json"] as const) {
     const f = await ownedSequenceFixture({ replyText: invalid === "json" ? "Generated non-JSON role data." : JSON.stringify(patch) });
     try {
@@ -85,7 +85,7 @@ test("a final critic cannot be promoted into a code proposer and invalid patch t
   }
 });
 
-test("an identical patch from another actual role sequence cannot swap the exact reviewed model origin", { skip: process.platform !== "darwin" }, async () => {
+test("an identical patch from another actual role sequence cannot swap the exact reviewed model origin", async () => {
   const f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) });
   try {
     const first = await f.start(); await f.settled(first.id);
@@ -99,7 +99,7 @@ test("an identical patch from another actual role sequence cannot swap the exact
   } finally { await f.close(); }
 });
 
-test("candidate role origin cannot be removed, rebound or combined with generation provenance in later immutable observations", { skip: process.platform !== "darwin" }, async () => {
+test("candidate role origin cannot be removed, rebound or combined with generation provenance in later immutable observations", async () => {
   const f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) });
   try {
     const generated = await f.start(); await f.settled(generated.id);
@@ -115,7 +115,7 @@ test("candidate role origin cannot be removed, rebound or combined with generati
   } finally { await f.close(); }
 });
 
-test("staged role grants survive source-role deletion and session archival, then origin-session deletion removes them without refunding charges", { skip: process.platform !== "darwin" }, async (t) => {
+test("staged role grants survive source-role deletion and session archival, then origin-session deletion removes them without refunding charges", async (t) => {
   const f = await ownedSequenceFixture({ replyText: JSON.stringify(patch) }); let reopened: Awaited<ReturnType<typeof startService>> | undefined;
   try {
     const generated = await f.start(); await f.settled(generated.id);

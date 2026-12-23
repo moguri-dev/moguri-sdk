@@ -9,8 +9,9 @@ import { JsonLineChannel } from "../apps/service/src/worker-wire.ts";
 import { BridgeEnvelopeSchema, type BridgeInfo } from "../apps/service/src/remote-protocol.ts";
 import { parse, PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("the real Moguri frontend negotiates its private raw-PTY channel before accepting bounded control input", { skip: process.platform !== "darwin", timeout: ciTime(15_000) }, async () => {
+test("the real Moguri frontend negotiates its private raw-PTY channel before accepting bounded control input", { ...remoteHost, timeout: ciTime(15_000) }, async () => {
   const input = new PassThrough(), output = new PassThrough(), channel = new JsonLineChannel(input, output, true);
   const workerDigest = createHash("sha256").update(await readFile(resolve("apps/service/src/worker.ts"))).digest("hex");
   const terminal = pty.spawn(process.execPath, ["--import", "tsx", resolve("apps/service/src/remote-bridge.ts")], { cwd: process.cwd(), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME, TERM: "xterm-256color" }, cols: 80, rows: 24 });
@@ -33,7 +34,7 @@ test("the real Moguri frontend negotiates its private raw-PTY channel before acc
     const exit = await Promise.race([done, new Promise<never>((_resolve, reject) => { deadline = setTimeout(() => reject(new Error("Owned Moguri TTY bootstrap timed out.")), 10_000); })]);
     if (failure) throw failure;
     assert.equal(exit.exitCode, 0); assert.equal(exit.signal ?? 0, 0); assert.equal(bootstraps, 1);
-    assert.equal(info?.workerDigest, workerDigest); assert.equal(info?.platform, "darwin");
+    assert.equal(info?.workerDigest, workerDigest); assert.equal(info?.platform, process.platform);
   } finally {
     clearTimeout(deadline);
     if (!ended) { try { process.kill(terminal.pid, "SIGTERM"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; } await done; }

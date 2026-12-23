@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, realpath, rename } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { replaceFile } from "../packages/client/src/private-files.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
-const native = { skip: process.platform !== "darwin" };
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_GLOBAL_READY\\n'; exec cat"] };
+const program = shellTerminal("printf 'GENERATED_GLOBAL_READY\\n'; exec cat");
 
 test("the default Local console root is configured HOME, never the Moguri state directory", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -25,7 +27,7 @@ test("an invalid configured HOME fails instead of resolving relative to the stat
   finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("one global console is independent of all sessions, deduplicates concurrent opens and never enters model context", native, async () => {
+test("one global console is independent of all sessions, deduplicates concurrent opens and never enters model context", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const before = sdk.getState().snapshot!.sessions.length;
@@ -45,7 +47,7 @@ test("one global console is independent of all sessions, deduplicates concurrent
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("global input rechecks Local policy and the exact root inode while inspection and close stay available", native, async () => {
+test("global input rechecks Local policy and the exact root inode while inspection and close stay available", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const opened = await sdk.terminal.openGlobal(fixture.project), id = opened.id!;
@@ -54,14 +56,16 @@ test("global input rechecks Local policy and the exact root inode while inspecti
     await assert.rejects(() => sdk.terminal.openGlobal(fixture.project), /policy|Local/i);
     assert.equal((await sdk.terminal.read(id)).terminal.status, "running");
     await sdk.command({ type: "policy.set", allowedEnvs: ["Local", "Sandbox", "Remote"] });
-    await rename(fixture.project, join(fixture.directory, "old-root")); await mkdir(fixture.project);
+    // The console's program works in this folder. Bash lets Windows rename it once it has started.
+    for (let output = ""; !output.includes("GENERATED_GLOBAL_READY"); await delay(25)) output = (await sdk.terminal.read(id)).data;
+    await replaceFile(fixture.project, join(fixture.directory, "old-root")); await mkdir(fixture.project);
     await assert.rejects(() => sdk.terminal.resize(id, 90, 30), /root|identity/i);
     await sdk.terminal.close(id);
     assert.equal((await sdk.terminal.read(id)).terminal.status, "closed");
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("restart reattaches the exact global owner and PTY without a session or replayed input", native, async () => {
+test("restart reattaches the exact global owner and PTY without a session or replayed input", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
   try {
@@ -80,7 +84,7 @@ test("restart reattaches the exact global owner and PTY without a session or rep
   } finally { sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("project-free session consoles default to configured HOME and remain distinct from the global console", native, async () => {
+test("project-free session consoles default to configured HOME and remain distinct from the global console", async () => {
   const fixture = await setupFixture({ platform: { terminal: { ...program, defaultRoot: tmpdir() } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const created = await sdk.sessions.create(null);
@@ -98,7 +102,7 @@ test("project-free session consoles default to configured HOME and remain distin
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a missing global launch receipt cannot replace a closed original console", native, async () => {
+test("a missing global launch receipt cannot replace a closed original console", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const id = "generated-original-global-open", command = { type: "terminal.open-global" as const, root: fixture.project, cols: 80, rows: 24 };
@@ -111,7 +115,7 @@ test("a missing global launch receipt cannot replace a closed original console",
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an independent global console protects its exact managed root from removal and artifact publication without borrowing project identity", native, async () => {
+test("an independent global console protects its exact managed root from removal and artifact publication without borrowing project identity", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     initializeGeneratedRepository(fixture.project);

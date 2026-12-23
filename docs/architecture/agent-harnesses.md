@@ -160,7 +160,10 @@ through the single config key `mcp_servers.moguri_session`, ACP agents through
 `wait_session` (up to 5 minutes per call), `session_context` and
 `session_control` (`dispatch` or `stop`). A Local group chat also gets
 `open_pull_requests`
-([D111](decisions.md#d111-a-group-chat-opens-a-draft-pull-request-per-repository-and-one-chat-can-orchestrate-the-group)). An Ask Moguri chat also gets
+([D111](decisions.md#d111-a-group-chat-opens-a-draft-pull-request-per-repository-and-one-chat-can-orchestrate-the-group)). A writable chat outside a group also gets `create_repository`, which
+always asks and is the only way a chat creates a repository and moves under it
+(protocol 137, [repository-creation.md](repository-creation.md)); the work rules
+tell the agent to use it instead of `gh repo create`. An Ask Moguri chat also gets
 `moguri_diagnostics` and `moguri_report`, even when it is read-only; no other
 chat lists them (D108).
 

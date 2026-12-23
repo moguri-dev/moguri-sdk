@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,8 @@ import { envelope } from "../../apps/service/src/controller.ts";
 import { acpAgentModelId, claudeAgentModelId, codexAgentModelId, defaultAcpAgentSettings, defaultClaudeAgentSettings, defaultCodexAgentSettings, type UserSettings } from "../../packages/protocol/src/index.ts";
 import type { PlatformOptions } from "../../apps/service/src/platform.ts";
 import { setupFixture, waitFor } from "../fixture.ts";
+import { generatedProgram } from "./generated-program.ts";
+import { removeGenerated } from "./access.ts";
 
 export const harnesses = {
   "claude stream-json": { kind: "claude", modelId: claudeAgentModelId("sonnet"), settings: { claudeAgent: { ...defaultClaudeAgentSettings(), enabled: true, transport: "stream-json" } } },
@@ -18,9 +20,8 @@ export type Harness = keyof typeof harnesses;
 /** A session on a generated harness executable, plus a second project named `generated-other`. `fakeEnvironment` configures the stand-in. */
 export async function harnessFixture(harness: Harness, extra: PlatformOptions = {}, fakeEnvironment: Record<string, string> = {}) {
   const { kind, modelId, settings } = harnesses[harness], directory = await mkdtemp(join(tmpdir(), "moguri-generated-harness-"));
-  const executable = join(directory, "harness"), log = join(directory, "harness.log"), fake = fileURLToPath(new URL(`./fake-${kind}.mjs`, import.meta.url));
-  await writeFile(executable, `#!/bin/sh\n${Object.entries(fakeEnvironment).map(([name, value]) => `${name}='${value}' `).join("")}FAKE_${kind.toUpperCase()}_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const log = join(directory, "harness.log"), fake = fileURLToPath(new URL(`./fake-${kind}.mjs`, import.meta.url));
+  const executable = generatedProgram(join(directory, "harness"), { node: fake, env: { ...fakeEnvironment, [`FAKE_${kind.toUpperCase()}_LOG`]: log } });
   const options = { executable, environment: { PATH: process.env.PATH, HOME: directory } };
   const platform: PlatformOptions = { ...extra, ...kind === "claude" ? { claudeAgent: options } : kind === "codex" ? { codexAgent: options } : { acpAgents: { "gemini-agent": options } } };
   const fixture = await setupFixture({ platform }), { controller } = fixture.service;
@@ -43,5 +44,5 @@ export async function harnessFixture(harness: Harness, extra: PlatformOptions = 
   };
   const children = () => controller.snapshot().sessions.filter((session) => session.createdParentSessionId === fixture.sessionId);
   return { ...fixture, kind, modelId, other, platform, update, approve, children, log: async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>),
-    close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+    close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }

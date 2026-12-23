@@ -1,6 +1,7 @@
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import ignore from "ignore";
 import { readProjectFile, readRegularFileSync, scopedPathSync } from "./files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export type IgnoreScope = { base: string; rules: ReturnType<typeof ignore> };
 const protectedPaths = ignore().add([".git/", "node_modules/", ".moguri/", ".moguri-dependencies-*/", ".native/", "dist/", "release/", ".ssh/", ".aws/", ".env", ".env.*"]);

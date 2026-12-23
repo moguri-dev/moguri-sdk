@@ -7,7 +7,7 @@ import { PROTOCOL_VERSION, projectEvents } from "../packages/protocol/src/index.
 import { roleProposalFixture } from "./fixtures/role-proposal-api.ts";
 import { retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-state.ts";
 
-test("schema-33 inspection compatibility marker preserves independent actual role-origin copies on rollback and reopen", { skip: process.platform !== "darwin" }, async () => {
+test("schema-33 inspection compatibility marker preserves independent actual role-origin copies on rollback and reopen", async () => {
   const f = await roleProposalFixture({ legacyCandidateJournal: true }); let opened: EventStore | undefined;
   try {
     const preview = (await f.sdk.candidates.preview(f.sessionId, f.workspace.id, f.patch, f.reference)).preview;

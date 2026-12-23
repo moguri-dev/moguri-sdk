@@ -1,16 +1,18 @@
-import { relative, isAbsolute, normalize, resolve } from "node:path";
+import { isAbsolute, normalize, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { Controls, RememberApproval, RememberedApproval, ToolCall, UserSettings } from "../../../packages/protocol/src/index.ts";
 import { ASK_MOGURI_TOOLS, appearanceErrors, commandFamily, sqlEndpoint, skillArchiveUrl, validateShortcutSet, validateModelPreferences, isPasteFilePath, MoguriError,
   canonicalWebSite, effectiveWebAllowances, webSiteMatches, isRecord, type WebAccess } from "../../../packages/protocol/src/index.ts";
 import { validateLocalEndpoints } from "./model-registry.ts";
 import { agentHarnessOf } from "../../../packages/protocol/src/agent-harness.ts";
+import { KUPO_MODEL_ID } from "../../../packages/protocol/src/routing.ts";
 import { validateRemoteTarget } from "./remote.ts";
 import { matchesFolder } from "./project-policy.ts";
 import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./script-command-guard.ts";
 import { extraWorktreeDenial } from "./extra-worktrees.ts";
 import { insideScratch } from "./session-scratch.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
+import { relative, slashed } from "../../../packages/client/src/host-paths.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
 export const automaticNativeTools = new Set([
@@ -27,6 +29,8 @@ export interface PermissionContext {
   trustedScripts?: string[];
   /** Protocol 135 (D111): the user's own text for this turn names the one project start_project_session targets. */
   projectNamedByUser?: boolean;
+  /** Protocol 137 (D114): the user's own text for this turn says public, so create_repository may ask for a public repository. */
+  publicRepositoryAsked?: boolean;
   /** D99: the session's own temporary folder; file tools may use paths inside it as well as the workspace. */
   scratch?: string;
 }
@@ -101,10 +105,11 @@ function rememberedAuthorization(settings: UserSettings, call: ToolCall, context
 }
 export function validateSettings(settings: UserSettings): void {
   if (settings.kupo.workflow === "auto") { validateKupoProfiles(settings.kupo); validateKupoWorkflows(settings.kupo); }
+  if (settings.kupo.workflow === "auto" && settings.kupo.decisionModelId === KUPO_MODEL_ID) throw new MoguriError("routing_decision_model", "Kupo cannot be its own decision model. Choose a real model, or clear the setting so Kupo picks one.");
   validateLocalEndpoints(settings.localModels);
   validateRemoteTarget(settings.remote);
   if (settings.modelPreferences) validateModelPreferences(settings.modelPreferences);
-  if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId].some((modelId) => agentHarnessOf(modelId))) {
+  if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId, settings.kupo.workflow === "auto" ? settings.kupo.decisionModelId : null].some((modelId) => agentHarnessOf(modelId))) {
     throw new MoguriError("agent_harness_model", "Agent harness models (Claude Agent, Codex Agent) run your installed CLI and cannot serve as a naming, decision or finishing model. Choose a Moguri model.");
   }
   if (settings.workspace?.worktreesFolder !== undefined && (!isAbsolute(settings.workspace.worktreesFolder) || /[\0\r\n]/.test(settings.workspace.worktreesFolder))) {
@@ -176,14 +181,14 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   const unspecified: Authorization = { decision: defaultDecision, reason: defaultDecision === "deny" ? "Denied by the explicit default tool policy." : "No matching user delegation." };
   const value = typeof call.arguments.path === "string" ? call.arguments.path : "";
   if (!root && ["list_files", "read_file", "write_file", "run_command"].includes(call.name) && !(call.name === "read_file" && isPasteFilePath(value))) return { decision: "deny", reason: "A selected project is required for workspace access." };
-  const scoped = value ? normalize(root ? relative(root, resolve(root, value)) : value).replace(/\/$/, "") : "";
+  const scoped = value ? slashed(normalize(root ? relative(root, resolve(root, value)) : value)).replace(/\/$/, "") : "";
   const inScratch = Boolean(value && root && context?.scratch && insideScratch(context.scratch, resolve(root, value)));
   if (value && root && !inScratch && (isAbsolute(scoped) || scoped === ".." || scoped.startsWith("../"))) {
     return { decision: "deny", reason: "Choose a path inside the exact approved workspace, not an outside or aliased absolute root." };
   }
   const matched = settings.permissions.tools.filter((rule) => {
     if (rule.tool !== "*" && rule.tool !== call.name && !(call.name === "run_script" && rule.tool === "run_command")) return false;
-    const prefix = rule.pathPrefix ? normalize(rule.pathPrefix).replace(/\/$/, "") : "";
+    const prefix = rule.pathPrefix ? slashed(normalize(rule.pathPrefix)).replace(/\/$/, "") : "";
     return !prefix || scoped === prefix || scoped.startsWith(`${prefix}/`) ||
       rule.decision !== "allow" && matchesFolder(scoped, [prefix]);
   });
@@ -194,6 +199,17 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     const ask = matched.find((rule) => rule.decision === "ask");
     if (context?.projectNamedByUser && !ask && defaultDecision !== "deny") return { decision: "allow", actor: "policy", ruleId: "native:named-project", reason: "Your prompt names this project." };
     return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}), reason: "Starting a session in a project your prompt doesn't name needs your approval." };
+  }
+  // D114: creating a repository is outward-facing. It always asks, whatever the autonomy level, remembered approvals or allow rules, and
+  // the approval shows the call's owner, name and visibility. Public is only ever asked for when the user's own prompt says public.
+  if (call.name === "create_repository") {
+    if (defaultDecision === "deny") return unspecified;
+    if (call.arguments.visibility !== "private" && !context?.publicRepositoryAsked) {
+      return { decision: "deny", actor: "policy", ruleId: "native:repository-visibility", reason: "The user's prompt does not say public, so a new repository is private. Call create_repository with visibility private, or ask the user which they want." };
+    }
+    const ask = matched.find((rule) => rule.decision === "ask");
+    return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}),
+      reason: `Create the ${call.arguments.visibility === "public" ? "PUBLIC" : "private"} GitHub repository ${String(call.arguments.owner)}/${String(call.arguments.name)}? Moguri then adds it as a project and moves this chat under it.` };
   }
   const automatic: Authorization | undefined = context?.automaticApprovals === true && ["Autopilot", "Autopilot Max"].includes(context.autonomy) && defaultDecision !== "deny" ?
     { decision: "allow", ruleId: `autonomy:${context.sessionId}`, reason: "Automatic approvals explicitly enabled by the user for this session." } : undefined;

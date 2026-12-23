@@ -1,9 +1,9 @@
-import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isPasteFilePath, MoguriError, type Session, type SessionHomeRoot, type ToolCall } from "../../../packages/protocol/src/index.ts";
 import { sameDurableIdentity, sourceRootSync } from "./repository-source.ts";
 import { fileTools, fileWriteTools } from "./project-policy.ts";
 import { isBrowserTool } from "../../../packages/protocol/src/browser.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
 
 export function homeChat(session: Pick<Session, "projectId" | "repositories" | "kind" | "readOnly">): boolean {
   return session.projectId === null && !session.repositories && !session.readOnly && ["agent", "side"].includes(session.kind);
@@ -13,7 +13,7 @@ export function homeWorkspace(session: Pick<Session, "projectId" | "repositories
 }
 export function captureChatHome(root: string): SessionHomeRoot {
   if (!isAbsolute(root) || /[\0\r\n]/.test(root)) throw new MoguriError("chat_home", "Home must be an explicit absolute Local directory. No project or state-directory fallback was used.");
-  return sourceRootSync(realpathSync(root));
+  return sourceRootSync(canonicalPathSync(root));
 }
 export function assertChatHome(root: SessionHomeRoot): string {
   let actual: SessionHomeRoot;

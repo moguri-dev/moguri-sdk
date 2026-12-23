@@ -8,6 +8,8 @@ import { detachTranslocations, pinnedInstalledApplication, translocationOrigin, 
 import { stageUpdateArchive } from "../apps/service/src/update-archive.ts";
 import { generatedZip } from "./fixtures/documents.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
+import { appUpdate } from "./fixtures/windows.ts";
 
 test("update extraction rejects traversal, collisions, links to outside bytes and symlink parents before writing application code", async () => {
   for (const entries of [
@@ -27,7 +29,7 @@ test("update extraction rejects traversal, collisions, links to outside bytes an
   }
 });
 
-test("verified bundle staging preserves actual internal framework links without running downloaded code", { skip: process.platform !== "darwin" }, async () => {
+test("verified bundle staging preserves actual internal framework links without running downloaded code", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-update-"));
   try {
     const generated = await generatedApplication(join(directory, "source")), archive = join(directory, "generated.zip"); await writeFile(archive, generated.archive);
@@ -43,7 +45,7 @@ test("verified bundle staging preserves actual internal framework links without 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("bundle identity accepts the embedded and installed-SDK service layouts and pins the app's own version", { skip: process.platform !== "darwin" }, async () => {
+test("bundle identity accepts the embedded and installed-SDK service layouts and pins the app's own version", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-layout-"));
   try {
     const arch = process.arch === "x64" ? "x64" : "arm64";
@@ -59,7 +61,7 @@ test("bundle identity accepts the embedded and installed-SDK service layouts and
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a translocated app resolves to its original location from the nullfs mount table", async () => {
+test("a translocated app resolves to its original location from the nullfs mount table", appUpdate, async () => {
   const mount = "/private/var/folders/ab/generated/T/AppTranslocation/A23EB23D-C0AB-4A2E-80CB-FDE8F813D91D", running = `${mount}/d/Moguri.app`;
   const table = (origin: string) => async () => `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n${origin} on ${mount} (nullfs, local, nodev, nosuid, read-only, nobrowse, mounted by generated)\n`;
   assert.equal(await translocationOrigin("/Applications/Moguri.app", table("/Applications/Moguri.app")), undefined);
@@ -87,7 +89,7 @@ test("only the translocated views of the replaced app are detached, and one that
   assert.deepEqual(await detachTranslocations(root, async () => { throw new Error("generated mount failure"); }, async () => { throw new Error("must not run"); }), []);
 });
 
-test("the pinned app is the original location of a translocated bundle, and stays translocated when that original doesn't verify", { skip: process.platform !== "darwin" }, async () => {
+test("the pinned app is the original location of a translocated bundle, and stays translocated when that original doesn't verify", macOnly("updates replace a packaged macOS app"), async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-pinned-translocation-")));
   try {
     const arch = process.arch === "x64" ? "x64" : "arm64", mount = join(directory, "AppTranslocation", "A23EB23D-C0AB-4A2E-80CB-FDE8F813D91D");

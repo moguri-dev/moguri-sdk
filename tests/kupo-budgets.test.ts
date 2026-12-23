@@ -15,7 +15,7 @@ async function finite(sdk: MoguriSdk, sessionId: string, modelId: string, tokens
   await sdk.sessions.configure(sessionId, { ...session.controls, budget: { kind: "limited", tokens, ...(usd === undefined ? {} : { usd }), basis: "estimate" } });
 }
 
-test("finite automatic Single reserves its full actual role and checkpoint without labeling planned capacity a model call", { skip: process.platform !== "darwin" }, async () => {
+test("finite automatic Single reserves its full actual role and checkpoint without labeling planned capacity a model call", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await sdk.sessions.selectModel(fixture.sessionId, KUPO_MODEL_ID);
@@ -35,7 +35,7 @@ test("finite automatic Single reserves its full actual role and checkpoint witho
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("finite Cascade atomically holds all future escaped role contexts before its first draft and transfers only the actual roles", { skip: process.platform !== "darwin" }, async () => {
+test("finite Cascade atomically holds all future escaped role contexts before its first draft and transfers only the actual roles", async () => {
   const fixture = await routedFixture({ configured: false, legacy: false });
   try {
     const draft = await generatedKupoProfile(fixture.sdk, fixture.solverId, { category: "economy", score: 0.4, price: 0 });
@@ -61,7 +61,7 @@ test("finite Cascade atomically holds all future escaped role contexts before it
   } finally { await fixture.close(); }
 });
 
-test("an insufficient complete role set keeps the router charge and uses only its already held metadata checkpoint", { skip: process.platform !== "darwin" }, async () => {
+test("an insufficient complete role set keeps the router charge and uses only its already held metadata checkpoint", async () => {
   const fixture = await routedFixture({ configured: false, legacy: false });
   try {
     const draft = await generatedKupoProfile(fixture.sdk, fixture.solverId, { category: "economy", score: 0.4, price: 0 });
@@ -84,7 +84,7 @@ test("an insufficient complete role set keeps the router charge and uses only it
   } finally { await fixture.close(); }
 });
 
-test("unknown finite draft usage cannot dispatch its paid critic or refund consumed capacity as zero", { skip: process.platform !== "darwin" }, async () => {
+test("unknown finite draft usage cannot dispatch its paid critic or refund consumed capacity as zero", async () => {
   const fixture = await routedFixture({ configured: false, legacy: false });
   try {
     const draft = await generatedKupoProfile(fixture.sdk, fixture.solverId, { category: "economy", score: 0.4, price: 0 });
@@ -105,7 +105,7 @@ test("unknown finite draft usage cannot dispatch its paid critic or refund consu
   } finally { await fixture.close(); }
 });
 
-test("a stricter profile cap between draft and gate blocks the existing hold without borrowing or repricing it", { skip: process.platform !== "darwin" }, async () => {
+test("a stricter profile cap between draft and gate blocks the existing hold without borrowing or repricing it", async () => {
   const fixture = await routedFixture({ configured: false, legacy: false });
   try {
     const draft = await generatedKupoProfile(fixture.sdk, fixture.solverId, { category: "economy", score: 0.4, price: 0 });

@@ -19,7 +19,7 @@ merged.
 - Search [existing issues](https://github.com/moguri-dev/moguri-sdk/issues)
   first. Product-wide planning lives in the
   [Moguri desktop repository](https://github.com/moguri-dev/moguri/issues).
-- **Bugs:** include the SDK version, your macOS version, the client or
+- **Bugs:** include the SDK version, your macOS or Windows version or Linux distribution, the client or
   consumer, the environment (Local, Sandbox or Remote), what you
   expected, and the smallest steps that reproduce it. Use generated data;
   never paste credentials, tokens or private repository content.
@@ -30,13 +30,20 @@ merged.
 ## Development setup
 
 You need macOS on Apple silicon for the full suite, and Node.js 26 from
-[`.node-version`](.node-version).
+[`.node-version`](.node-version). Linux and Windows run everything except the checks for
+macOS-only features; [platform support](docs/platform-support.md) lists what
+it needs.
 
 ```sh
 npm ci
 npm run build
 npm run service    # the local service from TypeScript sources
 ```
+
+`npm ci` reads `@moguri-dev/decision` from GitHub Packages, which needs a
+token even for public packages. Put a classic token with `read:packages` in
+your user `~/.npmrc` (`//npm.pkg.github.com/:_authToken=...`), never in the
+repository.
 
 The [development guide](docs/development.md) covers the code layout, every
 check and debugging. [Releasing](docs/releasing.md) covers the release

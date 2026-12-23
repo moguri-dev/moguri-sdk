@@ -6,16 +6,12 @@ import { MoguriError } from "./core.ts";
 import { RoleSequenceStepSchema, validateRoleLedger } from "./role-sequences.ts";
 import type { BudgetPlan } from "./budget-plans.ts";
 import type { BudgetEntry } from "./budgets.ts";
-import type { ModelInfo } from "./index.ts";
+import { CompoundLineageReviewSchema, RoutingPoolSchema, compoundModelBindingText, type CompoundLineageReview, type RoutingPool } from "@moguri-dev/decision/shared";
+export { CompoundLineageReviewSchema, RoutingPoolSchema, compoundModelBindingText };
+export type { CompoundLineageReview, RoutingPool };
 
 const object = <T extends Record<string, TSchema>>(properties: T, constraints: Record<string, unknown> = {}) => Type.Object(properties, { additionalProperties: false, ...constraints });
 const id = Type.String({ minLength: 1, maxLength: 256 }), hash = Type.String({ pattern: "^[a-f0-9]{64}$" });
-export const RoutingPoolSchema = object({
-  enabled: Type.Boolean(), classifierModelId: Type.Union([id, Type.Null()]),
-  approvedModelIds: Type.Array(id, { maxItems: 8, uniqueItems: true }),
-  allowHosted: Type.Boolean(), minimumConfidence: Type.Number({ minimum: 0, maximum: 1 }),
-});
-export type RoutingPool = Static<typeof RoutingPoolSchema>;
 export const CompoundRouteSchema = Type.Union([
   object({ id, pattern: Type.Literal("cascade"), draftId: id, escalationId: id }),
   object({ id, pattern: Type.Literal("critique"), draftId: id, criticId: id, lineageReviewId: Type.Union([id, Type.Null()]) }),
@@ -27,15 +23,6 @@ export const CompoundRouterPlanSchema = Type.Union([
   object({ ...plan, pattern: Type.Literal("critique"), draftId: id, criticId: id }),
 ]);
 export type CompoundRouterPlan = Static<typeof CompoundRouterPlanSchema>;
-export const CompoundLineageReviewSchema = object({
-  version: Type.Literal(1), id, actor: Type.Literal("user"), draftBindingDigest: hash, criticBindingDigest: hash,
-  draftLineage: id, criticLineage: id,
-  sourceKind: Type.Union([Type.Literal("reviewed-model-card"), Type.Literal("reviewed-training-report"), Type.Literal("reviewed-independent-audit")]),
-  sourceUrl: Type.String({ minLength: 1, maxLength: 4096 }), sourceText: Type.String({ minLength: 1, maxLength: 16 * 1024 }), sourceDigest: hash,
-  reviewedAt: Type.String({ minLength: 20, maxLength: 32 }), validUntil: Type.String({ minLength: 20, maxLength: 32 }),
-  limitations: Type.String({ minLength: 1, maxLength: 1200 }),
-});
-export type CompoundLineageReview = Static<typeof CompoundLineageReviewSchema>;
 export const CompoundLineageInputSchema = object({
   draftModelId: id, criticModelId: id, draftLineage: id, criticLineage: id,
   sourceKind: CompoundLineageReviewSchema.properties.sourceKind, sourceUrl: CompoundLineageReviewSchema.properties.sourceUrl,
@@ -43,11 +30,6 @@ export const CompoundLineageInputSchema = object({
   limitations: CompoundLineageReviewSchema.properties.limitations,
 });
 export type CompoundLineageInput = Static<typeof CompoundLineageInputSchema>;
-export function compoundModelBindingText(model: ModelInfo): string {
-  return JSON.stringify({ id: model.id, providerId: model.providerId ?? null, apiModelId: model.apiModelId ?? null,
-    source: model.source ?? null, endpointBoundary: model.endpointBoundary ?? null, environments: model.environments ?? [],
-    contextWindow: model.contextWindow, supportedContextWindows: model.supportedContextWindows ?? null, maxTokens: model.maxTokens ?? null });
-}
 export const CompoundLimitsSchema = object({
   routerTokens: Type.Integer({ minimum: 1, maximum: 2048 }), proposalTokens: Type.Integer({ minimum: 1, maximum: 8192 }),
   criticTokens: Type.Integer({ minimum: 1, maximum: 4096 }), timeoutMs: Type.Integer({ minimum: 1000, maximum: 300_000 }),

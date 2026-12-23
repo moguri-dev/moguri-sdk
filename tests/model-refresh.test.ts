@@ -98,7 +98,7 @@ test("shared discovery failure remains a real failure for every caller and clear
   } finally { f.gate.resolve(); await failures; await registry.close(); }
 });
 
-test("held model metadata discovery leaves ordinary session and draft acknowledgements responsive", { skip: process.platform !== "darwin" }, async () => {
+test("held model metadata discovery leaves ordinary session and draft acknowledgements responsive", async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready(), release = Promise.withResolvers<void>();
   const original = f.provider.refresh.bind(f.provider);
   let entered = false, refresh: Promise<unknown> | undefined;

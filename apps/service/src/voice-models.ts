@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { createReadStream, type Stats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { basename, isAbsolute, relative, sep } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { isRecord, MAX_EXTERNAL_VOICE_MODEL_BYTES, MoguriError, type VoiceModelInspection } from "../../../packages/protocol/src/index.ts";
 import type { TranscribeModelInfo } from "./transcribe-stream.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 const HEADER_BYTES = 16 * 1024 * 1024;
 const WHISPER_GGML_MAGIC = 0x67676d6c;
@@ -116,7 +117,7 @@ export async function inspectVoiceModel(requested: string, options: {
 
 export const insideDirectory = (directory: string, path: string): boolean => {
   const relation = relative(directory, path);
-  return relation === "" || !relation.startsWith(`..${sep}`) && relation !== ".." && !isAbsolute(relation);
+  return relation === "" || !relation.startsWith("../") && relation !== ".." && !isAbsolute(relation);
 };
 
 /** Validates a retained voice.inspect result before it can become a trusted selection. */

@@ -7,6 +7,7 @@ import { browserUrl } from "../../../packages/protocol/src/browser.ts";
 import { webAccessAllows, type WebAccess } from "../../../packages/protocol/src/web-policy.ts";
 import type { ToolDelivery } from "../../../packages/protocol/src/chat-outputs.ts";
 import { scopedPath } from "./files.ts";
+import { isUserOwned } from "../../../packages/client/src/private-files.ts";
 
 interface DiagnosticLog<T> { entries: T[]; omitted: number }
 const clip = (text: string) => text.length > PLAYWRIGHT_DIAGNOSTIC_LIMITS.text ? { text: text.slice(0, PLAYWRIGHT_DIAGNOSTIC_LIMITS.text), truncated: true } : { text, truncated: false };
@@ -26,9 +27,9 @@ export async function runOwnedPlaywright(root: string, input: Record<string, unk
     "Stainless is not turned on, installed and qualified for agent use. No browser was launched.", 409);
   if (!executablePath || !isAbsolute(executablePath)) throw new MoguriError("playwright_executable", "Choose one exact installed executable path. No browser download, PATH search or fallback.");
   const executable = await lstat(executablePath);
-  if (!executable.isFile() || executable.isSymbolicLink() || !(executable.mode & 0o111)) throw new MoguriError("playwright_executable", "Choose the exact regular executable, not an alias, app directory or non-executable file.");
+  if (!executable.isFile() || executable.isSymbolicLink() || !(process.platform === "win32" ? /\.exe$/i.test(executablePath) : executable.mode & 0o111)) throw new MoguriError("playwright_executable", "Choose the exact regular executable, not an alias, app directory or non-executable file.");
   const owner = await lstat(temporary);
-  if (!owner.isDirectory() || owner.isSymbolicLink() || owner.uid !== process.getuid?.()) throw new MoguriError("playwright_owner", "The parent-owned temporary profile changed. No directory was adopted.");
+  if (!owner.isDirectory() || owner.isSymbolicLink() || !isUserOwned(temporary, owner)) throw new MoguriError("playwright_owner", "The parent-owned temporary profile changed. No directory was adopted.");
   const canonicalRoot = await realpath(root), rootOwner = await lstat(canonicalRoot);
   if (!rootOwner.isDirectory() || rootOwner.isSymbolicLink()) throw new MoguriError("playwright_entry", "The approved app root is not a canonical directory.");
   if (args.launch.kind === "electron" && isAbsolute(args.launch.entry)) throw new MoguriError("playwright_entry", "Use an explicit relative entry in the approved root, not another absolute app path.");

@@ -65,7 +65,7 @@ test("failed observation retention publishes no success and a pending refresh re
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("a real scope change while per-call Git attribution is held cannot admit stale model work or a charge", { skip: process.platform !== "darwin" }, async (t) => {
+test("a real scope change while per-call Git attribution is held cannot admit stale model work or a charge", async (t) => {
   const fixture = await setupFixture({ platform: { integrations: { fetch: async () => Response.json(generatedRepositoryMetadata()) } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let release = () => {}, held = false;
   const barrier = new Promise<void>((resolve) => { release = resolve; });
@@ -85,7 +85,7 @@ test("a real scope change while per-call Git attribution is held cannot admit st
   } finally { release(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("an unconfigured external MCP admission cannot move to a different binding across the new asynchronous capture boundary", { skip: process.platform !== "darwin" }, async (t) => {
+test("an unconfigured external MCP admission cannot move to a different binding across the new asynchronous capture boundary", async (t) => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let release = () => {}, held = false;
   const barrier = new Promise<void>((resolve) => { release = resolve; });

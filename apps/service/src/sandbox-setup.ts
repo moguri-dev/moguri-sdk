@@ -19,6 +19,7 @@ import { sandboxHostEnvironment, type SandboxRuntime } from "./sandbox-runtime.t
 import { runProgram } from "./program.ts";
 import type { EventStore } from "./store.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { sandboxHostUnsupported } from "./host-platform.ts";
 
 const api = "https://api.github.com", repository = `${api}/repos/sendbox-dev/sendbox`;
 /** SendBox moved to sendbox-dev/sendbox; the pinned vendor identity stays `mbianchidev/sendbox` (D80, D81). */
@@ -67,7 +68,7 @@ type Definition = Awaited<ReturnType<typeof readSandboxDistribution>>;
 export class SandboxSetup {
   private readonly records = new Map<string, SandboxSetupOperation>();
   private bundled?: Definition;
-  private diagnostic = "This build doesn't include SendBox. Use the packaged macOS app, or pass a SendBox distribution to the Node SDK.";
+  private diagnostic = sandboxHostUnsupported() ?? "This build doesn't include SendBox. Use the packaged macOS app, or pass a SendBox distribution to the Node SDK.";
   private active?: { id: string; abort: AbortController; done: Promise<void> };
   private timer?: ReturnType<typeof setInterval>;
   private initialCheckPending = false;

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
+import { makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 /**
  * The user's home whose `.moguri` folder holds the global settings and instructions files. Undefined leaves that folder alone: an
@@ -28,11 +29,11 @@ export async function readGlobalFile(path: string, limit: number): Promise<strin
 }
 /** Replaces the file in one step, so a reader or a crash never sees half of it. A link (into a dotfiles folder, say) is kept and its target replaced. */
 export async function writeGlobalFile(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(dirname(path), { recursive: true });
   const target = await realpath(path).catch(() => path), temporary = `${target}.${randomUUID()}.tmp`;
   try {
     const file = await open(temporary, "wx", 0o600);
     try { await file.writeFile(text); await file.sync(); } finally { await file.close(); }
-    await rename(temporary, target);
+    await replaceFile(temporary, target);
   } catch (error) { await rm(temporary, { force: true }); throw error; }
 }

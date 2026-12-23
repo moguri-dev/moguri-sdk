@@ -98,7 +98,7 @@ test("generated Python, Cargo and Go caches are consumed by native managers, reu
     const absent = new DependencyCache(fixture.service.store, join(fixture.directory, "absent-runtime"), { nativeTools: { python: join(fixture.directory, "NOT_AN_INSTALLED_PYTHON") } });
     try {
       const unavailable = await absent.inspect(project, "python");
-      assert.equal(unavailable.readiness?.ready, false);
+      assert.equal(unavailable.readiness?.ready, false); assert.match(unavailable.readiness.diagnostic, /Python 3\.11.*could not start/);
       await assert.rejects(() => absent.prepare(project, "python", unavailable.digest, AbortSignal.timeout(5000), () => {}), /Install.*native/);
     } finally { absent.close(); }
     await writeFile(join(fixture.project, "requirements.txt"), "generated-source-package @ git+https://generated.invalid/private\n");

@@ -3,7 +3,7 @@ import test from "node:test";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
-test("editing a queued prompt survives another prompt being claimed meanwhile, but not a change to that prompt", { skip: process.platform !== "darwin" }, async () => {
+test("editing a queued prompt survives another prompt being claimed meanwhile, but not a change to that prompt", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -29,7 +29,7 @@ test("editing a queued prompt survives another prompt being claimed meanwhile, b
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("queue.add queues prompts and slash commands at the exact queue revision without reading or changing the saved draft", { skip: process.platform !== "darwin" }, async () => {
+test("queue.add queues prompts and slash commands at the exact queue revision without reading or changing the saved draft", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 128 });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

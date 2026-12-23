@@ -11,7 +11,7 @@ test("generated branch names add the optional prefix once", () => {
   assert.equal(generatedBranchName("mb/{slug}", "fix", "x", "mb/"), "mb/fix");
 });
 
-test("the profile branch prefix names new default worktree branches and rejects unsafe refs", { skip: process.platform !== "darwin" }, async () => {
+test("the profile branch prefix names new default worktree branches and rejects unsafe refs", async () => {
   const f = await setupFixture(), git = initializeGeneratedRepository(f.project), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const values = sdk.settings.get()!.values;

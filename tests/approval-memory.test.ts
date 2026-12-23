@@ -136,7 +136,7 @@ test("an explicitly remembered named tool permits new arguments only inside its 
     { scope: "global", match: "tool" }, "generated-invalid"), /exact command|family/i);
 });
 
-test("explicit Autopilot runs ungranted commands across turns and records autonomy, never a fabricated human approval", { skip: process.platform !== "darwin" }, async () => {
+test("explicit Autopilot runs ungranted commands across turns and records autonomy, never a fabricated human approval", async () => {
   const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf 'Generated automatic command\\n'", timeoutMs: 2000 } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -152,7 +152,7 @@ test("explicit Autopilot runs ungranted commands across turns and records autono
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an explicit generic Autopilot selection enables real tool approvals without requiring the SDK convenience method", { skip: process.platform !== "darwin" }, async () => {
+test("an explicit generic Autopilot selection enables real tool approvals without requiring the SDK convenience method", async () => {
   const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "printf 'Generated selected autopilot\\n'", timeoutMs: 2000 } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -168,7 +168,7 @@ test("an explicit generic Autopilot selection enables real tool approvals withou
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a stopped pending action cannot create a remembered grant or execute late", { skip: process.platform !== "darwin" }, async () => {
+test("a stopped pending action cannot create a remembered grant or execute late", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await reviewNativeTools(fixture, ["read_file"]);
@@ -181,7 +181,7 @@ test("a stopped pending action cannot create a remembered grant or execute late"
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a remembered Local MCP tool runs with new arguments without another approval or model call", { skip: process.platform !== "darwin" }, async () => {
+test("a remembered Local MCP tool runs with new arguments without another approval or model call", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await reviewNativeTools(fixture, ["mcp_gateway"]);
@@ -200,7 +200,7 @@ test("a remembered Local MCP tool runs with new arguments without another approv
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("remembering a pending approval is atomic, shared across clients and used by later turns", { skip: process.platform !== "darwin" }, async () => {
+test("remembering a pending approval is atomic, shared across clients and used by later turns", async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   const other = await new MoguriSdk(fixture.service.connection).ready();

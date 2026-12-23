@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,18 +11,19 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { generatedDocx } from "./fixtures/documents.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 type Harness = "claude" | "codex";
-const limits = { skip: process.platform !== "darwin", timeout: ciTime(90_000) };
+const limits = { timeout: ciTime(90_000) };
 const modelIds = { claude: claudeAgentModelId("sonnet"), codex: codexAgentModelId("gpt-generated") };
 
 /** A chat on a generated Claude Code or Codex stand-in, plus a second chat with one public exchange to attach. */
 async function harnessFixture(harness: Harness) {
   const directory = await mkdtemp(join(tmpdir(), `moguri-generated-${harness}-attachments-`));
-  const executable = join(directory, harness), log = join(directory, `fake-${harness}.log`), name = harness.toUpperCase();
+  const log = join(directory, `fake-${harness}.log`), name = harness.toUpperCase();
   const fake = fileURLToPath(new URL(`./fixtures/fake-${harness}.mjs`, import.meta.url));
-  await writeFile(executable, `#!/bin/sh\nFAKE_${name}_AUTH='${harness === "claude" ? "api_key" : "chatgpt"}' FAKE_${name}_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const executable = generatedProgram(join(directory, harness), { node: fake, env: { [`FAKE_${name}_AUTH`]: harness === "claude" ? "api_key" : "chatgpt", [`FAKE_${name}_LOG`]: log } });
   const agent = { executable, environment: { PATH: process.env.PATH, HOME: directory } };
   const github = async (input: string | URL | Request) => {
     const pull = String(input).includes("/pulls/");
@@ -48,7 +49,7 @@ async function harnessFixture(harness: Harness) {
   const settled = (id: string) => waitFor(() => { const current = session(id); return current.messages.some((message) => message.role === "user") && !current.turnId && !current.queue.length ? current : false; }, 30_000);
   /** Only what the stand-in received as prompts, after any earlier ones. */
   const prompts = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { prompt?: string }).flatMap((entry) => entry.prompt ? [entry.prompt] : []);
-  return { ...fixture, sdk, session, chat, send, settled, prompts, close: async () => { sdk.disconnect(); await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, sdk, session, chat, send, settled, prompts, close: async () => { sdk.disconnect(); await fixture.close(); await removeGenerated(directory); } };
 }
 
 for (const harness of ["claude", "codex"] as const) {

@@ -1,5 +1,6 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { isRecord } from "../../../packages/protocol/src/core.ts";
+import { peakRssKiB } from "./peak-memory.ts";
 
 console.log = (...values: unknown[]) => console.error(...values);
 if (!isMainThread) {
@@ -51,7 +52,7 @@ if (!isMainThread) {
       return { bytes: bytes.toString("base64"), summary: validated.summary };
     })().then((value) => {
       if (Buffer.byteLength(JSON.stringify(value)) > 12 * 1024 * 1024) throw new Error("Data-worker result exceeds 12 MiB.");
-      process.send?.({ ok: true, value, maxRssKiB: process.resourceUsage().maxRSS });
+      process.send?.({ ok: true, value, maxRssKiB: peakRssKiB("tool_worker") });
     }).catch((error: unknown) => {
       process.send?.({ ok: false, code: error instanceof Error && "code" in error ? String(error.code) : "tool_data",
         message: error instanceof Error ? error.message.slice(0, 2000) : "Structured data operation failed." });

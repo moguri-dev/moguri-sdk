@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,13 +18,14 @@ import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { removeHostedCloudAcpFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
 async function acpFixture(harness: AcpHarness, options: { auth?: string; version?: string } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-acp-"));
-  const executable = join(directory, ACP_AGENT_SPECS[harness].command), log = join(directory, "fake-acp.log");
-  await writeFile(executable, `#!/bin/sh\nFAKE_ACP_AUTH='${options.auth ?? "ok"}' FAKE_ACP_VERSION='${options.version ?? "1.6.0"}' FAKE_ACP_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const log = join(directory, "fake-acp.log");
+  const executable = generatedProgram(join(directory, ACP_AGENT_SPECS[harness].command), { node: fake, env: { FAKE_ACP_AUTH: options.auth ?? "ok", FAKE_ACP_VERSION: options.version ?? "1.6.0", FAKE_ACP_LOG: log } });
   // Generated ambient Google credentials must never reach the agent.
   const environment = { PATH: process.env.PATH, HOME: directory, GEMINI_API_KEY: "generated-ambient-gemini-key", GOOGLE_APPLICATION_CREDENTIALS: "/generated/adc.json" };
   const fixture = await setupFixture({ platform: { acpAgents: { [harness]: { executable, environment } } } });
@@ -32,7 +33,7 @@ async function acpFixture(harness: AcpHarness, options: { auth?: string; version
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, [ACP_AGENT_SPECS[harness].settingsKey]: { ...defaultAcpAgentSettings(), enabled: true } } }));
   const entries = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
-  return { ...fixture, entries, close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, entries, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 
 test("ACP session updates group into Moguri steps, permission requests introduce calls and unrequested tools are flagged", () => {
@@ -69,7 +70,7 @@ test("ACP tools map onto Moguri policy, ambient Google credentials are dropped a
   assert.equal(acpAutonomousReads(call("execute", { rawInput: { command: "ls" } }), root), null);
   assert.deepEqual(acpAutonomousReads(call("think", {}), root), []);
   const environment = acpAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", GEMINI_API_KEY: "x", GOOGLE_API_KEY: "y", GOOGLE_CLOUD_PROJECT: "z", HTTPS_PROXY: "http://proxy.invalid", MOGURI_TOKEN: "t" }, "/opt/agy/bin/agy");
-  assert.deepEqual(Object.keys(environment).sort(), ["HOME", "HTTPS_PROXY", "LOGNAME", "NO_BROWSER", "PATH", "USER"]);
+  assert.deepEqual(Object.keys(environment).sort(), ["HOME", "HTTPS_PROXY", "LOGNAME", "NO_BROWSER", ...(process.platform === "win32" ? ["NoDefaultCurrentDirectoryInExePath"] : []), "PATH", "USER"]);
   assert.deepEqual(acpModels({ configOptions: [{ id: "model", category: "model", currentValue: "b", options: [{ value: "a", name: "A" }, { group: "g", options: [{ value: "b", name: "B" }] }] }] }),
     { models: [{ model: "a", displayName: "A" }, { model: "b", displayName: "B" }], current: "b" });
   assert.deepEqual(acpModels({ models: { currentModelId: "m", availableModels: [{ modelId: "m", name: "M" }] } }), { models: [{ model: "m", displayName: "M" }], current: "m" });

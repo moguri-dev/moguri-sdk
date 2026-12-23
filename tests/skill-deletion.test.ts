@@ -9,7 +9,6 @@ import { MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { admitGeneratedSkill, setupFixture } from "./fixture.ts";
 import { removeCapabilityDeletionFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 
-const mac = { skip: process.platform !== "darwin" };
 async function importSkill(sdk: MoguriSdk, root: string, projectId: string, name: string) {
   const directory = join(root, name), path = join(directory, "SKILL.md");
   await mkdir(directory, { recursive: true });
@@ -17,7 +16,7 @@ async function importSkill(sdk: MoguriSdk, root: string, projectId: string, name
   return (await sdk.capabilities.importSkill(projectId, path)).id!;
 }
 
-test("deleting an imported skill removes it after an exact revision, revokes admissions, survives restart and refuses plugin-owned skills", mac, async () => {
+test("deleting an imported skill removes it after an exact revision, revokes admissions, survives restart and refuses plugin-owned skills", async () => {
   const fixture = await setupFixture();
   let sdk = await new MoguriSdk(fixture.service.connection).ready(), service: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -73,7 +72,7 @@ test("schema 105 upgrades to the skill deletion marker and refuses premature mar
       assert.deepEqual(retainedCiphertextRows(reopened.db), original);
     } finally { reopened?.close(); await fixture.close(); }
   });
-  for (const change of ["missing", "premature", "deletion-history"] as const) await t.test(change, mac, async () => {
+  for (const change of ["missing", "premature", "deletion-history"] as const) await t.test(change, async () => {
     const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
     try {
       if (change === "deletion-history") {

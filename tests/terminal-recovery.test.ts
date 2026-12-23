@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,9 +14,11 @@ import { TerminalChannel } from "../apps/service/src/terminal-channel.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { writeLegacyState, removePost44FixtureMarkers } from "./fixtures/legacy-state.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
+import { keepOthersOut, letOthersIn } from "./fixtures/access.ts";
+import { usedFolder } from "./fixtures/windows.ts";
 
-const native = { skip: process.platform !== "darwin" };
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_RECOVERY_READY\\n'; exec cat"] };
+const program = shellTerminal("printf 'GENERATED_RECOVERY_READY\\n'; exec cat");
 
 test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts without deleting user state", async () => {
   const root = await mkdtemp(join(tmpdir(), "moguri-terminal-migration-")), path = join(root, "state.sqlite"), key = randomBytes(32);
@@ -42,7 +44,7 @@ test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts
   } finally { store?.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("a missing explicit key or non-private endpoint cannot replace an owner; restoration reattaches its exact original process", native, async () => {
+test("a missing explicit key or non-private endpoint cannot replace an owner; restoration reattaches its exact original process", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
   let restore: { id: string; value: string; directory: string } | undefined;
@@ -58,23 +60,23 @@ test("a missing explicit key or non-private endpoint cannot replace an owner; re
     assert.equal(peer.getState().snapshot!.terminals[0]?.status, "unconfirmed");
     await assert.rejects(() => peer!.terminal.open(fixture.sessionId), { code: "terminal_owner_unconfirmed" });
     assert.equal(peer.getState().snapshot!.terminalOwners.length, 1);
-    await fixture.terminalVault.write(slot, key); await chmod(owner.directory, 0o755);
+    await fixture.terminalVault.write(slot, key); letOthersIn(owner.directory, 0o755);
     await peer.terminal.reconcile(opened.id!);
     assert.equal(peer.getState().snapshot!.terminals[0]?.status, "unconfirmed");
     assert.match(peer.getState().snapshot!.terminalOwners[0]!.diagnostic!, /private|canonical|user-owned/);
-    await chmod(owner.directory, 0o700); await peer.terminal.reconcile(opened.id!);
+    keepOthersOut(owner.directory, 0o700); await peer.terminal.reconcile(opened.id!);
     const after = await peer.terminal.read(opened.id!);
     assert.equal(after.terminal.pid, before.terminal.pid); assert.equal(after.terminal.status, "running");
     assert.notEqual(after.terminal.attachmentId, before.terminal.attachmentId);
     await peer.terminal.input(opened.id!, "GENERATED_AFTER_KEY_RESTORATION\n"); await peer.terminal.close(opened.id!);
     assert.equal(fixture.requests.length, 0);
   } finally {
-    if (restore) { await fixture.terminalVault.write(restore.id, restore.value); await chmod(restore.directory, 0o700); }
+    if (restore) { await fixture.terminalVault.write(restore.id, restore.value); keepOthersOut(restore.directory, 0o700); }
     sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close();
   }
 });
 
-test("a retained launch with failed running-state publication is inspected, not launched a second time", native, async (t) => {
+test("a retained launch with failed running-state publication is inspected, not launched a second time", async (t) => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const commit = fixture.service.store.commit.bind(fixture.service.store);
@@ -95,7 +97,7 @@ test("a retained launch with failed running-state publication is inspected, not 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("shutdown cancels a pending secret-store admission before any owner process or PTY is started", native, async () => {
+test("shutdown cancels a pending secret-store admission before any owner process or PTY is started", async () => {
   let held = false;
   const fixture = await setupFixture({ platform: { terminal: { ...program, vault: {
     read: async () => null, remove: async () => {},
@@ -117,7 +119,7 @@ test("shutdown cancels a pending secret-store admission before any owner process
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a changed root inode cannot receive old terminal input but the captured process can still be stopped", native, async () => {
+test("a changed root inode cannot receive old terminal input but the captured process can still be stopped", usedFolder, async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const opened = await sdk.terminal.open(fixture.sessionId);
@@ -128,7 +130,7 @@ test("a changed root inode cannot receive old terminal input but the captured pr
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("SDK cancellation and attachment changes discard unsent input chunks instead of crossing controller epochs", native, async (t) => {
+test("SDK cancellation and attachment changes discard unsent input chunks instead of crossing controller epochs", async (t) => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const opened = await sdk.terminal.open(fixture.sessionId), manager = fixture.service.controller.platform.sessions.terminals;
@@ -143,7 +145,7 @@ test("SDK cancellation and attachment changes discard unsent input chunks instea
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("shared CLI/TUI console commands inspect exact session ownership and never implicitly open a terminal", native, async () => {
+test("shared CLI/TUI console commands inspect exact session ownership and never implicitly open a terminal", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     assert.equal((await executeSlash(sdk, fixture.sessionId, "/terminals", "tui")).kind, "text");
@@ -161,7 +163,7 @@ test("shared CLI/TUI console commands inspect exact session ownership and never 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("failed private-key cleanup keeps the registry/writer lock and an explicit stop retry removes only proven-stopped resources", native, async (t) => {
+test("failed private-key cleanup keeps the registry/writer lock and an explicit stop retry removes only proven-stopped resources", async (t) => {
   const secrets = new Map<string, string>();
   let rejectRemove = true;
   const fixture = await setupFixture({ platform: { terminal: { ...program, vault: {
@@ -187,7 +189,7 @@ test("failed private-key cleanup keeps the registry/writer lock and an explicit 
   } finally { rejectRemove = false; sdk.disconnect(); await fixture.close(); }
 });
 
-test("runtime cleanup never recursively removes an unrelated file and can retry after explicit inspection", native, async () => {
+test("runtime cleanup never recursively removes an unrelated file and can retry after explicit inspection", async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let sentinel: string | undefined;
   try {
@@ -203,7 +205,7 @@ test("runtime cleanup never recursively removes an unrelated file and can retry 
   } finally { if (sentinel) await unlink(sentinel); sdk.disconnect(); await fixture.close(); }
 });
 
-test("opposite concurrent lifecycle operations are not both accepted as the same shutdown", native, async (t) => {
+test("opposite concurrent lifecycle operations are not both accepted as the same shutdown", async (t) => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let held = false, release = () => {}, restarted: Awaited<ReturnType<typeof startService>> | undefined;
   const barrier = new Promise<void>((resolve) => { release = resolve; });
@@ -221,7 +223,7 @@ test("opposite concurrent lifecycle operations are not both accepted as the same
   } finally { release(); sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("profile-isolated owners recover eagerly and ordinary stop covers a profile no client reopened", native, async () => {
+test("profile-isolated owners recover eagerly and ordinary stop covers a profile no client reopened", async () => {
   const fixture = await profileFixture(() => ({ terminal: program }));
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -243,7 +245,7 @@ test("profile-isolated owners recover eagerly and ordinary stop covers a profile
   } finally { await restarted?.close(); await fixture.close(); }
 });
 
-test("a new broker whose PID publication fails is stopped through its owned child handle before any PTY launch", native, async (t) => {
+test("a new broker whose PID publication fails is stopped through its owned child handle before any PTY launch", async (t) => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const commit = fixture.service.store.commit.bind(fixture.service.store);
@@ -262,7 +264,7 @@ test("a new broker whose PID publication fails is stopped through its owned chil
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a partially failed secret write removes its exact generated key without spawning a broker or shell", native, async () => {
+test("a partially failed secret write removes its exact generated key without spawning a broker or shell", async () => {
   const secrets = new Map<string, string>();
   const fixture = await setupFixture({ platform: { terminal: { ...program, vault: {
     read: async (id) => secrets.get(id) ?? null, write: async (id, value) => { secrets.set(id, value); throw new Error("Generated secret write reported failure after retention"); },
@@ -276,7 +278,7 @@ test("a partially failed secret write removes its exact generated key without sp
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("an empty owner remains inspectable when root authority changes before the first PTY intent", native, async () => {
+test("an empty owner remains inspectable when root authority changes before the first PTY intent", async () => {
   const secrets = new Map<string, string>();
   let held = false, release = () => {};
   const barrier = new Promise<void>((resolve) => { release = resolve; });
@@ -307,7 +309,7 @@ test("an empty owner remains inspectable when root authority changes before the 
   } finally { release(); if (restore) secrets.set(restore.id, restore.key); sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
-test("an admitted starting terminal blocks project relocation and artifact publication before its actual PTY launch", native, async (t) => {
+test("an admitted starting terminal blocks project relocation and artifact publication before its actual PTY launch", async (t) => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let held = false, release = () => {};
   const barrier = new Promise<void>((resolve) => { release = resolve; });

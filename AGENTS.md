@@ -1,6 +1,6 @@
 # Repository State
 
-- This repository is `moguri-dev/moguri-sdk`: the `@moguri-dev/sdk` package (typed SDK, the local control-plane service and its workers), extracted with history from `mbianchidev/moguri` by #93 (D75 in `docs/architecture/decisions.md`). It is a macOS beta, published privately to GitHub Packages; never publish to npmjs or make anything public unless the owner says so.
+- This repository is `moguri-dev/moguri-sdk`: the `@moguri-dev/sdk` package (typed SDK, the local control-plane service and its workers), extracted with history from `mbianchidev/moguri` by #93 (D75 in `docs/architecture/decisions.md`). It is a macOS beta whose service also runs Local sessions on Linux and Windows (`docs/platform-support.md`), published privately to GitHub Packages; never publish to npmjs or make anything public unless the owner says so.
 - The desktop app (`moguri-dev/moguri`, formerly `mbianchidev/moguri`) and the terminal UI/CLI (later `moguri-dev/moguri-tui`) are clients of this package. Product-wide specification, setup and roadmap live in the desktop repository (`docs/implementation.md`, `docs/setup.md`, `docs/remaining-milestone-gaps.md` there). `docs/architecture/decisions.md` here is authoritative for the shared stack.
 - Moguri is built from zero with borrowed libraries; it does not fork OpenCode or Pi. The stack is Node.js 26 and a Moguri-owned worker loop using maintained `@earendil-works/pi-ai`. D06 explicitly permits Node/PTY supervision for this checkpoint; Rust helpers remain unvalidated.
 - Client repositories import only the package entrypoints (`.`, `./node`, `./react`, `./mcp`, `./remote-bridge`, `./sandbox-distribution`) plus the unstable `./testing` entry for their tests. Never make product code depend on `./testing`.
@@ -67,9 +67,9 @@
 - CI runs on pushes to every branch (pull request events and tags do not trigger it); a `main` commit whose exact tree already passed on a branch skips the repeat suite, so keep branches up to date with main before merging. Still run required verification locally before pushing, then watch the branch's CI.
 - Focused checks use `node --import tsx --test tests/<name>.test.ts`; combine related selectors in one invocation.
 - Wrap per-test timeouts and local polling deadlines in `ciTime()` from `tests/fixtures/time-scale.ts`; CI sets `MOGURI_TEST_TIME_SCALE` for slower runners. Product latency budgets go through `tests/fixtures/latency-budgets.ts` (enforced locally, including pre-tag `verify:sdk`; reported in CI and the release workflow); never scale them, retry samples or add blanket retries.
-- Releases follow `docs/releasing.md`: tag `v<version>` and let `.github/workflows/release.yml` publish to GitHub Packages and create the GitHub release. Never publish to npmjs.
+- Releases follow `docs/releasing.md`: tag `v<version>` and let `.github/workflows/release.yml` publish to GitHub Packages and npmjs and create the GitHub release. Never publish to npmjs from anywhere else; only the owner's first publish is by hand.
 - Developer setup, layout and checks: `docs/development.md`. Contributor policy: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`.
-- Linux CI checks the portable foundation but skips macOS-only agent execution; it is not proof of Linux release readiness.
+- Local sessions are qualified on macOS, Linux and Windows x64 (D08, `docs/platform-support.md`). Linux CI runs the suite without macOS-only skips, and the `Linux Local runtime` job qualifies the packed SDK with a real keyring; a test that stays macOS-only names its reason with `macOnly()`. Every platform switch is explicit, and an unknown platform reports not ready with a reason. Windows CI runs the suite too: `notOnWindows()` names why a test cannot apply, and a test that only fails there is a defect. The desktop app ships for Linux as a `.deb` and an AppImage (D116). There is no packaged Windows app.
 
 # Issue Tracking
 

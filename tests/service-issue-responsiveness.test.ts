@@ -9,7 +9,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 test("SDK operations satisfy every per-operation budget with retained issue revisions and exact receipts", {
-  timeout: ciTime(120_000), skip: process.platform !== "darwin",
+  timeout: ciTime(120_000),
 }, async (t) => {
   const fixture = await setupFixture({ responseMode: "text" });
   let sdk: MoguriSdk | undefined;

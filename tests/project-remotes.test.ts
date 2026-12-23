@@ -215,7 +215,7 @@ test("cancellation after actual config publication retains a partial outcome and
   } finally { await f.close(); }
 });
 
-test("a shared remote change refuses a different profile's exact console owner without exposing its private sessions", { skip: process.platform !== "darwin" }, async () => {
+test("a shared remote change refuses a different profile's exact console owner without exposing its private sessions", async () => {
   const f = await profileFixture(() => ({ terminal: { executable: process.execPath, args: ["-e", "process.stdin.resume()"] },
     github: { runProgram: async (executable, args, options) => {
       if (executable !== "git") throw new Error("Generated shared-console fixture forbids real GitHub.");

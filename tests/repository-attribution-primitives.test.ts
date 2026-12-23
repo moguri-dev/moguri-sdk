@@ -11,6 +11,7 @@ import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { remoteFixture } from "./fixtures/remote-service.ts";
 import { observedRepository, lookupRepository, type RepositoryReadBinding } from "../apps/service/src/repository-metadata.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 const repository = "https://github.com/generated/example";
 const response = (changes: Record<string, unknown> = {}) => ({
@@ -141,7 +142,7 @@ test("sanitized attribution remains separate from forgotten source data and fore
   } finally { store.close(); }
 });
 
-test("actual pinned SSH Git metadata names only the remote root, never the different host checkout, with zero model calls", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("actual pinned SSH Git metadata names only the remote root, never the different host checkout, with zero model calls", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const fixture = await remoteFixture();
   try {
     const host = initializeGeneratedRepository(fixture.project), remote = initializeGeneratedRepository(fixture.workspace);

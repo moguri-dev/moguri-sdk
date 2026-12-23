@@ -3,6 +3,7 @@ import test from "node:test";
 import { access, mkdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
+import { projectEvents } from "../packages/protocol/src/index.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { cloneRepositoryFixture } from "./fixtures/clone-repository.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -21,6 +22,11 @@ test("explicit clone uses generated Git data and registers the real project atom
     assert.equal(fixture.requests.length, 0);
     const events = fixture.service.controller.events(0), added = events.findIndex((event) => event.event_type === "project.added" && event.project_id === project.id);
     assert.equal(events[added + 1]?.event_type, "job.finished");
+    // A retained clone belongs inside its parent folder, never in the folder itself.
+    const history = structuredClone(events.slice(0, events.findIndex((event) => event.event_type === "job.started") + 1));
+    assert.doesNotThrow(() => projectEvents(history, sdk.profileId));
+    for (const event of history) if (event.event_type === "job.started") event.payload.job.projectClone!.parent = event.payload.job.projectClone!.path;
+    assert.throws(() => projectEvents(history, sdk.profileId), { code: "clone_corrupt" });
     await assert.rejects(() => sdk.projects.clone(source.repository, path, true), /already exists/);
   } finally { sdk.disconnect(); await fixture.close(); await source.close(); }
 });
@@ -34,7 +40,7 @@ test("a cancelled clone keeps partial files and original intent rather than regi
     await waitFor(source.held);
     await assert.rejects(() => sdk.projects.add(path), /original clone job/);
     // The user's own console may open in any folder, including one a clone is still writing.
-    if (process.platform === "darwin") { const opened = await sdk.terminal.openGlobal(path); await sdk.terminal.close(opened.id!); }
+    const opened = await sdk.terminal.openGlobal(path); await sdk.terminal.close(opened.id!);
     await sdk.jobs.cancel(started.id!);
     const job = await sdk.jobs.wait(started.id!);
     assert.equal(job.status, "partial"); assert.equal(job.resultDigest, null);
@@ -48,7 +54,7 @@ test("a cancelled clone keeps partial files and original intent rather than regi
   } finally { sdk.disconnect(); await fixture.close(); await source.close(); }
 });
 
-test("a clone cannot write inside a project root while its actual model turn owns that root", { skip: process.platform !== "darwin" }, async () => {
+test("a clone cannot write inside a project root while its actual model turn owns that root", async () => {
   const source = await cloneRepositoryFixture(), fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("generated slow root-owning model");
@@ -99,7 +105,7 @@ test("concurrent clone commands cannot share a destination and invalid transport
   } finally { sdk.disconnect(); await fixture.close(); await source.close(); }
 });
 
-test("clone destinations and containing writer roots remain exclusive across profiles without exposing their conversations", { skip: process.platform !== "darwin" }, async () => {
+test("clone destinations and containing writer roots remain exclusive across profiles without exposing their conversations", async () => {
   const source = await cloneRepositoryFixture(), fixture = await profileFixture();
   try {
     const root = join(fixture.directory, "shared-project"); await mkdir(root);

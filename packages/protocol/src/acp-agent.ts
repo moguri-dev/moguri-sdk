@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { HOST_PATH } from "./core.ts";
 import type { ModelInfo } from "./index.ts";
 
 /**
@@ -10,7 +11,7 @@ export const ACP_HARNESSES = ["antigravity-agent", "gemini-agent"] as const;
 export type AcpHarness = typeof ACP_HARNESSES[number];
 export const AcpAgentSettingsSchema = Type.Object({
   enabled: Type.Boolean(),
-  executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), Type.Null()]),
+  executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), Type.Null()]),
 }, { additionalProperties: false });
 export type AcpAgentSettings = Static<typeof AcpAgentSettingsSchema>;
 /** Off by default: enabling is the user's explicit consent to run their own install. */

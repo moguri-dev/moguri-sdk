@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { generatedProgram } from "./fixtures/generated-program.ts";
 import { test } from "node:test";
-import { chmod, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -58,7 +59,7 @@ test("failed defaults pushes report partial effects and require workspace inspec
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("project folder policy binds instructions, native writes, memory and reviewed MCP imports", { skip: process.platform !== "darwin", timeout: ciTime(20_000) }, async () => {
+test("project folder policy binds instructions, native writes, memory and reviewed MCP imports", { timeout: ciTime(20_000) }, async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -149,8 +150,7 @@ test("optional Porto reads only generated inventory, and plan saves retain diges
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const id = fixture.session().projectId;
-    const program = join(fixture.directory, "generated-porto");
-    await writeFile(program, "#!/bin/sh\nprintf 'GENERATED_PORTO_ARGS=%s\\n' \"$*\"\n", { mode: 0o700 }); await chmod(program, 0o700);
+    const program = generatedProgram(join(fixture.directory, "generated-porto"), { shell: "printf 'GENERATED_PORTO_ARGS=%s\\n' \"$*\"" });
     const configuration = (await sdk.projects.configuration(id)).configuration;
     await assert.rejects(() => sdk.projects.porto(id), /Enable/);
     await sdk.projects.configure(id, { ...configuration.values, porto: { enabled: true, project: "generated", executable: program } }, configuration.revision);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -49,7 +49,7 @@ test("discovery lists real repositories, dot-folder repositories included, witho
   } finally { await f.close(); }
 });
 
-test("a trusted folder registers read-only projects that only ever work in Moguri-owned worktrees", { skip: process.platform !== "darwin" }, async () => {
+test("a trusted folder registers read-only projects that only ever work in Moguri-owned worktrees", async () => {
   const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const root = join(f.directory, "workspace");
@@ -94,7 +94,7 @@ test("a trusted folder registers read-only projects that only ever work in Mogur
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("a folder trusted before a reboot keeps syncing when macOS renumbers its device but the path and inode are unchanged", { skip: process.platform !== "darwin" }, async () => {
+test("a folder trusted before a reboot keeps syncing when macOS renumbers its device but the path and inode are unchanged", async () => {
   const f = await setupFixture();
   let sdk = await new MoguriSdk(f.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -116,7 +116,7 @@ test("a folder trusted before a reboot keeps syncing when macOS renumbers its de
   } finally { sdk.disconnect(); await restarted?.close(); await f.close(); }
 });
 
-test("sync adds new repositories, honors exclusions and removals, pauses when off and survives restart", { skip: process.platform !== "darwin" }, async () => {
+test("sync adds new repositories, honors exclusions and removals, pauses when off and survives restart", async () => {
   const f = await setupFixture();
   let sdk = await new MoguriSdk(f.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -156,7 +156,8 @@ test("sync adds new repositories, honors exclusions and removals, pauses when of
     await sdk.projects.folders.configure(folderId, true);
     await sdk.projects.folders.check(folderId);
     assert.deepEqual(projects(), ["alpha", "delta"]);
-    await rm(root, { recursive: true, force: true });
+    // Moved aside, not deleted: Linux file systems hand a freed inode number straight to the next directory.
+    await rename(root, join(f.directory, "previous-workspace"));
     await sdk.projects.folders.check(folderId);
     assert.match((await sdk.projects.folders.status()).folders[0]!.diagnostic ?? "", /^The folder is missing\. Sync is paused until it's back/);
     await repository(join(root, "alpha"));

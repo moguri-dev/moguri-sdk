@@ -3,7 +3,7 @@ import test from "node:test";
 import { DraftEditor, MoguriSdk } from "../packages/sdk/src/index.ts";
 import { reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
 
-test("live yolo delegates only this session and releases an actually automatic pending tool without another model call", { skip: process.platform !== "darwin" }, async () => {
+test("live yolo delegates only this session and releases an actually automatic pending tool without another model call", async () => {
   const fixture = await setupFixture({ respond: (_request, index) => index === 1 ?
     { tool: { name: "run_command", args: { command: "printf 'GENERATED_YOLO_PENDING_TOOL\\n'", timeoutMs: 2000 } } } :
     { text: "Generated original yolo continuation." } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -27,7 +27,7 @@ test("live yolo delegates only this session and releases an actually automatic p
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("live yolo never lifts default-deny policy to bypass an actual review", { skip: process.platform !== "darwin" }, async () => {
+test("live yolo never lifts default-deny policy to bypass an actual review", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
     await reviewNativeTools(fixture, ["read_file"]); await sdk.refresh();
@@ -45,7 +45,7 @@ test("live yolo never lifts default-deny policy to bypass an actual review", { s
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("live yolo leaves a pending structured question for its actual user", { skip: process.platform !== "darwin" }, async () => {
+test("live yolo leaves a pending structured question for its actual user", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
     await fixture.configure(); await fixture.send("generated structured question choices only");
@@ -76,7 +76,7 @@ test("held yolo remains inert without a solver and selects Max only from actual 
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("live stop holds undispatched commands and prompts rather than waiting behind the running model", { skip: process.platform !== "darwin" }, async () => {
+test("live stop holds undispatched commands and prompts rather than waiting behind the running model", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);
   try {
     await fixture.configure(); await fixture.send("generated slow original live-stop owner");
@@ -92,7 +92,7 @@ test("live stop holds undispatched commands and prompts rather than waiting behi
   } finally { editor.dispose(); sdk.disconnect(); await fixture.close(); }
 });
 
-test("live approval binds the actual pending action and remains a real user actor, not automatic advice", { skip: process.platform !== "darwin" }, async () => {
+test("live approval binds the actual pending action and remains a real user actor, not automatic advice", async () => {
   const fixture = await setupFixture({ respond: (_request, index) => index === 1 ?
     { tool: { name: "run_command", args: { command: "printf 'GENERATED_EXACT_LIVE_APPROVAL\\n'", timeoutMs: 2000 } } } : { text: "Generated approved result." } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready(), editor = new DraftEditor(sdk, fixture.sessionId, fixture.session().draft);

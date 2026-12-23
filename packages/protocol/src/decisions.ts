@@ -4,26 +4,13 @@ import { MoguriError } from "./core.ts";
 import { successfulRoleEntry } from "./role-sequences.ts";
 import type { BudgetEntry } from "./budgets.ts";
 import { OwnedModelTransportSchema } from "./owned-model-transports.ts";
+import { DecisionAdviceSchema, DecisionAnswerSchema, DecisionAnswersSchema, DecisionQuestionSchema, DecisionQuestionsSchema, type DecisionAdvice, type DecisionQuestions } from "@moguri-dev/decision/shared";
+export { DecisionAdviceSchema, DecisionAnswerSchema, DecisionAnswersSchema, DecisionQuestionSchema, DecisionQuestionsSchema };
+export type { DecisionAdvice, DecisionQuestions };
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
-const name = Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" }), text = Type.String({ minLength: 1, maxLength: 4096 });
+const name = Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" });
 const probability = Type.Number({ minimum: 0, maximum: 1 });
-export const DecisionQuestionSchema = Type.Union([
-  object({ type: Type.Literal("noul"), instructions: text, criteria: Type.Optional(object({ true: text, false: text })) }),
-  object({ type: Type.Literal("choice"), instructions: text, criteria: Type.Record(name, text, { minProperties: 1, maxProperties: 32, additionalProperties: false }) }),
-  object({ type: Type.Literal("score"), instructions: text, criteria: Type.Array(text, { minItems: 1, maxItems: 10 }) }),
-]);
-export const DecisionQuestionsSchema = Type.Record(name, DecisionQuestionSchema, { minProperties: 1, maxProperties: 16, additionalProperties: false });
-export type DecisionQuestions = Static<typeof DecisionQuestionsSchema>;
-const distribution = Type.Record(Type.String({ maxLength: 64 }), probability, { minProperties: 1, maxProperties: 32 });
-export const DecisionAnswerSchema = Type.Union([
-  object({ type: Type.Literal("noul"), noul: probability }),
-  object({ type: Type.Literal("choice"), choice: name, confidence: probability, probabilities: distribution }),
-  object({ type: Type.Literal("score"), score: Type.Number({ minimum: 0, maximum: 9 }), confidence: probability, legend: Type.Record(Type.String({ maxLength: 2 }), text), probabilities: distribution }),
-]);
-export const DecisionAnswersSchema = Type.Record(name, DecisionAnswerSchema, { minProperties: 1, maxProperties: 16, additionalProperties: false });
-export const DecisionAdviceSchema = object({ answers: DecisionAnswersSchema });
-export type DecisionAdvice = Static<typeof DecisionAdviceSchema>;
 const id = Type.String({ minLength: 1, maxLength: 128 });
 export const DecisionSettingsSchema = object({
   enabled: Type.Boolean(), provider: Type.Union([Type.Literal("bounded-model"), Type.Literal("jev")]), modelId: Type.Union([id, Type.Null()]),

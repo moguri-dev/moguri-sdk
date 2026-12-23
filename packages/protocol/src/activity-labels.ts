@@ -1,5 +1,6 @@
 import type { ActivityKind } from "./activity.ts";
 import type { Snapshot, ToolCall } from "./index.ts";
+import { isRepositoryCreationCall } from "./repository-creation.ts";
 
 const text = (value: unknown): string | null => typeof value === "string" ? value : null;
 /** Human label and subject for a tool call, shared by the activity timeline and approval cards. Browser-safe. */
@@ -25,6 +26,12 @@ export function describeActivityCall(call: ToolCall, snapshot: Pick<Snapshot, "r
     const questions = Array.isArray(args.questions) ? args.questions : [];
     const first = questions[0] && typeof questions[0] === "object" ? text(Reflect.get(questions[0], "question")) : null;
     return questions.length > 1 ? { kind: "ask-user", label: `Asked user ${questions.length} questions`, subject: first } : { kind: "ask-user", label: "Asked user", subject: text(args.question) ?? first };
+  }
+  if (isRepositoryCreationCall(call)) {
+    // The visibility is part of the label, so no client can show this approval without it.
+    const owner = text(args.owner), name = text(args.name);
+    return { kind: "tool", label: args.visibility === "public" ? "Create PUBLIC GitHub repository" : args.visibility === "private" ? "Create private GitHub repository" : "Create GitHub repository",
+      subject: owner && name ? `${owner}/${name}` : null };
   }
   if (call.name === "mcp_gateway") {
     const tool = text(args.tool), server = text(args.serverId);

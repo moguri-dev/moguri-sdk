@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
+import { isHostPath } from "../../../packages/protocol/src/core.ts";
 import { homedir } from "node:os";
 import { assertRunningConfirmed } from "./running-sessions.ts";
 import { verifiedMergeAt } from "./session-prs.ts";
@@ -210,7 +211,7 @@ export class SessionWorkspace {
     if (scriptId && !script) throw new MoguriError("project_script", "Choose an existing explicitly configured project script.", 404);
     const remote = env === "Remote" ? this.host.remoteConsoles?.admission() : undefined, root = env === "Remote" ? configuration?.values.remotePath : project?.path ?? explicitRoot;
     if (env === "Remote" && !remote) throw new MoguriError("terminal_remote_unqualified", "Remote console admission is not wired on this service. No Local broker was selected.", 409);
-    if (!root || !root.startsWith("/") || /[\0\r\n]/.test(root)) throw new MoguriError("terminal_root", "Configure this exact execution environment's absolute project root. No previous or Local root was substituted.", 409);
+    if (!root || !(env === "Remote" ? root.startsWith("/") : isHostPath(root)) || /[\0\r\n]/.test(root)) throw new MoguriError("terminal_root", "Configure this exact execution environment's absolute project root. No previous or Local root was substituted.", 409);
     const scope = { profileId: this.snapshot().profileId, sessionId: session.id, projectId: session.repositories ? null : project?.id ?? null, workspaceId: session.workspaceId, root };
     return { session, project, script, scope, remote, signature: frameDigest([scope, env, configuration?.revision ?? null, this.snapshot().policy.revision, script ?? null, remote ?? null]) };
   }

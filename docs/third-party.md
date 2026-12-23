@@ -43,6 +43,7 @@ relicensing it.
 | Node.js | MIT plus included third-party notices | Pinned 26.x service, worker and CLI runtime; built-in SQLite |
 | `@earendil-works/pi-ai` | MIT | GitHub Copilot, OpenRouter, Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI, Mistral, Groq and DeepSeek authentication, catalogues and model transport |
 | `@google/genai`, `@aws-sdk/client-bedrock-runtime` | Apache-2.0 | Gemini API, Vertex AI and Amazon Bedrock streaming; pi-ai dependencies installed with the SDK and loaded on first use, not bundled |
+| `@moguri-dev/decision` 0.1.0 | MIT | Moguri's own decision package: Kupo model classes, routing policy, router contract, decision calls and slow local model warnings; bundled into the worker image's files, and carried in the SDK package with its `typebox` dependency (`bundleDependencies`), so installing the SDK needs no GitHub Packages token |
 | OpenTUI core and React renderer | MIT | Native terminal rendering |
 | React and React DOM | MIT | Shared state hooks and desktop UI |
 | Lucide (`lucide-react` 1.77.0) | ISC | Desktop interface icons |
@@ -50,6 +51,7 @@ relicensing it.
 | TypeBox | MIT | Public command and private worker validation |
 | `ws` | MIT | Authenticated local event transport |
 | `node-pty` | MIT | Local PTYs and process ownership |
+| `koffi` 3.5.1 | MIT | Calls the Windows API for access lists, Job Objects, named pipes and power requests; prebuilt, loaded on Windows only |
 | `ghostty-web` 0.4.0 and its Ghostty WASM core | MIT | Maintained embedded desktop terminal, VT parsing and canvas rendering; self-hosted WASM, not a custom terminal emulator |
 | `@napi-rs/keyring` | MIT | Explicit OS credential backend |
 | `react-markdown`, `remark-gfm` | MIT | Safe Markdown presentation |
@@ -73,6 +75,7 @@ relicensing it.
 | NVIDIA Nemotron 3.5 ASR model | OpenMDW-1.1 | Optional user-downloaded GGUF weights, not bundled or implicitly downloaded |
 | `cacache` 21.0.1 | ISC | Native npm-compatible content-addressed archive storage with integrity verification |
 | pnpm 12.14.0 | MIT plus included notices | Pinned native script-free installer and shared copy-on-write-capable package store |
+| @sigstore/bundle 5.0.1, @sigstore/tuf 5.0.2, @sigstore/verify 4.1.5 | Apache-2.0 | Verify the GitHub artifact attestation of a Linux update |
 | semver 7.8.6 | ISC | Reject unqualified local/Git/executable dependency specifiers before cache admission |
 | Git CLI | GPL-2.0-only | User-configured reviewed pushes, rebases and tags; read-only exact committed marketplace objects |
 | GitHub CLI (`gh`) | MIT | Explicitly selected controller account for reviewed GitHub workflows; no token scraping or account substitution |

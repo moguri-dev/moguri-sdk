@@ -17,6 +17,7 @@ import type { WorkerConnection, WorkerConnectionEvents } from "./worker-connecti
 import { inspectNativeStage, inspectNativeStageContainer, captureNativeSource, materializeNativeStage } from "./native-staging.ts";
 import { readNativeBoundary, readNativeCompletion } from "./native-evidence.ts";
 import { McpKeychain, type SecretVault } from "./gateway.ts";
+import { sandboxHostUnsupported } from "./host-platform.ts";
 import { runProgram } from "./program.ts";
 import { sandboxConfiguration, sandboxRunConfiguration, type QualifiedSandboxConfiguration } from "./sandbox-policy.ts";
 import { PrivateControl } from "./private-control.ts";
@@ -70,7 +71,7 @@ export interface NativeConnection extends WorkerConnection {
   acknowledge(sequence: number): void;
   query(query: ForegroundQuery["query"], signal: AbortSignal): Promise<Extract<import("./remote-protocol.ts").BridgeEnvelope, { kind: "query-result" }>["result"]>;
 }
-const absent = (): SandboxReadiness => ({ ready: false, configured: false, diagnostic: "SendBox isn't set up yet. Review its release, workload and network rules, then enable it. Sandbox chats never fall back to Local.",
+const absent = (): SandboxReadiness => ({ ready: false, configured: false, diagnostic: sandboxHostUnsupported() ?? "SendBox isn't set up yet. Review its release, workload and network rules, then enable it. Sandbox chats never fall back to Local.",
   configDigest: null, release: null, workerDigest: null, image: null });
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const stopped = (message: string): never => { throw new MoguriError("sandbox_identity", `${message} No native model access or Local fallback was authorized.`, 409); };

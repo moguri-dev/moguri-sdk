@@ -1,5 +1,6 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
+import { foldPath } from "../../../packages/client/src/host-paths.ts";
 import { Value } from "typebox/value";
 import {
   CHECKPOINT_FILE_BYTES, CHECKPOINT_WORKSPACE_BYTES, CheckpointRestorePlanSchema, CheckpointRestoreResultSchema,
@@ -13,13 +14,14 @@ import { sameDurableRoot, sourceRootSync } from "./repository-source.ts";
 import { publishRewindFile } from "./rewind-files.ts";
 import { frameDigest, MAX_WORKER_FRAME } from "./worker-wire.ts";
 import type { WorkspaceRewindInspection, WorkspaceRewindOperation } from "./worker-protocol.ts";
+import { canonicalPathSync, isUserPrivate } from "../../../packages/client/src/private-files.ts";
 
 export const REMOTE_REWIND_OPERATION_BYTES = 24 * 1024 * 1024;
 export const REMOTE_REWIND_INSPECTION_BYTES = 8 * 1024 * 1024;
 type FileResult = CheckpointRestoreResult["files"][number];
 type Descriptor = NonNullable<CheckpointRestorePlan["files"][number]["current"]>;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const pathKey = (path: string) => process.platform === "darwin" ? path.normalize("NFC").toLowerCase() : path;
+const pathKey = foldPath;
 const relativePath = (path: string) => path.isWellFormed() && !/[\u0000-\u001f\u007f\\]/.test(path) &&
   !path.startsWith("/") && !path.split("/").some((part) => !part || part === "." || part === "..");
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -116,8 +118,7 @@ function checkPrivateParents(root: string, operationId: string): boolean {
     directory = join(directory, part);
     try {
       const stat = lstatSync(directory);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() ||
-        stat.mode & 0o077 || realpathSync(directory) !== directory) return fail("rewind_backup", "An original private backup parent was replaced or is not owned.");
+      if (!stat.isDirectory() || stat.isSymbolicLink() || !isUserPrivate(directory, stat) || canonicalPathSync(directory) !== directory) return fail("rewind_backup", "An original private backup parent was replaced or is not owned.");
     } catch (error) { if (absent(error)) return false; throw error; }
   }
   return true;

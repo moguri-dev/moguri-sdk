@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { runProgram } from "../apps/service/src/program.ts";
 import { waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -18,7 +20,7 @@ test("generic program launch keeps its actual host PATH unchanged instead of dis
     assert.equal(JSON.parse(output), "/generated/peer-only");
   } finally {
     if (previous === undefined) delete process.env.PATH; else process.env.PATH = previous;
-    await rm(directory, { recursive: true, force: true });
+    await removeGenerated(directory);
   }
 });
 
@@ -31,22 +33,21 @@ test("owned programs retain an explicitly supplied PATH, including deliberate to
       });
       assert.equal(JSON.parse(output), path);
     }
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });
 
-test("owned programs use the first exact PATH executable and never replace a missing absolute executable", { skip: process.platform === "win32" }, async () => {
+test("owned programs use the first exact PATH executable and never replace a missing absolute executable", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-tool-selection-"));
   try {
     const paths = [join(directory, "preferred"), join(directory, "other")];
     for (const [index, path] of paths.entries()) {
       await mkdir(path);
-      const executable = join(path, "gh");
-      await writeFile(executable, `#!/bin/sh\nprintf 'generated-tool-${index}'\n`); await chmod(executable, 0o700);
+      generatedProgram(join(path, "gh"), { shell: `printf 'generated-tool-${index}'` });
     }
-    const options = { cwd: directory, signal: AbortSignal.timeout(5000), env: { PATH: paths.join(":") }, label: "Generated exact tool", timeoutMs: 5000 };
+    const options = { cwd: directory, signal: AbortSignal.timeout(5000), env: { PATH: paths.join(delimiter) }, label: "Generated exact tool", timeoutMs: 5000 };
     assert.equal(await runProgram("gh", [], options), "generated-tool-0");
     await assert.rejects(() => runProgram(join(directory, "missing", "gh"), [], options), { code: "program_unavailable" });
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });
 
 test("owned program cancellation escalates TERM-resistant work and never returns successful output", { timeout: ciTime(10_000) }, async () => {
@@ -60,5 +61,5 @@ test("owned program cancellation escalates TERM-resistant work and never returns
     await stopped;
     const pid = Number(await readFile(marker, "utf8"));
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });

@@ -1,7 +1,8 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
-export { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+import { insideHostPath, isHostChild, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+// All of it: the packed testing entry takes this module from the root bundle.
+export * from "./core.ts";
 import { PlatformCommandSchema, TOOL_SCRIPT_NAME, defaultSettings, normalizeSettings, type ApplicationConfiguration, type ApplicationUpdate, type StorageMove, type NotificationSound, type UserSettings, type CapabilityEntry, type Proposal, type CapabilityJob, type PlatformSnapshot, type IssueBoard, type LocalIssue, type CacheReceipt, type SessionMode, type SessionKind, type SessionChanges, type ProjectConfiguration, type NavigationFolder, type RetainedArtifact, type TerminalState, type SessionGroup } from "./platform.ts";
 export * from "./platform.ts";
 export * from "./build-info.ts";
@@ -116,11 +117,15 @@ export * from "./git-push.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
-import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads } from "./phone-gateway.ts";
+import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 export * from "./personas.ts";
+import { RepositoryCreationCommandSchema, RepositoryCreationSchema, repositoryCreationEventTypes, repositoryCreationOpen, type RepositoryCreation, type RepositoryCreationEventPayloads } from "./repository-creation.ts";
+export * from "./repository-creation.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
 export * from "./model-recovery.ts";
 export * from "./kupo-modes.ts";
+import type { RoutingDecision } from "./kupo-decision.ts";
+export * from "./kupo-decision.ts";
 export * from "./model-labs.ts";
 export * from "./owned-model-transports.ts";
 export * from "./array-tools.ts";
@@ -141,7 +146,10 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 134 (D102): the global settings file, its import and export, and the Git source of the main instructions file. D103: `watch.recorded`, `QueueItem.clock` and `interactions.clock`. D110: `session.pr.detach`, `session.pr_detached` and `interactions.detachMergedPrs`. */
 /** Protocol 135 (D111): draft pull requests for every changed repository of a group chat, PR links per repository, and an orchestrator for a project group. */
 /** Protocol 136 (D112): a Local group chat prepares a member's worktree only when a prompt needs it (`Session.pendingRepositories`, reason `prepared`). */
-export const PROTOCOL_VERSION = 136;
+/** Protocol 137 (D113): a paired phone chooses a session's model, effort, Env and budget, starts Ask Moguri and attaches content; `attachment.upload.add`. */
+/** D114: `create_repository`, `repository.creation_recorded`, `Session.repositoryCreation`, `session.repository.creation`, and a `session.project_bound` that moves a chat out of another project (`previousProjectId`). */
+/** D115: Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
+export const PROTOCOL_VERSION = 137;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -195,6 +203,7 @@ export const CommandSchema = object({
     GroupWorkCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
+    RepositoryCreationCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
     object({ type: Type.Literal("draft.paste"), ...sessionId, expectedRevision: revision, text, attachments, pastedText: text,
       start: Type.Integer({ minimum: 0, maximum: MAX_TEXT }), end: Type.Integer({ minimum: 0, maximum: MAX_TEXT }) }),
@@ -400,6 +409,8 @@ export interface Session {
   orchestrator?: import("./group-work.ts").SessionOrchestrator;
   homeRoot?: SessionHomeRoot;
   repositoryProposal?: SessionRepositoryProposal;
+  /** Protocol 137 (D114): this chat's latest request for a new repository, until and after the chat moved under its project. */
+  repositoryCreation?: RepositoryCreation;
   pinned: boolean;
   order?: number;
   taskPlan?: TaskPlan;
@@ -445,6 +456,8 @@ export interface ProviderState {
 }
 export interface Policy { revision: number; allowedEnvs: Controls["env"][] }
 export interface Snapshot extends PlatformSnapshot {
+  /** Set only on the snapshot a paired phone reads (D113). */
+  hostVersions?: PhoneHostVersions;
   chatTitles?: ChatTitleRecord[];
   sessionTelemetry: Record<string, SessionTelemetry>;
   protocolVersion: number;
@@ -477,7 +490,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
+export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -489,7 +502,9 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "session.home_bound": { root: SessionHomeRoot };
   "session.repository_observed": { root: SessionHomeRoot; turnId: string };
   "session.repository_dismissed": Record<string, never>;
-  "session.project_bound": { projectId: string; root: SessionHomeRoot; actor: "user" | "service"; previousHomeRoot: SessionHomeRoot | null };
+  /** Protocol 137 (D114): `previousProjectId` marks a move out of another project after `creationId` created a repository; `previousWorkspaceId` is the worktree the chat left there. */
+  "session.project_bound": { projectId: string; root: SessionHomeRoot; actor: "user" | "service"; previousHomeRoot: SessionHomeRoot | null;
+    previousProjectId?: string; previousWorkspaceId?: string | null; creationId?: string };
   "chat.writer_recorded": { writer: ChatWriter };
   "coordination.linked": { link: CoordinationLink };
   "coordination.message": { message: CoordinationMessage };
@@ -578,8 +593,8 @@ export interface EventPayloads extends KnowledgeEventPayloads, GithubEventPayloa
   "recovery.cycle_recorded": { cycle: RecoveryCycle };
   "turn.retry_started": { failureId: string; attemptId: string; actor: "user" | "automatic"; checkpointCaptureId?: string };
   "routing.started": { routing: RoutingTurn };
-  "routing.planned": { routingId: string; classifierStepId: string | null; plan: RoutingPlan };
-  "routing.finished": { routingId: string; status: "completed" | "stopped" | "failed" | "partial"; diagnostic: string | null };
+  "routing.planned": { routingId: string; classifierStepId: string | null; plan: RoutingPlan; decision?: RoutingDecision };
+  "routing.finished": { routingId: string; status: "completed" | "stopped" | "failed" | "partial"; diagnostic: string | null; decision?: RoutingDecision };
   "routing.response_selected": { routingId: string; sourceStepId: string; reviewStepId: string; contextDigest: string; reviewStepIds?: string[] };
   "assistant.delta": { text: string };
   "model.completed": { message: PublicMessage; contextDigest: string; usage: Usage; candidateGenerationId?: string; kupo?: KupoObservation };
@@ -730,6 +745,7 @@ export const eventTypes: readonly EventType[] = [
   "session.interruption_recorded",
   ...roundupEventTypes,
   ...personaEventTypes,
+  ...repositoryCreationEventTypes,
   ...agentEventTypes,
   ...workspaceFolderEventTypes,
   ...prAutomationEventTypes,
@@ -1198,11 +1214,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "routing.started") routings.set(event.payload.routing.id, structuredClone(event.payload.routing));
     if (event.event_type === "routing.planned") {
       const routing = routings.get(event.payload.routingId);
-      if (routing) Object.assign(routing, { status: "ready", classifierStepId: event.payload.classifierStepId, plan: structuredClone(event.payload.plan) });
+      if (routing) Object.assign(routing, { status: "ready", classifierStepId: event.payload.classifierStepId, plan: structuredClone(event.payload.plan), ...(event.payload.decision ? { decision: structuredClone(event.payload.decision) } : {}) });
     }
     if (event.event_type === "routing.finished") {
       const routing = routings.get(event.payload.routingId);
-      if (routing) Object.assign(routing, { status: event.payload.status, diagnostic: event.payload.diagnostic });
+      if (routing) Object.assign(routing, { status: event.payload.status, diagnostic: event.payload.diagnostic, ...(event.payload.decision ? { decision: structuredClone(event.payload.decision) } : {}) });
     }
     if (event.event_type === "model.completed" && event.payload.kupo) kupoResults.set(event.payload.usage.stepId, event);
     if (event.event_type === "session.deleted") {
@@ -1496,7 +1512,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const prior = managedWorkspaces.get(event.payload.workspace.id), group = event.payload.workspace.group;
       const placement = event.payload.workspace.placement;
       if (prior && prior.status !== "removed" && JSON.stringify(prior.placement) !== JSON.stringify(placement) ||
-        placement && (!["home", "repository"].includes(placement.kind) || typeof placement.parent !== "string" || !placement.parent.startsWith("/") || placement.parent.length > 4096)) {
+        placement && (!["home", "repository"].includes(placement.kind) || typeof placement.parent !== "string" || !isHostPath(placement.parent) || placement.parent.length > 4096)) {
         throw new MoguriError("workspace_placement_corrupt", "A worktree lost its original folder. State was preserved.", 409);
       }
       if (prior && JSON.stringify(prior.group) !== JSON.stringify(group) ||
@@ -1822,8 +1838,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           event.session_id != null || event.project_id != null || event.artifact_id != null || jobs.has(job.id) ||
           [...jobs.values()].some((other) => other.projectClone?.commandId === job.projectClone?.commandId)) throw new MoguriError("clone_corrupt", "Clone job lost its independent original command and exact Local destination. No effects were replayed.", 409);
         const intent = job.projectClone!;
-        if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => root !== intent.path && !intent.path.startsWith(`${root}/`)) ||
-          !intent.path.startsWith(intent.parent === "/" ? "/" : `${intent.parent}/`)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
+        if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => !insideHostPath(intent.path, root)) ||
+          intent.path === intent.parent || !insideHostPath(intent.path, intent.parent)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
       }
       if (job.operationId) {
         const operation = githubOperations.get(job.operationId) ?? linearOperations.get(job.operationId) ?? myWorkRefreshes.get(job.operationId);
@@ -2021,7 +2037,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             if (!repository.workspaceId) return projects.get(repository.projectId)?.path !== repository.root.root;
             const workspace = managedWorkspaces.get(repository.workspaceId), groupRoot = event.payload.groupRoot;
             return !groupRoot || workspace?.projectId !== repository.projectId || workspace.status !== "ready" || workspace.path !== repository.root.root ||
-              !workspace.group || workspace.group.sessionId !== event.session_id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path ||
+              !workspace.group || workspace.group.sessionId !== event.session_id || !isHostChild(workspace.path, groupRoot.root, workspace.group.folder) ||
               workspace.identity?.inode !== repository.root.inode;
           }) ||
           event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !pending && !repositories.some((repository) => repository.workspaceId) ||
@@ -2086,16 +2102,27 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     }
     if (event.event_type === "session.project_bound") {
       const payload = event.payload, project = event.project_id ? projects.get(event.project_id) : undefined;
-      if (!project || payload.projectId !== event.project_id || session.projectId || session.repositories || session.workspaceId ||
+      const moved = payload.previousProjectId !== undefined;
+      if (!project || payload.projectId !== event.project_id || session.repositories ||
         !["agent", "side", "subagent"].includes(session.kind) || session.controls.env !== "Local" || !["user", "service"].includes(payload.actor) ||
         !Value.Check(SessionHomeRootSchema, payload.root) || project.path !== payload.root.root ||
-        JSON.stringify(payload.previousHomeRoot ?? null) !== JSON.stringify(session.homeRoot ?? null)) {
-        throw new MoguriError("chat_repository_corrupt", "A project binding must move an exact project-free Local chat into one retained project root. No other session or root was changed.", 409);
+        JSON.stringify(payload.previousHomeRoot ?? null) !== JSON.stringify(session.homeRoot ?? null) ||
+        (moved ? payload.actor !== "service" || !payload.creationId || session.projectId !== payload.previousProjectId || payload.previousProjectId === project.id ||
+          session.sandboxWorkspaceId || session.groupId || (payload.previousWorkspaceId ?? null) !== (session.workspaceId ?? null) :
+          Boolean(session.projectId || session.workspaceId || payload.previousWorkspaceId !== undefined))) {
+        throw new MoguriError("chat_repository_corrupt", "A project binding must move an exact project-free Local chat, or a chat whose own request created a repository, into one retained project root. No other session or root was changed.", 409);
       }
       session.projectId = project.id;
       delete session.homeRoot; delete session.repositoryProposal;
+      // A worktree belongs to its project, so a chat that leaves a project leaves it there unchanged.
+      if (moved) session.workspaceId = null;
       session.workspaceOrigin = "explicit-checkout";
       session.revision++; session.updatedAt = event.timestamp;
+      if (payload.creationId) {
+        const previous = moved ? projects.get(payload.previousProjectId!)?.name : undefined;
+        session.messages.push({ id: event.id, turnId: "", role: "notice", timestamp: event.timestamp, outcome: "completed",
+          text: `Moved to project ${project.name}.${previous ? ` Project ${previous}, its branch and its worktree were left as they are.` : ""}` });
+      }
     }
     if (event.event_type === "coordination.linked") {
       const link = event.payload.link, key = link.kind === "peer" ? `peer:${JSON.stringify([link.parentId, link.childId].sort())}` : link.childId;
@@ -2163,7 +2190,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           if (!binding.workspaceId) return index >= before.length || JSON.stringify(binding.root) !== JSON.stringify(before[index]!.root);
           const workspace = managedWorkspaces.get(binding.workspaceId);
           return workspace?.projectId !== binding.projectId || workspace.status !== "ready" || workspace.path !== binding.root.root || !workspace.group ||
-            workspace.group.sessionId !== session.id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path || workspace.identity?.inode !== binding.root.inode;
+            workspace.group.sessionId !== session.id || !isHostChild(workspace.path, groupRoot.root, workspace.group.folder) || workspace.identity?.inode !== binding.root.inode;
         })) {
         throw new MoguriError("session_repositories_corrupt", "A group chat's repository change lost its exact members, worktrees or folder. No member was dropped or replaced.", 409);
       }
@@ -2401,6 +2428,19 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       case "session.mode_requested": session.pendingMode = event.payload.mode; session.revision++; break;
       case "session.mode_changed": session.mode = event.payload.mode; session.pendingMode = null; session.revision++; break;
       case "session.browser_changed": session.browserUrl = event.payload.url; session.revision++; break;
+      case "repository.creation_recorded": {
+        const creation = event.payload.creation, previous = session.repositoryCreation?.id === creation.id ? session.repositoryCreation : undefined;
+        if (!Value.Check(RepositoryCreationSchema, creation) || creation.sessionId !== session.id || creation.revision !== (previous ? previous.revision + 1 : 0) ||
+          !previous && repositoryCreationOpen(session.repositoryCreation) ||
+          previous && (previous.repository && JSON.stringify(previous.repository) !== JSON.stringify(creation.repository) || previous.projectId && previous.projectId !== creation.projectId ||
+            previous.owner !== creation.owner || previous.name !== creation.name || previous.visibility !== creation.visibility || previous.path !== creation.path ||
+            ["moved", "dismissed"].includes(previous.status)) ||
+          creation.projectId && !projects.has(creation.projectId) && creation.status === "moving" ||
+          creation.status === "moved" && session.projectId !== creation.projectId) {
+          throw new MoguriError("repository_creation_corrupt", "A repository request lost its chat, its revision or what it already created. State was preserved.", 409);
+        }
+        session.repositoryCreation = structuredClone(creation); break;
+      }
       case "session.workspace_bound": {
         const origin = event.payload.workspaceOrigin;
         if (origin && (origin !== (event.payload.workspaceId ? "explicit-worktree" : "explicit-checkout") ||

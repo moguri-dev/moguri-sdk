@@ -1,7 +1,7 @@
 import { ciTime } from "./fixtures/time-scale.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, readFile, writeFile, rename, symlink } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, writeFile, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -9,8 +9,9 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { randomUUID } from "node:crypto";
+import { replaceFile } from "../packages/client/src/private-files.ts";
 
-const native = { skip: process.platform !== "darwin", timeout: ciTime(30_000) };
+const native = { timeout: ciTime(30_000) };
 async function gitFixture() {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const git = initializeGeneratedRepository(fixture.project);
@@ -205,7 +206,7 @@ test("replaced owned directories never become symlink grants or silently fall ba
   const fixture = await gitFixture();
   try {
     const workspace = await fixture.create("moguri/generated-identity"), created = await fixture.sdk.sessions.create(fixture.session().projectId, undefined, undefined, workspace.id);
-    await rename(workspace.path, `${workspace.path}-moved`); await symlink(fixture.project, workspace.path);
+    await replaceFile(workspace.path, `${workspace.path}-moved`); await symlink(fixture.project, workspace.path);
     await assert.rejects(() => fixture.sdk.workspaces.file(created.id!, "fixture.txt"), /identity changed/);
     const inspection = (await fixture.sdk.workspaces.inspect(workspace.id)).inspection;
     assert.equal(inspection.exists, true); assert.equal(inspection.canonical, false);

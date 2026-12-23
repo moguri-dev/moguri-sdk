@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import type { startService } from "../../apps/service/src/server.ts";
-import { hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, PHONE_PANE_COMMAND_TYPES, PROTOCOL_VERSION, resolveControls, type StoredEvent } from "../../packages/protocol/src/index.ts";
+import { hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, PHONE_PANE_COMMAND_TYPES, PHONE_SESSION_COMMAND_TYPES, PROTOCOL_VERSION, resolveControls, type StoredEvent } from "../../packages/protocol/src/index.ts";
 import { randomUUID } from "node:crypto";
+import { protocol137SchemaMarkers } from "../../apps/service/src/store.ts";
 import type { ControlPlane } from "../../apps/service/src/controller.ts";
 import type { MoguriSdk } from "../../packages/sdk/src/index.ts";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../packages/protocol/src/milestone-models.ts";
@@ -412,12 +413,33 @@ export function removeGroupWorkFixtureMarker(db: DatabaseSync, events: readonly 
   removeLazyGroupFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='group_work_schema'");
 }
+/**
+ * Genuine 137 history (a phone's session option or attachment commands, a repository request, a chat moved out of a project, a chosen
+ * Kupo decision model, a recorded decision) cannot be relabelled.
+ */
+export function removeProtocol137FixtureMarkers(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_SESSION_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
+    event.event_type === "repository.creation_recorded" || event.event_type === "session.project_bound" && event.payload.previousProjectId !== undefined ||
+    event.event_type === "settings.updated" && event.payload.settings.kupo?.workflow === "auto" && event.payload.settings.kupo.decisionModelId !== undefined ||
+    (event.event_type === "routing.planned" || event.event_type === "routing.finished") && event.payload.decision !== undefined)) {
+    throw new Error("Generate genuine pre-137 history; a phone's session commands, repository requests and Kupo decisions cannot be relabelled.");
+  }
+  db.exec(`DELETE FROM retention_metadata WHERE id IN ('${protocol137SchemaMarkers.join("','")}')`);
+}
+/** Damages the protocol 137 markers of generated state: `id` alone in older state, `id` alone missing, or real 137 history relabelled as older. */
+export function damageProtocol137Markers(db: DatabaseSync, id: (typeof protocol137SchemaMarkers)[number], variant: "premature" | "missing" | "history"): void {
+  for (const value of protocol137SchemaMarkers) {
+    if (variant === "history" || (value === id) === (variant === "missing")) db.prepare("DELETE FROM retention_metadata WHERE id=?").run(value);
+  }
+  if (variant !== "missing") db.exec("PRAGMA user_version=136");
+}
 /** Genuine 136 history (a lazy group chat, a prepared member) cannot be relabelled. */
 export function removeLazyGroupFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
   if (events.some((event) => event.event_type === "session.created" && event.payload.pendingRepositories !== undefined ||
     event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
     throw new Error("Generate genuine pre-136 history; actual lazy group chats cannot be relabelled.");
   }
+  removeProtocol137FixtureMarkers(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='lazy_group_schema'");
 }
 /** Genuine 134 history (settings restorations, the instructions repository, a phone's pane commands) cannot be relabelled. */

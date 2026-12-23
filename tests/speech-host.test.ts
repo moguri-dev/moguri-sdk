@@ -10,6 +10,7 @@ import { startService } from "../apps/service/src/server.ts";
 import { NEMOTRON_MODEL } from "../apps/service/src/voice.ts";
 import { fixtureProvider, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { speechRuntime } from "./fixtures/windows.ts";
 
 test("the private speech host reaps only its exact child when its controller pipe closes", { timeout: ciTime(10_000) }, async () => {
   const host = spawn(process.execPath, [resolve("apps/service/src/speech-host.ts"), process.execPath, "-e",
@@ -32,7 +33,7 @@ test("the private speech host reaps only its exact child when its controller pip
   }
 });
 
-test("a stop that lands while the private speech host starts its recognizer still reaps it", { timeout: ciTime(10_000) }, async () => {
+test("a stop that lands while the private speech host starts its recognizer still reaps it", { ...speechRuntime, timeout: ciTime(10_000) }, async () => {
   // Raises SIGTERM the moment spawn returns, the earliest point where the host owns a recognizer it must not orphan.
   const interrupt = `data:text/javascript,${encodeURIComponent(`
     import child_process from "node:child_process";
@@ -60,7 +61,7 @@ test("a stop that lands while the private speech host starts its recognizer stil
   }
 });
 
-test("the private speech host preserves an unexpected recognizer signal in its failure diagnostic", { timeout: ciTime(5000) }, async () => {
+test("the private speech host preserves an unexpected recognizer signal in its failure diagnostic", { ...speechRuntime, timeout: ciTime(5000) }, async () => {
   const host = spawn(process.execPath, [resolve("apps/service/src/speech-host.ts"), process.execPath, "-e", "process.kill(process.pid,'SIGTERM')"],
     { stdio: ["pipe", "ignore", "pipe"] });
   let diagnostic = "";

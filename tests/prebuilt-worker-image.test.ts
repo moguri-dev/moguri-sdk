@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { create } from "tar";
 import { OCI_INDEX, OCI_MANIFEST, readOciImage, writeOciArchive } from "../scripts/oci-archive.mjs";
-import { verifyPrebuiltWorkerImage, workerImageFiles, workerImageRepository, type WorkerImagePayload } from "../scripts/worker-image-payload.mjs";
+import { verifyPrebuiltWorkerImage, workerImageFiles, workerImageRepository, workerManifest, type WorkerImagePayload } from "../scripts/worker-image-payload.mjs";
 
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 type Layer = Record<string, string | { type: "SymbolicLink"; target: string } | null>;
@@ -98,4 +98,13 @@ test("a manifest-only archive gets the one-entry index Apple container loads, an
     const again = await readOciImage({ archive: combined, directory: join(root, "again") });
     assert.equal(again.digest, read.digest);
   });
+});
+
+test("worker image manifests leave out the decision package its bundles contain and change nothing else", () => {
+  const manifest = { name: "generated", version: "1.0.0", dependencies: { "@moguri-dev/decision": "0.1.0", typebox: "1.3.27" }, bundleDependencies: ["@moguri-dev/decision"] };
+  const lock = { name: "generated", lockfileVersion: 3, packages: { "": manifest, "node_modules/@moguri-dev/decision": { version: "0.1.0", inBundle: true },
+    "node_modules/@moguri-dev/decision/node_modules/generated": { version: "1.0.0" }, "node_modules/typebox": { version: "1.3.27", inBundle: true } } };
+  const kept = { name: "generated", version: "1.0.0", dependencies: { typebox: "1.3.27" } };
+  assert.deepEqual(JSON.parse(workerManifest(JSON.stringify(manifest))), kept);
+  assert.deepEqual(JSON.parse(workerManifest(JSON.stringify(lock))), { ...lock, packages: { "": kept, "node_modules/typebox": { version: "1.3.27" } } });
 });

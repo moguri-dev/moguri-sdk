@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { MoguriError, type Project, type ProjectCloneIntent } from "../../../packages/protocol/src/index.ts";
 import { runProgram } from "./program.ts";
+import { makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
+import { isolatedGitConfig, NO_HOOKS, NO_PROMPT } from "./git-isolation.ts";
+import { assertDiskPath, assertHostPathName } from "../../../packages/client/src/host-paths.ts";
 
 export const localRootsOverlap = (left: string, right: string): boolean => isAbsolute(left) && isAbsolute(right) &&
   (left === right || left.startsWith(right.endsWith(sep) ? right : `${right}${sep}`) || right.startsWith(left.endsWith(sep) ? left : `${left}${sep}`));
@@ -32,6 +35,7 @@ export async function prepareProjectClone(repository: string, path: string, poli
   const source = repositoryUrl(repository);
   if (!isAbsolute(path) || resolve(path) !== path || !basename(path) || /[\0\r\n]/.test(path)) throw new MoguriError("clone_destination", "Choose an explicit new absolute destination inside an existing folder.");
   const parent = await realpath(dirname(path)), metadata = await lstat(parent, { bigint: true }), destination = join(parent, basename(path));
+  assertDiskPath(parent); assertHostPathName(basename(path));
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new MoguriError("clone_destination", "The chosen clone parent is not a canonical directory.");
   try { await lstat(destination); }
   catch (error) {
@@ -52,7 +56,7 @@ export async function assertCloneParent(intent: ProjectCloneIntent): Promise<voi
 
 export async function cloneProject(intent: ProjectCloneIntent, signal: AbortSignal, progress: (text: string) => void, recheck: () => void, created: () => void): Promise<Project> {
   signal.throwIfAborted(); recheck(); await assertCloneParent(intent); signal.throwIfAborted(); recheck();
-  await mkdir(intent.path, { mode: 0o700 }); created();
+  await makePrivateDirectory(intent.path); created();
   const directory = await lstat(intent.path, { bigint: true });
   const assertRoot = async () => {
     signal.throwIfAborted(); recheck(); await assertCloneParent(intent);
@@ -61,10 +65,10 @@ export async function cloneProject(intent: ProjectCloneIntent, signal: AbortSign
       current.dev !== directory.dev || current.ino !== directory.ino) throw new MoguriError("clone_root_changed", "The owned clone directory changed. Original effects were retained, never moved or replayed.", 409);
   };
   await assertRoot(); progress(`Cloning into ${intent.path}. Cancel preserves partial files; no hooks, filters or submodules run.`);
-  await runProgram("git", ["--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+  await runProgram("git", ["--no-pager", "-c", NO_HOOKS, "-c", "core.fsmonitor=false",
     "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "-c", "http.followRedirects=false", "clone", "--no-recurse-submodules", "--no-hardlinks", "--template=", "--", intent.repository, intent.path], {
     cwd: intent.parent, signal, label: "Repository clone", timeoutMs: 300_000, maxBytes: 512 * 1024,
-    env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/usr/bin/false",
+    env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(), ...NO_PROMPT,
       GIT_SSH_COMMAND: "ssh -F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes -oForwardAgent=no -oClearAllForwardings=yes -oConnectTimeout=20",
       SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK, GIT_EXEC_PATH: process.env.GIT_EXEC_PATH },
   });

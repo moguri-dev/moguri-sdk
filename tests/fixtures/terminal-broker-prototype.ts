@@ -2,19 +2,23 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { fork, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer, createConnection, type Socket } from "node:net";
-import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { isRecord, parse, type TerminalState } from "../../packages/protocol/src/index.ts";
 import { JsonLineChannel, frameDigest } from "../../apps/service/src/worker-wire.ts";
 import { TerminalEngine as TerminalManager } from "../../apps/service/src/terminal-engine.ts";
-import { stopGroup } from "../../apps/service/src/supervisor.ts";
+import { stopGroup } from "../../apps/service/src/process-tree.ts";
+import { isLocalEndpoint, listenPrivately, localEndpoint } from "../../apps/service/src/local-endpoint.ts";
+import { hostVariables } from "../../packages/client/src/host-environment.ts";
+import { processesWith } from "./windows-processes.mjs";
+import { removeGenerated } from "./access.ts";
 
-const file = fileURLToPath(import.meta.url), loader = createRequire(import.meta.url).resolve("tsx");
+const file = fileURLToPath(import.meta.url), loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 const hash = Type.String({ pattern: "^[a-f0-9]{64}$" }), integer = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const InfoSchema = Type.Object({
   id: Type.String(), pid: Type.Integer({ minimum: 2 }), brokerPid: Type.Integer({ minimum: 2 }), cols: integer, rows: integer,
@@ -92,14 +96,15 @@ export async function connectTerminalPrototype(connection: Connection): Promise<
 }
 
 async function broker(boot: Boot): Promise<void> {
-  let current: TerminalState | null = null;
+  let current: Pick<TerminalState, "id"> | null = null;
   const manager = new TerminalManager((state) => { current = state; }, {
     executable: process.execPath, args: [fileURLToPath(new URL("./terminal-echo.mjs", import.meta.url)), boot.launches],
   });
-  const terminal = manager.open({ root: boot.root, sessionId: "generated-terminal-session", projectId: "generated-terminal-project" }, 80, 24);
+  const terminal = await manager.open({ root: boot.root, sessionId: "generated-terminal-session", projectId: "generated-terminal-project" }, 80, 24);
   const info = (): Info => {
-    if (!current || current.pid === null) throw new Error("Terminal has no observed owned process identity.");
-    return parse(InfoSchema, { id: current.id, pid: current.pid, brokerPid: process.pid, cols: current.cols, rows: current.rows, status: current.status, diagnostic: current.diagnostic });
+    const state = current && manager.info(current.id);
+    if (!state || state.pid === null) throw new Error("Terminal has no observed owned process identity.");
+    return parse(InfoSchema, { id: state.id, pid: state.pid, brokerPid: process.pid, cols: state.cols, rows: state.rows, status: state.status, diagnostic: state.diagnostic });
   };
   const peers = new Set<Socket>();
   const server = createServer((socket) => {
@@ -139,15 +144,14 @@ async function broker(boot: Boot): Promise<void> {
   process.send?.({ type: "broker-owned", info: info() });
   process.on("SIGTERM", () => { void manager.closeAll().then(() => { for (const peer of peers) peer.destroy(); server.close(); }); });
   try {
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(boot.socket, resolve); });
-    await chmod(boot.socket, 0o600);
+    await listenPrivately(server, boot.socket);
     process.send?.({ type: "broker-ready", info: info() });
   } catch (error) { await manager.closeAll(); server.close(); throw error; }
 }
 
 async function parent(boot: Boot): Promise<void> {
   const child = fork(file, ["broker", boot.scopeDigest], { execArgv: ["--import", loader], detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: boot.root, LANG: "en_US.UTF-8" } });
+    env: { ...hostVariables(), PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: boot.root, LANG: "en_US.UTF-8" } });
   process.send?.({ type: "broker-spawned", pid: child.pid });
   const started = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Generated terminal broker did not become ready.")), 5000);
@@ -183,8 +187,8 @@ async function parent(boot: Boot): Promise<void> {
 
 export async function terminalPrototype(options: { holdInputAck?: boolean } = {}) {
   const runtime = await realpath(await mkdtemp(join(tmpdir(), "mt-"))), root = await realpath(await mkdtemp(join(tmpdir(), "moguri-terminal-probe-")));
-  const launches = join(root, "launches"), socket = join(runtime, "control.sock"), scopeDigest = frameDigest(["default", "generated-project", "generated-session", root]);
-  if (Buffer.byteLength(socket) >= 104) throw new Error("Generated Unix endpoint exceeds the macOS socket path bound.");
+  const launches = join(root, "launches"), socket = localEndpoint(runtime, "control.sock"), scopeDigest = frameDigest(["default", "generated-project", "generated-session", root]);
+  if (!isLocalEndpoint(socket, runtime, "control.sock")) throw new Error("Generated Unix endpoint exceeds the macOS socket path bound.");
   const connection: Connection = { socket, scopeDigest, key: randomBytes(32).toString("base64") };
   const child = fork(file, ["parent"], { execArgv: ["--import", loader], stdio: ["ignore", "ignore", "pipe", "ipc"] });
   let errors = ""; child.stderr?.on("data", (data: Buffer) => { errors = (errors + data.toString()).slice(-4096); });
@@ -213,6 +217,10 @@ export async function terminalPrototype(options: { holdInputAck?: boolean } = {}
   });
   child.send({ ...connection, root, launches, holdInputAck: options.holdInputAck } satisfies Boot);
   const command = async (pid: number): Promise<string> => {
+    if (process.platform === "win32") {
+      const named = await Promise.all([file, scopeDigest, launches].map(async (text) => (await processesWith(text)).includes(pid) ? text : ""));
+      return named.join(" ").trim();
+    }
     try { return (await promisify(execFile)("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" })).stdout; }
     catch (error) { if (isRecord(error) && error.code === 1) return ""; throw error; }
   };
@@ -224,7 +232,8 @@ export async function terminalPrototype(options: { holdInputAck?: boolean } = {}
         process.kill(brokerPid, "SIGTERM");
       }
     }
-    if (info) {
+    // On Windows the job of the broker stops its terminal with it.
+    if (info && process.platform !== "win32") {
       const processCommand = await command(info.pid);
       if (processCommand) { if (!processCommand.includes(launches)) throw new Error("Generated PTY PID identity changed; no unrelated process was signalled."); if (!await stopGroup(info.pid)) return false; }
     }
@@ -239,7 +248,7 @@ export async function terminalPrototype(options: { holdInputAck?: boolean } = {}
   catch (error) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     await parentExit;
-    if (await fallback(ownedInfo)) { await rm(runtime, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }); }
+    if (await fallback(ownedInfo)) { await removeGenerated(runtime); await removeGenerated(root); }
     throw error;
   }
   const client = clients((input) => new Promise((resolve, reject) => {
@@ -262,7 +271,7 @@ export async function terminalPrototype(options: { holdInputAck?: boolean } = {}
       } finally {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
         await parentExit;
-        if (confirmed) { await rm(runtime, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }); }
+        if (confirmed) { await removeGenerated(runtime); await removeGenerated(root); }
       }
     };
   try {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,19 +13,20 @@ import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-proto
 import { agentHarnessOf, codexAgentModelId, codexAgentModelName, defaultCodexAgentSettings, routingModelReady, type UserSettings } from "../packages/protocol/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-codex.mjs", import.meta.url));
 async function codexFixture(auth = "chatgpt") {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-codex-"));
-  const executable = join(directory, "codex"), log = join(directory, "fake-codex.log");
-  await writeFile(executable, `#!/bin/sh\nFAKE_CODEX_AUTH='${auth}' FAKE_CODEX_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const log = join(directory, "fake-codex.log");
+  const executable = generatedProgram(join(directory, "codex"), { node: fake, env: { FAKE_CODEX_AUTH: auth, FAKE_CODEX_LOG: log } });
   const fixture = await setupFixture({ platform: { codexAgent: { executable, environment: { PATH: process.env.PATH, HOME: directory } } } });
   const settings = fixture.service.controller.snapshot().settings;
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, codexAgent: { ...defaultCodexAgentSettings(), enabled: true } } }));
   const entries = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
-  return { ...fixture, log, entries, close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, log, entries, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 const modelId = codexAgentModelId("gpt-generated");
 

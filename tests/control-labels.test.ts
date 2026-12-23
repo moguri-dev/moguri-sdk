@@ -30,7 +30,7 @@ test("/ssh replaces the listed /remote command, which stays an unlisted alias", 
   assert.equal(builtinSlashClash("remote"), "ssh");
 });
 
-test("typed /autonomy, /env and /ssh map display names to the stored values", { skip: process.platform !== "darwin" }, async () => {
+test("typed /autonomy, /env and /ssh map display names to the stored values", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const autonomous = await executeSlash(sdk, fixture.sessionId, "/autonomy autonomous", "tui");

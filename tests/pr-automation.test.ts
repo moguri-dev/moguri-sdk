@@ -459,7 +459,7 @@ test("flags persist through the service across clients and restart, and pre-113 
 
 const wrapping = (request: Record<string, unknown>) => JSON.stringify(request.messages).includes("moguri-session-wrap-up");
 const resolving = (request: Record<string, unknown>) => JSON.stringify(request.messages).includes("moguri-session-follow-up trigger=\\\"conflicts\\\"");
-test("with follow-ups off, the conflict flag alone queues one bound resolution turn whose worktree is then verified", { skip: process.platform !== "darwin", timeout: ciTime(60_000) }, async () => {
+test("with follow-ups off, the conflict flag alone queues one bound resolution turn whose worktree is then verified", { timeout: ciTime(60_000) }, async () => {
   const options: GeneratedProviderOptions = { respond: (request) => {
     if (wrapping(request)) return { text: "Committed and opened https://github.com/generated/repo/pull/7 as a draft." };
     if (resolving(request)) return { text: "The features can't both be kept without your decision. I ran git merge --abort and left the conflict for you." };

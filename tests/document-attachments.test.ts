@@ -17,8 +17,9 @@ import { holdRemoteFrame } from "./fixtures/remote-frame-gate.ts";
 import { generatedDocx, generatedXlsx, generatedPdf } from "./fixtures/documents.ts";
 import { retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-state.ts";
 import { compactionFixture } from "./fixtures/compaction-service.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(25_000) };
+const mac = { timeout: ciTime(25_000) };
 function document(attachments: ReturnType<typeof fixtureAttachments>, id?: string): DocumentAttachment {
   const value = attachments.find((attachment) => attachment.kind === "document" && (!id || attachment.id === id));
   assert.ok(value?.kind === "document"); return value;
@@ -291,7 +292,7 @@ test("schema-42 migration rollback preserves ciphertext, receipts and legacy tex
   } finally { reopened?.close(); await fixture.close(); }
 });
 
-test("pinned SSH workers inspect only approved document snapshots, never source workstation paths", mac, async () => {
+test("pinned SSH workers inspect only approved document snapshots, never source workstation paths", { ...mac, ...remoteHost }, async () => {
   const fixture = await remoteFixture({ documentTool: { name: "search_document", arguments: { query: "table cell B", limit: 2 } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.probe(); await fixture.select();
@@ -305,7 +306,7 @@ test("pinned SSH workers inspect only approved document snapshots, never source 
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("policy revocation after an SSH document approval prevents snapshot reads without a Local fallback", mac, async (t) => {
+test("policy revocation after an SSH document approval prevents snapshot reads without a Local fallback", { ...mac, ...remoteHost }, async (t) => {
   const fixture = await remoteFixture({ documentTool: { name: "read_document", arguments: { section: 2, limit: 512 } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const gate = holdRemoteFrame(t, fixture.service.controller.remote, "delegate");
   try {

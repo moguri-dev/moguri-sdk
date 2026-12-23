@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, lstat, readFile, writeFile, realpath } from "node:fs/promises";
+import { lstat, readFile, writeFile, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { Value } from "typebox/value";
@@ -24,6 +25,17 @@ import { RepositorySourceCapture, sameDurableRoot, SOURCE_FRAME_BYTES, type Sour
 import type { WinddownCommitDocument } from "../../../packages/protocol/src/winddown.ts";
 import { decodeExecutionStatus } from "./execution-journal.ts";
 import type { ModelReadinessTransportRequest, ModelReadinessTransportResult } from "../../../packages/protocol/src/model-readiness-transport.ts";
+import { isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
+import { environmentValue, hostVariables } from "../../../packages/client/src/host-environment.ts";
+
+const windows = process.platform === "win32";
+/** The OpenSSH client that Windows itself installs. The one inside Git for Windows reads other paths and permissions, so it is never mixed in. */
+function sshClient(): string {
+  if (!windows) return "ssh";
+  const client = join(environmentValue(process.env, "SystemRoot") ?? "C:\\Windows", "System32", "OpenSSH", "ssh.exe");
+  if (!existsSync(client)) throw new MoguriError("ssh_start", "Remote needs the OpenSSH Client that comes with Windows. Add it in Settings > System > Optional features, then try again.", 503);
+  return client;
+}
 
 export function validateRemoteTarget(target: RemoteTarget | null): void {
   if (!target) return;
@@ -119,30 +131,30 @@ export class RemoteRuntime {
     if (this.closed && !cleanup) throw new MoguriError("remote_closed", "The Remote runtime is closed. No connection or fallback was started.", 409);
     if (!Number.isSafeInteger(frameBytes) || frameBytes < 1 || frameBytes > MAX_WORKER_FRAME) throw new MoguriError("remote_frame_limit", "The owned SSH frame limit is invalid. No connection was started.");
     const identity = await lstat(target.identityFile);
-    if (!identity.isFile() || identity.isSymbolicLink() || identity.uid !== process.getuid?.() || identity.mode & 0o077) throw new MoguriError("ssh_identity", "The selected SSH private identity must be a user-owned non-symlink regular file with mode 0600 or stricter.", 409);
+    if (!identity.isFile() || identity.isSymbolicLink() || !isUserPrivate(target.identityFile, identity)) throw new MoguriError("ssh_identity", "The selected SSH private identity must be a user-owned non-symlink regular file with mode 0600 or stricter.", 409);
     const directory = join(await realpath(this.stateDir), "remote-hosts");
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(directory, { recursive: true });
     const metadata = await lstat(directory);
-    if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077) throw new MoguriError("ssh_state", "The owned SSH pin directory is not private. Inspect its ownership/permissions; no ambient known_hosts fallback.", 409);
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(directory, metadata)) throw new MoguriError("ssh_state", "The owned SSH pin directory is not private. Inspect its ownership/permissions; no ambient known_hosts fallback.", 409);
     const knownHosts = join(directory, `${frameDigest(target)}.known-hosts`);
     const key = `[${target.host}]:${target.port} ${target.hostKey}\n`;
     try { await writeFile(knownHosts, key, { flag: "wx", mode: 0o600 }); }
     catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
       const metadata = await lstat(knownHosts);
-      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await readFile(knownHosts, "utf8") !== key) throw new MoguriError("ssh_pin", "The owned SSH pin file changed. Inspect it; verification was not disabled.", 409);
+      if (!metadata.isFile() || metadata.isSymbolicLink() || !isUserPrivate(knownHosts, metadata) || await readFile(knownHosts, "utf8") !== key) throw new MoguriError("ssh_pin", "The owned SSH pin file changed. Inspect it; verification was not disabled.", 409);
     }
     signal.throwIfAborted();
     if (this.closed && !cleanup) throw new MoguriError("remote_closed", "The Remote runtime closed during SSH identity preparation. No process was started.", 409);
-    const args = ["-T", "-F", "/dev/null", "-p", String(target.port), "-l", target.user, "-i", target.identityFile,
+    const args = ["-T", "-F", windows ? "none" : "/dev/null", "-p", String(target.port), "-l", target.user, "-i", target.identityFile,
       "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
       "-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile="${knownHosts.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`,
-      "-o", "GlobalKnownHostsFile=/dev/null", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
+      "-o", `GlobalKnownHostsFile=${windows ? "none" : "/dev/null"}`, "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
       "-o", "ControlMaster=no", "-o", "PermitLocalCommand=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none",
       "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ConnectTimeout=5",
       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
       target.host, target.command.map(quote).join(" ")];
-    const child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+    const child = spawn(sshClient(), args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...hostVariables(), PATH: process.env.PATH, HOME: process.env.HOME } });
     this.sshChildren.add(child); child.once("close", () => this.sshChildren.delete(child));
     await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
     const wire = new JsonLineChannel(child.stdout, child.stdin, false, frameBytes); let stderr = "";

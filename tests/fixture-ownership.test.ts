@@ -7,6 +7,7 @@ import { forkOwnedFixture } from "./fixtures/owned-child.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { EventStore } from "../apps/service/src/store.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { localEnvReadiness } from "../apps/service/src/host-platform.ts";
 
 const childPath = fileURLToPath(new URL("./fixtures/owned-child-events.ts", import.meta.url));
 
@@ -57,20 +58,18 @@ test("stderr is continuously drained while only its bounded tail is retained", {
   assert.equal(owned.diagnostic.length, 8192);
 });
 
-test("real Local readiness remains platform-bound outside the explicit generated Node-primitives fixture", async () => {
-  const real = await setupFixture({ nodePrimitives: false }), primitive = await setupFixture({ nodePrimitives: true });
+test("Local is ready on a qualified host and an unqualified platform still refuses it with a reason before any inference", async (t) => {
+  const fixture = await setupFixture(); t.after(fixture.close);
+  const local = () => fixture.service.controller.snapshot().capabilities.find((capability) => capability.env === "Local")!;
+  assert.deepEqual(local(), { env: "Local", ...localEnvReadiness(process.platform) });
+  assert.equal(local().ready, ["darwin", "linux", "win32"].includes(process.platform));
+  const platform = t.mock.property(process, "platform", "freebsd");
   try {
-    const realLocal = real.service.controller.snapshot().capabilities.find((capability) => capability.env === "Local")!;
-    const generated = primitive.service.controller.snapshot().capabilities.find((capability) => capability.env === "Local")!;
-    assert.equal(realLocal.ready, process.platform === "darwin");
-    if (process.platform === "linux") {
-      await assert.rejects(real.configure, { code: "env_unavailable" });
-      assert.equal(generated.ready, true); assert.match(generated.reason, /Generated Node-primitives.*not Linux release/);
-    }
-    await primitive.configure();
-    assert.equal(real.requests.length, 0); assert.equal(primitive.requests.length, 0);
-    assert.equal(real.service.controller.snapshot().capabilities.find((capability) => capability.env === "Local")?.ready, realLocal.ready);
-  } finally { try { await real.close(); } finally { await primitive.close(); } }
+    assert.equal(local().ready, false); assert.match(local().reason, /qualified on macOS, Linux and Windows only, not on freebsd/);
+    await assert.rejects(fixture.configure, { code: "env_unavailable" });
+  } finally { platform.mock.restore(); }
+  if (local().ready) await fixture.configure();
+  assert.equal(fixture.requests.length, 0);
 });
 
 test("a failed generated project admission closes already-acquired service/provider handles and removes only its own fixture", async (t) => {

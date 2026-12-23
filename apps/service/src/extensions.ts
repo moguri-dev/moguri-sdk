@@ -11,6 +11,7 @@ import { sourceRootSync } from "./repository-source.ts";
 import { assertFolderName, folderPolicy, validateProjectPath } from "./project-policy.ts";
 import type { ProjectService } from "./project-service.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { gitPath, isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
 
 interface ExtensionHost {
   snapshot(): Snapshot;
@@ -69,11 +70,11 @@ export class Extensions {
     const policyDigest = digest(JSON.stringify([snapshot.profileId, snapshot.policy, snapshot.settings.permissionRevision,
       this.host.projects().configuration(source.id), this.host.projects().configuration(destination.id)]));
     const signal = AbortSignal.timeout(15000);
-    const git = (args: string[]) => runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--literal-pathspecs", ...args], {
+    const git = (args: string[]) => runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", NO_HOOKS, "--literal-pathspecs", ...args], {
       cwd: source.path, signal, label: "Read exact committed marketplace catalog", maxBytes: 256 * 1024, timeoutMs: 15000,
-      env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+      env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(), GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
     });
-    if ((await git(["rev-parse", "--path-format=absolute", "--show-toplevel"])).trim() !== source.path) throw new MoguriError("marketplace_root", "The catalog must belong to this exact registered repository root. No parent checkout was used.", 409);
+    if (gitPath((await git(["rev-parse", "--path-format=absolute", "--show-toplevel"])).trim()) !== source.path) throw new MoguriError("marketplace_root", "The catalog must belong to this exact registered repository root. No parent checkout was used.", 409);
     const tree = await git(["ls-tree", "-z", input.commit, "--", input.path]);
     if (!tree.startsWith("100644 blob ") && !tree.startsWith("100755 blob ") || tree.split("\0").filter(Boolean).length !== 1) throw new MoguriError("marketplace_source", "Select one exact committed regular catalog file, never a symlink or working-tree substitute.", 409);
     const content = await git(["show", `${input.commit}:${input.path}`]);

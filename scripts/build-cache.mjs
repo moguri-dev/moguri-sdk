@@ -9,6 +9,13 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 // The worker image installs the SDK's own locked runtime dependencies. Published packages carry no package-lock.json,
 // so the build copies both manifests into dist/worker-image/ and packaging helpers read them from there.
 const workerManifests = { "package.json": "dist/worker-image/package.json", "package-lock.json": "dist/worker-image/package-lock.json" };
+/** The worker image installs public packages only, without a registry token, so its bundles carry the decision package inside them. */
+export const inlineDecision = {
+  name: "inline-decision-package",
+  setup(context) {
+    context.onResolve({ filter: /^@moguri-dev\/decision(?:\/|$)/ }, ({ path }) => ({ path: fileURLToPath(import.meta.resolve(path)) }));
+  },
+};
 /** Absolute source of a worker-image input, resolved inside the SDK package rather than the caller's working directory. */
 export const sdkSource = (path) => join(packageRoot, workerManifests[path] ?? path);
 export const cacheImports = {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
-import { lstat, open, realpath, statfs } from "node:fs/promises";
+import { lstat, realpath, statfs } from "node:fs/promises";
 import os from "node:os";
 import { dirname, isAbsolute, normalize } from "node:path";
 import { gte, valid } from "semver";
@@ -20,6 +20,7 @@ import {
 } from "../../../packages/protocol/src/model-readiness.ts";
 import { Value } from "typebox/value";
 import { runProgram } from "./program.ts";
+import { openNoFollow } from "../../../packages/client/src/private-files.ts";
 
 export type { ModelReadinessCollectionInput } from "../../../packages/protocol/src/model-readiness.ts";
 
@@ -318,7 +319,7 @@ export function createNodeReadinessFileSystem(): ReadinessFileSystem {
         if (metadata.size > BigInt(Number.MAX_SAFE_INTEGER)) return unavailableFile("file-size-unrepresentable");
         if (options.hash && metadata.size > BigInt(options.maxHashBytes)) return unavailableFile("executable-identity-size-limit");
         assertSignal(options.signal);
-        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK);
         try {
           assertSignal(options.signal);
           const initial = await abortable(file.stat({ bigint: true }), options.signal), original = metadataKey(metadata);

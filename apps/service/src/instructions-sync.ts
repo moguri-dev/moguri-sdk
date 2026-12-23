@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import {  } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +8,8 @@ import { globalFile, readGlobalFile, textDigest, writeGlobalFile } from "./globa
 import { runProgram } from "./program.ts";
 import { repositoryUrl } from "./project-clone.ts";
 import type { EventStore } from "./store.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
+import { NO_HOOKS, NO_PROMPT } from "./git-isolation.ts";
 
 const CHECK_INTERVAL_MS = 30 * 60_000;
 const sameSource = (a: InstructionsSource | null | undefined, b: InstructionsSource | null | undefined) =>
@@ -71,11 +73,11 @@ export class InstructionsSync {
     return done;
   }
   private async check(source: InstructionsSource, path: string, signal: AbortSignal): Promise<void> {
-    const directory = await mkdtemp(join(tmpdir(), "moguri-instructions-"));
+    const directory = await makePrivateTemporary(join(tmpdir(), "moguri-instructions-"));
     // The user's own Git configuration supplies credentials; nothing may prompt, and only network transports are allowed.
-    const git = (...args: string[]) => runProgram("git", ["--no-pager", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", ...args], {
+    const git = (...args: string[]) => runProgram("git", ["--no-pager", "--literal-pathspecs", "-c", NO_HOOKS, "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", ...args], {
       cwd: directory, signal, label: "Instructions repository", timeoutMs: 60_000, maxBytes: 512 * 1024,
-      env: { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/usr/bin/false", GIT_SSH_COMMAND: "ssh -oBatchMode=yes -oConnectTimeout=20",
+      env: { ...NO_PROMPT, GIT_SSH_COMMAND: "ssh -oBatchMode=yes -oConnectTimeout=20",
         ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}) },
     });
     try {
@@ -106,7 +108,7 @@ export class InstructionsSync {
       }
       if (previous?.commit !== next.commit || previous.digest !== next.digest) this.global.commit([{ event_type: "application.instructions_synced", profile_id: GLOBAL_PROFILE_ID, payload: next }]);
       this.last = next;
-    } finally { await rm(directory, { recursive: true, force: true }); }
+    } finally { await removeTree(directory); }
   }
   async close(): Promise<void> {
     this.closed = true; clearInterval(this.timer);

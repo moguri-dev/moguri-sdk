@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { MoguriError, type GitPushMethod } from "../../../packages/protocol/src/index.ts";
 import { runProgram } from "./program.ts";
 import { gitUpstreamRemote } from "./project-git.ts";
+import { hostVariables } from "../../../packages/client/src/host-environment.ts";
 
 interface RemoteAddress { scheme: "ssh" | "https"; host: string; path: string }
 /** One configured push destination: the text in the repository's configuration, what Git resolves it to, and whether it is an explicit `pushurl`. */
@@ -68,8 +69,8 @@ export function pushConfiguration(method: GitPushMethod, remotes: ReadonlyArray<
 function readRemotes(root: string): PushRemote[] {
   const git = (args: string[], okCodes: number[] = []) => {
     try {
-      return execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, encoding: "utf8", timeout: 5000, maxBuffer: 256 * 1024, stdio: ["ignore", "pipe", "ignore"],
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: "0" } });
+      return execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, encoding: "utf8", timeout: 5000, maxBuffer: 256 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+        env: { ...hostVariables(), PATH: process.env.PATH, HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: "0" } });
     } catch (error) {
       if (error instanceof Error && "status" in error && typeof error.status === "number" && okCodes.includes(error.status)) return "";
       throw error;

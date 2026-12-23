@@ -1,6 +1,5 @@
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import {
@@ -93,8 +92,9 @@ import { TieredKnowledge } from "./knowledge.ts";
 import { isKnowledgeCommand, isKnowledgeQuery } from "../../../packages/protocol/src/knowledge.ts";
 import { Extensions } from "./extensions.ts";
 import { HookDefinitionSchema, isExtensionCommand, isExtensionQuery } from "../../../packages/protocol/src/extensions.ts";
-import { parse } from "../../../packages/protocol/src/core.ts";
+import { insideHostPath, parse } from "../../../packages/protocol/src/core.ts";
 import { GitHubWorkflows, type GitHubWorkflowOptions } from "./github-workflows.ts";
+import { RepositoryCreator } from "./repository-creation.ts";
 import { GitTools } from "./git-tools.ts";
 import { LinearWorkflows, type LinearWorkflowOptions } from "./linear-workflows.ts";
 import { isGithubCommand, isGithubQuery } from "../../../packages/protocol/src/github-workflows.ts";
@@ -149,6 +149,7 @@ import { isArtifactLibraryQuery } from "../../../packages/protocol/src/artifact-
 import { artifactLibrary } from "./artifact-library.ts";
 import { ToolSuggestionAutomation } from "./tool-suggestion-automation.ts";
 import { tools as builtinTools } from "./tools.ts";
+import { canonicalPathSync, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 type MemoryReference = { sessionId: string } | { projectId: string; workspaceId?: string };
 interface MemoryContext {
@@ -188,6 +189,7 @@ export interface PlatformHost {
     Promise<{ effects: { root: string; path: string; currentDigest: string | null; backupDigest: string | null }[]; operationSettled: boolean; diagnostic: string }>;
   commandQuery?(query: QueuedCommandQuery): QueuedCommandResponse;
   routingModes?(sessionId: string): import("../../../packages/protocol/src/index.ts").KupoModeAvailability[];
+  routingDecisionModels?(): import("../../../packages/protocol/src/index.ts").KupoDecisionModelsResponse;
   routingOptions?(sessionId: string, options?: import("../../../packages/protocol/src/index.ts").ModelOptions): import("../../../packages/protocol/src/index.ts").KupoOptionsReport;
   modelReadiness?(query: import("../../../packages/protocol/src/model-readiness.ts").ModelReadinessQuery |
     import("../../../packages/protocol/src/model-readiness.ts").ModelRuntimePreviewQuery |
@@ -323,6 +325,7 @@ export class PlatformRuntime {
   readonly github: GitHubWorkflows;
   readonly myWork: MyWorkRuntime;
   readonly gitTools: GitTools;
+  readonly repositoryCreator: RepositoryCreator;
   readonly linear: LinearWorkflows;
   readonly askMoguri: AskMoguri;
   readonly engagement: Engagement;
@@ -382,7 +385,7 @@ export class PlatformRuntime {
       compatible: (entry) => this.extensions.assertCompatible(entry) }, options.skillGateway);
     this.skillAdmissions = new SkillAdmissions(store, this.skills, {
       snapshot: () => this.snapshot(), events: host.events, commit: host.commit,
-      root: (session) => sourceRootSync(realpathSync(this.managed.filesystem(session).root)),
+      root: (session) => sourceRootSync(canonicalPathSync(this.managed.filesystem(session).root)),
       policy: (session) => session.controls.env === "Remote" ? this.sessions.projects.values(session.projectId) : this.managed.filesystem(session).settings,
       remote: host.remoteSkill,
     });
@@ -649,6 +652,7 @@ export class PlatformRuntime {
         github: { ...navigation.source, expectedDigest: digest } }, finish),
     }, options.github?.now);
     this.gitTools = new GitTools(this.github);
+    this.repositoryCreator = new RepositoryCreator({ runProgram: options.github?.runProgram, timeoutMs: options.github?.writeTimeoutMs });
     this.linear = new LinearWorkflows(store, workflowHost, this.workspace.integrations, options.linear);
     this.activity = new ChatActivity({
       snapshot: () => this.snapshot(), events: host.events,
@@ -695,10 +699,10 @@ export class PlatformRuntime {
     if (session.controls.env !== "Local") throw new MoguriError("checkpoint_transport", "This workspace snapshot transport is explicitly Local-only; no controller fallback.", 409);
     if (session.repositories) return session.repositories.map((repository) => {
       const project = this.managed.project(session, repository.projectId);
-      return { binding: sourceRootSync(realpathSync(project.path)), repositoryId: project.id, denied: folderPolicy(this.sessions.projects.values(project.id)).denied };
+      return { binding: sourceRootSync(canonicalPathSync(project.path)), repositoryId: project.id, denied: folderPolicy(this.sessions.projects.values(project.id)).denied };
     });
     const filesystem = this.managed.filesystem(session);
-    return [{ binding: sourceRootSync(realpathSync(filesystem.root)), repositoryId: filesystem.project?.id ?? null, denied: folderPolicy(filesystem.settings).denied, home: !filesystem.project }];
+    return [{ binding: sourceRootSync(canonicalPathSync(filesystem.root)), repositoryId: filesystem.project?.id ?? null, denied: folderPolicy(filesystem.settings).denied, home: !filesystem.project }];
   }
   private async mcpRemotePreview(sessionId: string, serverId: string) {
     const session = this.session(sessionId), scope = this.host.remoteMcpScope(session), server = this.server(serverId, session.projectId);
@@ -934,7 +938,7 @@ ${SCRIPT_REVIEW_GUIDANCE}
 Moguri is the local-first AI coding application hosting this conversation. Its OpenTUI/React TUI and Electron/React desktop share one local service and SDK. Execution Env does not identify which client is attached.
 Sources: https://github.com/moguri-dev/moguri (desktop), https://github.com/moguri-dev/moguri-tui (TUI/CLI)
 Setup guide: https://github.com/moguri-dev/moguri/blob/main/docs/setup.md
-Current qualification is a macOS arm64 beta, not a completed milestone. Installs: release DMG; brew install --cask mbianchidev/tap/moguri (app) or brew install mbianchidev/tap/moguri-tui (TUI/CLI; pick one); GitHub Packages npm (read:packages token). Invent no npmjs package, other channel or Linux/Windows support.
+A macOS arm64 beta, not a completed milestone; Linux runs the service only. Installs: release DMG; brew install --cask mbianchidev/tap/moguri (app) or brew install mbianchidev/tap/moguri-tui (TUI/CLI; pick one); GitHub Packages npm (read:packages token). Invent no npmjs package, other channel or Windows support.
 TUI source setup, from a moguri-tui checkout: Node.js >=26.4 <27 (pinned 26.15.1), npm >=11.20; npm ci; npm run build; npm start -- --project /absolute/path/to/project (optional flag). npm start -- --help shows options; an installed package exposes moguri [tui]. npm run desktop in a moguri checkout starts the other client.
 TUI keys: Enter sends, Shift+Enter inserts a newline, Cmd/Ctrl+Enter holds without starting a turn (by default it starts after the current turn), Shift+Cmd/Ctrl+Enter sends now. Ctrl+L starts explicit Copilot sign-in; Ctrl+M selects a model. Configured local models are a separate option. Setup facts don't authorize sign-in or installation.
 User commands: fenced bash, cd <dir> && first if needed; say so.
@@ -1022,7 +1026,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
   }
   private async scripts(projectId?: string | null) {
     const directory = join(this.stateDir, "approved-scripts");
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(directory, { recursive: true });
     const snapshot = this.snapshot();
     const entries = scriptEntries(snapshot.registry, projectId ?? null).filter((entry) => !entry.ownerPluginId || snapshot.registry.some((plugin) => plugin.id === entry.ownerPluginId && plugin.enabled));
     for (const entry of entries) this.extensions.assertCompatible(entry);
@@ -1097,6 +1101,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (query.type === "routing.modes") {
       if (!this.host.routingModes) throw new MoguriError("routing_authority", "This host has no qualified shared mode reader. No eligibility was guessed.", 409);
       return { type: "routing.modes", modes: this.host.routingModes(query.sessionId) };
+    }
+    if (query.type === "routing.decision-models") {
+      if (!this.host.routingDecisionModels) throw new MoguriError("routing_authority", "This host has no shared decision model reader. No model was guessed.", 409);
+      return this.host.routingDecisionModels();
     }
     if (query.type === "routing.options") {
       if (!this.host.routingOptions) throw new MoguriError("routing_authority", "This host has no shared pool-control reader. No working window or effort was guessed.", 409);
@@ -1229,7 +1237,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
         const workingRoot = session?.projectId ? this.managed.project(session).path : session && homeWorkspace(session) ?
           server ? this.managed.filesystem(session).root : session.homeRoot!.root : undefined;
         const root = workingRoot ?? join(this.stateDir, "gateway-workspace");
-        if (!workingRoot) await mkdir(root, { recursive: true, mode: 0o700 });
+        if (!workingRoot) await makePrivateDirectory(root, { recursive: true });
         const tools = (await this.gateway.tools(server, root, AbortSignal.timeout(20_000), await this.scripts(session?.projectId), session?.id))
           .filter((tool) => server !== null || Boolean(session?.projectId) || tool.name === "fetch_page" || Boolean(session) && isBrowserTool(tool.name) ||
             tool.name.startsWith("script.") && Boolean(session) && homeWorkspace(session!))
@@ -1673,7 +1681,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       const prepared = await prepareProjectClone(command.repository, command.path, originalPolicy.revision, finish.intent);
       const intent = { ...prepared, leaseRoots: [...new Set([prepared.path, ...this.snapshot().projects.map((project) => project.path),
         ...this.snapshot().managedWorkspaces.filter((workspace) => workspace.status !== "removed").map((workspace) => workspace.path)]
-        .filter((root) => root === prepared.path || prepared.path.startsWith(`${root}/`)))] };
+        .filter((root) => insideHostPath(prepared.path, root)))] };
       let jobId: string | undefined;
       const current = () => {
         if (this.snapshot().policy.revision !== intent.policyRevision || !this.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("clone_policy_changed", "Local clone policy changed. Original effects must be inspected; nothing was replayed.", 409);
@@ -2082,7 +2090,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     }
     const workingRoot = project?.path ?? (homeWorkspace(session) ? server ? this.managed.filesystem(session).root : session.homeRoot!.root : undefined);
     const root = workingRoot ?? join(this.stateDir, "gateway-workspace");
-    if (!workingRoot) await mkdir(root, { recursive: true, mode: 0o700 });
+    if (!workingRoot) await makePrivateDirectory(root, { recursive: true });
     return this.gateway.operate({ action: "call", server, root, tool: String(args.tool), arguments: input, schemaDigest: String(args.schemaDigest), prepared,
       ...(serverId === "builtin" && args.tool === "fetch_page" ? { webAccess } : {}), scripts: await this.scripts(project?.id) }, signal, session.id, guard);
   }

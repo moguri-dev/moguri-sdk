@@ -11,6 +11,7 @@ test("the shared work rule starts linked sessions and only asks for missing proj
   assert.match(MOGURI_HARNESS_WORK_RULES, /never edit another repository/);
   assert.match(MOGURI_HARNESS_WORK_RULES, /start_project_session/);
   assert.match(MOGURI_HARNESS_WORK_RULES, /only when that tool says the project is not in Moguri/);
+  assert.match(MOGURI_HARNESS_WORK_RULES, /create_repository tool of the moguri_session MCP server, not with gh repo create/);
   assert.equal(harnessSessionTool(harnessSessionCallName("wait_session")), "wait_session");
   for (const name of ["wait_session", "mcp__moguri_session__run_command", "mcp__other__wait_session", "mcp__moguri_session__toString"]) assert.equal(harnessSessionTool(name), null);
 });
@@ -36,7 +37,7 @@ for (const harness of Object.keys(harnesses) as Harness[]) {
       assert.equal(task.text, "Generated linked task."); assert.equal(task.origin.actor, "model");
       assert.deepEqual(parent.messages.filter((message) => message.role === "tool" && message.toolCalls?.[0]?.name.startsWith("mcp__moguri_session__")).map((message) => message.outcome), ["completed", "completed"]);
       if (fixture.kind === "claude") assert.deepEqual((await fixture.log()).find((entry) => entry.tools),
-        { tools: ["start_project_session", "wait_session", "session_context", "session_watch", "session_control"], unapproved: { text: "Moguri did not approve this exact call. Nothing was run.", isError: true } });
+        { tools: ["start_project_session", "wait_session", "session_context", "session_watch", "session_control", "create_repository"], unapproved: { text: "Moguri did not approve this exact call. Nothing was run.", isError: true } });
       if (fixture.kind === "codex") assert.equal((await fixture.log()).find((entry) => entry.foreign)?.foreign, "decline");
     } finally { await fixture.close(); }
   });

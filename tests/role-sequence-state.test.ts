@@ -8,7 +8,7 @@ import { candidateGenerationFixture } from "./fixtures/candidate-generation-api.
 import { retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-state.ts";
 import { roleSequenceFixture } from "./fixtures/role-sequence-api.ts";
 
-test("schema-31 role-marker rollback preserves generation bytes; the current upgrade rekeys only its exact recorded result", { skip: process.platform !== "darwin" }, async () => {
+test("schema-31 role-marker rollback preserves generation bytes; the current upgrade rekeys only its exact recorded result", async () => {
   const f = await candidateGenerationFixture(undefined, { legacyCandidateJournal: true }); let opened: EventStore | undefined;
   try {
     const generated = await f.generate(), result = await f.settled(generated.id);

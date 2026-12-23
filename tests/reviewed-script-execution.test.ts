@@ -10,7 +10,7 @@ import { executeTool } from "../apps/service/src/tools.ts";
 import type { ScriptExecution } from "../packages/protocol/src/script-reviews.ts";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { groupExists, stopGroup } from "../apps/service/src/supervisor.ts";
+import { groupExists, stopGroup } from "../apps/service/src/process-tree.ts";
 import { waitFor } from "./fixture.ts";
 import { existsSync } from "node:fs";
 import { ciTime } from "./fixtures/time-scale.ts";

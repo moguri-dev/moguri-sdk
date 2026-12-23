@@ -12,6 +12,8 @@ import { defaultNotificationWav, MoguriSdk, PROTOCOL_VERSION } from "../packages
 import { setupFixture } from "./fixture.ts";
 import { readPrivateServiceFile, ServiceFileChanged, ServiceFileDisappeared } from "../packages/client/src/service-files.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { macOnly } from "./fixtures/mac-only.ts";
+import { windowsOnly } from "./fixtures/windows.ts";
 
 for (const replacement of [false, true]) test(`an original service registry unlinked after open is disappeared${replacement ? " even when another registry replaces it" : ""}, never adopted or deleted`, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-opened-registry-")), path = join(directory, "connection.json");
@@ -33,6 +35,23 @@ for (const replacement of [false, true]) test(`an original service registry unli
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await rm(directory, { recursive: true, force: true }); }
 });
 
+for (const removed of [true, false]) test(`a registry Windows refuses to open is ${removed ? "missing once its removal finishes" : "still reported when the refusal lasts"}`, windowsOnly, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "moguri-generated-refused-registry-")), path = join(directory, "connection.json");
+  await writeFile(path, "Generated registry being removed.\n", { mode: 0o600 });
+  const open = fsPromises.open.bind(fsPromises);
+  let refused = 0;
+  try {
+    t.mock.method(fsPromises, "open", async (...args: Parameters<typeof open>) => {
+      if (args[0] !== path) return open(...args);
+      if (++refused === 2 && removed) await unlink(path);
+      throw Object.assign(new Error("Generated refusal."), { code: "EPERM" });
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(() => readPrivateServiceFile(path), { code: removed ? "ENOENT" : "EPERM" });
+    assert.ok(refused > 1);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test("a registry whose unlink is still in progress is disappeared, not changed", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-unlinking-registry-")), path = join(directory, "connection.json");
   await writeFile(path, "Generated registry being removed.\n", { mode: 0o600 });
@@ -51,17 +70,19 @@ test("a registry whose unlink is still in progress is disappeared, not changed",
 test("discovery rereads a writer lock that changed while it was being inspected instead of failing", async (t) => {
   const fixture = await setupFixture(), directory = join(fixture.directory, "state"), lockPath = join(directory, "service.lock");
   const lstat = fsPromises.lstat.bind(fsPromises);
-  let rewrites = 0;
+  // Windows also looks at the path before and after opening it, so only every third look is the final check of a read.
+  const looks = process.platform === "win32" ? 3 : 1;
+  let rewrites = 0, seen = 0;
   try {
     const lock = await readFile(lockPath, "utf8"), canonical = await fsPromises.realpath(lockPath);
     // Rewrite the same bytes during the first two reads, as an owner finishing its write would.
     t.mock.method(fsPromises, "lstat", async (...args: Parameters<typeof lstat>) => {
-      if ((args[0] === lockPath || args[0] === canonical) && rewrites < 2) { rewrites++; await new Promise((resolve) => setTimeout(resolve, 5)); await writeFile(lockPath, lock); }
+      if ((args[0] === lockPath || args[0] === canonical) && ++seen % looks === 0 && rewrites < 2) { rewrites++; await new Promise((resolve) => setTimeout(resolve, 5)); await writeFile(lockPath, lock); }
       return lstat(...args);
     });
     syncBuiltinESMExports();
     await assert.rejects(() => readPrivateServiceFile(lockPath), ServiceFileChanged);
-    rewrites = 0;
+    rewrites = seen = 0;
     assert.deepEqual(await ensureConnection({ stateDir: directory, servicePath: resolve("tests/fixtures/startup-failure.mjs") }), fixture.service.connection);
     assert.equal(rewrites, 2);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await fixture.close(); }
@@ -179,7 +200,7 @@ test("competing cold-start clients wait for the same authenticated service even 
   }
 });
 
-test("Finder-style service startup preserves the original PATH and exposes standard macOS tools without forwarding ambient values", { skip: process.platform !== "darwin" }, async () => {
+test("Finder-style service startup preserves the original PATH and exposes standard macOS tools without forwarding ambient values", macOnly("Finder starts apps without the Homebrew tool folders"), async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-launch-path-"));
   const previousPath = process.env.PATH, previousValue = process.env.MOGURI_GENERATED_UNFORWARDED;
   let connection: Awaited<ReturnType<typeof ensureConnection>> | undefined;

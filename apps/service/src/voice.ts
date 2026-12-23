@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { discoverVoiceModels, expandHome } from "./voice-discovery.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { access, lstat, mkdir, open, readFile, rename, stat, statfs, unlink } from "node:fs/promises";
+import { access, lstat, open, readFile, stat, statfs, unlink } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { openSpeechStream, startSpeechServer, type SpeechStream } from "./speech
 import { defaultTranscribeHost, loadTranscribeModel, openTranscribeStream, probeTranscribeModel } from "./transcribe-stream.ts";
 import { inspectVoiceModel, modelFingerprint } from "./voice-models.ts";
 import { validateSpeechWav } from "../../../packages/protocol/src/audio.ts";
+import { isUserOwned, makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 export const NEMOTRON_MODEL = {
   id: "nvidia/nemotron-3.5-asr-streaming-0.6b",
@@ -99,7 +100,7 @@ export class LocalDictation {
       model: { source: active.source, runtime: active.runtime, name: active.name, sha256: active.sha256, trust,
         ...(external ? { path: active.path, architecture: active.architecture } : {}), ...(changed ? { observedSha256: cached.digest } : {}) },
       transcribeReady,
-      diagnostic: !runtimeReady ? active.runtime === "nemo-speech" ? "Install the pinned local NeMo-Speech.cpp runtime. No cloud fallback is used." : "Install the pinned local transcribe.cpp runtime. No cloud fallback is used." :
+      diagnostic: !runtimeReady ? process.platform === "win32" ? "Voice is unsupported on Windows: its local speech runtimes are not qualified there yet. No cloud fallback is used." : active.runtime === "nemo-speech" ? "Install the pinned local NeMo-Speech.cpp runtime. No cloud fallback is used." : "Install the pinned local transcribe.cpp runtime. No cloud fallback is used." :
         external && trust === "missing" ? `The trusted model file is missing at ${active.path}. Moguri never deletes it; restore it or choose another model in Settings / Voice.` :
         external && trust === "changed" ? `The trusted model file changed${changed ? ` (SHA-256 is now ${short(cached.digest)}, trusted ${short(active.sha256)})` : " size"}. Review and trust it again in Settings / Voice (or moguri dictate model inspect) before dictating.` :
         !modelReady ? "Download the Nemotron model once after accepting its license. Recording never downloads it implicitly." :
@@ -115,9 +116,9 @@ export class LocalDictation {
     modelOperations.set(lock, token);
     let file: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      await mkdir(dirname(this.modelPath), { recursive: true, mode: 0o700 });
+      await makePrivateDirectory(dirname(this.modelPath), { recursive: true });
       const directory = await lstat(dirname(this.modelPath));
-      if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid?.()) throw new MoguriError("speech_model_directory", "Speech models require an actual owned directory, not a symlink or another user's files.");
+      if (!directory.isDirectory() || directory.isSymbolicLink() || !isUserOwned(dirname(this.modelPath), directory)) throw new MoguriError("speech_model_directory", "Speech models require an actual owned directory, not a symlink or another user's files.");
       try { file = await open(lock, "wx", 0o600); }
       catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
@@ -153,7 +154,7 @@ export class LocalDictation {
     let metadata;
     try { metadata = await lstat(path); }
     catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return; throw error; }
-    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.()) throw new MoguriError("speech_model_owner", "The exact managed model/staging file is not an owned regular file. No external file was removed.", 409);
+    if (!metadata.isFile() || metadata.isSymbolicLink() || !isUserOwned(path, metadata)) throw new MoguriError("speech_model_owner", "The exact managed model/staging file is not an owned regular file. No external file was removed.", 409);
     await unlink(path);
   }
   async removeManaged(signal: AbortSignal, owner: VoiceModelOwner): Promise<{ removed: true; modelId: string }> {
@@ -170,7 +171,7 @@ export class LocalDictation {
     return this.modelOperation(owner, signal, () => this.install(signal, progress));
   }
   private async install(signal: AbortSignal, progress: (message: string) => void): Promise<{ installed: boolean; modelId: string }> {
-    await mkdir(dirname(this.modelPath), { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(dirname(this.modelPath), { recursive: true });
     const info = await statfs(dirname(this.modelPath));
     if (info.bavail * info.bsize < this.model.bytes * 2) throw new MoguriError("speech_disk", "Free at least twice the model download size before installing it.");
     if ((await this.status()).modelReady) {
@@ -205,7 +206,7 @@ export class LocalDictation {
       if (bytes !== this.model.bytes || (await file.stat()).size !== bytes || hash.digest("hex") !== this.model.sha256) throw new MoguriError("speech_integrity", "Model size or SHA-256 did not match NVIDIA's pinned artifact. Nothing was installed.");
       signal.throwIfAborted();
       await file.sync(); await file.close();
-      await rename(temporary, this.modelPath);
+      await replaceFile(temporary, this.modelPath);
       this.digests.delete(this.modelPath);
       return { installed: true, modelId: this.model.id };
     } finally {
@@ -339,7 +340,7 @@ export class LocalDictation {
       signal.throwIfAborted();
       if (active.stopping) throw new MoguriError("speech_stopped", "Recording was stopped before microphone startup. No audio was captured and the draft is unchanged.", 409);
       const args = [...(this.options.prefixArgs ?? []), ...(source === "microphone" ? [] : ["--quiet"]), "transcribe", ...(source === "microphone" ? ["--live"] : [source]), "--model", model.path, "--format", "text", ...(language === "auto" ? [] : ["--language", language]), "--backend", settings.backend];
-      const child = spawn(this.executable, args, { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1" } });
+      const child = spawn(this.executable, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1" } });
       active.child = child;
       const chunks: Buffer[] = [];
       let diagnostic = Buffer.alloc(0);

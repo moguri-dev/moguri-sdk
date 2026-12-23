@@ -59,7 +59,7 @@ test("complete future reviews must fit the explicitly selected pool window in ev
   }
 });
 
-test("Kupo rejects manual effort without mutation and chooses supported thinking while preserving its exact window", { skip: process.platform !== "darwin" }, async () => {
+test("Kupo rejects manual effort without mutation and chooses supported thinking while preserving its exact window", async () => {
   const fixture = await setupFixture({ responseMode: "text", maxOutputTokens: 512, contextWindow: 32768, reasoning: true });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -103,7 +103,7 @@ test("SDK pool-control review is bound to the exact session and never starts inf
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("103-compatible history upgrades without ciphertext changes and retained Kupo effort needs explicit clearing before dispatch", { skip: process.platform !== "darwin" }, async () => {
+test("103-compatible history upgrades without ciphertext changes and retained Kupo effort needs explicit clearing before dispatch", async () => {
   const fixture = await setupFixture({ reasoning: true, contextWindow: 32768, maxOutputTokens: 512, responseMode: "text" });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let reopened: Awaited<ReturnType<typeof startService>> | undefined, live: MoguriSdk | undefined;

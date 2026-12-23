@@ -6,8 +6,9 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
 import { runProgram } from "../apps/service/src/program.ts";
 import { digest } from "../apps/service/src/store.ts";
+import { posixModes } from "./fixtures/windows.ts";
 
-test("unsupported special permission bits produce honest capture diagnostics rather than a lossy restore target", async () => {
+test("unsupported special permission bits produce honest capture diagnostics rather than a lossy restore target", posixModes, async () => {
   const f = await setupFixture({ responseMode: "text" }), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     await chmod(join(f.project, "fixture.txt"), 0o4755);

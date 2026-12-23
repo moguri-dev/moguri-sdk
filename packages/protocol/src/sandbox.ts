@@ -2,7 +2,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { CandidatePatchSchema } from "./candidates.ts";
 import type { CapabilityJob } from "./platform.ts";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 import { SessionRepositorySchema } from "./repository-roots.ts";
 import type { CheckpointCaptureSource } from "./checkpoint-transports.ts";
 import { SandboxVersionSchema, SandboxSetupCommandSchema, SandboxSetupQuerySchema, type SandboxSetupResponse, type SandboxNetworkScope } from "./sandbox-management.ts";
@@ -44,7 +44,7 @@ export type SandboxRepository = Static<typeof SandboxRepositorySchema>;
 export function sandboxRepositories(value: unknown): SandboxRepository[] {
   if (!Value.Check(SandboxRepositoriesSchema, value) || new Set(value.map((entry) => entry.projectId)).size !== value.length ||
     new Set(value.map((entry) => entry.directory)).size !== value.length || value.some((entry) => entry.guestRoot !== `/workspace/${entry.directory}` ||
-      !entry.root.root.startsWith("/") || !entry.root.root.isWellFormed() || /[\0\r\n]/.test(entry.root.root))) {
+      !isHostPath(entry.root.root) || !entry.root.root.isWellFormed() || /[\0\r\n]/.test(entry.root.root))) {
     throw new MoguriError("sandbox_repository_history", "Native group history lost its exact captured repository or private-directory mapping. No first root or replacement was inferred.", 409);
   }
   return structuredClone(value);
@@ -156,7 +156,7 @@ export function projectSandboxPublication(previous: SandboxPublication | undefin
   }
   const relative = (name: string) => name.isWellFormed() && !name.startsWith("/") && !/[\\\u0000-\u001f\u007f]/.test(name) && !name.split("/").some((part) => !part || part === "." || part === "..");
   const prefix = (before: string[], after: string[]) => before.length <= after.length && before.every((name, index) => name === after[index]);
-  if (!next.root.startsWith("/") || !next.root.isWellFormed() || /[\0\r\n]/.test(next.root) || !next.paths.every(relative) ||
+  if (!isHostPath(next.root) || !next.root.isWellFormed() || /[\0\r\n]/.test(next.root) || !next.paths.every(relative) ||
     new Set(next.paths.map((path) => path.normalize("NFC").toLowerCase())).size !== next.paths.length ||
     !prefix(next.attemptedPaths, next.paths) || !prefix(next.publishedPaths, next.attemptedPaths) ||
     next.createdDirectories.some((path) => !relative(path) || !next.paths.some((file) => file.startsWith(`${path}/`)))) fail("Native publication path, root or effect ordering changed.");

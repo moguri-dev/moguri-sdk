@@ -12,6 +12,7 @@ import { frameDigest } from "../../apps/service/src/worker-wire.ts";
 import { TERMINAL_FRAME_BYTES, TerminalOwnerInfoSchema, TerminalInspectSchema, TerminalReadSchema, type TerminalRequestInput } from "../../apps/service/src/terminal-protocol.ts";
 import { createSshTarget } from "./ssh-target.ts";
 import type { RemoteConsoleInit } from "./remote-terminal-wire.ts";
+import { shellTerminal } from "./generated-program.ts";
 
 const common = { format: "moguri-private-remote-console" as const, version: 1 as const };
 const PrivateOwnerInfo = Type.Object({ ...TerminalOwnerInfoSchema.properties, owner: PreparedTerminalOwnerSchema }, { additionalProperties: false });
@@ -121,7 +122,7 @@ export async function remoteConsoleFixture(options: { remote?: boolean } = {}) {
       const attached = parse(Attached, result.value);
       return { peer: result.peer, info: attached.info, frontPid: attached.frontPid };
     };
-    const launch = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_REMOTE_CONSOLE_READY\\n'; pwd; exec cat"] };
+    const launch = shellTerminal("printf 'GENERATED_REMOTE_CONSOLE_READY\\n'; pwd; exec cat");
     const terminal = (): TerminalState => {
       const id = randomUUID(), binding = intent.binding;
       return { id, sessionId: binding.sessionId, projectId: binding.projectId, workspaceId: null, title: "Generated private SSH console", pid: null,

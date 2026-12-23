@@ -4,7 +4,7 @@ import { executeSlash, isRecord, ModelRuntimePreviewSchema, MoguriSdk, parse } f
 import { join } from "node:path";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
-import { configureGeneratedReadiness, generatedReviewedReadinessCollector } from "./fixtures/model-readiness.ts";
+import { configureGeneratedReadiness, generatedReviewedReadinessCollector, generatedPath } from "./fixtures/model-readiness.ts";
 
 test("a real user reviews exact runtime bytes once before required readiness can observe a generated version", async () => {
   let admittedVersions = 0;
@@ -16,7 +16,7 @@ test("a real user reviews exact runtime bytes once before required readiness can
   } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const runtime = { kind: "llama-cpp" as const, executablePath: "/generated/readiness/llama-cli", modelPath: "/generated/readiness/model.gguf" };
+    const runtime = { kind: "llama-cpp" as const, executablePath: generatedPath("readiness/llama-cli"), modelPath: generatedPath("readiness/model.gguf") };
     const model = await configureGeneratedReadiness(sdk, fixture, { runtime, requirements: {
       provenance: { kind: "user-supplied-model-requirements", actor: "user", sourceDigest: "c".repeat(64), recordedAt: "2026-01-01T00:00:00.000Z" },
       runtimeKinds: ["llama-cpp"], minimumRuntimeBuild: 9911, operatingSystems: ["linux"], architectures: ["x64"],
@@ -78,7 +78,7 @@ test("a consumed runtime review survives cancellation and restart without replay
   const sdk = await new MoguriSdk(fixture.service.connection).ready(), abort = new AbortController();
   let reopened: Awaited<ReturnType<typeof startService>> | undefined, reopenedSdk: MoguriSdk | undefined, pending: Promise<unknown> | undefined;
   try {
-    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: "/generated/readiness/llama-cli" } });
+    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: generatedPath("readiness/llama-cli") } });
     const { preview } = await sdk.models.runtimePreview(fixture.sessionId, model.id);
     const { id } = await sdk.models.reviewRuntime(fixture.sessionId, model.id, preview.digest);
     assert.ok(id);
@@ -113,7 +113,7 @@ test("retained runtime review cannot authorize another session or a changed exec
   } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: "/generated/readiness/llama-cli" } });
+    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: generatedPath("readiness/llama-cli") } });
     const { preview } = await sdk.models.runtimePreview(fixture.sessionId, model.id);
     const { id } = await sdk.models.reviewRuntime(fixture.sessionId, model.id, preview.digest);
     assert.ok(id);
@@ -123,7 +123,7 @@ test("retained runtime review cannot authorize another session or a changed exec
     await assert.rejects(() => sdk.models.readinessWithRuntimeReview(otherId, model.id, id), /exact|original|changed|review/i);
     const settings = sdk.settings.get()!;
     await sdk.settings.update({ ...settings.values, localModels: settings.values.localModels.map((endpoint) => ({
-      ...endpoint, runtime: { kind: "llama-cpp", executablePath: "/generated/readiness/changed-llama-cli" },
+      ...endpoint, runtime: { kind: "llama-cpp", executablePath: generatedPath("readiness/changed-llama-cli") },
     })) }, settings.revision);
     await assert.rejects(() => sdk.models.reviewRuntime(fixture.sessionId, model.id, preview.digest), /preview|exact|changed/i);
     await assert.rejects(() => sdk.models.readinessWithRuntimeReview(fixture.sessionId, model.id, id), /exact|original|changed|review/i);
@@ -140,7 +140,7 @@ test("restoring an allowed Env cannot revive an executable review from an older 
   } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: "/generated/readiness/llama-cli" } });
+    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: generatedPath("readiness/llama-cli") } });
     const { preview } = await sdk.models.runtimePreview(fixture.sessionId, model.id);
     const { id } = await sdk.models.reviewRuntime(fixture.sessionId, model.id, preview.digest);
     assert.ok(id);
@@ -158,7 +158,7 @@ test("shared slash commands keep exact runtime preview, user review and one-use 
   const fixture = await setupFixture({ exposeModels: true, responseMode: "text", platform: { modelReadiness: { collect: generatedReviewedReadinessCollector } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: "/generated/readiness/llama-cli" } });
+    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: generatedPath("readiness/llama-cli") } });
     const previewResult = await executeSlash(sdk, fixture.sessionId, `/model-runtime-preview ${model.id}`, "tui");
     assert.equal(previewResult.kind, "text");
     if (previewResult.kind !== "text") throw new Error("Missing shared exact runtime preview.");

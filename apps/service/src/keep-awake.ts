@@ -1,21 +1,55 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { accessSync, constants } from "node:fs";
+import { requestSystemAwake } from "../../../packages/client/src/windows-native.ts";
 import type { PowerStatus, Snapshot } from "../../../packages/protocol/src/index.ts";
 
 export interface PowerLease { stop(): Promise<void> }
 export interface PowerDriver { start(exited: (diagnostic: string) => void): Promise<PowerLease> }
 type PowerLauncher = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
+const NOT_AWAKE = "Nothing is keeping this computer awake.";
+const findInhibit = (): string | null => {
+  for (const path of ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"]) {
+    try { accessSync(path, constants.X_OK); return path; } catch { /* Try the next standard location. */ }
+  }
+  return null;
+};
+/** Prints "held" once logind granted the lock, then holds it for as long as the owning service lives. */
+const HOLD_WHILE_ALIVE = 'echo held; while kill -0 "$1" 2>/dev/null; do sleep 5; done';
+
 export class NativePowerDriver implements PowerDriver {
-  constructor(private readonly platform: NodeJS.Platform = process.platform, private readonly launch: PowerLauncher = spawn) {}
+  constructor(private readonly platform: NodeJS.Platform = process.platform, private readonly launch: PowerLauncher = spawn,
+    private readonly inhibitPath: () => string | null = findInhibit) {}
   start(exited: (diagnostic: string) => void): Promise<PowerLease> {
-    if (this.platform !== "darwin") return Promise.reject(new Error("Idle-sleep prevention is currently qualified only on macOS."));
+    switch (this.platform) {
+      case "darwin": return this.hold("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } }, false, exited);
+      case "linux": {
+        // D08. A logind idle lock, the counterpart of `caffeinate -i`. It is granted to any user, including one with no local session.
+        const inhibit = this.inhibitPath();
+        if (!inhibit) return Promise.reject(new Error(`Keeping this computer awake needs systemd-inhibit (systemd-logind), which was not found. ${NOT_AWAKE}`));
+        return this.hold(inhibit, ["--what=idle", "--who=Moguri", "--why=Agents are working", "--mode=block", "/bin/sh", "-c", HOLD_WHILE_ALIVE, "sh", String(process.pid)],
+          { stdio: ["ignore", "pipe", "pipe"], env: { PATH: "/usr/bin:/bin" }, detached: true }, true, exited);
+      }
+      // D08. A power request held by this process itself, so Windows drops it if the service ends for any reason.
+      case "win32": return Promise.resolve().then(() => { const release = requestSystemAwake("Moguri agents are working"); return { stop: () => Promise.resolve(release()) }; });
+      default: return Promise.reject(new Error(`Keeping the computer awake is supported on macOS, Linux and Windows only, not on ${this.platform}. ${NOT_AWAKE}`));
+    }
+  }
+  /** `acknowledged` helpers print "held" once they own the lock and run in their own process group, which is stopped as a whole. */
+  private hold(command: string, args: string[], options: SpawnOptions, acknowledged: boolean, exited: (diagnostic: string) => void): Promise<PowerLease> {
     return new Promise((resolve, reject) => {
-      const child = this.launch("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } });
-      let closed = false, stopping = false, stopTask: Promise<void> | undefined;
+      const child = this.launch(command, args, options);
+      let closed = false, stopping = false, held = false, refusal = "", stopTask: Promise<void> | undefined;
+      const signal = (name: NodeJS.Signals) => {
+        if (!acknowledged || !child.pid) { child.kill(name); return; }
+        try { process.kill(-child.pid, name); }
+        catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+      };
       child.once("error", reject);
-      child.once("close", (code, signal) => {
+      child.once("close", (code, exitSignal) => {
         closed = true;
-        if (!stopping) exited(`The owned idle-sleep helper exited with ${signal ? `signal ${signal}` : `status ${code}`}.`);
+        if (acknowledged && !held) { reject(new Error(`systemd-inhibit did not take the idle lock (${refusal.trim() || `status ${code}`}). ${NOT_AWAKE}`)); return; }
+        if (!stopping) exited(`The owned idle-sleep helper exited with ${exitSignal ? `signal ${exitSignal}` : `status ${code}`}.`);
       });
       const stop = async () => {
         if (closed) return;
@@ -26,12 +60,15 @@ export class NativePowerDriver implements PowerDriver {
           const close = () => { clear(); done(); };
           const error = (value: Error) => { clear(); failed(value); };
           child.once("close", close); child.once("error", error);
-          child.kill("SIGTERM");
-          hard = setTimeout(() => { if (!closed) child.kill("SIGKILL"); }, 1000);
+          signal("SIGTERM");
+          hard = setTimeout(() => { if (!closed) signal("SIGKILL"); }, 1000);
           deadline = setTimeout(() => { clear(); failed(new Error("The original idle-sleep helper did not acknowledge shutdown. Its exact handle was retained for inspection/retry.")); }, 3000);
         });
       };
-      child.once("spawn", () => resolve({ stop: () => stopTask ??= stop().catch((error: unknown) => { stopTask = undefined; throw error; }) }));
+      const lease = (): PowerLease => ({ stop: () => stopTask ??= stop().catch((error: unknown) => { stopTask = undefined; throw error; }) });
+      if (!acknowledged) { child.once("spawn", () => resolve(lease())); return; }
+      child.stderr?.on("data", (chunk: Buffer) => { refusal = (refusal + chunk.toString("utf8")).slice(-500); });
+      child.stdout?.on("data", (chunk: Buffer) => { if (!held && chunk.toString("utf8").includes("held")) { held = true; resolve(lease()); } });
     });
   }
 }

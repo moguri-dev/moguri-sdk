@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { defaultProjectSettings, gitPushMethod } from "../packages/protocol/src/index.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -15,6 +15,8 @@ import { executeTool } from "../apps/service/src/tools.ts";
 import { removeSettingsFileFixtureMarker } from "./fixtures/legacy-state.ts";
 import { connectGithubSdk, githubServiceFixture } from "./github-workflows-fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const HTTPS = "https://github.com/generated-owner/fixture.git", SSH = "git@github.com:generated-owner/fixture.git";
 async function repository(config = "") {
@@ -24,7 +26,7 @@ async function repository(config = "") {
     execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", ...env } }).trim();
   git(["init", "--initial-branch=main"]);
   const previous = process.env.HOME; process.env.HOME = home;
-  return { directory, root, home, git, close: async () => { process.env.HOME = previous; await rm(directory, { recursive: true, force: true }); } };
+  return { directory, root, home, git, close: async () => { process.env.HOME = previous; await removeGenerated(directory); } };
 }
 
 test("a push method changes only network remotes and is layered global then project", () => {
@@ -72,12 +74,14 @@ test("an agent's plain push follows the method over the user's own rewrite rules
   } finally { await f.close(); }
 });
 
-test("a command says what SSH is missing and never tries HTTPS", { skip: process.platform === "win32", timeout: ciTime(30_000) }, async () => {
+test("a command says what SSH is missing and never tries HTTPS", { timeout: ciTime(30_000) }, async () => {
   const f = await repository(), bin = join(f.directory, "bin"), log = join(f.directory, "ssh.log"), path = process.env.PATH;
   try {
     await mkdir(bin);
-    await writeFile(join(bin, "ssh"), `#!/bin/sh\necho "$@" >> "${log}"\necho "git@github.com: Permission denied (publickey)." >&2\nexit 255\n`); await chmod(join(bin, "ssh"), 0o755);
-    process.env.PATH = `${bin}:${path}`;
+    const ssh = generatedProgram(join(bin, "ssh"), { shell: `echo "$@" >> '${log.replaceAll("\\", "/")}'\necho "git@github.com: Permission denied (publickey)." >&2\nexit 255` });
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    // Git for Windows prefers its own ssh over the one on PATH.
+    if (process.platform === "win32") f.git(["config", "core.sshCommand", `'${ssh.replaceAll("\\", "/")}'`]);
     f.git(["-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "commit", "--allow-empty", "--no-gpg-sign", "-m", "Generated"]); f.git(["remote", "add", "origin", HTTPS]);
     const run = (pushMethod?: "ssh") => executeTool(f.root, { id: "generated", name: "run_command", arguments: { command: "git push origin main", timeoutMs: 10_000 } }, AbortSignal.timeout(ciTime(20_000)), () => {}, () => {}, undefined,
       { mode: "agent", folders: { denied: [], readOnly: [] }, env: "Local", ...(pushMethod ? { pushMethod } : {}) });
@@ -94,16 +98,16 @@ test("push problems name the missing part for each method and ignore unrelated f
   for (const method of ["ssh", "https", "gh"] as const) assert.equal(pushProblem("! [rejected] main -> main (non-fast-forward)", method, HTTPS), null);
 });
 
-test("a reviewed push uses and shows the method's address, and a changed method needs a new review", { skip: process.platform === "win32", timeout: ciTime(120_000) }, async () => {
+test("a reviewed push uses and shows the method's address, and a changed method needs a new review", { timeout: ciTime(120_000) }, async () => {
   const targets: string[] = [];
   let refused = false;
-  const home = process.env.HOME; process.env.HOME = "/var/empty";
+  const home = process.env.HOME; process.env.HOME = tmpdir();
   const f = await githubServiceFixture({ runProgram: async (executable, args, request) => {
     if (executable !== "git") throw new Error("Generated fixture forbids real GitHub requests.");
     const index = args.findIndex((value) => remoteAddress(value)), env = { ...request.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
     if (index < 0 || !args.some((value) => value === "ls-remote" || value === "--porcelain")) return runProgram(executable, args, { ...request, env });
     targets.push(args[index]!);
-    if (refused) return runProgram("/bin/sh", ["-c", "echo 'git@github.com: Permission denied (publickey).' >&2; exit 128"], { ...request, env });
+    if (refused) return runProgram(process.execPath, ["-e", "console.error('git@github.com: Permission denied (publickey).'); process.exitCode = 128"], { ...request, env });
     return runProgram(executable, args.with(index, f.remote), { ...request, env });
   } });
   try {
@@ -146,7 +150,7 @@ test("updating keeps HTTPS for projects that pushed over HTTPS and gives new one
     await app.close();
     const db = new DatabaseSync(join(stateDir, "state.sqlite"));
     removeSettingsFileFixtureMarker(db); db.exec("PRAGMA user_version=133"); db.close();
-    const hidden = join(directory, "elsewhere"); execFileSync("/bin/mv", [roots.missing!, hidden]);
+    const hidden = join(directory, "elsewhere"); await rename(roots.missing!, hidden);
     app = await open();
     assert.deepEqual(await Promise.all(["https", "ssh", "plain", "missing"].map((name) => method(app.sdk, ids[name]!))), ["https", undefined, undefined, undefined]);
     assert.equal(await revision(), reviewed, "reviews and repositories bound to the project's settings stay valid");
@@ -154,10 +158,10 @@ test("updating keeps HTTPS for projects that pushed over HTTPS and gives new one
     const added = (await app.sdk.command({ type: "project.add", path: later })).id!;
     const { configuration } = await app.sdk.projects.configuration(ids.https!), { pushMethod: _method, ...repo } = configuration.values.repo;
     await app.sdk.projects.configure(ids.https!, { ...configuration.values, repo }, configuration.revision);
-    await app.close(); execFileSync("/bin/mv", [hidden, roots.missing!]);
+    await app.close(); await rename(hidden, roots.missing!);
     app = await open();
     // The choice the user made after the update stays; a folder that was away is checked once it is back; new projects use the default.
     assert.deepEqual([await method(app.sdk, ids.https!), await method(app.sdk, ids.missing!), await method(app.sdk, added)], [undefined, "https", undefined]);
     await app.close();
-  } finally { process.env.HOME = home; await rm(directory, { recursive: true, force: true }); }
+  } finally { process.env.HOME = home; await removeGenerated(directory); }
 });

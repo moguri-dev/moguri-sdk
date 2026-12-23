@@ -1,6 +1,6 @@
 import { ciTime } from "./fixtures/time-scale.ts";
 import assert from "node:assert/strict";
-import { readFile, symlink, writeFile, stat } from "node:fs/promises";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { request } from "node:http";
@@ -8,8 +8,9 @@ import { WebSocket } from "ws";
 import { envelope } from "../apps/service/src/controller.ts";
 import { MoguriClient } from "../packages/client/src/index.ts";
 import { reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
+import { assertPrivate } from "./fixtures/private-mode.ts";
 
-const mac = { skip: process.platform !== "darwin", timeout: ciTime(20_000) };
+const mac = { timeout: ciTime(20_000) };
 
 test("loopback HTTP and WebSocket enforce token, Host, Origin and protocol", async () => {
   const fixture = await setupFixture();
@@ -29,8 +30,7 @@ test("loopback HTTP and WebSocket enforce token, Host, Origin and protocol", asy
     await new Promise<void>((resolve) => socket.once("open", resolve));
     socket.send(JSON.stringify({ type: "authenticate", protocolVersion: 1, token: "generated-wrong-token", after: 0 }));
     assert.equal(await new Promise<number>((resolve) => socket.once("close", resolve)), 1008);
-    const mode = await stat(join(fixture.directory, "state", "connection.json"));
-    assert.equal(mode.mode & 0o777, 0o600);
+    await assertPrivate(join(fixture.directory, "state", "connection.json"), 0o600);
     assert.deepEqual(fixture.session().controls, { env: "Local", modelId: null, autonomy: "Manual", budget: { kind: "unlimited" } });
   } finally { await fixture.close(); }
 });
