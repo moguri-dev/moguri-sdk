@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chmod, lstat, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -9,6 +9,7 @@ import { startService } from "../apps/service/src/server.ts";
 import { parseSettingsFile, restoredSettings } from "../apps/service/src/settings-file.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { assertPrivate } from "./fixtures/private-mode.ts";
 
 async function eventually<T>(read: () => Promise<T>, accept: (value: T) => boolean): Promise<T> {
   let value = await read();
@@ -26,7 +27,7 @@ test("every setting is mirrored to the global file and a clean install restores 
   let service: Awaited<ReturnType<typeof startService>> | undefined, sdk: MoguriSdk | undefined;
   const here = join(fixture.directory, "repository-here"), later = join(fixture.directory, "repository-later");
   try {
-    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    await assertPrivate(path, 0o600);
     assert.equal((await file()).profiles.length, 1);
     await mkdir(here); await mkdir(later);
     const { client: beta, profile } = await fixture.create("Generated Beta");

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { GeneratedFileVault } from "./fixtures/generated-vault.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 test("actual checkpoint controller SIGKILL before/after local ref creation retains partial intent and never republishes Git or a paid model", { timeout: ciTime(30000) }, async () => {
   for (const phase of ["intent", "published"] as const) {
@@ -50,7 +51,7 @@ test("actual checkpoint controller SIGKILL before/after local ref creation retai
   }
 });
 
-test("actual SSH checkpoint controller SIGKILL preserves the pinned peer publication, independent writer and explicit no-replay inspection", { timeout: ciTime(45000) }, async () => {
+test("actual SSH checkpoint controller SIGKILL preserves the pinned peer publication, independent writer and explicit no-replay inspection", { ...remoteHost, timeout: ciTime(45000) }, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-peer-loss-"))), workspace = join(root, "peer"), sshRoot = join(root, "ssh");
   await mkdir(workspace); await mkdir(sshRoot); await writeFile(join(workspace, "fixture.txt"), "Generated parent-owned peer source.\n");
   const ssh = await createSshTarget(sshRoot), vaultPath = join(root, "generated-vault.json"), vault = new GeneratedFileVault(vaultPath);

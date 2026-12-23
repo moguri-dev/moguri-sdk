@@ -222,7 +222,7 @@ test("line endings Git converts do not make edits, diffs or commits look differe
 test("Remote reaches a pinned host through the OpenSSH client of Windows and refuses another key", { ...windowsOnly, timeout: ciTime(60_000) }, async (t) => {
   const root = join(await folder(t), "private");
   makePrivateDirectorySync(root);
-  const ssh = await createSshTarget(root), worker = join(root, "worker.mjs"), peer = join(root, "peer.mjs");
+  const ssh = await createSshTarget(root, true), worker = join(root, "worker.mjs"), peer = join(root, "peer.mjs");
   t.after(() => ssh.close());
   await writeFile(worker, "generated worker");
   // A Remote host is a Mac or Linux computer, so this peer only answers the probe. The connection, its framing and its checks are the real ones.

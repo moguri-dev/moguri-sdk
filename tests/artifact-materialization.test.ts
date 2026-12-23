@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lstat, readFile, readdir, realpath, symlink, unlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, realpath, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MoguriSdk, type LegacyVersionedArtifact } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { assertCurrentSchema, writeLegacyState } from "./fixtures/legacy-state.ts";
 import { startService } from "../apps/service/src/server.ts";
+import { assertPrivate } from "./fixtures/private-mode.ts";
 
 test("artifact organization uses profile folders and same-project work items, retaining provenance and history", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -42,7 +43,7 @@ test("reviewed repository materialization persists exact independent history and
     const result = (await sdk.artifacts.materialization(command.id!)).result!;
     const path = join(result.root, result.path), text = await readFile(path, "utf8");
     assert.equal(JSON.parse(text).documents[0].revisions.length, 2);
-    assert.equal((await lstat(path)).mode & 0o777, 0o600);
+    await assertPrivate(path, 0o600);
     await writeFile(path, "Generated external modification.");
     const choice = { action: "materialize" as const, expectedDigest: preview.setDigest, materializationId: command.id! };
     await assert.rejects(() => sdk.projects.remove(projectId, true, 0, choice), /copy|materializ|changed/);

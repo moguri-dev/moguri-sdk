@@ -5,8 +5,9 @@ import { MoguriSdk, type RemoteTarget } from "../packages/sdk/src/index.ts";
 import { mcpResource, remoteMcpPeer, remoteMcpPreview, requireRemoteMcpGrant, type RemoteMcpScope } from "../apps/service/src/remote-mcp.ts";
 import { remoteFixture } from "./fixtures/remote-service.ts";
 import { envelope } from "../apps/service/src/controller.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-const native = { timeout: ciTime(20_000) };
+const native = { ...remoteHost, timeout: ciTime(20_000) };
 const target: RemoteTarget = { id: "generated", name: "Generated peer", host: "127.0.0.1", port: 2222, user: "generated",
   hostKey: "ssh-ed25519 Z2VuZXJhdGVkLXB1YmxpYy1rZXk=", identityFile: "/generated/identity", stateDir: "/generated/state",
   command: ["/generated/node", "/generated/worker"], allowCopilot: false, models: [] };

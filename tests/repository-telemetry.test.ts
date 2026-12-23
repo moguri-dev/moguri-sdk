@@ -15,6 +15,7 @@ import { generatedRepositoryMetadata as metadata } from "./fixtures/repository-i
 import { routedFixture } from "./fixtures/single-routing.ts";
 import { runProgram } from "../apps/service/src/program.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 test("verified repository snapshots bind future actual model/tool attribution while origin/license changes never rewrite old charges", async () => {
   let license = "MIT", lookups = 0;
   const fixture = await setupFixture({ platform: { integrations: { fetch: async (url, init) => {
@@ -154,7 +155,7 @@ test("private metadata uses only explicitly selected local GitHub CLI access, no
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("actual SSH attribution observes the remote origin, rejects host CLI fallback and records real remote model provenance", { timeout: ciTime(25_000) }, async () => {
+test("actual SSH attribution observes the remote origin, rejects host CLI fallback and records real remote model provenance", { ...remoteHost, timeout: ciTime(25_000) }, async () => {
   const fixture = await remoteFixture({ platform: { integrations: { fetch: async () => Response.json(metadata()) } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const host = initializeGeneratedRepository(fixture.project), remote = initializeGeneratedRepository(fixture.workspace);

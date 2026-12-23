@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureNativeSource, assertNativeSource, inspectNativeStage, materializeNativeStage } from "../apps/service/src/native-staging.ts";
+import { assertPrivate } from "./fixtures/private-mode.ts";
 
 const policy = { denied: [], readOnly: [] }, signal = () => new AbortController().signal;
 async function stagingFixture() {
@@ -22,10 +23,10 @@ test("native staging copies only an exact captured text set into a private owned
   try {
     await writeFile(join(fixture.source, "unselected.txt"), "Generated excluded user work.");
     const source = await fixture.capture(), stage = await materializeNativeStage(fixture.state, fixture.owner, source, signal());
-    assert.equal((await lstat(stage.directory)).mode & 0o777, 0o700);
-    assert.equal((await lstat(stage.workspace)).mode & 0o777, 0o700);
-    assert.equal((await lstat(join(stage.workspace, "generated.sh"))).mode & 0o777, 0o700);
-    assert.equal((await lstat(join(stage.workspace, "src/generated.ts"))).mode & 0o777, 0o600);
+    await assertPrivate(stage.directory, 0o700);
+    await assertPrivate(stage.workspace, 0o700);
+    await assertPrivate(join(stage.workspace, "generated.sh"), 0o700);
+    await assertPrivate(join(stage.workspace, "src/generated.ts"), 0o600);
     assert.equal(await readFile(join(stage.workspace, "src/generated.ts"), "utf8"), source.files.find((file) => file.path === "src/generated.ts")?.text);
     await assert.rejects(() => lstat(join(stage.workspace, "unselected.txt")), { code: "ENOENT" });
     const inspected = await inspectNativeStage(stage); assert.equal(inspected.workspace, stage.workspace);

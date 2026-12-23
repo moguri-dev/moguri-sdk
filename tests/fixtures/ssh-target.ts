@@ -12,7 +12,9 @@ import type { RemoteTarget } from "../../packages/protocol/src/index.ts";
 const execute = promisify(execFile), windows = process.platform === "win32";
 // Git for Windows brings a server that an ordinary account can run. It reads its own spelling of paths and cannot see Windows access lists.
 const sshPath = (path: string) => windows ? path.replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`).replaceAll("\\", "/") : path;
-export async function createSshTarget(directory: string): Promise<{ target: RemoteTarget; incorrectHostKey: string; readonly diagnostic: string; close(): Promise<void> }> {
+/** `transportOnly` is for a test that answers the connection itself: the target's own worker does not run on Windows. */
+export async function createSshTarget(directory: string, transportOnly = false): Promise<{ target: RemoteTarget; incorrectHostKey: string; readonly diagnostic: string; close(): Promise<void> }> {
+  if (windows && !transportOnly) throw new Error("This computer is no Remote host. Skip the test on Windows with remoteHost from tests/fixtures/windows.ts.");
   const root = await realpath(directory);
   for (const name of ["host", "client", "incorrect-host"]) await execute("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(root, name)], { timeout: ciTime(5000) });
   const authorizations = resolve(".test-output", "ssh-authorizations");
