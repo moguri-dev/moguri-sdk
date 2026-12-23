@@ -82,7 +82,7 @@ workers next to themselves in `dist/`, so new runtime bundles belong there.
 | --- | --- |
 | `npm run typecheck` | TypeScript for the service, SDK and tests |
 | `npm run build` | Bundles, SDK types and `dist/THIRD_PARTY_NOTICES.md` |
-| `npm test` | Full Node suite. Run `npm run build` first: some tests execute `dist` bundles. `MOGURI_TEST_SHARD=1/3` runs one shard |
+| `npm test` | Full Node suite. Run `npm run build` first: some tests execute `dist` bundles. `MOGURI_TEST_SHARD=1/3` runs one shard, `npm test -- tests/<name>.test.ts` one file |
 | `node --import tsx --test tests/<name>.test.ts` | One or more focused suites |
 | `npm run test:latency` | Only the suites that carry product latency budgets |
 | `npm run verify:sdk` | Packs the package and checks every entrypoint in an external consumer |
