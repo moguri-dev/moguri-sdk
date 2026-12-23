@@ -165,7 +165,8 @@ always asks and is the only way a chat creates a repository and moves under it
 (protocol 137, [repository-creation.md](repository-creation.md)); the work rules
 tell the agent to use it instead of `gh repo create`. An Ask Moguri chat also gets
 `moguri_diagnostics` and `moguri_report`, even when it is read-only; no other
-chat lists them (D108).
+chat lists them (D108). The single chat gets only `route_work`, and every other
+tool call in it is refused ([D117](single-chat.md)).
 
 A call runs only after Moguri approved that exact call through the harness's
 normal permission request. The policy subject is the same as for Moguri's own

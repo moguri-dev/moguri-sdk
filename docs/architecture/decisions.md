@@ -4094,3 +4094,34 @@ already under a project.
 
 **Not done.** macOS updates have no attestation check, there is no apt
 repository, and Linux updates are whole files, not patches.
+
+## D117. The single chat routes each request to an ordinary session
+**Decision, 2026-12-23.** Owner request, experimental and off by default. Protocol 138. The rules
+are in [single chat](single-chat.md).
+
+- **A router, not an orchestrator.** The chat only decides where a request
+  belongs. The agent's last reply reaches the user word for word. A lead agent
+  that reads, summarizes and re-tells every result would cost a second model
+  turn each time, could change what the agent said, and would lose its context
+  first when work piles up.
+- **An ordinary chat with one tool.** Agent harnesses cannot serve a bare
+  model call, so the router is a short turn in a project-free Local chat that
+  has only `route_work`. It works with every model.
+- **Turning it on is the permission.** The user accepted that the router starts
+  work in any imported project without asking. Deny and ask rules for
+  `route_work` still win. The started sessions keep their own autonomy,
+  approvals, budgets and merge rules.
+- **Only its own tasks.** The router continues tasks it started. It never
+  writes into a chat the user drives by hand.
+- **Tasks are top-level sessions.** They are not children of the chat, so
+  stopping or archiving it never stops work, and turning the mode off leaves
+  complete chats behind.
+- **The user's words travel along.** Every task holds the router's instruction
+  and the user's own message. Only the user's part counts where Moguri asks
+  what the user said, such as for a public repository.
+- **Overlap is measured, not guessed.** Moguri compares the files that running
+  tasks changed. The later agent is told in its running turn, because it has
+  less to redo.
+
+**Not done.** Persona mentions in the single chat, Remote and Sandbox routing
+turns, and routing to a group chat.

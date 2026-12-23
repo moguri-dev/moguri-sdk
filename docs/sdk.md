@@ -973,6 +973,19 @@ it. Stopping, holding, resuming and answering stay with the user.
 `Session.orchestrator` holds the group. `orchestrator_exists` names the chat
 that already has the role.
 
+Single chat, experimental (protocol 138,
+[D117](architecture/decisions.md#d117-the-single-chat-routes-each-request-to-an-ordinary-session)).
+With `settings.experiments.singleChat` on, `sdk.sessions.openSingleChat()`
+returns the profile's one chat and creates it the first time. Send messages to
+it as to any chat; each is routed to a session in the right project.
+`singleChatFeed(snapshot)` returns what to show: `entries` (messages, task cards
+and overlap notes in order), `tasks` (state, project, the agent's last reply and
+pull requests) and `pullRequests` (the open ones, each once).
+`sdk.sessions.replyToTask(taskId, text)` answers a card without routing. Answer
+approvals and questions with the usual commands and the card's `approvalId` or
+`questionId`. Turning the setting off keeps every session. See
+[single chat](architecture/single-chat.md).
+
 CLI/TUI/desktop share `/folder-group {"name":"Folder","projectIds":["ID","ID"]}`
 and `/folder-chat [FOLDER_ID] [Local|Sandbox]`; without an argument it lists
 visible folders. Env defaults to Local; explicit Sandbox requires a ready
