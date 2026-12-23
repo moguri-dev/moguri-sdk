@@ -171,7 +171,8 @@ jobs:
             echo "::error::A Linux host qualification was skipped. Every check in this job must run."; exit 1
           fi
   # The same suite on Windows Server 2025 x64. Tests of features that have no Windows port skip themselves with a reason.
-  # The native Cargo sits behind rustup proxies, as on macOS, and the runner's TEMP is an 8.3 short path, which real accounts do not have.
+  # The native Cargo sits behind rustup proxies, as on macOS. The runner's TEMP is an 8.3 short path on its slow disk, so TEMP moves to the
+  # work disk, closed to other accounts as a real user's is.
   test-windows:
     name: Test (windows-latest, shard ${{ matrix.shard }}/4)
     needs: reuse
@@ -196,7 +197,8 @@ jobs:
       - name: Install ripgrep and find the native Cargo
         shell: bash
         run: |
-          temporary=$(cygpath --windows --long-name "$TEMP")
+          temporary="$RUNNER_TEMP\\user" && mkdir "$temporary"
+          MSYS_NO_PATHCONV=1 icacls "$temporary" /inheritance:r /grant:r "$USERNAME:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
           printf 'TEMP=%s\nTMP=%s\n' "$temporary" "$temporary" >> "$GITHUB_ENV"
           # The suite asserts exact bytes. The tests about line endings turn the conversion on themselves.
           git config --system core.autocrlf false
@@ -240,7 +242,8 @@ jobs:
       - name: Install ripgrep
         shell: bash
         run: |
-          temporary=$(cygpath --windows --long-name "$TEMP")
+          temporary="$RUNNER_TEMP\\user" && mkdir "$temporary"
+          MSYS_NO_PATHCONV=1 icacls "$temporary" /inheritance:r /grant:r "$USERNAME:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
           printf 'TEMP=%s\nTMP=%s\n' "$temporary" "$temporary" >> "$GITHUB_ENV"
           choco install ripgrep --no-progress --yes
           rg --version
