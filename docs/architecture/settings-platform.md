@@ -428,6 +428,14 @@ directories named after a recorded update ID are touched, never user data. Tests
 standalone Node with generated bundles/PIDs, while suppressing OS application
 launch and all personal credentials.
 
+On Linux the same check, setting and shutdown apply, with a different package
+and a stronger proof of origin
+([D116](decisions.md#d116-linux-updates-an-appimage-replaces-itself-everything-else-gets-a-command),
+[platform support](../platform-support.md#app-updates-on-linux)). The helper
+starts the new AppImage itself, with the environment the old app had, and puts
+the old file back if the new version exits with an error before its service
+confirms that it runs.
+
 Menu-bar visibility is a real native preference, not a renderer-only checkbox.
 Native capabilities accept only the trusted main renderer and actual user
 actions. Embedded browser content never gains native configuration authority.
