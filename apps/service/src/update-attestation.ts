@@ -4,7 +4,8 @@ import { toSignedEntity, toTrustMaterial, Verifier, type ObjectIdentifierValuePa
 import { Type } from "typebox";
 import { MOGURI_RELEASE_REPOSITORIES, MOGURI_RELEASE_REPOSITORY_ID, MoguriError, parse } from "../../../packages/protocol/src/index.ts";
 
-export type SigstoreRoot = Awaited<ReturnType<typeof getTrustedRoot>>;
+// Not taken from @sigstore/tuf: its types need a package that consumers of ours do not have.
+export type SigstoreRoot = Parameters<typeof toTrustMaterial>[0];
 const repository = `https://github.com/${MOGURI_RELEASE_REPOSITORIES[0]}`, workflow = `${repository}/.github/workflows/linux-package.yml`;
 const Statement = Type.Object({
   _type: Type.Literal("https://in-toto.io/Statement/v1"), predicateType: Type.Literal("https://slsa.dev/provenance/v1"),
