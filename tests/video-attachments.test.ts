@@ -14,7 +14,7 @@ test("a long video keeps the requested frame rate only while its frames fit the 
   assert.equal(sampledFps(600, 5, 1000), 128 / 600);
 });
 
-test("a video is attached as contact sheets of sampled frames, and its audio is transcribed separately", { skip: !ffmpeg || !mediaTool("ffprobe") }, async () => {
+test("a video is attached as contact sheets of sampled frames, and its audio is transcribed separately", { skip: (!ffmpeg || !mediaTool("ffprobe")) && "ffmpeg is not installed on this computer." }, async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const video = join(fixture.project, "generated-clip.mp4");
