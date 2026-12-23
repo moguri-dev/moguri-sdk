@@ -152,7 +152,7 @@ test("protocol 126 adds the session group stop marker and refuses Stop group his
   try {
     new EventStore(path, key).close();
     let raw = new DatabaseSync(path);
-    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema','phone_session_schema','repository_creation_schema','kupo_decision_schema'); PRAGMA user_version=125;`); raw.close();
+    raw.exec(`DELETE FROM retention_metadata WHERE id IN ('${sessionGroupStopSchemaMarker}','${phoneGatewaySchemaMarker}','${harnessTitlesSchemaMarker}','${otlpGenAiSchemaMarker}','${tokenlessUpdatesSchemaMarker}','${harnessLimitsSchemaMarker}','${workspacePreferencesSchemaMarker}','${groupRepositoriesSchemaMarker}','${settingsFileSchemaMarker}','${groupWorkSchemaMarker}','lazy_group_schema','phone_session_schema','repository_creation_schema','kupo_decision_schema','single_chat_schema'); PRAGMA user_version=125;`); raw.close();
     const store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(sessionGroupStopSchemaMarker)?.value, "1");

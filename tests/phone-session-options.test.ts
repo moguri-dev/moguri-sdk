@@ -10,7 +10,7 @@ import {
   phoneScopeViolation, phoneSlashViolation, type Attachment, type Controls, type Snapshot,
 } from "../packages/protocol/src/index.ts";
 import { isAskMoguriSession, MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
-import { EventStore, protocol137SchemaMarkers } from "../apps/service/src/store.ts";
+import { EventStore, singleChatSchemaMarker, protocol137SchemaMarkers } from "../apps/service/src/store.ts";
 import { globalEvents, setupFixture, waitFor } from "./fixture.ts";
 import { generatedDocx } from "./fixtures/documents.ts";
 import { call, command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
@@ -274,7 +274,7 @@ test("protocol 137 adds all its markers in one step and refuses a premature, mis
   const rewrite = (sql: string) => { const raw = new DatabaseSync(path); try { raw.exec(sql); } finally { raw.close(); } };
   const state = (db: DatabaseSync) => [db.prepare("PRAGMA user_version").get()?.user_version,
     protocol137SchemaMarkers.map((id) => db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(id)?.value)];
-  const every = (value: string | undefined) => protocol137SchemaMarkers.map(() => value), ids = `'${protocol137SchemaMarkers.join("','")}'`;
+  const every = (value: string | undefined) => protocol137SchemaMarkers.map(() => value), later = [...protocol137SchemaMarkers, singleChatSchemaMarker], ids = `'${later.join("','")}'`;
   try {
     new EventStore(path, key).close();
     rewrite(`DELETE FROM retention_metadata WHERE id IN (${ids}); PRAGMA user_version=136;
@@ -293,7 +293,7 @@ test("protocol 137 adds all its markers in one step and refuses a premature, mis
       assert.throws(() => new EventStore(path, key), new RegExp(`Missing or invalid ${label} schema marker`));
       rewrite(`DELETE FROM retention_metadata WHERE id IN (${ids}); INSERT INTO retention_metadata(id,value) VALUES ('${id}','1'); PRAGMA user_version=136`);
       assert.throws(() => new EventStore(path, key), new RegExp(`Premature ${label} schema marker`));
-      rewrite(`INSERT OR IGNORE INTO retention_metadata(id,value) VALUES ${protocol137SchemaMarkers.map((value) => `('${value}','1')`).join(",")}; PRAGMA user_version=${PROTOCOL_VERSION}`);
+      rewrite(`INSERT OR IGNORE INTO retention_metadata(id,value) VALUES ${later.map((value) => `('${value}','1')`).join(",")}; PRAGMA user_version=${PROTOCOL_VERSION}`);
     }
     rewrite(`DELETE FROM retention_metadata WHERE id IN (${ids}); PRAGMA user_version=136`);
     assert.throws(() => new EventStore(path, key), /phone's session option or attachment commands cannot become a pre-137 lineage/);
