@@ -1,4 +1,4 @@
-import { isAbsolute, relative as nativeRelative } from "node:path";
+import { isAbsolute, posix, relative as nativeRelative, win32 } from "node:path";
 import { MoguriError } from "../../protocol/src/core.ts";
 
 const windows = process.platform === "win32";
@@ -9,6 +9,10 @@ export const relative: (from: string, to: string) => string = windows ? (from, t
 
 /** The Windows spelling of a path as Git Bash writes it, `/c/Users/...`. Other paths, and paths on other platforms, stay as they are. */
 export const fromShellPath = (path: string, platform: NodeJS.Platform = process.platform): string => platform === "win32" ? path.replace(/^\/([a-z])(?=\/|$)/i, (_, drive: string) => `${drive.toUpperCase()}:`) : path;
+
+/** The program a command word names. Windows ignores letter case and finds `NODE.EXE` and `npm.cmd` as `node` and `npm`. */
+export const programName = (word: string, platform: NodeJS.Platform = process.platform): string =>
+  platform === "win32" ? win32.basename(word).toLowerCase().replace(/\.(?:exe|com|cmd|bat)$/, "") : posix.basename(word);
 
 /** Path spelling used to compare two paths on a disk that ignores letter case, as macOS and Windows disks do by default. */
 export const foldPath = (path: string, platform: NodeJS.Platform = process.platform): string =>

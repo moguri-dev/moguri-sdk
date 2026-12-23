@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { parse } from "shell-quote";
 import { makePrivateDirectorySync } from "../../../packages/client/src/private-files.ts";
-import { fromShellPath, relative, slashed } from "../../../packages/client/src/host-paths.ts";
+import { fromShellPath, programName, relative, slashed } from "../../../packages/client/src/host-paths.ts";
 
 const run = promisify(execFile);
 const UNRESOLVED = "\u0000";
@@ -39,7 +39,7 @@ export function worktreeAddTargets(command: string, env: NodeJS.ProcessEnv = pro
   }
   for (const group of groups) {
     for (const token of group) if (typeof token === "string" && /\s/.test(token) && /worktree\s+add/.test(token)) targets.push(...worktreeAddTargets(token, env, depth + 1));
-    const git = group.findIndex((token) => typeof token === "string" && basename(token) === "git");
+    const git = group.findIndex((token) => typeof token === "string" && programName(token) === "git");
     if (git < 0) continue;
     const add = group.findIndex((token, index) => index > git + 1 && token === "add" && group[index - 1] === "worktree");
     if (add < 0) continue;
