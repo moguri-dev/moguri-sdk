@@ -13,6 +13,7 @@ import { setupFixture } from "./fixture.ts";
 import { readPrivateServiceFile, ServiceFileChanged, ServiceFileDisappeared } from "../packages/client/src/service-files.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { macOnly } from "./fixtures/mac-only.ts";
+import { windowsOnly } from "./fixtures/windows.ts";
 
 for (const replacement of [false, true]) test(`an original service registry unlinked after open is disappeared${replacement ? " even when another registry replaces it" : ""}, never adopted or deleted`, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-opened-registry-")), path = join(directory, "connection.json");
@@ -31,6 +32,23 @@ for (const replacement of [false, true]) test(`an original service registry unli
     await assert.rejects(() => readPrivateServiceFile(path), ServiceFileDisappeared);
     if (replacement) assert.equal(await readFile(path, "utf8"), "Generated replacement registry.\n");
     else await assert.rejects(() => readFile(path), { code: "ENOENT" });
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await rm(directory, { recursive: true, force: true }); }
+});
+
+for (const removed of [true, false]) test(`a registry Windows refuses to open is ${removed ? "missing once its removal finishes" : "still reported when the refusal lasts"}`, windowsOnly, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "moguri-generated-refused-registry-")), path = join(directory, "connection.json");
+  await writeFile(path, "Generated registry being removed.\n", { mode: 0o600 });
+  const open = fsPromises.open.bind(fsPromises);
+  let refused = 0;
+  try {
+    t.mock.method(fsPromises, "open", async (...args: Parameters<typeof open>) => {
+      if (args[0] !== path) return open(...args);
+      if (++refused === 2 && removed) await unlink(path);
+      throw Object.assign(new Error("Generated refusal."), { code: "EPERM" });
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(() => readPrivateServiceFile(path), { code: removed ? "ENOENT" : "EPERM" });
+    assert.ok(refused > 1);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await rm(directory, { recursive: true, force: true }); }
 });
 

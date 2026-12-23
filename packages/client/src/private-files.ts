@@ -103,16 +103,18 @@ export async function syncDirectory(path: string): Promise<void> {
 /** Before `replacement` takes the place of `original`, gives it the access list set on that file. Modes do this on POSIX. */
 export const keepAccess = (original: string, replacement: string): void => { if (windows) copyExplicitAccess(original, replacement); };
 
-/** Windows refuses to replace a file another process has open for a moment, such as a virus scanner or an indexer. Waits at most about 2 seconds. */
-export async function replaceFile(source: string, target: string): Promise<void> {
+/** Windows refuses access for a moment to a file that is being deleted or that a virus scanner or an indexer has open. Tries again for at most about 2 seconds. */
+export async function retryRefused<T>(action: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    try { await rename(source, target); return; }
+    try { return await action(); }
     catch (error) {
       if (!windows || attempt >= 12 || !(error instanceof Error && "code" in error && ["EPERM", "EACCES", "EBUSY"].includes(String(error.code)))) throw error;
       await sleep(Math.min(10 * 2 ** attempt, 250));
     }
   }
 }
+
+export const replaceFile = (source: string, target: string): Promise<void> => retryRefused(() => rename(source, target));
 
 /** Removes a folder. On Windows a file that a scanner or a program that is just exiting still holds is tried again for at most about 2 seconds. */
 const REMOVE_TREE = { recursive: true, force: true, maxRetries: windows ? 12 : 0, retryDelay: 25 } as const;

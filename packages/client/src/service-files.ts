@@ -3,7 +3,7 @@ import { constants, type Stats } from "node:fs";
 import { lstat, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isRecord } from "../../protocol/src/index.ts";
-import { isUserPrivate, openNoFollow, replaceFile } from "./private-files.ts";
+import { isUserPrivate, openNoFollow, replaceFile, retryRefused } from "./private-files.ts";
 
 export const missingServiceFile = (error: unknown): boolean => error instanceof Error && "code" in error && error.code === "ENOENT";
 export interface PrivateServiceFile { text: string; metadata: Stats }
@@ -27,7 +27,7 @@ export const serviceFileInTransition = (error: unknown): boolean => error instan
 async function privateAtPath(path: string, metadata: Stats): Promise<boolean> {
   if (process.platform !== "win32") return isUserPrivate(path, metadata);
   try {
-    if (isUserPrivate(path, metadata)) return true;
+    if (await retryRefused(async () => isUserPrivate(path, metadata))) return true;
     const current = await lstat(path);
     if (current.ino !== metadata.ino || current.dev !== metadata.dev) throw new ServiceFileChanged(path);
     return false;
@@ -37,7 +37,7 @@ async function privateAtPath(path: string, metadata: Stats): Promise<boolean> {
   }
 }
 export async function readPrivateServiceFile(path: string): Promise<PrivateServiceFile> {
-  const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
+  const file = await retryRefused(() => openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK)).catch((error: NodeJS.ErrnoException) => {
     throw error.code === "ESTALE" ? new ServiceFileDisappeared(path, error) : error;
   });
   try {
@@ -54,7 +54,7 @@ export async function readPrivateServiceFile(path: string): Promise<PrivateServi
       bytesRead += result.bytesRead;
     }
     let current: Stats;
-    try { current = await lstat(path); }
+    try { current = await retryRefused(() => lstat(path)); }
     catch (error) {
       if (!missingServiceFile(error)) throw error;
       throw new ServiceFileDisappeared(path, error);
