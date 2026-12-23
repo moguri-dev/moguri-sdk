@@ -69,8 +69,9 @@ tagged.
 The owner approved publishing to npmjs on 2026-12-22 (D85). npm lets a workflow
 publish without a stored token
 ([trusted publishing](https://docs.npmjs.com/trusted-publishers)), but only for
-a package that already exists. Until then `release.yml` skips npmjs with a
-warning. The owner does this once:
+a package that already exists. The owner did this once, for 0.35.2 on
+2026-12-23. `release.yml` skips npmjs with a warning while the package is
+missing there. To repeat it:
 
 1. On [npmjs.com](https://www.npmjs.com), turn on two-factor authentication and
    create the free organization `moguri-dev` ("Unlimited public packages").
@@ -88,7 +89,7 @@ warning. The owner does this once:
 3. Let `release.yml`, and nothing else, publish from now on:
 
    ```sh
-   npm trust github @moguri-dev/sdk --repo moguri-dev/moguri-sdk --file release.yml --allow-publish --@moguri-dev:registry=https://registry.npmjs.org
+   npm trust github @moguri-dev/sdk --repo moguri-dev/moguri-sdk --file release.yml --allow-publish --registry=https://registry.npmjs.org
    ```
 
    The first automatic publish must succeed within two days, or npm drops the

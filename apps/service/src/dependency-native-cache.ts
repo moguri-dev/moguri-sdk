@@ -20,6 +20,11 @@ export interface NativeDependencyCacheOptions {
 }
 interface Inputs { plan: DependencyPlan; files: { path: string; text: string; digest: string }[]; metadata?: Record<string, unknown> }
 interface Artifact { name: string; version: string; url: string; filename: string; pin: string; bytes?: Buffer; kind: "archive" | "metadata"; route: string }
+/** A tool's first start can take well over 5 s on a cold or busy computer, most of all pip on Windows. */
+const READINESS_TIMEOUT_MS = 15_000;
+/** Below QUERY_TIMEOUT_MS, so an inspection that runs out of time still answers. */
+const INSPECTION_TIMEOUT_MS = 28_000;
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const H1 = /^h1:[A-Za-z0-9+/]{43}=$/;
 const hex = /^[a-f0-9]{64}$/;
 const publications = new Map<string, Promise<void>>();
@@ -96,13 +101,13 @@ export class NativeDependencyCache {
   }
   private async inputs(project: Project, manager: Manager, requested?: AbortSignal): Promise<Inputs> {
     requested?.throwIfAborted();
-    const boundRoot = await dependencyRoot(project), root = await this.scratch(), signal = requested ? AbortSignal.any([requested, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000), environment = this.environment(root), sources = this.sources();
+    const boundRoot = await dependencyRoot(project), root = await this.scratch(), signal = requested ? AbortSignal.any([requested, AbortSignal.timeout(INSPECTION_TIMEOUT_MS)]) : AbortSignal.timeout(INSPECTION_TIMEOUT_MS), environment = this.environment(root), sources = this.sources();
     let files: Inputs["files"] = [], packages: DependencyPackage[] = [], metadata: Record<string, unknown> | undefined;
     let ready = true, diagnostic = "", runtime = "";
     try {
       const versionArgs = manager === "python" ? ["-I", "-m", "pip", "--version"] : manager === "go" ? ["version"] : ["--version"];
-      try { runtime = (await runProgram(this.tool(manager), versionArgs, { cwd: manager === "cargo" ? await this.cargoWorkingDirectory(root) : root, env: environment, signal, label: `Native ${manager} readiness`, timeoutMs: 5000, maxBytes: 8192 })).trim(); }
-      catch (error) { signal.throwIfAborted(); ready = false; diagnostic = error instanceof MoguriError && error.code === "cache_runtime" ? error.message : `Install/configure the maintained native ${manager === "python" ? "Python 3.11+ / pip" : manager} tool explicitly. No format substitution, toolchain download or unchecked cache was used.`; }
+      try { runtime = (await runProgram(this.tool(manager), versionArgs, { cwd: manager === "cargo" ? await this.cargoWorkingDirectory(root) : root, env: environment, signal, label: `Native ${manager} readiness`, timeoutMs: READINESS_TIMEOUT_MS, maxBytes: 8192 })).trim(); }
+      catch (error) { signal.throwIfAborted(); ready = false; diagnostic = error instanceof MoguriError && error.code === "cache_runtime" ? error.message : `Install/configure the maintained native ${manager === "python" ? "Python 3.11+ / pip" : manager} tool explicitly. No format substitution, toolchain download or unchecked cache was used. ${message(error)}`; }
       if (manager === "python") {
         const requirements = await this.optional(project, "requirements.lock") ?? await this.file(project, "requirements.txt");
         const manifest = requirements.path === "requirements.lock" ? await this.optional(project, "requirements.txt") : null;
@@ -123,8 +128,8 @@ export class NativeDependencyCache {
         files = [await this.file(project, "Cargo.toml"), await this.file(project, "Cargo.lock")];
         for (const file of files) await writeFile(join(root, file.path), file.text, { mode: 0o600 });
         if (ready) {
-          try { runtime += `; TOML Python ${(await runProgram(this.tool("python"), ["-I", "-c", "import sys,tomllib\nprint(sys.version.split()[0])"], { cwd: root, env: environment, signal, label: "Native Cargo TOML parser readiness", timeoutMs: 5000, maxBytes: 8192 })).trim()}`; }
-          catch { signal.throwIfAborted(); ready = false; diagnostic = "Cargo cache inspection also needs Python 3.11+ tomllib for non-executable native TOML parsing. Install/configure it explicitly."; }
+          try { runtime += `; TOML Python ${(await runProgram(this.tool("python"), ["-I", "-c", "import sys,tomllib\nprint(sys.version.split()[0])"], { cwd: root, env: environment, signal, label: "Native Cargo TOML parser readiness", timeoutMs: READINESS_TIMEOUT_MS, maxBytes: 8192 })).trim()}`; }
+          catch (error) { signal.throwIfAborted(); ready = false; diagnostic = `Cargo cache inspection also needs Python 3.11+ tomllib for non-executable native TOML parsing. Install/configure it explicitly. ${message(error)}`; }
         }
         if (ready) {
           let decoded: unknown;
