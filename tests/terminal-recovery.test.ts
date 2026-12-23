@@ -16,6 +16,7 @@ import { writeLegacyState, removePost44FixtureMarkers } from "./fixtures/legacy-
 import { profileFixture } from "./fixtures/profiles.ts";
 import { shellTerminal } from "./fixtures/generated-program.ts";
 import { keepOthersOut, letOthersIn } from "./fixtures/access.ts";
+import { usedFolder } from "./fixtures/windows.ts";
 
 const program = shellTerminal("printf 'GENERATED_RECOVERY_READY\\n'; exec cat");
 
@@ -118,7 +119,7 @@ test("shutdown cancels a pending secret-store admission before any owner process
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("a changed root inode cannot receive old terminal input but the captured process can still be stopped", async () => {
+test("a changed root inode cannot receive old terminal input but the captured process can still be stopped", usedFolder, async () => {
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const opened = await sdk.terminal.open(fixture.sessionId);

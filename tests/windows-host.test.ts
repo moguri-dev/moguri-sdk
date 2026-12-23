@@ -138,7 +138,11 @@ test("a command runs in Bash from Git for Windows with its exact text, and stopp
   assert.match((await command(`value='${long}'; echo "length \${#value}"`)).text, /length 60000/, "longer than a Windows command line");
   const seconds = unique(), abort = new AbortController();
   const running = command(lingeringTree(seconds), abort.signal, ciTime(60_000));
-  await eventually(async () => (await processesWith(seconds)).length >= 5, 30_000, "the generated processes");
+  let live: number[] = [];
+  await eventually(async () => (live = await processesWith(seconds)).length >= 5, 30_000, "the generated processes").catch(async (error: unknown) => {
+    abort.abort();
+    throw new Error(`${live.length} of 5 generated processes ran: ${JSON.stringify(await running)}`, { cause: error });
+  });
   abort.abort();
   const stopped = await running;
   assert.equal(stopped.outcome, "partial"); assert.equal(stopped.cleanup, "known-group-stopped"); assert.deepEqual(await processesWith(seconds), []);

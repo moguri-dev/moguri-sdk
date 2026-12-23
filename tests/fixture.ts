@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import type { PreparedModel, ProviderAdapter } from "../apps/service/src/provider.ts";
 import { startService } from "../apps/service/src/server.ts";
+import type { EventStore } from "../apps/service/src/store.ts";
+import { GLOBAL_PROFILE_ID, type StoredEvent } from "../packages/protocol/src/index.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { isRecord, MoguriError, type ProviderState, type Session } from "../packages/protocol/src/index.ts";
 import { runProgram } from "../apps/service/src/program.ts";
@@ -348,4 +350,10 @@ export async function setupFixture(options: GeneratedProviderOptions & { workerP
     try { await close(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Generated fixture setup and owned cleanup both failed."); }
     throw error;
   }
+}
+
+/** The events every profile shares. They are read through a store of their own, which has to be closed: Windows does not remove an open file. */
+export function globalEvents(store: EventStore): StoredEvent[] {
+  const global = store.view(GLOBAL_PROFILE_ID);
+  try { return global.events(); } finally { global.close(); }
 }

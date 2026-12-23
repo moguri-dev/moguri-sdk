@@ -10,6 +10,7 @@ import { routedFixture } from "./fixtures/single-routing.ts";
 import { kupoPool } from "../apps/service/src/routing.ts";
 import { localModelId, modelEndpointBoundary } from "../apps/service/src/model-registry.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 const native = { timeout: ciTime(20_000) };
 
 async function useLoopbackClassifier(fixture: Awaited<ReturnType<typeof routedFixture>>) {
@@ -389,7 +390,7 @@ test("Single accepts a supported exact pool window but preserves unsupported ima
   } finally { await fixture.close(); }
 });
 
-test("Remote Single runs both owned roles through pinned SSH and accounts the actual remote-local solver", { timeout: ciTime(30_000) }, async () => {
+test("Remote Single runs both owned roles through pinned SSH and accounts the actual remote-local solver", { ...remoteHost, timeout: ciTime(30_000) }, async () => {
   const fixture = await routedFixture({ env: "Remote" });
   try {
     await fixture.select(); await fixture.send("Generated genuine SSH Single routing."); await fixture.terminal(); await fixture.sdk.refresh();
@@ -402,7 +403,7 @@ test("Remote Single runs both owned roles through pinned SSH and accounts the ac
   } finally { await fixture.close(); }
 });
 
-test("routed Remote file tools use native policy and never write the Local mapping", { timeout: ciTime(30_000) }, async () => {
+test("routed Remote file tools use native policy and never write the Local mapping", { ...remoteHost, timeout: ciTime(30_000) }, async () => {
   const fixture = await routedFixture({ env: "Remote" });
   try {
     await fixture.select(); await fixture.send("generated write from the selected SSH solver");

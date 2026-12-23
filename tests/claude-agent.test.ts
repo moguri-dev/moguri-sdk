@@ -340,8 +340,9 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     assert.equal(first.status, "completed", first.lastError ?? ""); assert.equal(first.agentSession?.resumed, false);
     assert.notEqual(first.agentSession?.nativeSessionId, argument(unconfirmed, "--session-id"));
     // Claude may read its own task output and tool results outside the root, but not another session's or an escape from them.
+    // Where Claude Code keeps task output on Windows is not documented, so only its tool results are recognized there.
     const own = await turn("generated claude own output");
-    assert.ok(own.messages.some((message) => message.text === "Generated own output reads: true,true,false,false"), own.lastError ?? "");
+    assert.ok(own.messages.some((message) => message.text === `Generated own output reads: ${process.platform !== "win32"},true,false,false`), own.lastError ?? "");
     // D96: context filling from the last main-agent call, the reported window, and Claude Code's own compaction.
     assert.deepEqual([own.agentContext?.usedTokens, own.agentContext?.contextWindow, own.agentContext?.compactions], [1240, 200_000, 0]);
     const compacted = await turn("generated claude compact");

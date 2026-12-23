@@ -70,7 +70,7 @@ export async function createSshTarget(directory: string, windowsPeer?: string): 
       target: {
         id: "generated-ssh", name: "Generated loopback SSH", host: "127.0.0.1", port: address.port, user: userInfo().username,
         hostKey: (await readFile(join(root, "host.pub"), "utf8")).trim().split(" ").slice(0, 2).join(" "),
-        identityFile: join(root, "client"), stateDir: join(root, "remote-runs"),
+        identityFile: join(root, "client"), stateDir: windowsPeer ? "/generated/remote-runs" : join(root, "remote-runs"),
         command: [process.execPath, "--import", pathToFileURL(resolve("node_modules/tsx/dist/loader.mjs")).href, resolve("apps/service/src/remote-bridge.ts")],
         allowCopilot: true, models: [],
       },

@@ -17,7 +17,9 @@ const { readConnection, stopMoguriService } = await import(pathToFileURL(join(in
 const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-installed-service-recovery-")));
 const appRoot = join(root, "Generated Moguri.app", "Contents", "Resources", "app");
 const stateDir = join(root, "state"), home = join(root, "home"), dependencies = join(appRoot, "node_modules");
-const env = { PATH: "/usr/bin:/bin", HOME: home, MOGURI_STATE_DIR: stateDir, MOGURI_LOCATION_DIR: join(root, "location") };
+const windows = process.platform === "win32";
+// Windows programs need to know where the system and the user's folders are. Terminals find Git for Windows through PATH.
+const env = { ...(windows ? process.env : { PATH: "/usr/bin:/bin" }), HOME: home, MOGURI_STATE_DIR: stateDir, MOGURI_LOCATION_DIR: join(root, "location") };
 let connection, sdk, application, launched = false, failure;
 try {
   await mkdir(dependencies, { recursive: true }); await mkdir(home);
@@ -33,16 +35,17 @@ try {
       catch (error) { if (error.code !== "ENOENT") throw error; }
     }
     if (!dependency) throw new Error(`The installed dependency ${name} is missing; no ambient replacement was used.`);
-    const target = join(dependencies, name); await mkdir(dirname(target), { recursive: true }); await symlink(dependency, target);
+    const target = join(dependencies, name); await mkdir(dirname(target), { recursive: true }); await symlink(dependency, target, windows ? "junction" : null);
   }
-  const node = join(dependencies, "node", "bin", "node");
+  const node = join(dependencies, "node", "bin", windows ? "node.exe" : "node");
   await mkdir(dirname(node), { recursive: true });
   let pinnedNode;
-  try { pinnedNode = require.resolve("node/bin/node"); }
+  const nodeFile = windows ? "node/bin/node.exe" : "node/bin/node";
+  try { pinnedNode = require.resolve(nodeFile); }
   catch (error) {
     if (error.code !== "MODULE_NOT_FOUND") throw error;
     // The SDK package does not ship a Node runtime; the repository's pinned one stands in for the embedder's bundled runtime.
-    pinnedNode = createRequire(import.meta.url).resolve("node/bin/node");
+    pinnedNode = createRequire(import.meta.url).resolve(nodeFile);
   }
   await copyFile(pinnedNode, node, constants.COPYFILE_FICLONE);
   await chmod(node, 0o755);
@@ -88,11 +91,11 @@ try {
   await sdk.command({ type: "draft.save", sessionId: session.id, expectedRevision: 2, text: "Generated retained packaged draft.", attachments: [] });
   const artifact = await sdk.artifacts.create(session.id, { kind: "research-note", name: "Generated packaged retention", text: "Generated independent artifact survives service restart." });
   let terminal, before, owner, terminalMarker;
-  if (process.platform === "darwin" || process.platform === "linux") {
+  if (["darwin", "linux", "win32"].includes(process.platform)) {
     terminal = await sdk.terminal.open(session.id);
     before = await sdk.terminal.read(terminal.id); owner = sdk.getState().snapshot.terminalOwners[0];
     terminalMarker = join(projectRoot, "generated-terminal-once");
-    await sdk.terminal.input(terminal.id, `printf 'GENERATED_ONCE\\n' >> '${terminalMarker}'\n`);
+    await sdk.terminal.input(terminal.id, `printf 'GENERATED_ONCE\\n' >> '${terminalMarker}'${windows ? "\r" : "\n"}`);
     const deadline = performance.now() + ciTime(5000);
     while (true) {
       // The shell creates the file before writing it, so an empty read is still in progress.

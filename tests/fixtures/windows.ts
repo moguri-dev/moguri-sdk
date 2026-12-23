@@ -12,3 +12,4 @@ export const posixSignals = notOnWindows("it checks process groups and POSIX sig
 export const posixPaths = notOnWindows("it checks the program or state folders of a macOS or Linux computer.");
 export const directorySync = notOnWindows("Windows cannot sync a folder. NTFS journals the rename itself.");
 export const posixModes = notOnWindows("Windows has no POSIX permission bits.");
+export const usedFolder = notOnWindows("Windows does not let a folder be renamed or replaced while a program works in it.");

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { GLOBAL_PROFILE_ID, PHONE_COMMAND_TYPES, PHONE_PANE_COMMAND_TYPES, PROTOCOL_VERSION, phoneGithubTarget, phoneQueryViolation, phoneScopeViolation, type GithubPreview } from "../packages/protocol/src/index.ts";
+import { PHONE_COMMAND_TYPES, PHONE_PANE_COMMAND_TYPES, PROTOCOL_VERSION, phoneGithubTarget, phoneQueryViolation, phoneScopeViolation, type GithubPreview } from "../packages/protocol/src/index.ts";
 import { githubApplicationFixture } from "./github-workflows-fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { globalEvents } from "./fixture.ts";
 
 const owner = "owner@generated.invalid", identity = { repository: "generated-owner/fixture", account: "generated-owner" };
 const scope = { env: "Local", projectId: "p", sessionId: "s" };
@@ -102,7 +103,7 @@ test("a paired phone reviews a pull request with the desktop's confirmations, in
 
     const linked = await command({ type: "session.organize", sessionId: f.sessionId, expectedRevision: f.session().revision, changes: { workItemUrl: `https://github.com/${identity.repository}/issues/7` } });
     assert.equal(linked.status, 200, linked.body.error?.message ?? "");
-    const admitted = f.service.store.view(GLOBAL_PROFILE_ID).events().flatMap((event) => event.event_type === "application.phone_command_admitted" ? [event.payload] : []);
+    const admitted = globalEvents(f.service.store).flatMap((event) => event.event_type === "application.phone_command_admitted" ? [event.payload] : []);
     assert.ok(admitted.every((entry) => entry.deviceId === device.deviceId));
     assert.deepEqual(admitted.map((entry) => entry.commandType), ["github.execute", "github.execute", "session.organize"]);
   } finally { await f.close(); }

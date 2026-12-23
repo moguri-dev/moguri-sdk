@@ -96,14 +96,15 @@ export async function connectTerminalPrototype(connection: Connection): Promise<
 }
 
 async function broker(boot: Boot): Promise<void> {
-  let current: TerminalState | null = null;
+  let current: Pick<TerminalState, "id"> | null = null;
   const manager = new TerminalManager((state) => { current = state; }, {
     executable: process.execPath, args: [fileURLToPath(new URL("./terminal-echo.mjs", import.meta.url)), boot.launches],
   });
   const terminal = await manager.open({ root: boot.root, sessionId: "generated-terminal-session", projectId: "generated-terminal-project" }, 80, 24);
   const info = (): Info => {
-    if (!current || current.pid === null) throw new Error("Terminal has no observed owned process identity.");
-    return parse(InfoSchema, { id: current.id, pid: current.pid, brokerPid: process.pid, cols: current.cols, rows: current.rows, status: current.status, diagnostic: current.diagnostic });
+    const state = current && manager.info(current.id);
+    if (!state || state.pid === null) throw new Error("Terminal has no observed owned process identity.");
+    return parse(InfoSchema, { id: state.id, pid: state.pid, brokerPid: process.pid, cols: state.cols, rows: state.rows, status: state.status, diagnostic: state.diagnostic });
   };
   const peers = new Set<Socket>();
   const server = createServer((socket) => {

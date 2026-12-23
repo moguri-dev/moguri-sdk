@@ -110,7 +110,7 @@ test("real critique covers the task plan, architecture and implementation but ca
     assert.equal(revision.phase, "revision"); assert.equal(revision.validations[0]?.status, "failed");
     assert.equal(f.providers[3]!.requests.length, 1); assert.equal(f.providers[1]!.requests.length, 2);
     const criticInput = JSON.stringify(f.providers[3]!.requests[0]!.messages);
-    for (const value of [f.input.input.task, f.proposal.plan, f.proposal.architecture, "Generated failing draft.", "[exit=7]"]) assert.ok(criticInput.includes(value));
+    for (const value of [f.input.input.task, f.proposal.plan, f.proposal.architecture, "Generated failing draft.", "[exit=7]"]) assert.ok(criticInput.includes(value), `The critic did not see: ${value}`);
     assert.equal(criticInput.includes("GENERATED_ROUTER_REASON_NOT_SOLVER_CONTEXT"), false);
     await approve(f, started.id, 2);
     const done = await waitFor(() => {

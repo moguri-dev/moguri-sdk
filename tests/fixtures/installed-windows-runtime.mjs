@@ -1,13 +1,14 @@
 // The Windows half of D08, run against an independently installed package: the real service process, started the way a client starts
 // it, with its data key in the real Windows Credential Manager. Only the model is scripted. docs/platform-support.md says how to run it.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureProvider } from "../fixture.ts";
 import { eventually, sessionDriver } from "./local-runtime-driver.mjs";
-import { accountsWithAccess, lingeringTree, processesWith } from "./windows-processes.mjs";
+import { accountsWithAccess, processesWith } from "./windows-processes.mjs";
+import { requireGitBash } from "../../apps/service/src/windows-programs.ts";
 
 const installed = process.argv[2];
 if (!installed) throw new Error("Provide the independently installed package root.");
@@ -18,8 +19,12 @@ const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-windo
 const project = join(root, "project"), seconds = String(100_000 + Math.floor(Math.random() * 800_000));
 await mkdir(project);
 
-// Background jobs, one that left its session, a native program that detached itself, and the foreground command: all must stop.
-const tree = lingeringTree(seconds);
+// Background jobs, some whose parent is gone or that ignore hangups, and the foreground command: all must stop. Programs of Git for
+// Windows do not show their arguments to Windows, so the waiting one is a copy on PATH that carries the ID in its name.
+const wait = `generated-${seconds}`, programs = join(root, "programs"), tree = `(${wait} 9999 &); (nohup ${wait} 9999 >/dev/null 2>&1 &); ${wait} 9999 & nohup ${wait} 9999 >/dev/null 2>&1 & ${wait} 9999`;
+await mkdir(programs);
+await copyFile(join(dirname(requireGitBash().bash), "sleep.exe"), join(programs, `${wait}.exe`));
+process.env.PATH = `${process.env.PATH}${delimiter}${programs}`;
 const model = await fixtureProvider({ exposeModels: true, respond: (request) => {
   const index = request.messages.findLastIndex((message) => message.role === "user");
   const prompt = JSON.stringify(request.messages[index]?.content ?? ""), tools = request.messages.slice(index + 1).filter((message) => message.role === "tool").length;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { defaultSettings, type SettingsFile, type UserSettings } from "../packages/protocol/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
@@ -34,10 +34,10 @@ test("every setting is mirrored to the global file and a clean install restores 
     const { client: beta, profile } = await fixture.create("Generated Beta");
     for (const folder of [here, later]) await fixture.sdk.command({ type: "project.add", path: folder });
     await fixture.sdk.refresh();
-    const projects = fixture.sdk.getState().snapshot!.projects, project = (folder: string) => projects.find((entry) => entry.path.endsWith(folder.split("/").at(-1)!))!;
+    const projects = fixture.sdk.getState().snapshot!.projects, project = (folder: string) => projects.find((entry) => entry.path.endsWith(basename(folder)!))!;
     for (const folder of [here, later]) {
       const { configuration } = await fixture.sdk.projects.configuration(project(folder).id);
-      await fixture.sdk.projects.configure(project(folder).id, { ...configuration.values, instructions: `Generated rules for ${folder.split("/").at(-1)}`, repo: { ...configuration.values.repo, pushMethod: "https" },
+      await fixture.sdk.projects.configure(project(folder).id, { ...configuration.values, instructions: `Generated rules for ${basename(folder)}`, repo: { ...configuration.values.repo, pushMethod: "https" },
         mcpServers: [{ id: `p-${project(folder).id.slice(0, 8)}-docs`, name: "docs", enabled: false, projectIds: [project(folder).id], transport: { type: "stdio", command: "generated-mcp", args: [] } }] }, configuration.revision);
     }
     await change(fixture.sdk, (settings) => {

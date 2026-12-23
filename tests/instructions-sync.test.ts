@@ -3,13 +3,14 @@ import test from "node:test";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
-import { GLOBAL_PROFILE_ID, MAX_INSTRUCTIONS_BYTES } from "../packages/protocol/src/index.ts";
+import { MAX_INSTRUCTIONS_BYTES } from "../packages/protocol/src/index.ts";
 import { installedConfigHome } from "../apps/service/src/global-folder.ts";
 import { mainInstructionContext } from "../apps/service/src/project-policy.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { instructionsRepositoryFixture } from "./fixtures/instructions-repository.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { globalEvents } from "./fixture.ts";
 
 async function settled(sdk: MoguriSdk) {
   for (const deadline = Date.now() + ciTime(20_000); Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 25))) {
@@ -69,7 +70,7 @@ test("the main instructions follow a Git file and the last copy keeps working of
     await configure(null);
     assert.equal((await sdk.application.instructions.status()).instructions.state, "off");
     assert.equal(await readFile(path, "utf8"), "Generated rule two.\n");
-    assert.equal(service.store.view(GLOBAL_PROFILE_ID).eventsOfTypes(["application.configured"]).at(-1)?.payload.hasOwnProperty("values"), true);
+    assert.equal(globalEvents(service.store).findLast((event) => event.event_type === "application.configured")?.payload.hasOwnProperty("values"), true);
   } finally { process.env.MOGURI_AGENT_CONFIG_HOME = ""; sdk.disconnect(); await service?.close(); await fixture.close(); await remote.close(); }
 });
 
