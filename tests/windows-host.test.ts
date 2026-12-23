@@ -15,6 +15,7 @@ import { isPrivateEndpoint, listenPrivately, localEndpoint } from "../apps/servi
 import { keychainEntry } from "../apps/service/src/os-keychain.ts";
 import { ownChild, signalTree, stopGroup, OWNED_SPAWN } from "../apps/service/src/process-tree.ts";
 import { sourceRoot } from "../apps/service/src/repository-source.ts";
+import { RemoteRuntime } from "../apps/service/src/remote.ts";
 import { executeReviewedScript } from "../apps/service/src/script-execution.ts";
 import { runCommand } from "../apps/service/src/supervisor.ts";
 import { bashFromInput, findGitBash, findWindowsProgram, hostProgram, requireGitBash } from "../apps/service/src/windows-programs.ts";
@@ -23,6 +24,7 @@ import { readFileSecurity } from "../packages/client/src/windows-native.ts";
 import type { ScriptExecution } from "../packages/protocol/src/script-reviews.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { eventually } from "./fixtures/local-runtime-driver.mjs";
+import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { windowsOnly } from "./fixtures/windows.ts";
 import { accountsWithAccess, processesWith } from "./fixtures/windows-processes.mjs";
 
@@ -215,4 +217,24 @@ test("line endings Git converts do not make edits, diffs or commits look differe
   assert.deepEqual((await gitCheckinBytes(root, files, signal)).map(String), ["one\nthree\n", String(files[1]!.bytes)]);
   assert.deepEqual([...await gitFileModes(root, [{ path: "tool.sh", mode: 0o666 }, { path: "text.txt", mode: 0o666 }, { path: "new.txt", mode: 0o666 }], signal)],
     [["tool.sh", "100755"], ["text.txt", "100644"], ["new.txt", "100644"]]);
+});
+
+test("Remote reaches a pinned host through the OpenSSH client of Windows and refuses another key", { ...windowsOnly, timeout: ciTime(60_000) }, async (t) => {
+  const root = join(await folder(t), "private");
+  makePrivateDirectorySync(root);
+  const ssh = await createSshTarget(root), worker = join(root, "worker.mjs"), peer = join(root, "peer.mjs");
+  t.after(() => ssh.close());
+  await writeFile(worker, "generated worker");
+  // A Remote host is a Mac or Linux computer, so this peer only answers the probe. The connection, its framing and its checks are the real ones.
+  await writeFile(peer, `import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).once("line", (line) => {
+  const { protocol, workerDigest, root } = JSON.parse(line);
+  process.stdout.write(JSON.stringify({ kind: "probe", info: { protocol, workerDigest, root, nodeVersion: process.version, platform: "generated" } }) + "\\n");
+});`);
+  const target = { ...ssh.target, command: [process.execPath, peer] };
+  const remote = new RemoteRuntime(root, () => target, worker), wrong = new RemoteRuntime(root, () => ({ ...target, hostKey: ssh.incorrectHostKey }), worker);
+  t.after(() => Promise.all([remote.close(), wrong.close()]));
+  const readiness = await remote.probe();
+  assert.equal(readiness.ready, true, readiness.diagnostic); assert.equal(readiness.platform, "generated");
+  await assert.rejects(wrong.probe(), /host-key verification failed/);
 });
