@@ -9,3 +9,8 @@ export function parse<T extends TSchema>(schema: T, value: unknown): Static<T> {
   return value;
 }
 export const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** An absolute path on the computer running the service: `/Users/...` on macOS and Linux, `C:\\Users\\...` on Windows. Network and device paths are not. */
+export const isHostPath = (path: string): boolean => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
+/** Whether `path` is `root` or lies inside it, for paths written the way isHostPath accepts. */
+export const insideHostPath = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`) || !root.startsWith("/") && path.startsWith(`${root}\\`);

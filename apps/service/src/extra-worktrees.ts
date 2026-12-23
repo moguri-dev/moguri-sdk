@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { parse } from "shell-quote";
+import { makePrivateDirectorySync } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 const run = promisify(execFile);
 const UNRESOLVED = "\u0000";
@@ -57,7 +59,7 @@ export function worktreeAddTargets(command: string, env: NodeJS.ProcessEnv = pro
 export function extraWorktreeDenial(command: string, env: NodeJS.ProcessEnv = process.env, preferences?: WorktreePreferences): string | null {
   const root = extraWorktreeRoot(env, preferences), inRepository = preferences?.mode === "repository";
   for (const target of worktreeAddTargets(command, env)) {
-    const absolute = target && isAbsolute(target) ? resolve(target) : null, parts = absolute ? relative(root, absolute).split(sep) : [];
+    const absolute = target && isAbsolute(target) ? resolve(target) : null, parts = absolute ? relative(root, absolute).split("/") : [];
     if (parts.length === 2 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[0]!) && /^wt-[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[1]!)) continue;
     if (inRepository && absolute && /\/\.moguri\/worktrees\/wt-[A-Za-z0-9][A-Za-z0-9._-]*$/.test(absolute)) continue;
     const allowed = inRepository ? `<repository>/.moguri/worktrees/wt-<topic> or ${extraWorktreePattern(root)}` : extraWorktreePattern(root);
@@ -81,17 +83,17 @@ export class ExtraWorktrees {
     if (!targets.length) return;
     try {
       const file = this.ledger(sessionId);
-      mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
+      makePrivateDirectorySync(join(file, ".."), { recursive: true });
       writeFileSync(file, JSON.stringify([...new Set([...this.read(sessionId), ...targets])]), { mode: 0o600 });
     } catch (error) { this.log(`Moguri could not record an extra worktree for cleanup: ${error instanceof Error ? error.message : String(error)}`); }
   }
   /** Removes the worktree when it has no uncommitted or untracked work; false leaves it in place. */
   private async remove(path: string): Promise<boolean> {
     try {
-      const common = (await run("git", ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeout: 30_000 })).stdout.trim();
-      if ((await run("git", ["-C", path, "status", "--porcelain"], { timeout: 60_000 })).stdout.trim()) return false;
-      await run("git", ["--git-dir", common, "worktree", "remove", path], { timeout: 60_000 });
-      await run("git", ["--git-dir", common, "worktree", "prune"], { timeout: 60_000 }).catch(() => undefined);
+      const common = (await run("git", ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeout: 30_000, windowsHide: true })).stdout.trim();
+      if ((await run("git", ["-C", path, "status", "--porcelain"], { timeout: 60_000, windowsHide: true })).stdout.trim()) return false;
+      await run("git", ["--git-dir", common, "worktree", "remove", path], { timeout: 60_000, windowsHide: true });
+      await run("git", ["--git-dir", common, "worktree", "prune"], { timeout: 60_000, windowsHide: true }).catch(() => undefined);
       return true;
     } catch (error) { this.log(`Moguri kept extra worktree ${path}: ${error instanceof Error ? error.message : String(error)}`); return false; }
   }
@@ -121,7 +123,7 @@ export class ExtraWorktrees {
         if (!existsSync(path)) continue;
         let touched = now;
         try {
-          const gitDir = (await run("git", ["-C", path, "rev-parse", "--path-format=absolute", "--git-dir"], { timeout: 30_000 })).stdout.trim();
+          const gitDir = (await run("git", ["-C", path, "rev-parse", "--path-format=absolute", "--git-dir"], { timeout: 30_000, windowsHide: true })).stdout.trim();
           touched = Math.max(statSync(path).mtimeMs, ...["HEAD", "index", "logs/HEAD"].map((entry) => { try { return statSync(join(gitDir, entry)).mtimeMs; } catch { return 0; } }));
         } catch { /* not a worktree any more: leave it to the user */ }
         if (now - touched >= days * 86_400_000 && await this.remove(path)) removed.push(path); else kept.push(path);

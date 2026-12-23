@@ -38,10 +38,10 @@ import { DRAFT_STAGE } from "./context-inputs.ts";
 import { completedChatTitle, newChatTitle, refreshChatTitle, titleContext, titleModel, TITLE_OUTPUT_LIMIT } from "./chat-titles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { browserUrl, isBrowserTool } from "../../../packages/protocol/src/browser.ts";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpath, stat } from "node:fs/promises";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { localRootsOverlap } from "./project-clone.ts";
 import { repositoryIdentity } from "./project-identity.ts";
@@ -184,6 +184,9 @@ import type { DecisionSource } from "../../../packages/protocol/src/decisions.ts
 import type { HookBinding } from "../../../packages/protocol/src/extensions.ts";
 import { githubRootQuarantined } from "../../../packages/protocol/src/github-workflows.ts";
 import type { CandidateBinding, CandidateLaunch, CandidateTransportHost } from "./candidate-transports.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { assertDiskPath, relative } from "../../../packages/client/src/host-paths.ts";
+import { isHostPath } from "../../../packages/protocol/src/core.ts";
 
 interface McpDispatch { id: string; scopeDigest: string; callDigest: string; hadAccess: boolean; access: string[] }
 
@@ -1679,7 +1682,7 @@ export class ControlPlane extends EventEmitter {
     } else {
       root = this.platform.managed.project(session).path;
       const state = lstatSync(root, { bigint: true });
-      if (!state.isDirectory() || state.isSymbolicLink() || realpathSync(root) !== root) throw new MoguriError("repository_scope", "The bound repository directory is no longer canonical. Inspect it; no alternate checkout was used.", 409);
+      if (!state.isDirectory() || state.isSymbolicLink() || canonicalPathSync(root) !== root) throw new MoguriError("repository_scope", "The bound repository directory is no longer canonical. Inspect it; no alternate checkout was used.", 409);
       identity = { device: String(state.dev), inode: String(state.ino) };
     }
     const key = [this.profileId, session.projectId, session.workspaceId, env];
@@ -1748,7 +1751,7 @@ export class ControlPlane extends EventEmitter {
     } : {}) };
     const project = this.platform.managed.project(session);
     if (!session.workspaceId) assertProjectFolder(project);
-    const root = project.path, canonical = realpathSync(root), metadata = lstatSync(canonical);
+    const root = project.path, canonical = canonicalPathSync(root), metadata = lstatSync(canonical);
     return { ...scope, env: "Local", root: canonical, fileIdentity: { device: String(metadata.dev), inode: String(metadata.ino) } };
   }
   private parentSnapshot(sessionId: string): string {
@@ -2344,6 +2347,7 @@ export class ControlPlane extends EventEmitter {
     return project;
   }
   private projectAddition(path: string, name?: string): { project: Project; added: boolean } {
+    assertDiskPath(path);
     if (this.projection.jobs.some((job) => job.projectClone?.path === path && ["running", "waiting_input"].includes(job.status))) throw new MoguriError("clone_pending", "This destination still belongs to its original clone job. Finish or cancel it before explicitly importing its files.", 409);
     if (this.projection.repositoryImports.some((batch) => batch.status === "running" && batch.items.some((item) =>
       item.path === path && ["pending", "running"].includes(item.status)) || batch.items.some((item) => item.path === path && item.status === "partial" && !item.inspection))) throw new MoguriError("repository_import_pending", "This destination belongs to its original import batch or uninspected partial intent. Inspect that exact owner before explicitly importing its files.", 409);
@@ -2432,7 +2436,7 @@ export class ControlPlane extends EventEmitter {
         for (let directory = dirname(written); insideLocalRoot(home, directory); directory = dirname(directory)) {
           const marker = lstatSync(join(directory, ".git"), { throwIfNoEntry: false });
           if (!marker?.isDirectory() && !marker?.isFile()) continue;
-          const canonical = realpathSync(directory);
+          const canonical = canonicalPathSync(directory);
           const root = sourceRootSync(canonical);
           if (!insideLocalRoot(home, canonical) || !Value.Check(SessionHomeRootSchema, root) ||
             target.repositoryProposal?.root.root === canonical || dismissed(canonical)) return [];
@@ -2485,7 +2489,7 @@ export class ControlPlane extends EventEmitter {
     let existing = resolve(base, input.folder ?? input.name);
     const missing: string[] = [];
     while (!lstatSync(existing, { throwIfNoEntry: false }) && dirname(existing) !== existing) { missing.unshift(basename(existing)); existing = dirname(existing); }
-    const path = join(realpathSync(existing), ...missing), refuse = (reason: string) => new MoguriError("repository_folder", `${reason} Nothing was created.`, 409);
+    const path = join(canonicalPathSync(existing), ...missing), refuse = (reason: string) => new MoguriError("repository_folder", `${reason} Nothing was created.`, 409);
     if (!project && !insideLocalRoot(base, path)) throw refuse(`A chat in Home creates its repository in a folder inside Home (${base}).`);
     const taken = this.projection.projects.find((value) => localRootsOverlap(value.path, path));
     if (taken) throw refuse(`${path} is or overlaps the project ${taken.name}. Choose a folder outside every existing project.`);
@@ -6865,7 +6869,7 @@ export class ControlPlane extends EventEmitter {
    */
   private gitWritableRoots(session: Session): string[] {
     const ids = session.repositories ? session.repositories.flatMap((binding) => binding.workspaceId ? [binding.workspaceId] : []) : session.workspaceId ? [session.workspaceId] : [];
-    return [...new Set(ids.flatMap((id) => this.projection.managedWorkspaces.find((value) => value.id === id)?.gitCommonDir ?? []))].filter((path) => path.startsWith("/")).slice(0, 8);
+    return [...new Set(ids.flatMap((id) => this.projection.managedWorkspaces.find((value) => value.id === id)?.gitCommonDir ?? []))].filter(isHostPath).slice(0, 8);
   }
   /** Protocol 133 (D101): the reasons a group chat on this project group would be refused with these controls, checked without preparing anything. */
   private groupReadiness(projectFolderId: string, overrides?: import("../../../packages/protocol/src/controls.ts").ControlDefaults): GroupReadiness {

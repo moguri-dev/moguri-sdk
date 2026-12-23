@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
-import { chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { dirname, delimiter, join, relative, sep } from "node:path";
+import { dirname, delimiter, join } from "node:path";
 import * as cacache from "cacache";
 import { valid } from "semver";
 import { parseDocument } from "yaml";
@@ -15,6 +15,8 @@ import { McpKeychain, type SecretVault } from "./gateway.ts";
 import { cacheUrl, DependencyRegistries, inRegistry, npmPackageName } from "./dependency-registries.ts";
 import { dependencyRoot, inspectNodeDependencyTree, safeManifestPath, sanitizedManifest, type NodeDependencyTree } from "./dependency-manifests.ts";
 import { NativeDependencyCache, type NativeDependencyCacheOptions } from "./dependency-native-cache.ts";
+import { isUserOwned, makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface DependencyCacheOptions extends NativeDependencyCacheOptions {
   fetch?: typeof fetch; cacheDirectory?: string; vault?: SecretVault;
@@ -132,17 +134,17 @@ export class DependencyCache {
   }
   private key(entry: DependencyPackage): string { return `make-fetch-happen:request-cache:${entry.url}`; }
   private async protect(content: string): Promise<void> {
-    const parts = relative(this.directory, dirname(content)).split(sep);
+    const parts = relative(this.directory, dirname(content)).split("/");
     if (parts[0] !== "private") return;
     let path = this.directory;
-    await mkdir(path, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(path, { recursive: true });
     const root = await lstat(path);
-    if (!root.isDirectory() || root.isSymbolicLink() || process.getuid && root.uid !== process.getuid()) throw new MoguriError("cache_registry_scope", "The private cache root is not the exact owned nonsymlink directory.");
+    if (!root.isDirectory() || root.isSymbolicLink() || !isUserOwned(path, root)) throw new MoguriError("cache_registry_scope", "The private cache root is not the exact owned nonsymlink directory.");
     for (const part of parts) {
       if (!part || part === "." || part === "..") throw new MoguriError("cache_registry_scope", "A private cache namespace escaped its exact owned root.");
-      path = join(path, part); await mkdir(path, { recursive: true, mode: 0o700 });
+      path = join(path, part); await makePrivateDirectory(path, { recursive: true });
       const metadata = await lstat(path);
-      if (!metadata.isDirectory() || metadata.isSymbolicLink() || process.getuid && metadata.uid !== process.getuid()) throw new MoguriError("cache_registry_scope", "A private cache namespace is not a nonsymlink directory owned by the service user. No private bytes were stored.");
+      if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserOwned(path, metadata)) throw new MoguriError("cache_registry_scope", "A private cache namespace is not a nonsymlink directory owned by the service user. No private bytes were stored.");
       await chmod(path, 0o700);
     }
   }
@@ -219,12 +221,12 @@ export class DependencyCache {
     const receipt = await this.prepare(project, manager, expected, signal, progress, guard);
     const plan = await this.checked(project, manager, expected), tree = await this.nodeTree(project, manager);
     const runtime = join(this.stateDir, "dependency-cache", "runtime");
-    await mkdir(runtime, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(runtime, { recursive: true });
     const configuration = await mkdtemp(join(runtime, "configuration-"));
     const emptyConfig = join(configuration, "empty.npmrc"), globalConfig = join(configuration, "global.npmrc"), home = join(configuration, "home");
-    await mkdir(home, { mode: 0o700 }); await writeFile(emptyConfig, "", { mode: 0o600 }); await writeFile(globalConfig, "", { mode: 0o600 });
+    await makePrivateDirectory(home); await writeFile(emptyConfig, "", { mode: 0o600 }); await writeFile(globalConfig, "", { mode: 0o600 });
     const owned = join(project.path, `.moguri-dependencies-${randomUUID()}`), staging = join(owned, "staging");
-    await mkdir(staging, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(staging, { recursive: true });
     const env = {
       PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: home, TMPDIR: configuration,
       npm_config_userconfig: emptyConfig, npm_config_globalconfig: globalConfig, npm_config_ignore_scripts: "true",
@@ -300,16 +302,16 @@ export class DependencyCache {
           const existing = await lstat(target).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
           if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new MoguriError("cache_target", "Refusing to replace a symlink or non-directory workspace node_modules target.");
           await journal("publishing");
-          if (existing) { await rename(target, publication.backup); publication.replaced = true; await journal("publishing"); }
-          await rename(source, target); publication.installed = true; await journal("publishing");
+          if (existing) { await replaceFile(target, publication.backup); publication.replaced = true; await journal("publishing"); }
+          await replaceFile(source, target); publication.installed = true; await journal("publishing");
         }
         signal.throwIfAborted(); await this.checked(project, manager, expected); await journal("completed");
       } catch (error) {
         for (const publication of [...publications].reverse()) {
           const target = join(project.path, publication.directory, "node_modules"), source = join(staging, publication.directory, "node_modules");
           try {
-            if (publication.installed) { await rename(target, source); publication.installed = false; }
-            if (publication.replaced) { await rename(publication.backup, target); publication.replaced = false; }
+            if (publication.installed) { await replaceFile(target, source); publication.installed = false; }
+            if (publication.replaced) { await replaceFile(publication.backup, target); publication.replaced = false; }
           } catch { retain = true; }
         }
         if (retain) { await journal("partial"); throw new MoguriError("install_partial", `Dependency publication/rollback is unconfirmed. Protected prior trees and the exact publication journal remain at ${owned}; no automatic replay is allowed.`, 409); }

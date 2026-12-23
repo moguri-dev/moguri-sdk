@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 import { ModelAdviceSourceSchema } from "./questions.ts";
 import { GitPushMethodSchema } from "./git-push.ts";
 import type { WorkItemCommentFilter } from "./markdown.ts";
@@ -271,7 +271,7 @@ export function projectGithubOperation(previous: GithubOperation | undefined, va
     next.actor === "user" && (next.modelSource || next.projectWorkId || next.toolCallDigest) ||
     next.toolCallDigest && (next.actor !== "model" || next.projectWorkId || !modelToolKind(next.kind))) return corrupt();
   if (![next.createdAt, next.updatedAt].every((value) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) ||
-    !next.root.root.startsWith("/") || next.root.root.includes("\0") || !next.root.root.isWellFormed() ||
+    !isHostPath(next.root.root) || next.root.root.includes("\0") || !next.root.root.isWellFormed() ||
     next.status === "completed" && (!next.dispatched || !next.resultDigest || next.cancelRequested || next.diagnostic !== null) ||
     next.status === "running" && (next.resultDigest !== null || next.diagnostic !== null) ||
     next.status !== "running" && next.status !== "completed" && !next.diagnostic ||

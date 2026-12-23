@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 import { ModelAdviceSourceSchema } from "./questions.ts";
 import type { CapabilityJob } from "./platform.ts";
 import type { LocalIssue } from "./workspace.ts";
@@ -150,7 +150,7 @@ export function projectLinearOperation(previous: LinearOperation | undefined, ne
     next.modelSource && (next.action !== "issue.create" || next.acceptance.actor !== "tool-grant" || !next.sessionId) ||
     !next.modelSource && next.acceptance.actor !== "user" ||
     next.acceptance.commandDigest !== next.commandDigest || next.acceptance.reviewDigest !== next.reviewDigest ||
-    next.inputDigest !== next.reviewDigest || !next.root.startsWith("/") || next.root.includes("\0") ||
+    next.inputDigest !== next.reviewDigest || !isHostPath(next.root) || next.root.includes("\0") ||
     !["issue.create", "issue.update", "issue.move", "issue.archive", "issue.delete", "comment.create", "comment.update", "comment.delete", "project.create", "project.update", "project.archive", "relation.create", "relation.delete", "ticket.sync", "ticket.publish"].includes(next.action) ||
     !Number.isFinite(Date.parse(next.createdAt)) || !Number.isFinite(Date.parse(next.updatedAt)) ||
     next.status === "completed" && (next.resultDigest === null || next.stopRequested) ||

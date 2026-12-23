@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+import { isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 export { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 import { PlatformCommandSchema, TOOL_SCRIPT_NAME, defaultSettings, normalizeSettings, type ApplicationConfiguration, type ApplicationUpdate, type StorageMove, type NotificationSound, type UserSettings, type CapabilityEntry, type Proposal, type CapabilityJob, type PlatformSnapshot, type IssueBoard, type LocalIssue, type CacheReceipt, type SessionMode, type SessionKind, type SessionChanges, type ProjectConfiguration, type NavigationFolder, type RetainedArtifact, type TerminalState, type SessionGroup } from "./platform.ts";
 export * from "./platform.ts";
@@ -1511,7 +1511,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const prior = managedWorkspaces.get(event.payload.workspace.id), group = event.payload.workspace.group;
       const placement = event.payload.workspace.placement;
       if (prior && prior.status !== "removed" && JSON.stringify(prior.placement) !== JSON.stringify(placement) ||
-        placement && (!["home", "repository"].includes(placement.kind) || typeof placement.parent !== "string" || !placement.parent.startsWith("/") || placement.parent.length > 4096)) {
+        placement && (!["home", "repository"].includes(placement.kind) || typeof placement.parent !== "string" || !isHostPath(placement.parent) || placement.parent.length > 4096)) {
         throw new MoguriError("workspace_placement_corrupt", "A worktree lost its original folder. State was preserved.", 409);
       }
       if (prior && JSON.stringify(prior.group) !== JSON.stringify(group) ||

@@ -1,10 +1,12 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import { isProtectedProjectPath, readRegularFileSync } from "./files.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 /** One logical entry below a Local skill source. `path` stays relative to the source; `real` is where its bytes live. */
 export type SkillTreeEntry =
@@ -13,7 +15,7 @@ export type SkillTreeEntry =
 export const SKILL_TREE_DEPTH = 16, SKILL_TREE_ENTRIES = 10_000;
 
 const code = (error: unknown) => error instanceof Error && "code" in error ? String(error.code) : "";
-const outside = (rel: string) => !rel || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
+const outside = (rel: string) => !rel || isAbsolute(rel) || rel === ".." || rel.startsWith("../");
 /** Links may leave the source, as other agent harnesses allow, but never into secret locations such as ~/.ssh or key files. */
 export function protectedLinkTarget(real: string): boolean {
   const home = relative(homedir(), real);
@@ -23,7 +25,7 @@ function classify(path: string, logical: string, ancestors: ReadonlySet<string>)
   const own = lstatSync(path), link = own.isSymbolicLink();
   let real = path, metadata = own;
   if (link) {
-    try { real = realpathSync(path); metadata = statSync(real); }
+    try { real = canonicalPathSync(path); metadata = statSync(real); }
     catch (error) { if (["ENOENT", "ELOOP", "ENOTDIR", "EACCES"].includes(code(error))) return { path: logical, real: null, kind: "broken", link }; throw error; }
     if (protectedLinkTarget(real)) return { path: logical, real: null, kind: "protected", link };
   }

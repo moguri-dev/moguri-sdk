@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, delimiter, join, parse } from "node:path";
 import * as cacache from "cacache";
 import { isRecord, MoguriError, type CacheReceipt, type DependencyPackage, type DependencyPlan, type Project } from "../../../packages/protocol/src/index.ts";
@@ -10,6 +10,7 @@ import { runProgram } from "./program.ts";
 import { digest } from "./store.ts";
 import { cacheUrl } from "./dependency-registries.ts";
 import { dependencyRoot, safeManifestPath } from "./dependency-manifests.ts";
+import { makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 type Manager = "python" | "cargo" | "go";
 export interface NativeDependencyCacheOptions {
@@ -64,8 +65,8 @@ export class NativeDependencyCache {
   }
   private async scratch() {
     const runtime = join(this.stateDirectory, "dependency-cache", "native-runtime");
-    await mkdir(runtime, { recursive: true, mode: 0o700 });
-    const path = await mkdtemp(join(runtime, "owned-")); await mkdir(join(path, "home"), { mode: 0o700 }); await mkdir(join(path, "scratch"), { mode: 0o700 });
+    await makePrivateDirectory(runtime, { recursive: true });
+    const path = await mkdtemp(join(runtime, "owned-")); await makePrivateDirectory(join(path, "home")); await makePrivateDirectory(join(path, "scratch"));
     return path;
   }
   private environment(root: string): NodeJS.ProcessEnv {
@@ -298,7 +299,7 @@ export class NativeDependencyCache {
         progress(`Prepared ${resolutions.size}/${plan.packages.length} exact ${manager} dependency sources; executable builds remain blocked.`);
       }
       for (const file of input.files) if (manager !== "python" || file === input.files.at(-1)) await writeFile(join(root, file.path), file.text, { mode: 0o600 });
-      await mkdir(nativeCache, { mode: 0o700 });
+      await makePrivateDirectory(nativeCache);
       if (manager === "python") {
         const wheels = join(root, "verified-wheels"); await mkdir(wheels);
         await mkdir(join(nativeCache, "wheels"));
@@ -379,16 +380,16 @@ export class NativeDependencyCache {
       await guard?.(); signal.throwIfAborted();
       for (const artifact of artifacts.values()) { signal.throwIfAborted(); await cacache.put(this.content, this.artifactKey(artifact), artifact.bytes!, { integrity: `sha512-${createHash("sha512").update(artifact.bytes!).digest("base64")}`, metadata: { source: artifact.url, originalIntegrity: artifact.pin } }); }
       for (const [key, resolution] of resolutions) { signal.throwIfAborted(); await cacache.put(this.content, key, JSON.stringify(resolution.map(({ bytes: _bytes, ...artifact }) => artifact)), { algorithms: ["sha512"] }); }
-      const destination = plan.cachePath!, parent = dirname(destination); await mkdir(parent, { recursive: true, mode: 0o700 });
+      const destination = plan.cachePath!, parent = dirname(destination); await makePrivateDirectory(parent, { recursive: true });
       await writeFile(join(nativeCache, "reviewed-plan.json"), JSON.stringify({ digest: expected, manager, lockDigest: plan.lockDigest, scripts: "blocked" }), { mode: 0o600 });
       await publishNativeCache(destination, signal, async () => {
         const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
         if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new MoguriError("cache_target", "The native cache publication target is not a regular owned directory.");
         const backup = `${destination}.previous-${digest(root).slice(0, 12)}`;
         signal.throwIfAborted(); await guard?.();
-        if (existing) await rename(destination, backup);
-        try { await rename(nativeCache, destination); }
-        catch (error) { if (existing) await rename(backup, destination).catch(() => { throw new MoguriError("cache_partial", "The previous native cache remains protected at its .previous path; restoration is unconfirmed.", 409); }); throw error; }
+        if (existing) await replaceFile(destination, backup);
+        try { await replaceFile(nativeCache, destination); }
+        catch (error) { if (existing) await replaceFile(backup, destination).catch(() => { throw new MoguriError("cache_partial", "The previous native cache remains protected at its .previous path; restoration is unconfirmed.", 409); }); throw error; }
         if (existing) await rm(backup, { recursive: true, force: true });
       });
       return { projectId: project.id, manager, digest: expected, lockDigest: plan.lockDigest, checkedAt: new Date().toISOString(), packages: plan.packages.length, reused, downloadedBytes, scripts: "blocked" };

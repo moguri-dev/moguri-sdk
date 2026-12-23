@@ -1,12 +1,13 @@
 import { API, SymbolFlags, type NodeHandle } from "typescript/unstable/async";
 import { getTokenAtPosition, type SourceFile } from "typescript/unstable/ast";
+import { foldPath } from "../../../packages/client/src/host-paths.ts";
 import { parse, MoguriError } from "../../../packages/protocol/src/core.ts";
 import { LanguageSeedSchema, LanguageToolSchema } from "../../../packages/protocol/src/language-tools.ts";
 
 export async function semanticSnapshot(input: Record<string, unknown>, seed: unknown, definitions: boolean) {
   const args = parse(LanguageToolSchema, input), source = parse(LanguageSeedSchema, seed), prefix = "/moguri-source/";
   const files = new Map(source.files.map((file) => [prefix + file.path, file.text]));
-  const key = (path: string) => process.platform === "darwin" ? path.normalize("NFC").toLowerCase() : path;
+  const key = foldPath;
   const originals = new Map(source.files.map((file) => [key(prefix + file.path), file]));
   if (originals.size !== source.files.length || source.files.some((file) => !file.path.isWellFormed() || file.path.startsWith("/") ||
     file.path.split(/[\\/]/).some((part) => part === "..")) || Buffer.byteLength(JSON.stringify(source)) > 4 * 1024 * 1024) {

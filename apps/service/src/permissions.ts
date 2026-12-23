@@ -1,4 +1,4 @@
-import { relative, isAbsolute, normalize, resolve } from "node:path";
+import { isAbsolute, normalize, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { Controls, RememberApproval, RememberedApproval, ToolCall, UserSettings } from "../../../packages/protocol/src/index.ts";
 import { ASK_MOGURI_TOOLS, appearanceErrors, commandFamily, sqlEndpoint, skillArchiveUrl, validateShortcutSet, validateModelPreferences, isPasteFilePath, MoguriError,
@@ -12,6 +12,7 @@ import { permanentChange, readOnlyCiCommand, unreviewedScriptCommand } from "./s
 import { extraWorktreeDenial } from "./extra-worktrees.ts";
 import { insideScratch } from "./session-scratch.ts";
 import { validateKupoProfiles, validateKupoWorkflows } from "./kupo-policy.ts";
+import { relative, slashed } from "../../../packages/client/src/host-paths.ts";
 
 export interface Authorization { decision: "ask" | "allow" | "deny"; ruleId?: string; reason: string; actor?: "policy" }
 export const automaticNativeTools = new Set([
@@ -180,14 +181,14 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
   const unspecified: Authorization = { decision: defaultDecision, reason: defaultDecision === "deny" ? "Denied by the explicit default tool policy." : "No matching user delegation." };
   const value = typeof call.arguments.path === "string" ? call.arguments.path : "";
   if (!root && ["list_files", "read_file", "write_file", "run_command"].includes(call.name) && !(call.name === "read_file" && isPasteFilePath(value))) return { decision: "deny", reason: "A selected project is required for workspace access." };
-  const scoped = value ? normalize(root ? relative(root, resolve(root, value)) : value).replace(/\/$/, "") : "";
+  const scoped = value ? slashed(normalize(root ? relative(root, resolve(root, value)) : value)).replace(/\/$/, "") : "";
   const inScratch = Boolean(value && root && context?.scratch && insideScratch(context.scratch, resolve(root, value)));
   if (value && root && !inScratch && (isAbsolute(scoped) || scoped === ".." || scoped.startsWith("../"))) {
     return { decision: "deny", reason: "Choose a path inside the exact approved workspace, not an outside or aliased absolute root." };
   }
   const matched = settings.permissions.tools.filter((rule) => {
     if (rule.tool !== "*" && rule.tool !== call.name && !(call.name === "run_script" && rule.tool === "run_command")) return false;
-    const prefix = rule.pathPrefix ? normalize(rule.pathPrefix).replace(/\/$/, "") : "";
+    const prefix = rule.pathPrefix ? slashed(normalize(rule.pathPrefix)).replace(/\/$/, "") : "";
     return !prefix || scoped === prefix || scoped.startsWith(`${prefix}/`) ||
       rule.decision !== "allow" && matchesFolder(scoped, [prefix]);
   });

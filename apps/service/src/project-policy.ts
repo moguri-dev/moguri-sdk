@@ -1,15 +1,16 @@
 import { homedir } from "node:os";
 import { appliedInstructions, discoverConfig } from "./config-discovery.ts";
-import { isAbsolute, join, normalize, relative, resolve, dirname } from "node:path";
+import { isAbsolute, join, normalize, resolve, dirname } from "node:path";
 import { realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { ASK_MOGURI_TOOLS, isPasteFilePath, MoguriError, type ProjectSettings, type Session, type ToolCall } from "../../../packages/protocol/src/index.ts";
 import { readProjectFile, scopedPath } from "./files.ts";
+import { foldPath, relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface FolderPolicy { denied: string[]; readOnly: string[] }
 const key = (path: string) => {
   const value = normalize(path).replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/$/, "");
-  return process.platform === "darwin" ? value.normalize("NFC").toLowerCase() : value;
+  return foldPath(value);
 };
 export function folderPolicy(settings: ProjectSettings): FolderPolicy { return { denied: settings.deniedFolders, readOnly: settings.readOnlyFolders }; }
 export function matchesFolder(path: string, folders: string[]): boolean {

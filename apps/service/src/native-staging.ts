@@ -1,14 +1,16 @@
-import { chmod, lstat, mkdir, open, readdir, readlink, realpath, symlink } from "node:fs/promises";
-import { constants, lstatSync, realpathSync, type BigIntStats } from "node:fs";
+import { chmod, lstat, open, readdir, readlink, realpath, symlink } from "node:fs/promises";
+import { constants, lstatSync, type BigIntStats } from "node:fs";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { MAX_TEXT, MoguriError, isRecord } from "../../../packages/protocol/src/index.ts";
 import { readProjectFile, readRegularFile, scopedPath, isProtectedProjectPath } from "./files.ts";
 import { assertFolderAccess, type FolderPolicy } from "./project-policy.ts";
 import { digest } from "./store.ts";
 import { MAX_CONTEXT_FOLDER_FILES, MAX_CONTEXT_TEXT_BYTES } from "./input-limits.ts";
 import { repositoryFiles } from "./repository-source.ts";
+import { canonicalPathSync, isUserPrivate, makePrivateDirectory, openNoFollow, syncDirectory } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 interface DirectoryIdentity { device: string; inode: string }
 export const NATIVE_TREE_MAX_FILES = 20_000, NATIVE_TREE_MAX_BYTES = 256 * 1024 * 1024, NATIVE_TREE_FILE_BYTES = 32 * 1024 * 1024;
@@ -57,7 +59,7 @@ function validateSource(source: NativeSource): void {
 async function directory(path: string, owned = false): Promise<DirectoryIdentity> {
   const metadata = await lstat(path, { bigint: true });
   if (!metadata.isDirectory() || metadata.isSymbolicLink() || await realpath(path) !== path ||
-    owned && (metadata.uid !== BigInt(process.getuid?.() ?? -1) || metadata.mode & 0o077n)) invalid("The native directory is not canonical or has invalid ownership.");
+    owned && !isUserPrivate(path, metadata)) invalid("The native directory is not canonical or has invalid ownership.");
   return identity(metadata);
 }
 async function sourceFile(root: string, path: string, policy: FolderPolicy, signal: AbortSignal, tree = false): Promise<NativeSourceFile> {
@@ -174,26 +176,26 @@ async function materializeSources(parent: string, owner: NativeStageOwner, sourc
   let stageParent = parent;
   for (const part of ["native-stages", owner.profileId]) {
     stageParent = join(stageParent, part);
-    try { await mkdir(stageParent, { mode: 0o700 }); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+    try { await makePrivateDirectory(stageParent); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
     await directory(stageParent, true);
   }
   const path = join(stageParent, owner.turnId), workspace = join(path, "workspace");
-  await mkdir(path, { mode: 0o700 });
+  await makePrivateDirectory(path);
   try {
     const captured = await directory(path, true);
     await write(join(path, "owner.json"), JSON.stringify(ownership), 0o600);
-    await mkdir(workspace, { mode: 0o700 });
+    await makePrivateDirectory(workspace);
     let copied = 0;
     const total = sources.reduce((sum, entry) => sum + entry.source.files.length, 0);
     for (const { source, directory } of sources) {
       if (directory) {
-        await mkdir(join(workspace, directory), { recursive: true, mode: 0o700 });
+        await makePrivateDirectory(join(workspace, directory), { recursive: true });
         await scopedPath(workspace, directory);
       }
       for (const file of source.files) {
         signal.throwIfAborted();
         const path = directory ? `${directory}/${file.path}` : file.path, target = join(workspace, path);
-        await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+        await makePrivateDirectory(dirname(target), { recursive: true });
         await scopedPath(workspace, path, true);
         const content = file.text ?? await readRegularFile(await scopedPath(source.root, file.path), file.bytes);
         const bytes = typeof content === "string" ? Buffer.from(content) : content;
@@ -226,8 +228,8 @@ export async function inspectNativeStage(stage: NativeStage): Promise<{ workspac
 }
 export function assertNativeWorkspaceIdentity(stage: NativeStage): void {
   const metadata = lstatSync(stage.workspace, { bigint: true });
-  if (!metadata.isDirectory() || metadata.isSymbolicLink() || realpathSync(stage.workspace) !== stage.workspace ||
-    metadata.uid !== BigInt(process.getuid?.() ?? -1) || metadata.mode & 0o077n ||
+  if (!metadata.isDirectory() || metadata.isSymbolicLink() || canonicalPathSync(stage.workspace) !== stage.workspace ||
+    !isUserPrivate(stage.workspace, metadata) ||
     !equalIdentity(identity(metadata), stage.workspaceIdentity)) invalid("The private workspace was replaced or changed ownership. Retain its actual after-state; prepare a newly reviewed stage before another turn.");
 }
 
@@ -283,7 +285,7 @@ async function privateFile(root: string, entry: NativePrivateEntry, signal: Abor
   signal.throwIfAborted();
   const path = join(root, privateName(entry.path));
   if (await realpath(path) !== path) invalid("A private regular file acquired a filesystem alias.");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const before = await file.stat({ bigint: true });
     if (!before.isFile() || before.size > BigInt(NATIVE_TREE_FILE_BYTES)) invalid("A private snapshot file is not bounded and regular.");
@@ -403,16 +405,16 @@ export async function materializeNativePrivateStage(parent: string, requestedOwn
   let stageParent = parent;
   for (const part of ["native-stages", owner.profileId]) {
     stageParent = join(stageParent, part);
-    try { await mkdir(stageParent, { mode: 0o700 }); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+    try { await makePrivateDirectory(stageParent); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
     await directory(stageParent, true);
   }
   const path = join(stageParent, owner.turnId), workspace = join(path, "workspace");
-  check(); signal.throwIfAborted(); await mkdir(path, { mode: 0o700 });
+  check(); signal.throwIfAborted(); await makePrivateDirectory(path);
   try {
     const captured = await directory(path, true);
-    await write(join(path, "owner.json"), JSON.stringify(ownership), 0o600); await mkdir(workspace, { mode: 0o700 });
+    await write(join(path, "owner.json"), JSON.stringify(ownership), 0o600); await makePrivateDirectory(workspace);
     for (const entry of source.entries.filter((entry) => entry.type === "directory").sort((a, b) => a.path.split("/").length - b.path.split("/").length)) {
-      check(); signal.throwIfAborted(); await mkdir(join(workspace, entry.path), { mode: 0o700 });
+      check(); signal.throwIfAborted(); await makePrivateDirectory(join(workspace, entry.path));
     }
     for (const entry of source.entries.filter((entry) => entry.type !== "directory")) {
       check(); signal.throwIfAborted();
@@ -430,8 +432,7 @@ export async function materializeNativePrivateStage(parent: string, requestedOwn
     for (const directory of [...source.entries.filter((entry) => entry.type === "directory").map((entry) => join(workspace, entry.path)).reverse(),
       workspace, path, stageParent, dirname(stageParent), parent, dirname(parent)]) {
       check(); signal.throwIfAborted();
-      const handle = await open(directory, "r");
-      try { await handle.sync(); } finally { await handle.close(); }
+      await syncDirectory(directory);
     }
     await source.verify(); check(); signal.throwIfAborted();
     const stage = { ...owner, parent, directory: path, workspace, sourceDigest: source.digest, identity: captured, workspaceIdentity: await directory(workspace, true) };

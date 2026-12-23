@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { stripMarkdownComments, workItemSnapshotView } from "../../../packages/protocol/src/markdown.ts";
 import { isUtf8 } from "node:buffer";
 import { lstat, realpath, readdir } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import sharp from "sharp";
 import { sampleVideo, sheetName, videoAudioPcm, VIDEO_EXTENSIONS } from "./video-frames.ts";
 import { DEFAULT_VIDEO_FPS, DEFAULT_VIDEO_MAX_FRAMES } from "../../../packages/protocol/src/platform.ts";
@@ -24,6 +24,7 @@ import { DocumentParsers, type DocumentParserOptions } from "./documents.ts";
 import { documentLines, documentPage, documentSearch } from "./document-reads.ts";
 import { assertFolderAccess, folderPolicy } from "./project-policy.ts";
 import { ToolDeliveriesSchema, type ToolDelivery } from "../../../packages/protocol/src/chat-outputs.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export const isInputCommand = (value: unknown): value is InputCommand => Value.Check(InputCommandSchema, value);
 export const isInputQuery = (value: unknown): value is InputQuery => Value.Check(InputQuerySchema, value);

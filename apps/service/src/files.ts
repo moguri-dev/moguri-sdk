@@ -1,12 +1,15 @@
-import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, readSync } from "node:fs";
 import { isUtf8 } from "node:buffer";
-import { open, realpath, lstat, stat, readdir, rename, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { open, realpath, lstat, stat, readdir, unlink } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { MAX_TEXT, MoguriError } from "../../../packages/protocol/src/core.ts";
+import { canonicalPathSync, keepAccess, openNoFollow, openNoFollowSync, replaceFile, syncDirectory } from "../../../packages/client/src/private-files.ts";
+import { assertHostPathName, foldPath, relative } from "../../../packages/client/src/host-paths.ts";
 
 const protectedPart = (part: string) => {
-  const name = part.toLowerCase();
+  // Windows drops final dots and spaces, reads `name:stream` as a stream of `name`, and may know `.git` by its short name too.
+  const name = process.platform === "win32" ? part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "").replace(/^git~\d+$/, ".git") : part.toLowerCase();
   return name === ".git" || name === ".moguri" || name.startsWith(".moguri-dependencies-") || name === "node_modules" ||
     [".ssh", ".aws", ".azure", ".kube", ".docker", ".npmrc", ".pypirc", ".netrc", ".git-credentials", "moguri"].includes(name) ||
     /^\.env(?:\.|$)/i.test(name) || /\.(?:pem|key|p12|pfx)$/i.test(name) ||
@@ -17,16 +20,19 @@ const privateContextParts = new Set([".bash_history", ".zsh_history", ".python_h
   ".copilot", ".codex", ".claude", ".opencode", ".pi", ".vscode", ".cursor", ".gnupg", ".config", ".local"]);
 export const isPrivateContextPath = (input: string): boolean => isProtectedProjectPath(input) ||
   input.split(/[\\/]/).some((part) => privateContextParts.has(part.toLowerCase()));
+/** Windows reports the letter case on disk whatever was asked for. Any other difference means a link or a short name. */
+const sameSpelling = (canonical: string, path: string) => canonical === path || process.platform === "win32" && foldPath(canonical) === foldPath(path);
 export function scopedPathSync(root: string, input: string, allowMissing = false): string {
   const path = resolve(root, input), rel = relative(root, path);
-  if (!rel || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`) || isProtectedProjectPath(rel) || realpathSync(root) !== root) {
+  if (!rel || isAbsolute(rel) || rel === ".." || rel.startsWith("../") || isProtectedProjectPath(rel) || canonicalPathSync(root) !== root) {
     throw new MoguriError("path_denied", "Choose an unprotected file at the exact canonical root.");
   }
+  assertHostPathName(rel);
   let current = root;
-  for (const part of rel.split(sep)) {
+  for (const part of rel.split("/")) {
     current = join(current, part);
     try {
-      if (lstatSync(current).isSymbolicLink() || realpathSync(current) !== current) throw new MoguriError("path_denied", "Symlink/alias snapshot paths are unsupported.");
+      if (lstatSync(current).isSymbolicLink() || !sameSpelling(canonicalPathSync(current), current)) throw new MoguriError("path_denied", "Symlink/alias snapshot paths are unsupported.");
     } catch (error) {
       if (!(allowMissing && error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
       return path;
@@ -35,7 +41,7 @@ export function scopedPathSync(root: string, input: string, allowMissing = false
   return path;
 }
 export function readRegularFileSync(path: string, maxBytes: number): Buffer {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = openNoFollowSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const before = fstatSync(fd, { bigint: true });
     if (!before.isFile() || before.size > BigInt(maxBytes)) throw new MoguriError("file_limit", `Only regular files up to ${maxBytes} bytes are supported; no prefix was captured.`);
@@ -52,14 +58,15 @@ export async function scopedPath(root: string, input: string, allowMissing = fal
   root = await realpath(root);
   const assertScoped = (path: string, allowRoot = false) => {
     const rel = relative(root, path);
-    if (!rel && !allowRoot || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`) || isProtectedProjectPath(rel)) {
+    if (!rel && !allowRoot || isAbsolute(rel) || rel === ".." || rel.startsWith("../") || isProtectedProjectPath(rel)) {
       throw new MoguriError("path_denied", "Choose an unprotected file inside the exact approved project; path aliases cannot acquire another root.");
     }
+    assertHostPathName(rel);
   };
   const requested = resolve(root, input);
   assertScoped(requested);
   let parent = root;
-  for (const part of relative(root, dirname(requested)).split(sep).filter(Boolean)) {
+  for (const part of relative(root, dirname(requested)).split("/").filter(Boolean)) {
     parent = join(parent, part);
     if ((await lstat(parent)).isSymbolicLink()) throw new MoguriError("path_denied", "Symlink folder access is not supported. Select the real project path.");
   }
@@ -71,7 +78,7 @@ export async function scopedPath(root: string, input: string, allowMissing = fal
     if ((await lstat(path)).isSymbolicLink()) throw new MoguriError("path_denied", "Symlink file access is not supported. Select the real project file.");
     const canonical = await realpath(path);
     assertScoped(canonical);
-    if (canonical !== path && (process.platform !== "darwin" || canonical.normalize("NFC").toLowerCase() !== path.normalize("NFC").toLowerCase())) throw new MoguriError("path_denied", "Symlink file access is not supported. Select the real project file.");
+    if (canonical !== path && foldPath(canonical) !== foldPath(path)) throw new MoguriError("path_denied", "Symlink file access is not supported. Select the real project file.");
     return canonical;
   } catch (error) {
     if (!(allowMissing && error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
@@ -101,7 +108,7 @@ export function textFilePage(text: string, args: Record<string, unknown>) {
     ...(search !== undefined ? { search, matchOffset: found } : {}) };
 }
 export async function readRegularFile(path: string, maxBytes: number): Promise<Buffer> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const metadata = await file.stat();
     if (!metadata.isFile() || metadata.size > maxBytes) throw new MoguriError("file_limit", `Only regular files up to ${Math.ceil(maxBytes / 1024)} KiB are supported.`);
@@ -138,6 +145,7 @@ export async function writeProjectBytes(root: string, input: string, bytes: Buff
   const metadata = await stat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
   const mode = metadata ? metadata.mode & 0o777 : 0o600, file = await open(temporary, "wx", mode);
   try {
+    if (metadata) keepAccess(path, temporary);
     await file.writeFile(bytes);
     await file.chmod(mode);
     await file.sync();
@@ -147,10 +155,9 @@ export async function writeProjectBytes(root: string, input: string, bytes: Buff
     options.signal?.throwIfAborted();
     options.beforeCommit?.();
     options.signal?.throwIfAborted();
-    await rename(temporary, path);
+    await replaceFile(temporary, path);
     options.committed?.();
-    const directory = await open(dirname(path), "r");
-    try { await directory.sync(); } finally { await directory.close(); }
+    await syncDirectory(dirname(path));
     return bytesDigest(bytes);
   } finally {
     await file.close();
