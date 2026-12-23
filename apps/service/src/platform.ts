@@ -1,6 +1,5 @@
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import {
@@ -150,6 +149,7 @@ import { isArtifactLibraryQuery } from "../../../packages/protocol/src/artifact-
 import { artifactLibrary } from "./artifact-library.ts";
 import { ToolSuggestionAutomation } from "./tool-suggestion-automation.ts";
 import { tools as builtinTools } from "./tools.ts";
+import { canonicalPathSync, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 type MemoryReference = { sessionId: string } | { projectId: string; workspaceId?: string };
 interface MemoryContext {
@@ -385,7 +385,7 @@ export class PlatformRuntime {
       compatible: (entry) => this.extensions.assertCompatible(entry) }, options.skillGateway);
     this.skillAdmissions = new SkillAdmissions(store, this.skills, {
       snapshot: () => this.snapshot(), events: host.events, commit: host.commit,
-      root: (session) => sourceRootSync(realpathSync(this.managed.filesystem(session).root)),
+      root: (session) => sourceRootSync(canonicalPathSync(this.managed.filesystem(session).root)),
       policy: (session) => session.controls.env === "Remote" ? this.sessions.projects.values(session.projectId) : this.managed.filesystem(session).settings,
       remote: host.remoteSkill,
     });
@@ -699,10 +699,10 @@ export class PlatformRuntime {
     if (session.controls.env !== "Local") throw new MoguriError("checkpoint_transport", "This workspace snapshot transport is explicitly Local-only; no controller fallback.", 409);
     if (session.repositories) return session.repositories.map((repository) => {
       const project = this.managed.project(session, repository.projectId);
-      return { binding: sourceRootSync(realpathSync(project.path)), repositoryId: project.id, denied: folderPolicy(this.sessions.projects.values(project.id)).denied };
+      return { binding: sourceRootSync(canonicalPathSync(project.path)), repositoryId: project.id, denied: folderPolicy(this.sessions.projects.values(project.id)).denied };
     });
     const filesystem = this.managed.filesystem(session);
-    return [{ binding: sourceRootSync(realpathSync(filesystem.root)), repositoryId: filesystem.project?.id ?? null, denied: folderPolicy(filesystem.settings).denied, home: !filesystem.project }];
+    return [{ binding: sourceRootSync(canonicalPathSync(filesystem.root)), repositoryId: filesystem.project?.id ?? null, denied: folderPolicy(filesystem.settings).denied, home: !filesystem.project }];
   }
   private async mcpRemotePreview(sessionId: string, serverId: string) {
     const session = this.session(sessionId), scope = this.host.remoteMcpScope(session), server = this.server(serverId, session.projectId);
@@ -1026,7 +1026,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
   }
   private async scripts(projectId?: string | null) {
     const directory = join(this.stateDir, "approved-scripts");
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(directory, { recursive: true });
     const snapshot = this.snapshot();
     const entries = scriptEntries(snapshot.registry, projectId ?? null).filter((entry) => !entry.ownerPluginId || snapshot.registry.some((plugin) => plugin.id === entry.ownerPluginId && plugin.enabled));
     for (const entry of entries) this.extensions.assertCompatible(entry);
@@ -1237,7 +1237,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
         const workingRoot = session?.projectId ? this.managed.project(session).path : session && homeWorkspace(session) ?
           server ? this.managed.filesystem(session).root : session.homeRoot!.root : undefined;
         const root = workingRoot ?? join(this.stateDir, "gateway-workspace");
-        if (!workingRoot) await mkdir(root, { recursive: true, mode: 0o700 });
+        if (!workingRoot) await makePrivateDirectory(root, { recursive: true });
         const tools = (await this.gateway.tools(server, root, AbortSignal.timeout(20_000), await this.scripts(session?.projectId), session?.id))
           .filter((tool) => server !== null || Boolean(session?.projectId) || tool.name === "fetch_page" || Boolean(session) && isBrowserTool(tool.name) ||
             tool.name.startsWith("script.") && Boolean(session) && homeWorkspace(session!))
@@ -2090,7 +2090,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     }
     const workingRoot = project?.path ?? (homeWorkspace(session) ? server ? this.managed.filesystem(session).root : session.homeRoot!.root : undefined);
     const root = workingRoot ?? join(this.stateDir, "gateway-workspace");
-    if (!workingRoot) await mkdir(root, { recursive: true, mode: 0o700 });
+    if (!workingRoot) await makePrivateDirectory(root, { recursive: true });
     return this.gateway.operate({ action: "call", server, root, tool: String(args.tool), arguments: input, schemaDigest: String(args.schemaDigest), prepared,
       ...(serverId === "builtin" && args.tool === "fetch_page" ? { webAccess } : {}), scripts: await this.scripts(project?.id) }, signal, session.id, guard);
   }

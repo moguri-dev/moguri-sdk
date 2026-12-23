@@ -8,10 +8,16 @@ import { pinnedInstalledApplication } from "./bundle-tree.ts";
 import { SERVICE_LAUNCH_GENERATION_ENV, serviceLaunch } from "../../../packages/client/src/service-files.ts";
 import { join } from "node:path";
 import { installLogTimestamps } from "./log-timestamps.ts";
+import { homedir } from "node:os";
 
 export { startService };
 if (import.meta.main) {
   installLogTimestamps();
+  if (process.platform === "win32") {
+    process.env.HOME ??= homedir();
+    // libuv and Git read this from the process that starts a program: never look for it in the current folder, which may be a checkout.
+    process.env.NoDefaultCurrentDirectoryInExePath = "1";
+  }
   try {
     const launch = serviceLaunch(process.env);
     delete process.env[SERVICE_LAUNCH_GENERATION_ENV];

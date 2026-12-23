@@ -5,7 +5,6 @@ import { MoguriSdk } from "./index.ts";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, open, stat } from "node:fs/promises";
-import { constants } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { isRecord, MoguriError, PROFILE_ID, PROTOCOL_VERSION, type ArtifactExport, type Connection, type RuntimeCloseOptions, type SkillSource } from "../../protocol/src/index.ts";
 import { writeArtifactExport } from "../../../apps/service/src/artifact-export.ts";
@@ -14,6 +13,7 @@ import type { PlatformOptions } from "../../../apps/service/src/platform.ts";
 import type { ProviderAdapter } from "../../../apps/service/src/provider.ts";
 import { MAX_NOTIFICATION_AUDIO_BYTES, validateNotificationWav } from "../../protocol/src/notification-sounds.ts";
 import { missingServiceFile, ServiceFileDisappeared } from "../../client/src/service-files.ts";
+import { makePrivateDirectory, openNoFollow } from "../../client/src/private-files.ts";
 
 export { readConnection, stateDirectory };
 export function globalSkillSources(home = homedir()): Array<Extract<SkillSource, { kind: "local" }>> {
@@ -125,7 +125,7 @@ export async function createRuntime(options: ServiceOptions & { secrets?: Runtim
     return vaults.get(key)!;
   };
   const providers = new Map<string, ProviderAdapter>();
-  await mkdir(service.stateDir, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(service.stateDir, { recursive: true });
   await (await open(marker, "a", 0o600)).close();
   return runtime.startService({ ...started, retentionKey: service.retentionKey ?? randomBytes(32),
     platform: memoryPlatform(started.platform, vault(PROFILE_ID)),
@@ -157,10 +157,11 @@ async function serviceFilesAbsent(stateDir: string): Promise<boolean> {
   }
   return true;
 }
+// Windows retries a refused loopback connection for about two seconds before it reports it.
 async function capturedServiceGone(stateDir: string, connection: Connection, acknowledged = false): Promise<boolean> {
   if (!await serviceFilesAbsent(stateDir)) return false;
   try {
-    const response = await fetch(`${connection.baseUrl}/v1/health`, { headers: { Authorization: `Bearer ${connection.token}` }, redirect: "error", signal: AbortSignal.timeout(2000) });
+    const response = await fetch(`${connection.baseUrl}/v1/health`, { headers: { Authorization: `Bearer ${connection.token}` }, redirect: "error", signal: AbortSignal.timeout(process.platform === "win32" ? 6000 : 2000) });
     await response.body?.cancel();
     return false;
   } catch (error) {
@@ -251,7 +252,7 @@ export async function saveArtifactExport(path: string, document: ArtifactExport)
   return writeArtifactExport(path, document);
 }
 export async function loadNotificationSoundFile(path: string): Promise<{ name: string; audio: string }> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openNoFollow(path);
   try {
     const metadata = await file.stat();
     if (!metadata.isFile() || metadata.size > MAX_NOTIFICATION_AUDIO_BYTES) throw new Error("Select a regular mono 16-kHz PCM16 WAV up to ten seconds. No compressed or oversized audio was decoded.");

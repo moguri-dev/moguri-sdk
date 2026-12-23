@@ -71,7 +71,7 @@ export async function startSpeechServer(executable: string, prefix: string[], mo
   const host = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./speech-host.ts" : "./speech-host.mjs", import.meta.url));
   const child = spawn(process.execPath, [host, executable, ...prefix, "--json", "serve", "--host", "127.0.0.1", "--port", String(address.port),
     "--asr-model", model, "--backend", backend, "--no-ui", "--threads", "2", "--max-upload-mb", "8", "--read-timeout", "180", "--write-timeout", "60"], {
-    stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1", NEMO_SPEECH_HTTP_API_KEY: key },
+    stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1", NEMO_SPEECH_HTTP_API_KEY: key },
   });
   const ready = Promise.withResolvers<SpeechServer>(), exited = Promise.withResolvers<void>();
   let ended = false, stopping: Promise<void> | undefined, buffered = "", diagnostic = "", bytes = 0;

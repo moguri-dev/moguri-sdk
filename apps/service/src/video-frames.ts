@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
+import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
 
 const run = promisify(execFile);
 export const VIDEO_EXTENSIONS = /\.(mp4|m4v|mov|webm|mkv|avi)$/i;
@@ -40,13 +41,13 @@ export async function sampleVideo(path: string, options: VideoOptions): Promise<
   const { ffmpeg, ffprobe } = tools(options.env), metadata = await stat(path);
   if (!metadata.isFile() || metadata.size > MAX_VIDEO_BYTES) throw new MoguriError("attachment_video_limit", "Choose a video file of at most 1 GiB. Nothing was attached.");
   let probe: { format?: { duration?: string }; streams?: { codec_type?: string }[] };
-  try { probe = JSON.parse((await run(ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "--", path], { signal: options.signal, maxBuffer: 4 * 1024 * 1024, timeout: 60_000 })).stdout); }
+  try { probe = JSON.parse((await run(ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "--", path], { signal: options.signal, maxBuffer: 4 * 1024 * 1024, timeout: 60_000, windowsHide: true })).stdout); }
   catch (error) { options.signal.throwIfAborted(); throw new MoguriError("attachment_video", `This file could not be read as a video (${error instanceof Error ? error.message.split("\n")[0]!.slice(0, 200) : "ffprobe failed"}). Nothing was attached.`); }
   const durationSeconds = Number(probe.format?.duration), streams = probe.streams ?? [];
   if (!streams.some((stream) => stream.codec_type === "video") || !Number.isFinite(durationSeconds) || durationSeconds <= 0) throw new MoguriError("attachment_video", "This file has no video track with a known duration. Nothing was attached.");
   const fps = sampledFps(durationSeconds, options.fps, options.maxFrames), perSheet = SHEET_COLUMNS * SHEET_ROWS;
   const frames = Math.max(1, Math.min(Math.floor(durationSeconds * fps) || 1, MAX_SHEETS * perSheet, options.maxFrames));
-  const directory = await mkdtemp(join(tmpdir(), "moguri-video-"));
+  const directory = await makePrivateTemporary(join(tmpdir(), "moguri-video-"));
   try {
     try {
       await run(ffmpeg, ["-v", "error", "-nostdin", "-i", path, "-an", "-sn", "-vf", `fps=${fps.toFixed(6)},scale=${FRAME_WIDTH}:-2,tile=${SHEET_COLUMNS}x${SHEET_ROWS}`,

@@ -21,7 +21,7 @@ export function startTranscribeHost(command: string[], signal: AbortSignal, own?
   signal.throwIfAborted();
   const [executable, ...args] = command;
   if (!executable) throw new MoguriError("speech_spawn", "The private transcribe host needs its exact configured command.");
-  const child = spawn(executable, args, { stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1" } });
+  const child = spawn(executable, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1" } });
   const pending: { resolve: (reply: Record<string, unknown>) => void; reject: (error: Error) => void }[] = [];
   const exited = Promise.withResolvers<void>();
   let ended = false, stopping: Promise<void> | undefined, buffered = "", diagnostic = "", failure: Error | undefined;

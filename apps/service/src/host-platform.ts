@@ -1,9 +1,11 @@
+import { findGitBash, GIT_BASH_MISSING } from "./windows-programs.ts";
+
 /** Hosts whose Local runtime (process supervision, cancellation, terminals and restart recovery) is qualified. See docs/platform-support.md. */
-export type QualifiedLocalHost = "darwin" | "linux";
+export type QualifiedLocalHost = "darwin" | "linux" | "win32";
 
 export function qualifiedLocalHost(platform: NodeJS.Platform = process.platform): QualifiedLocalHost | null {
   switch (platform) {
-    case "darwin": case "linux": return platform;
+    case "darwin": case "linux": case "win32": return platform;
     default: return null;
   }
 }
@@ -13,16 +15,20 @@ export function hostNoun(platform: NodeJS.Platform = process.platform): string {
   return platform === "darwin" ? "this Mac" : "this computer";
 }
 
-export function localEnvReadiness(platform: NodeJS.Platform = process.platform): { ready: boolean; reason: string } {
+export function localEnvReadiness(platform: NodeJS.Platform = process.platform, windowsHost = { arch: process.arch as string, gitBash: () => findGitBash() !== null }): { ready: boolean; reason: string } {
+  const ready = { ready: true, reason: `Runs directly on ${hostNoun(platform)}. Shell commands are not sandboxed.` };
   switch (qualifiedLocalHost(platform)) {
-    case "darwin": case "linux": return { ready: true, reason: `Runs directly on ${hostNoun(platform)}. Shell commands are not sandboxed.` };
-    case null: return { ready: false, reason: `Local sessions are qualified on macOS and Linux only, not on ${platform}. Use a Remote host instead; nothing runs locally.` };
+    case "darwin": case "linux": return ready;
+    case "win32":
+      if (windowsHost.arch !== "x64") return { ready: false, reason: `Local sessions on Windows are qualified on x64 only, not on ${windowsHost.arch}. Use a Remote host instead; nothing runs locally.` };
+      return windowsHost.gitBash() ? ready : { ready: false, reason: GIT_BASH_MISSING };
+    case null: return { ready: false, reason: `Local sessions are qualified on macOS, Linux and Windows only, not on ${platform}. Use a Remote host instead; nothing runs locally.` };
   }
 }
 
 /** Says that a macOS-only feature has no port to this host. Callers report it instead of failing or pretending. */
 export function noPortNote(platform: NodeJS.Platform = process.platform): string {
-  return platform === "linux" ? "There is no Linux port yet." : `${platform} is not a supported host.`;
+  return platform === "linux" ? "There is no Linux port yet." : platform === "win32" ? "There is no Windows port yet." : `${platform} is not a supported host.`;
 }
 
 /** Why Sandbox cannot run here, or null on macOS, where the native SendBox adapter reports its own readiness. */

@@ -1,6 +1,7 @@
 // Private transcribe.cpp host. It runs in its own process so a native fault cannot take down the control plane.
 // Protocol: one JSON request per stdin line, one JSON reply per stdout line, strictly in order.
 import { dlopen, getUint64, toString } from "node:ffi";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 
 const VERSION = "0.4.2";
@@ -46,7 +47,7 @@ check(f.transcribe_init_backends_default(), "backend initialization");
 let session = 0n, streaming = false;
 const release = () => { if (session) f.transcribe_session_free(session); session = 0n; streaming = false; };
 function open(path: unknown, backend: unknown): { session: bigint; describe: () => Record<string, unknown> } {
-  if (typeof path !== "string" || !path.startsWith("/") || path.includes("\0")) throw new HostError("Use the exact absolute model path.");
+  if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) throw new HostError("Use the exact absolute model path.");
   const requested = BACKENDS[typeof backend === "string" ? backend : "auto"];
   if (requested === undefined) throw new HostError("Choose auto, cpu or metal.");
   const params = Buffer.alloc(Number(f.transcribe_abi_struct_size(ABI_MODEL_LOAD_PARAMS)));
