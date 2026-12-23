@@ -14,6 +14,7 @@ import { sourceRoot, sourceRootSync } from "./repository-source.ts";
 import { digest, type EventStore } from "./store.ts";
 import type { CandidateJobLifecycle } from "./candidates.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { assertDiskPath } from "../../../packages/client/src/host-paths.ts";
 
 interface Host {
   snapshot(): Snapshot;
@@ -79,7 +80,9 @@ export class RepositoryImports {
     }
     const lines = input.text.split(/\r?\n/).map((text, index) => ({ line: index + 1, text: text.trim().replace(/^(?:[-*+\u2022]|\d+[.)])\s+/, "").trim() })).filter((line) => line.text);
     if (!lines.length || lines.length > 100) throw new MoguriError("repository_import_limit", "Review between 1 and 100 nonempty repository URL lines. No entries were truncated.");
-    const parent = await sourceRoot(await realpath(input.parent)), signal = AbortSignal.any([AbortSignal.timeout(25_000), ...(requested ? [requested] : [])]);
+    const folder = await realpath(input.parent);
+    assertDiskPath(folder);
+    const parent = await sourceRoot(folder), signal = AbortSignal.any([AbortSignal.timeout(25_000), ...(requested ? [requested] : [])]);
     const registered = new Map<string, Project[]>(), warnings: string[] = [];
     if (snapshot.projects.length > 1000) throw new MoguriError("repository_import_limit", "The registration inventory exceeds this bounded review. No existing project was silently omitted.", 409);
     for (const project of snapshot.projects) {

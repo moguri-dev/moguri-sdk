@@ -12,6 +12,7 @@ import { sameDurableRoot, sourceRoot, type SourceRoot } from "./repository-sourc
 import { digest } from "./store.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { hostNoun } from "./host-platform.ts";
+import { assertDiskPath } from "../../../packages/client/src/host-paths.ts";
 
 export interface DiscoveredRepository { path: string; relative: string; name: string }
 export interface FolderDiscovery {
@@ -46,6 +47,7 @@ export async function discoverRepositories(path: string, skip: readonly string[]
     if (missing(error)) throw new MoguriError("workspace_folder_missing", "This folder doesn't exist.", 404);
     throw error;
   }
+  assertDiskPath(canonical);
   const root = await sourceRoot(canonical).catch(() => { throw new MoguriError("workspace_folder_path", "Choose a real folder, not a file or link.", 400); });
   const deadline = Date.now() + limits.ms, repositories: DiscoveredRepository[] = [], pending: { directory: string; depth: number; hidden?: boolean }[] = [{ directory: canonical, depth: 0 }];
   let entries = 0, linkedWorktrees = 0, complete = true, diagnostic: string | null = null;
