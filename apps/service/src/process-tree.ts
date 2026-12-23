@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import { processMayExist } from "../../../packages/client/src/process-exists.ts";
-import { assignToJob, closeNative, createdAt, createKillOnCloseJob, jobActiveProcesses, listProcesses, openOwnedProcess, startedAt, terminateJob } from "../../../packages/client/src/windows-native.ts";
+import { assignToJob, closeNative, createKillOnCloseJob, jobActiveProcesses, listProcesses, openOwnedProcess, startedAt, terminateJob } from "../../../packages/client/src/windows-native.ts";
 
 const windows = process.platform === "win32";
 /**
@@ -22,10 +22,13 @@ function adoptDescendants(job: number, root: number, started: bigint): void {
     grown = false;
     for (const { pid, parent } of listProcesses()) {
       if (!owned.has(parent) || owned.has(pid)) continue;
+      // A process whose parent exited keeps the old parent ID, and this root may have been given that ID again. A real descendant is never
+      // older. One that cannot even be read belongs to Windows itself: what a program of this user starts can always be read.
+      const state = startedAt(pid);
+      if (!state || state.created < started) continue;
+      owned.add(pid); grown = true;
       const child = openOwnedProcess(pid);
-      if (child === null) continue;
-      // A process whose parent exited keeps the old parent ID, which may have been reused; a real descendant is never older.
-      try { if (createdAt(child) >= started) { assignToJob(job, child); owned.add(pid); grown = true; } } finally { closeNative(child); }
+      if (child !== null) try { assignToJob(job, child); } finally { closeNative(child); }
     }
   }
 }

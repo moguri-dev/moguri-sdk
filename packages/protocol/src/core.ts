@@ -17,4 +17,9 @@ export const HOST_PATH = "^(?:/|[A-Za-z]:[\\\\/])", HOST_PATH_LINE = `${HOST_PAT
 /** Whether `path` is the entry `name` directly inside `root`, on either kind of host. */
 export const isHostChild = (path: string, root: string, name: string): boolean => path === `${root}/${name}` || !root.startsWith("/") && path === `${root}\\${name}`;
 /** Whether `path` is `root` or lies inside it, for paths written the way isHostPath accepts. */
-export const insideHostPath = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`) || !root.startsWith("/") && path.startsWith(`${root}\\`);
+export const insideHostPath = (path: string, root: string): boolean => {
+  if (path === root) return true;
+  // A disk's own root, `/` or `C:\\`, already ends with its separator.
+  const base = (root.startsWith("/") ? /\/$/ : /[\\/]$/).test(root) ? root.slice(0, -1) : root;
+  return path.startsWith(`${base}/`) || !root.startsWith("/") && path.startsWith(`${base}\\`);
+};

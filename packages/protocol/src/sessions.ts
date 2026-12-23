@@ -1,5 +1,5 @@
 import { Type, type Static, type TSchema } from "typebox";
-import { HOST_PATH_LINE } from "./core.ts";
+import { HOST_PATH_LINE, insideHostPath } from "./core.ts";
 import { GitPushMethodSchema } from "./git-push.ts";
 import { Value } from "typebox/value";
 import { McpServerSchema, SandboxSchema } from "./config.ts";
@@ -156,7 +156,7 @@ export const SessionRepositoryProposalSchema = object({
 });
 export type SessionRepositoryProposal = Static<typeof SessionRepositoryProposalSchema>;
 export const insideLocalRoot = (parent: string, child: string): boolean =>
-  child !== parent && child.startsWith(parent.endsWith("/") ? parent : `${parent}/`);
+  child !== parent && insideHostPath(child, parent);
 export const ChatWriterSchema = object({
   id, profileId: id, sessionId: id, turnId: id, root: SessionHomeRootSchema, revision,
   status: Type.Union([Type.Literal("active"), Type.Literal("settled"), Type.Literal("unconfirmed"), Type.Literal("acknowledged")]),

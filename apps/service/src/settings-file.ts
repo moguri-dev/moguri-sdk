@@ -11,6 +11,7 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { globalFile, readGlobalFile, textDigest, writeGlobalFile } from "./global-folder.ts";
 import type { EventStore } from "./store.ts";
+import { folderRelativePath } from "../../../packages/protocol/src/workspace-folders.ts";
 
 export interface SettingsMaterial { settings: UserSettings; projects: Project[]; configurations: ProjectConfiguration[] }
 export interface SettingsFileHost {
@@ -32,7 +33,10 @@ function mapPaths<T>(value: T, change: (path: string) => string): T {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) =>
     [key, typeof entry === "string" ? pathKeys.has(key) || key === "command" && value.type === "stdio" ? change(entry) : entry : mapPaths(entry, change)])) as T;
 }
-const portable = (path: string, home = homedir()) => path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+const portable = (path: string, home = homedir()) => {
+  const inside = folderRelativePath(home, path);
+  return inside === null ? path : inside === "." ? "~" : `~/${inside}`;
+};
 const local = (path: string, home = homedir()) => path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 

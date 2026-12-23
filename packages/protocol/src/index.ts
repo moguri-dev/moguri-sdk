@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { isHostChild, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+import { insideHostPath, isHostChild, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 export { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 import { PlatformCommandSchema, TOOL_SCRIPT_NAME, defaultSettings, normalizeSettings, type ApplicationConfiguration, type ApplicationUpdate, type StorageMove, type NotificationSound, type UserSettings, type CapabilityEntry, type Proposal, type CapabilityJob, type PlatformSnapshot, type IssueBoard, type LocalIssue, type CacheReceipt, type SessionMode, type SessionKind, type SessionChanges, type ProjectConfiguration, type NavigationFolder, type RetainedArtifact, type TerminalState, type SessionGroup } from "./platform.ts";
 export * from "./platform.ts";
@@ -1837,8 +1837,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           event.session_id != null || event.project_id != null || event.artifact_id != null || jobs.has(job.id) ||
           [...jobs.values()].some((other) => other.projectClone?.commandId === job.projectClone?.commandId)) throw new MoguriError("clone_corrupt", "Clone job lost its independent original command and exact Local destination. No effects were replayed.", 409);
         const intent = job.projectClone!;
-        if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => root !== intent.path && !intent.path.startsWith(`${root}/`)) ||
-          !intent.path.startsWith(intent.parent === "/" ? "/" : `${intent.parent}/`)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
+        if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => !insideHostPath(intent.path, root)) ||
+          !insideHostPath(intent.path, intent.parent)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
       }
       if (job.operationId) {
         const operation = githubOperations.get(job.operationId) ?? linearOperations.get(job.operationId) ?? myWorkRefreshes.get(job.operationId);

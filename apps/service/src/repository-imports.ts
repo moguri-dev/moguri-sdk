@@ -15,6 +15,7 @@ import { digest, type EventStore } from "./store.ts";
 import type { CandidateJobLifecycle } from "./candidates.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { assertDiskPath } from "../../../packages/client/src/host-paths.ts";
+import { insideHostPath } from "../../../packages/protocol/src/core.ts";
 
 interface Host {
   snapshot(): Snapshot;
@@ -179,7 +180,7 @@ export class RepositoryImports {
     const activePaths = document.entries.filter((entry) => ["clone", "register"].includes(entry.disposition)).map((entry) => entry.path!);
     const leaseRoots = [...new Set([...activePaths, ...[...current.projects.map((project) => project.path),
       ...current.managedWorkspaces.filter((workspace) => workspace.status !== "removed").map((workspace) => workspace.path)]
-      .filter((root) => activePaths.some((path) => path === root || path.startsWith(`${root}/`)))])];
+      .filter((root) => activePaths.some((path) => insideHostPath(path, root)))])];
     for (const root of leaseRoots) if (this.host.rootBusy(root)) throw new MoguriError("repository_import_busy", "An owned writer holds a reviewed destination or containing project/worktree. No import was started.", 409);
     for (const configuration of current.projectConfigurations) {
       const project = current.projects.find((project) => project.id === configuration.projectId);
@@ -194,7 +195,7 @@ export class RepositoryImports {
         ...(entry.root ? { root: entry.root, commonDir: entry.commonDir, remote: entry.remote } : {}),
         ...(entry.disposition === "clone" ? { clone: { version: 1, projectId: projectId!, repository: entry.repository, path: entry.path,
           parent: document.parent.root, device: document.parent.device, inode: document.parent.inode, policyRevision: document.policyRevision,
-          leaseRoots: leaseRoots.filter((root) => root === entry.path || entry.path!.startsWith(`${root}/`)), commandId: intent.id, commandDigest: intent.digest } } : {}) };
+          leaseRoots: leaseRoots.filter((root) => insideHostPath(entry.path!, root)), commandId: intent.id, commandDigest: intent.digest } } : {}) };
     });
     let result: CommandResult | undefined;
     this.host.job((signal, progress, jobId) => this.perform(id, document, signal, progress, jobId), (job) => {

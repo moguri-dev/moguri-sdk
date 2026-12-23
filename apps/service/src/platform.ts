@@ -92,7 +92,7 @@ import { TieredKnowledge } from "./knowledge.ts";
 import { isKnowledgeCommand, isKnowledgeQuery } from "../../../packages/protocol/src/knowledge.ts";
 import { Extensions } from "./extensions.ts";
 import { HookDefinitionSchema, isExtensionCommand, isExtensionQuery } from "../../../packages/protocol/src/extensions.ts";
-import { parse } from "../../../packages/protocol/src/core.ts";
+import { insideHostPath, parse } from "../../../packages/protocol/src/core.ts";
 import { GitHubWorkflows, type GitHubWorkflowOptions } from "./github-workflows.ts";
 import { RepositoryCreator } from "./repository-creation.ts";
 import { GitTools } from "./git-tools.ts";
@@ -1681,7 +1681,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
       const prepared = await prepareProjectClone(command.repository, command.path, originalPolicy.revision, finish.intent);
       const intent = { ...prepared, leaseRoots: [...new Set([prepared.path, ...this.snapshot().projects.map((project) => project.path),
         ...this.snapshot().managedWorkspaces.filter((workspace) => workspace.status !== "removed").map((workspace) => workspace.path)]
-        .filter((root) => root === prepared.path || prepared.path.startsWith(`${root}/`)))] };
+        .filter((root) => insideHostPath(prepared.path, root)))] };
       let jobId: string | undefined;
       const current = () => {
         if (this.snapshot().policy.revision !== intent.policyRevision || !this.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("clone_policy_changed", "Local clone policy changed. Original effects must be inspected; nothing was replayed.", 409);
