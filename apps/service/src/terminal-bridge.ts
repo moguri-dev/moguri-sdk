@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
-import { lstat, mkdir, readFile, readdir, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MoguriError, isRecord, parse } from "../../../packages/protocol/src/core.ts";
@@ -13,6 +13,7 @@ import { TERMINAL_FRAME_BYTES, TerminalRequestSchema } from "./terminal-protocol
 import { RemoteTerminalInitSchema } from "./remote-terminal-protocol.ts";
 import { JsonLineChannel } from "./worker-wire.ts";
 import { terminalEnvironment } from "./terminal-shell.ts";
+import { isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 const ownerName = (owner: RemoteTerminalOwner) => `mo-${createHash("sha256").update(owner.scopeDigest).digest("hex").slice(0, 12)}`;
 const marker = (owner: RemoteTerminalOwner) => JSON.stringify({ format: "moguri-remote-console-owner", version: 1, id: owner.id, profileId: owner.profileId,
@@ -23,7 +24,7 @@ async function fileExists(path: string): Promise<boolean> {
 }
 async function checkedFile(path: string, expected: string): Promise<void> {
   const metadata = await lstat(path);
-  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.size > 64 * 1024 ||
+  if (!metadata.isFile() || metadata.isSymbolicLink() || !isUserPrivate(path, metadata) || metadata.size > 64 * 1024 ||
     await readFile(path, "utf8") !== expected) throw new MoguriError("terminal_remote_metadata", "Remote owner metadata is no longer a bounded private original file. Nothing was adopted or removed.", 409);
 }
 async function checkedOwner(owner: RemoteTerminalOwner): Promise<void> {
@@ -42,7 +43,7 @@ async function prepare(owner: RemoteTerminalOwner): Promise<PreparedRemoteTermin
   if (owner.directory !== null || owner.pid !== null || !["preparing", "unconfirmed"].includes(owner.status)) throw new MoguriError("terminal_remote_prepare", "Only the original unprepared owner can prepare an endpoint. No replacement was selected.", 409);
   const prepared = await preparedPath(owner);
   let created = false;
-  try { await mkdir(prepared.directory, { mode: 0o700 }); created = true; }
+  try { await makePrivateDirectory(prepared.directory); created = true; }
   catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
   await assertTerminalEndpoint(prepared, false);
   const metadata = join(prepared.directory, "owner.json"), expected = marker(owner);
@@ -88,7 +89,7 @@ async function start(owner: PreparedRemoteTerminalOwner, key: string): Promise<P
 async function removeKnown(path: string, socket = false): Promise<void> {
   try {
     const metadata = await lstat(path);
-    if (metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || (socket ? !metadata.isSocket() : !metadata.isFile())) {
+    if (metadata.isSymbolicLink() || !isUserPrivate(path, metadata) || (socket ? !metadata.isSocket() : !metadata.isFile())) {
       throw new MoguriError("terminal_remote_cleanup", "A private Remote path changed type/ownership. Nothing unrelated was removed.", 409);
     }
     await unlink(path);

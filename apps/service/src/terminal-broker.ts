@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
-import { chmod } from "node:fs/promises";
 import { isRecord, MoguriError, parse } from "../../../packages/protocol/src/core.ts";
 import type { PreparedTerminalOwner, TerminalState } from "../../../packages/protocol/src/terminals.ts";
 import { TerminalEngine } from "./terminal-engine.ts";
 import { assertTerminalBinding, assertTerminalEndpoint, terminalKey, terminalProof, validTerminalProof } from "./terminal-identity.ts";
+import { listenPrivately } from "./local-endpoint.ts";
 import { JsonLineChannel, frameDigest } from "./worker-wire.ts";
 import {
   TERMINAL_FRAME_BYTES, TerminalBootstrapSchema, TerminalOwnerInfoSchema, TerminalRequestSchema,
@@ -32,7 +32,7 @@ export async function runTerminalOwner(boot: TerminalBootstrap): Promise<void> {
   };
   const closeAll = async () => {
     owner = { ...owner, status: "stopping", updatedAt: new Date().toISOString() };
-    await Promise.all([...states.values()].filter((terminal) => terminal.pid !== null && !["failed", "acknowledged"].includes(terminal.status)).map((terminal) => engine.close(terminal.id)));
+    await Promise.all([...states.values()].filter((terminal) => (terminal.pid !== null || terminal.status === "running") && !["failed", "acknowledged"].includes(terminal.status)).map((terminal) => engine.close(terminal.id)));
     const unconfirmed = [...states.values()].some((state) => state.status === "unconfirmed");
     owner = { ...owner, status: unconfirmed ? "unconfirmed" : "stopped", updatedAt: new Date().toISOString(),
       diagnostic: unconfirmed ? "One or more owned PTY groups have unconfirmed cleanup. No endpoint or capability was discarded." : "Known owned PTY groups stopped. Detached/reparented descendants are not proven contained." };
@@ -91,7 +91,7 @@ export async function runTerminalOwner(boot: TerminalBootstrap): Promise<void> {
             assertTerminalBinding(binding);
             seen.set(intent.id, launchDigest);
             try {
-              const started = engine.open({ id: intent.id, sessionId: intent.sessionId, projectId: intent.projectId, workspaceId: intent.workspaceId, root: binding.root },
+              const started = await engine.open({ id: intent.id, sessionId: intent.sessionId, projectId: intent.projectId, workspaceId: intent.workspaceId, root: binding.root },
                 intent.cols, intent.rows, undefined, request.launch);
               const terminal: TerminalState = { ...intent, ...started, title: intent.title, env, ownerId: owner.id, binding };
               states.set(intent.id, terminal);
@@ -139,8 +139,7 @@ export async function runTerminalOwner(boot: TerminalBootstrap): Promise<void> {
     for (const peer of peers) peer.destroy(); server.close();
   }).catch(() => console.error("Terminal owner shutdown failed; inspect its known groups.")); });
   try {
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(owner.endpoint, resolve); });
-    await chmod(owner.endpoint, 0o600);
+    await listenPrivately(server, owner.endpoint);
     process.send?.({ kind: "terminal-owner-ready", owner });
     if (process.connected) process.disconnect?.();
   } catch (error) { await closeAll(); server.close(); throw error; }

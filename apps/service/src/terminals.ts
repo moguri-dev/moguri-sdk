@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { fork, type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, realpath, rmdir, unlink } from "node:fs/promises";
+import { readFile, realpath, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { terminalEnvironment, terminalShell } from "./terminal-shell.ts";
@@ -18,8 +18,10 @@ import {
   type TerminalControlChannel,
 } from "./terminal-protocol.ts";
 import type { TerminalLaunchOptions } from "./terminal-engine.ts";
+import { localEndpoint, removeEndpoint } from "./local-endpoint.ts";
 import { frameDigest } from "./worker-wire.ts";
 import type { RemoteConsoles, RemoteConsoleAdmission } from "./remote-terminals.ts";
+import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
 
 export interface TerminalOptions extends TerminalLaunchOptions {
   vault?: SecretVault; brokerPath?: string; defaultRoot?: string;
@@ -168,10 +170,10 @@ export class TerminalManager {
   }
   private async createOwner(): Promise<TerminalOwner> {
     const buildDigest = createHash("sha256").update(await readFile(this.brokerPath)).digest("hex");
-    const profileId = this.snapshot().profileId, id = randomUUID(), directory = await realpath(await mkdtemp(join(tmpdir(), "mo-")));
+    const profileId = this.snapshot().profileId, id = randomUUID(), directory = await realpath(await makePrivateTemporary(join(tmpdir(), "mo-")));
     const timestamp = new Date().toISOString();
     const scopeDigest = terminalOwnerScope({ id, profileId });
-    let owner: LocalTerminalOwner = { id, profileId, protocol: 1, buildDigest, scopeDigest, directory, endpoint: join(directory, "control.sock"),
+    let owner: LocalTerminalOwner = { id, profileId, protocol: 1, buildDigest, scopeDigest, directory, endpoint: localEndpoint(directory, "control.sock"),
       pid: null, status: "starting", cleanup: "retained", createdAt: timestamp, updatedAt: timestamp, diagnostic: "User terminal owner admitted; no PTY has been started." };
     try { this.host.ownerChanged(owner); }
     catch (error) { await rmdir(directory); throw error; }
@@ -189,7 +191,7 @@ export class TerminalManager {
     try {
       this.admissionAbort.signal.throwIfAborted();
       const execArgv = this.brokerPath.endsWith(".ts") ? ["--import", createRequire(import.meta.url).resolve("tsx")] : [];
-      child = fork(this.brokerPath, ["--moguri-terminal-owner", owner.id], { execArgv, detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
+      child = fork(this.brokerPath, ["--moguri-terminal-owner", owner.id], { execArgv, detached: true, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
         env: terminalEnvironment(directory) });
       child.on("error", () => console.error("The newly owned terminal broker reported a process startup/control failure."));
       if (!child.pid) throw new Error("Terminal broker process identity is missing.");
@@ -289,7 +291,7 @@ export class TerminalManager {
     }
     try {
       await assertTerminalEndpoint(pending, false);
-      try { await assertTerminalEndpoint(pending); await unlink(pending.endpoint); }
+      try { await assertTerminalEndpoint(pending); await removeEndpoint(pending.endpoint); }
       catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
       await rmdir(pending.directory);
     } catch (error) {

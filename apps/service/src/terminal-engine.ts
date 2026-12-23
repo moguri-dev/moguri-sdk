@@ -2,29 +2,35 @@ import { randomUUID } from "node:crypto";
 import * as pty from "node-pty";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import type { TerminalInput, TerminalState } from "../../../packages/protocol/src/index.ts";
-import { stopGroup } from "./supervisor.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isLiveChild, ownStarted, ownTree, stopGroup } from "./process-tree.ts";
 import { terminalEnvironment, terminalShell } from "./terminal-shell.ts";
 
+const windows = process.platform === "win32";
+const SCRIPT_FROM_ENVIRONMENT = 'script=$MOGURI_TERMINAL_SCRIPT; unset MOGURI_TERMINAL_SCRIPT; eval "$script"';
+
 export interface TerminalLaunchOptions { executable?: string; args?: string[] }
-interface OwnedTerminal { state: TerminalState; pty: pty.IPty; output: string; baseOffset: number; stopping?: Promise<TerminalState>; done: Promise<void>; ended: () => void }
+interface OwnedTerminal { state: TerminalState; pty: pty.IPty; output: string; baseOffset: number; console: { stop(): void }; stopping?: Promise<TerminalState>; done: Promise<void>; ended: () => void }
 export class TerminalEngine {
   private owned = new Map<string, OwnedTerminal>();
   constructor(private readonly changed: (terminal: TerminalState) => void, private readonly options: TerminalLaunchOptions = {}) {}
-  open(scope: { id?: string; sessionId: string | null; projectId: string | null; workspaceId?: string | null; root: string }, cols: number, rows: number, script?: { name: string; command: string }, options = this.options): TerminalState {
+  async open(scope: { id?: string; sessionId: string | null; projectId: string | null; workspaceId?: string | null; root: string }, cols: number, rows: number, project?: { name: string; command: string }, options = this.options): Promise<TerminalState> {
     if (scope.id && this.owned.has(scope.id)) throw new MoguriError("terminal_duplicate", "This terminal identity already owns a process. No replacement shell was started.", 409);
     if ([...this.owned.values()].filter((entry) => entry.state.status === "running").length >= 16 ||
       [...this.owned.values()].filter((entry) => entry.state.sessionId === scope.sessionId && entry.state.status === "running").length >= (scope.sessionId === null ? 1 : 4)) throw new MoguriError("terminal_limit", "Close a running terminal first. One global, four per session and sixteen overall are supported.");
     const shell = options.executable ?? terminalShell();
-    const args = script ? ["-lc", script.command] : options.args ?? ["-l"];
-    const processPty = pty.spawn(shell, args, {
+    const args = project ? ["-lc", project.command] : options.args ?? ["-l"];
+    // Bash from Git for Windows expands quotes and wildcards in its command line again, so a script travels in the environment there.
+    const script = windows && args.length === 2 && args[0] === "-lc" ? args[1] : undefined;
+    const host = ownStarted(() => pty.spawn(shell, script === undefined ? args : ["-lc", SCRIPT_FROM_ENVIRONMENT], {
       cwd: scope.root, cols, rows, name: "xterm-256color",
-      env: terminalEnvironment(scope.root, shell),
-    });
+      env: { ...terminalEnvironment(scope.root, shell), ...(script === undefined ? {} : { MOGURI_TERMINAL_SCRIPT: script }) },
+    })), processPty = host.value;
     let ended!: () => void;
     const done = new Promise<void>((resolve) => { ended = resolve; });
     const state: TerminalState = { id: scope.id ?? randomUUID(), sessionId: scope.sessionId, projectId: scope.projectId, workspaceId: scope.workspaceId ?? null,
-      title: script?.name ?? "Terminal", pid: processPty.pid, cols, rows, status: "running", diagnostic: null };
-    const entry: OwnedTerminal = { state, pty: processPty, output: "", baseOffset: 0, done, ended };
+      title: project?.name ?? "Terminal", pid: processPty.pid || null, cols, rows, status: "running", diagnostic: null };
+    const entry: OwnedTerminal = { state, pty: processPty, output: "", baseOffset: 0, console: host, done, ended };
     this.owned.set(state.id, entry);
     processPty.onData((data) => {
       if (!this.owned.has(state.id)) return;
@@ -38,14 +44,28 @@ export class TerminalEngine {
       }
     });
     processPty.onExit(() => {
-      entry.ended();
+      entry.ended(); host.stop();
       if (this.owned.has(state.id) && !entry.stopping) void this.close(state.id).catch((error: unknown) => console.error("Terminal cleanup failed:", error instanceof Error ? error.message : "Unknown PTY error"));
     });
     this.changed(state);
     for (const old of [...this.owned.values()].filter((entry) => !["running", "stopping"].includes(entry.state.status)).slice(0, -32)) {
       old.baseOffset += old.output.length; old.output = ""; old.state.diagnostic = "The bounded output buffer expired. Terminal output is not durably stored.";
     }
+    if (windows) await this.own(entry);
     return { ...state };
+  }
+  /** ConPTY starts the shell a moment after the call returns, so its process ID arrives later. Until it is owned, the terminal is not reported. */
+  private async own(entry: OwnedTerminal): Promise<void> {
+    let ended = false;
+    void entry.done.then(() => { ended = true; });
+    for (let i = 0; i < 1000 && !ended && !entry.pty.pid; i++) await sleep(10);
+    const pid = entry.pty.pid;
+    if (!pid) {
+      entry.console.stop(); this.owned.delete(entry.state.id);
+      throw new MoguriError("terminal_start", "Windows did not start the terminal's shell. No launch was replayed.", 409);
+    }
+    if (isLiveChild(pid)) ownTree(pid);
+    entry.state.pid = pid; this.changed({ ...entry.state });
   }
   input(request: TerminalInput): void {
     const terminal = this.get(request.terminalId);
@@ -79,7 +99,7 @@ export class TerminalEngine {
     terminal.stopping = (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const clean = await stopGroup(terminal.pty.pid);
+        const clean = terminal.pty.pid ? await stopGroup(terminal.pty.pid) : false;
         await Promise.race([terminal.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 1000); })]);
         terminal.state.status = clean ? "closed" : "unconfirmed";
         terminal.state.diagnostic = clean ? "Owned process group stopped. Detached or reparented descendants are not proven contained." : "Owned PTY cleanup is unconfirmed. Inspect its processes before removing the session.";

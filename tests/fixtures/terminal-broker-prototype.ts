@@ -12,7 +12,7 @@ import { Value } from "typebox/value";
 import { isRecord, parse, type TerminalState } from "../../packages/protocol/src/index.ts";
 import { JsonLineChannel, frameDigest } from "../../apps/service/src/worker-wire.ts";
 import { TerminalEngine as TerminalManager } from "../../apps/service/src/terminal-engine.ts";
-import { stopGroup } from "../../apps/service/src/supervisor.ts";
+import { stopGroup } from "../../apps/service/src/process-tree.ts";
 
 const file = fileURLToPath(import.meta.url), loader = createRequire(import.meta.url).resolve("tsx");
 const hash = Type.String({ pattern: "^[a-f0-9]{64}$" }), integer = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
@@ -96,7 +96,7 @@ async function broker(boot: Boot): Promise<void> {
   const manager = new TerminalManager((state) => { current = state; }, {
     executable: process.execPath, args: [fileURLToPath(new URL("./terminal-echo.mjs", import.meta.url)), boot.launches],
   });
-  const terminal = manager.open({ root: boot.root, sessionId: "generated-terminal-session", projectId: "generated-terminal-project" }, 80, 24);
+  const terminal = await manager.open({ root: boot.root, sessionId: "generated-terminal-session", projectId: "generated-terminal-project" }, 80, 24);
   const info = (): Info => {
     if (!current || current.pid === null) throw new Error("Terminal has no observed owned process identity.");
     return parse(InfoSchema, { id: current.id, pid: current.pid, brokerPid: process.pid, cols: current.cols, rows: current.rows, status: current.status, diagnostic: current.diagnostic });

@@ -1,8 +1,11 @@
 import { userInfo } from "node:os";
 import { isAbsolute } from "node:path";
+import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
+import { findGitBash, gitBashEnvironment, requireGitBash } from "./windows-programs.ts";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 
-export function terminalShell(environment: NodeJS.ProcessEnv = process.env, readAccountShell: () => string | null = () => userInfo().shell): string {
+export function terminalShell(environment: NodeJS.ProcessEnv = process.env, readAccountShell: () => string | null = () => userInfo().shell, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return requireGitBash().bash;
   let shell: string | null | undefined = environment.SHELL;
   if (shell === undefined) {
     try { shell = readAccountShell(); }
@@ -18,10 +21,12 @@ export function terminalShell(environment: NodeJS.ProcessEnv = process.env, read
 }
 
 export function terminalEnvironment(root: string, shell?: string, environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const result: Record<string, string> = { PATH: environment.PATH ?? "/usr/bin:/bin", HOME: environment.HOME ?? root, LANG: environment.LANG ?? "en_US.UTF-8" };
+  const bash = shell ? findGitBash() : null;
+  const result: Record<string, string> = { ...hostSessionVariables(environment), PATH: environment.PATH ?? "/usr/bin:/bin", HOME: environment.HOME ?? root, LANG: environment.LANG ?? "en_US.UTF-8" };
   for (const key of ["SHELL", "USER", "LOGNAME", "LC_ALL", "LC_CTYPE", "TMPDIR", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "STARSHIP_CONFIG"]) {
     if (environment[key] !== undefined) result[key] = environment[key];
   }
+  if (bash?.bash === shell) Object.assign(result, gitBashEnvironment(bash!, environment));
   if (shell) Object.assign(result, { SHELL: shell, TERM: "xterm-256color", TERM_PROGRAM: "ghostty", COLORTERM: "truecolor" });
   return result;
 }
