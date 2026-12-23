@@ -58,7 +58,7 @@ async function patchUpdate(answer: (attempt: number, response: Response, progres
     return answer(ranges.length, response, service.application.updates.status().progress);
   };
   const service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
-    updates: { version: "0.31.0-alpha.1", arch: "arm64", installationRoot: installed.root, stallMs: STALL_MS, fetch: fetcher, quarantine: async () => {},
+    updates: { version: "0.31.0-alpha.1", arch: "arm64", installationRoot: installed.root, homebrewPrefixes: [], stallMs: STALL_MS, fetch: fetcher, quarantine: async () => {},
       vault: { read: async () => null, write: async () => {}, remove: async () => {} } } });
   const sdk = await new MoguriSdk(service.connection).ready();
   try {
