@@ -416,7 +416,11 @@ runtime is qualified natively on Windows x64; WSL is not used.
   client checks the pipe's owner and list before it sends anything. The
   existing key proof on each connection is unchanged.
 - **Reviewed scripts.** The reviewed bytes go to the interpreter over a pipe,
-  never through a file that could change after review.
+  never through a file that could change after review. The command review reads
+  Windows spellings like the portable ones: `NODE.EXE` is `node`, and `cmd`,
+  `wscript`, `mshta`, `py` and `wsl` are interpreters too. Commands that install
+  software, elevate, schedule a task, add a service or write the registry ask
+  like their counterparts elsewhere.
 - **Credentials.** Credential Manager holds at most 2,560 bytes per entry, so a
   longer value is split. The parts are written first and the entry that names
   them, with their digest, last. Nothing is stored in plain text.

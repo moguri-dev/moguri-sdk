@@ -270,6 +270,9 @@ itself dies. Detaching, `nohup` or losing the parent does not leave the job.
 - Batch files (`.cmd`, `.bat`) run only with arguments that `cmd.exe` cannot
   interpret; others are refused. An npm-installed `claude.cmd` or `codex.cmd`
   is affected. Install the native program instead.
+- The script guard ignores case and `.exe`, `.cmd` and `.bat` endings. It knows
+  Windows' script hosts, `winget`, `choco`, `scoop`, `msiexec`, `runas`,
+  `schtasks`, `sc`, `reg` and `setx`; it does not know every installer.
 
 ### Paths on Windows
 
