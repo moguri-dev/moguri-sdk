@@ -7,6 +7,7 @@ import { MoguriError, isRecord } from "../../../packages/protocol/src/index.ts";
 import { readProjectFile, writeProjectBytes, isProtectedProjectPath, textFilePage } from "./files.ts";
 import { assertFolderAccess, matchesFolder, repositoryInstructionLayers, type FolderPolicy } from "./project-policy.ts";
 import { defaultProjectSettings } from "../../../packages/protocol/src/sessions.ts";
+import { slashed } from "../../../packages/client/src/host-paths.ts";
 import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 import { hasSurvivors, OWNED_SPAWN, ownChild, stopGroup } from "./process-tree.ts";
 import { hostProgram } from "./windows-programs.ts";
@@ -157,9 +158,9 @@ export async function findProjectFiles(root: string, args: { pattern: string; pa
   if (observed.at(-1) === "" || result.clipped) observed.pop();
   const selected = matching.stdout.split("\0");
   if (selected.at(-1) === "" || matching.clipped) selected.pop();
-  const names = new Set(selected.map((name) => name.replace(/^\.\//, "")));
+  const names = new Set(selected.map((name) => slashed(name).replace(/^\.\//, "")));
   const complete = !result.clipped && !result.timedOut && !matching.clipped && !matching.timedOut && observed.length <= 10000;
-  const files = observed.slice(0, 10000).map((name) => name.replace(/^\.\//, ""))
+  const files = observed.slice(0, 10000).map((name) => slashed(name).replace(/^\.\//, ""))
     .filter((name) => !isProtectedProjectPath(name) && !matchesFolder(name, policy.denied) && names.has(name));
   files.sort();
   const offset = args.offset ?? 0, limit = args.limit ?? 100;
@@ -189,7 +190,7 @@ export async function searchProjectFiles(root: string, args: { pattern: string; 
     if (!isRecord(value) || !["match", "context"].includes(String(value.type)) || !isRecord(value.data)) continue;
     const data = value.data;
     if (!isRecord(data.path) || typeof data.path.text !== "string" || !isRecord(data.lines) || typeof data.lines.text !== "string" || typeof data.line_number !== "number") { unsupportedRecords++; continue; }
-    const name = data.path.text.replace(/^\.\//, "");
+    const name = slashed(data.path.text).replace(/^\.\//, "");
     if (isProtectedProjectPath(name) || matchesFolder(name, policy.denied)) continue;
     raw.push(line);
     const row = { path: name, line: data.line_number, text: Array.from(data.lines.text).slice(0, 1000).join(""), context: value.type === "context", clipped: Array.from(data.lines.text).length > 1000 };

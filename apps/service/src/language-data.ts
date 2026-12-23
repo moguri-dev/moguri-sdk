@@ -5,7 +5,7 @@ import { parse, MoguriError } from "../../../packages/protocol/src/core.ts";
 import { LanguageSeedSchema, LanguageToolSchema } from "../../../packages/protocol/src/language-tools.ts";
 
 export async function semanticSnapshot(input: Record<string, unknown>, seed: unknown, definitions: boolean) {
-  const args = parse(LanguageToolSchema, input), source = parse(LanguageSeedSchema, seed), prefix = "/moguri-source/";
+  const args = parse(LanguageToolSchema, input), source = parse(LanguageSeedSchema, seed), disk = process.platform === "win32" ? "C:/" : "/", prefix = `${disk}moguri-source/`;
   const files = new Map(source.files.map((file) => [prefix + file.path, file.text]));
   const key = foldPath;
   const originals = new Map(source.files.map((file) => [key(prefix + file.path), file]));
@@ -18,9 +18,9 @@ export async function semanticSnapshot(input: Record<string, unknown>, seed: unk
     module: "esnext", moduleResolution: "bundler", jsx: "preserve" }, files: source.files.map((file) => file.path) }));
   const directories = new Map<string, { files: Set<string>; directories: Set<string> }>();
   for (const path of files.keys()) {
-    const parts = path.split("/").filter(Boolean);
+    const parts = path.slice(disk.length).split("/");
     for (let index = 0; index < parts.length; index++) {
-      const directory = "/" + parts.slice(0, index).join("/");
+      const directory = disk + parts.slice(0, index).join("/");
       const entries = directories.get(directory) ?? { files: new Set<string>(), directories: new Set<string>() };
       (index === parts.length - 1 ? entries.files : entries.directories).add(parts[index]!);
       directories.set(directory, entries);

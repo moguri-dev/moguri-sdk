@@ -17,7 +17,7 @@ import type { SkillGateway } from "./skill-gateway.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import type { SkillPackageRequest, SkillPackageResult } from "./remote-skill-package.ts";
 import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
-import { relative } from "../../../packages/client/src/host-paths.ts";
+import { relative, slashed } from "../../../packages/client/src/host-paths.ts";
 
 /** SPKI SHA-256 fingerprint of an Ed25519 public key; throws for any other key type. */
 export function ed25519Fingerprint(publicKey: string): { fingerprint: string; pem: string } {
@@ -59,7 +59,7 @@ export class SkillAdmissions {
     for (const file of captured.files) if (file.path.endsWith("/SKILL.md") || file.path === "SKILL.md") skillMetadata(file.text);
     captured.origin.version = metadata.version;
     for (const dependency of metadata.dependencies) {
-      const path = join(dirname(captured.mainPath), dependency.path);
+      const path = slashed(join(dirname(captured.mainPath), dependency.path));
       if (!captured.files.some((file) => file.path === path && file.digest === dependency.digest)) throw new MoguriError("skill_dependencies", `Required dependency ${dependency.path} is missing, protected, outside the package or changed. Complete-review admission is blocked.`, 409);
     }
     const externalReferences = [...new Set(captured.files.flatMap((file) => file.text.match(/https?:\/\/[^\s<>"'`)\]}]+/g) ?? []))];
