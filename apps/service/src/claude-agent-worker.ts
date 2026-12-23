@@ -7,6 +7,7 @@ import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, clau
 import { ClaudeTurnInput } from "./claude-turn-input.ts";
 import { HarnessSessionServer, runSessionTool, stopSessionTools, type SessionToolCommand } from "./harness-session-server.ts";
 import { spawn, type ChildProcess } from "node:child_process";
+import { hostProgram } from "./windows-programs.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -123,7 +124,8 @@ function nameChat(start: ClaudeWorkerStart): Promise<void> {
   const title = start.title;
   return new Promise<void>((resolve) => {
     let output = "", stderr = "";
-    const child = spawn(start.executable, claudeTitleArgs({ ...start, title }), { cwd: start.root, env: start.environment, stdio: ["pipe", "pipe", "pipe"] });
+    const program = hostProgram(start.executable, claudeTitleArgs({ ...start, title }));
+    const child = spawn(program.command, program.args, { cwd: start.root, env: start.environment, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: program.windowsVerbatimArguments });
     titleProcess = child;
     const timer = setTimeout(() => child.kill("SIGTERM"), 60_000);
     child.stdout?.on("data", (chunk: Buffer) => { if (output.length < 256 * 1024) output += chunk.toString("utf8"); });

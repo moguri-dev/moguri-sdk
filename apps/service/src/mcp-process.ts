@@ -1,17 +1,19 @@
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
 import { isRecord, MoguriError } from "../../../packages/protocol/src/core.ts";
+import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
+import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
 import type { McpOperation } from "./mcp-worker.ts";
 
 export async function runMcpConnector(operation: McpOperation, workerPath: string, signal: AbortSignal,
   started?: (pid: number) => void): Promise<unknown> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = fork(workerPath, [], {
+    const child = ownChild(fork(workerPath, [], {
       execPath: process.execPath, execArgv: [...(workerPath.endsWith(".ts") ? ["--import", createRequire(import.meta.url).resolve("tsx")] : []), "--max-old-space-size=128"],
-      detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"],
-      env: { PATH: process.env.PATH, HOME: process.env.HOME },
-    });
+      ...OWNED_SPAWN, stdio: ["ignore", "ignore", "pipe", "ipc"],
+      env: { ...hostSessionVariables(), PATH: process.env.PATH, HOME: process.env.HOME },
+    }));
     child.stderr?.resume();
     let settled = false, received = false, terminating = false;
     let result: unknown, failure: Error | undefined;
@@ -20,8 +22,7 @@ export async function runMcpConnector(operation: McpOperation, workerPath: strin
     const settle = (error?: Error) => { if (settled) return; settled = true; cleanup(); if (error) reject(error); else resolve(result); };
     const stopGroup = (kind: NodeJS.Signals) => {
       if (!child.pid) return;
-      try { process.kill(-child.pid, kind); }
-      catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) console.error("Moguri MCP process-group cleanup is unconfirmed."); }
+      if (signalTree(child.pid, kind) === "unconfirmed") console.error("Moguri MCP process-group cleanup is unconfirmed.");
     };
     const fail = (error: Error) => {
       if (settled || terminating) return;

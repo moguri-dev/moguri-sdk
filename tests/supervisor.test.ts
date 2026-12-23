@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readlink } from "node:fs/promises";
-import { stopGroup } from "../apps/service/src/supervisor.ts";
+import { stopGroup } from "../apps/service/src/process-tree.ts";
 import * as pty from "node-pty";
 import { runProgram } from "../apps/service/src/program.ts";
 import { ciTime } from "./fixtures/time-scale.ts";

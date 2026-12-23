@@ -1,6 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import {
   ACP_AGENT_SPECS, acpAgentModelInfo, defaultAcpAgentSettings, MoguriError, PROTOCOL_VERSION,
@@ -8,6 +8,9 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { harnessEnvironment, resolveHarnessExecutable } from "./claude-agent.ts";
 import { CodexAppServer, CodexRpcError, isJson } from "./codex-app-server.ts";
+import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
+import { signalTree } from "./process-tree.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 /** The stable Agent Client Protocol version Moguri speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -76,9 +79,7 @@ export function acpModels(session: unknown): { models: AcpAgentModel[]; current:
 export function stopServer(server: CodexAppServer, label: string): Promise<void> {
   const pid = server.child.pid;
   const kill = (signal: NodeJS.Signals) => {
-    if (!pid) return;
-    try { if (process.platform === "win32") server.child.kill(signal); else process.kill(-pid, signal); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) console.error(`${label} probe cleanup unconfirmed.`); }
+    if (pid && signalTree(pid, signal) === "unconfirmed") console.error(`${label} probe cleanup unconfirmed.`);
   };
   server.close();
   if (server.child.exitCode !== null || server.child.signalCode !== null) { kill("SIGTERM"); return Promise.resolve(); }
@@ -90,7 +91,7 @@ export function stopServer(server: CodexAppServer, label: string): Promise<void>
 /** One bounded ACP process in an empty temporary directory. It serves the agent no files, terminals or permissions and starts no sign-in. */
 async function withAcp<T>(harness: AcpHarness, executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs: number, run: (server: CodexAppServer, cwd: string) => Promise<T>): Promise<T> {
   signal.throwIfAborted();
-  const spec = ACP_AGENT_SPECS[harness], cwd = await mkdtemp(join(tmpdir(), "moguri-acp-probe-"));
+  const spec = ACP_AGENT_SPECS[harness], cwd = await makePrivateTemporary(join(tmpdir(), "moguri-acp-probe-"));
   const server = new CodexAppServer(CodexAppServer.spawnWith(executable, [...spec.args], cwd, environment), { label: spec.product, jsonrpc: true });
   server.onRequest = (request) => server.error(request.id, -32601, `Moguri does not serve ${request.method} during a status probe.`);
   let timedOut = false;

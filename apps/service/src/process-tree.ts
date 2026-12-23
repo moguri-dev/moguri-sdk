@@ -1,6 +1,106 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { ChildProcess } from "node:child_process";
+import { MoguriError } from "../../../packages/protocol/src/core.ts";
+import { processMayExist } from "../../../packages/client/src/state-location.ts";
+import { assignToJob, closeNative, createdAt, createKillOnCloseJob, jobActiveProcesses, listProcesses, openOwnedProcess, terminateJob } from "../../../packages/client/src/windows-native.ts";
+
+const windows = process.platform === "win32";
+/**
+ * Spawn options for a child whose whole tree this process owns; call ownTree right after spawning it. POSIX gives it its own process
+ * group. Windows uses a Job Object instead, and `detached` there would open a console window and outlive the service.
+ */
+export const OWNED_SPAWN = windows ? { windowsHide: true } : { detached: true };
+
+const jobs = new Map<number, number>();
+const release = (pid: number, job: number) => { if (jobs.get(pid) === job) jobs.delete(pid); closeNative(job); };
+/** Adds the children the process started before it was in the job, and theirs. Later descendants join by themselves. */
+function adoptDescendants(job: number, root: number, handle: number): void {
+  const owned = new Set([root]), started = createdAt(handle);
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const { pid, parent } of listProcesses()) {
+      if (!owned.has(parent) || owned.has(pid)) continue;
+      const child = openOwnedProcess(pid);
+      if (child === null) continue;
+      // A process whose parent exited keeps the old parent ID, which may have been reused; a real descendant is never older.
+      try { if (createdAt(child) >= started) { assignToJob(job, child); owned.add(pid); grown = true; } } finally { closeNative(child); }
+    }
+  }
+}
+/**
+ * Windows only; does nothing elsewhere. Puts a process this one just started, and everything it starts, in a Job Object that ends
+ * them all when it is stopped or when this process exits. Must run in the same tick as the spawn, while the process ID cannot be reused.
+ */
+export function ownTree(pid: number | undefined): void {
+  if (!windows || !pid) return;
+  const earlier = jobs.get(pid);
+  if (earlier !== undefined) { terminateJob(earlier); release(pid, earlier); }
+  const job = createKillOnCloseJob();
+  try {
+    const handle = openOwnedProcess(pid);
+    try { if (handle !== null) { assignToJob(job, handle); adoptDescendants(job, pid, handle); } } finally { if (handle !== null) closeNative(handle); }
+    jobs.set(pid, job);
+  } catch (error) {
+    terminateJob(job); closeNative(job);
+    try { process.kill(pid); } catch (failure) { if (!(failure instanceof Error && "code" in failure && failure.code === "ESRCH")) console.error(`Process ${pid} could not be stopped after its ownership failed:`, failure); }
+    throw new MoguriError("process_ownership", `Process ${pid} could not be placed in a Job Object, so it was stopped. ${error instanceof Error ? error.message : ""}`, 409);
+  }
+}
+/** ownTree for a child process, releasing its job once the child exited and left nothing running. */
+export function ownChild<T extends ChildProcess>(child: T): T {
+  if (!windows || !child.pid) return child;
+  const pid = child.pid;
+  ownTree(pid);
+  child.once("exit", () => { const job = jobs.get(pid); if (job !== undefined && jobActiveProcesses(job) === 0) release(pid, job); });
+  return child;
+}
+
+export type TreeState = "present" | "absent" | "unconfirmed";
+/** Signals an owned process group, or ends an owned Job Object. Signal 0 only looks. Windows has no gentle signal, so any other one ends it. */
+export function signalTree(pid: number, signal: NodeJS.Signals | 0): TreeState {
+  if (windows) {
+    const job = jobs.get(pid);
+    // Without a job there is no proof of ownership: the ID may belong to another process by now, so it is never signalled.
+    if (job === undefined) return processMayExist(pid) ? "unconfirmed" : "absent";
+    if (jobActiveProcesses(job) === 0) { release(pid, job); return "absent"; }
+    if (signal !== 0) terminateJob(job);
+    return "present";
+  }
+  try { process.kill(-pid, signal); return "present"; } catch (error) {
+    if (error instanceof Error && "code" in error) {
+      if (error.code === "ESRCH") return "absent";
+      if (error.code === "EPERM") return "unconfirmed";
+    }
+    throw error;
+  }
+}
+/** Whether anything the exited leader started is still running. A console host on Windows leaves its job a moment after the program it served. */
+export async function hasSurvivors(pid: number): Promise<boolean> {
+  for (let i = 0; windows && i < 15 && signalTree(pid, 0) === "present"; i++) await sleep(20);
+  return signalTree(pid, 0) === "present";
+}
+/** Windows only: whether the process is a live child of this one, which rules out a reused process ID. */
+export const isLiveChild = (pid: number): boolean => listProcesses().some((entry) => entry.pid === pid && entry.parent === process.pid);
+/** Runs `start` and, on Windows, takes ownership of the processes it created directly, such as the console host of a pseudoconsole. */
+export function ownStarted<T>(start: () => T): { value: T; stop(): void } {
+  if (!windows) return { value: start(), stop: () => {} };
+  const children = () => listProcesses().filter((entry) => entry.parent === process.pid).map((entry) => entry.pid), before = new Set(children());
+  const value = start(), started = children().filter((pid) => !before.has(pid));
+  for (const pid of started) ownTree(pid);
+  return { value, stop: () => { for (const pid of started) signalTree(pid, "SIGKILL"); } };
+}
+export const groupExists = (pid: number) => signalTree(pid, 0) !== "absent";
+export async function stopGroup(pid: number): Promise<boolean> {
+  if (!Number.isInteger(pid) || pid <= 1) throw new MoguriError("process_ownership", "An owned process group must have a PID greater than one.");
+  if (signalTree(pid, "SIGTERM") === "absent") return true;
+  // macOS can transiently return EPERM while an owned group exits. Only ESRCH confirms cleanup.
+  for (let i = 0; i < 10 && groupExists(pid); i++) await sleep(30);
+  if (groupExists(pid) && signalTree(pid, "SIGKILL") === "absent") return true;
+  for (let i = 0; i < 20 && groupExists(pid); i++) await sleep(30);
+  return !groupExists(pid);
+}
 
 /** Marks every process a supervised command starts, so Linux can find the ones that left its process group. */
 export const COMMAND_MARK = "MOGURI_COMMAND_MARK";

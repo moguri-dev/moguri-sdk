@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
+import { OWNED_SPAWN, ownChild } from "./process-tree.ts";
+import { hostProgram } from "./windows-programs.ts";
 
 /**
  * Minimal newline-delimited JSON-RPC 2.0 client for a harness process. `codex app-server` omits the `jsonrpc` field;
@@ -47,7 +49,8 @@ export class CodexAppServer {
   }
   /** A harness process in its own process group, so its probe or turn can be cleaned up as a group. */
   static spawnWith(executable: string, args: string[], cwd: string, environment: Record<string, string>): ChildProcess {
-    return spawn(executable, args, { cwd, env: environment, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
+    const program = hostProgram(executable, args);
+    return ownChild(spawn(program.command, program.args, { cwd, env: environment, ...OWNED_SPAWN, stdio: ["pipe", "pipe", "pipe"], windowsVerbatimArguments: program.windowsVerbatimArguments }));
   }
   private write(value: Json): void { if (!this.closed && this.child.stdin?.writable) this.child.stdin.write(`${JSON.stringify(this.wire.jsonrpc ? { jsonrpc: "2.0", ...value } : value)}\n`); }
   request(method: string, params?: Json): Promise<unknown> {

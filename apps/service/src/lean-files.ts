@@ -7,21 +7,25 @@ import { MoguriError, isRecord } from "../../../packages/protocol/src/index.ts";
 import { readProjectFile, writeProjectBytes, isProtectedProjectPath, textFilePage } from "./files.ts";
 import { assertFolderAccess, matchesFolder, repositoryInstructionLayers, type FolderPolicy } from "./project-policy.ts";
 import { defaultProjectSettings } from "../../../packages/protocol/src/sessions.ts";
-import { groupExists, stopGroup } from "./supervisor.ts";
+import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
+import { hasSurvivors, OWNED_SPAWN, ownChild, stopGroup } from "./process-tree.ts";
+import { hostProgram } from "./windows-programs.ts";
 import { Writable } from "node:stream";
 import { isUtf8 } from "node:buffer";
+import { isolatedGitConfig } from "./git-isolation.ts";
 
 export interface ProgramResult { stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null; elapsedMs: number; clipped: boolean; timedOut: boolean; cleanup: boolean }
-export async function boundedProgram(root: string, executable: string, args: string[], signal: AbortSignal, options: { input?: string; keepInputOpen?: boolean; inputFd3?: string; home?: string; nativeProxy?: boolean; rejectBackground?: boolean; timeoutMs?: number; maxBytes?: number; started?: (pid: number) => void } = {}): Promise<ProgramResult> {
+export async function boundedProgram(root: string, executable: string, args: string[], signal: AbortSignal, options: { input?: string; keepInputOpen?: boolean; inputFd3?: string; path?: string; home?: string; nativeProxy?: boolean; rejectBackground?: boolean; timeoutMs?: number; maxBytes?: number; started?: (pid: number) => void } = {}): Promise<ProgramResult> {
   if (options.nativeProxy && (process.platform !== "linux" || process.env.NODE_USE_ENV_PROXY !== "1" || !process.env.HTTPS_PROXY || !process.env.ALL_PROXY)) {
     throw new MoguriError("script_native_boundary", "Native script execution requires its actual enforced guest proxy. No Local or controller process was started.", 409);
   }
   signal.throwIfAborted();
   const started = performance.now(), maximum = options.maxBytes ?? 512 * 1024;
-  const child = spawn(executable, args, { cwd: root, detached: true, stdio: ["pipe", "pipe", "pipe", ...(options.inputFd3 === undefined ? [] : ["pipe" as const])],
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LANG: "en_US.UTF-8", LC_ALL: "C", NO_COLOR: "1", GIT_PAGER: "cat", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+  const program = hostProgram(executable, args);
+  const child = ownChild(spawn(program.command, program.args, { cwd: root, ...OWNED_SPAWN, windowsVerbatimArguments: program.windowsVerbatimArguments, stdio: ["pipe", "pipe", "pipe", ...(options.inputFd3 === undefined ? [] : ["pipe" as const])],
+    env: { ...hostSessionVariables(), PATH: options.path ?? process.env.PATH ?? "/usr/bin:/bin", LANG: "en_US.UTF-8", LC_ALL: "C", NO_COLOR: "1", GIT_PAGER: "cat", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(),
       ...(options.home ? { HOME: options.home } : {}), ...(options.nativeProxy ? { NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: process.env.HTTPS_PROXY,
-        ALL_PROXY: process.env.ALL_PROXY, NO_PROXY: process.env.NO_PROXY ?? "" } : {}) } });
+        ALL_PROXY: process.env.ALL_PROXY, NO_PROXY: process.env.NO_PROXY ?? "" } : {}) } }));
   const stdout: Buffer[] = [], stderr: Buffer[] = [];
   let bytes = 0, clipped = false, timedOut = false, stopping: Promise<boolean> | undefined;
   const stop = () => { if (child.pid) stopping ??= stopGroup(child.pid); };
@@ -50,7 +54,7 @@ export async function boundedProgram(root: string, executable: string, args: str
       child.once("error", (error: NodeJS.ErrnoException) => reject(new MoguriError("tool_program", `${executable} could not start (${error.code ?? "unknown"}). Install/configure it in this exact execution environment; no fallback was used.`)));
       child.once("close", (exitCode, exitSignal) => resolve({ exitCode, signal: exitSignal }));
     });
-    const background = options.rejectBackground && !stopping && child.pid && groupExists(child.pid);
+    const background = options.rejectBackground && !stopping && child.pid && await hasSurvivors(child.pid);
     const cleanup = stopping ? await stopping : child.pid ? await stopGroup(child.pid) : true;
     if (!cleanup) throw new MoguriError("tool_partial", "The exact owned program group did not confirm cleanup. Inspect it before resuming; no successful cancellation was inferred.");
     if (background) throw new MoguriError("tool_partial", "Background descendants survived the reviewed script and the known group was stopped. Inspect the original effects before retrying; no complete success was inferred.");
