@@ -35,7 +35,7 @@ export async function createSshTarget(directory: string): Promise<{ target: Remo
       "AuthenticationMethods publickey", "PermitRootLogin no", "AllowAgentForwarding no",
       "AllowTcpForwarding no", "PermitTunnel no", "X11Forwarding no", "PermitUserRC no", "PrintMotd no", "LogLevel ERROR",
     ].join("\n"), { mode: 0o600 });
-    const daemon = spawn(windows ? join(dirname(requireGitBash().bash), "..", "usr", "bin", "sshd.exe") : "/usr/sbin/sshd", ["-D", "-e", "-f", sshPath(config)], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const daemon = spawn(windows ? join(dirname(requireGitBash().bash), "sshd.exe") : "/usr/sbin/sshd", ["-D", "-e", "-f", sshPath(config)], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     let ended = false, failure = "";
     const done = new Promise<void>((resolve) => { daemon.once("error", (error) => { failure = error.message; ended = true; resolve(); }); daemon.once("exit", () => { ended = true; resolve(); }); });
     daemon.stderr.on("data", (data: Buffer) => { failure = (failure + data.toString()).slice(-4096); });

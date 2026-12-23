@@ -26,7 +26,7 @@ import { ciTime } from "./fixtures/time-scale.ts";
 import { eventually } from "./fixtures/local-runtime-driver.mjs";
 import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { windowsOnly } from "./fixtures/windows.ts";
-import { accountsWithAccess, processesWith } from "./fixtures/windows-processes.mjs";
+import { accountsWithAccess, lingeringTree, processesWith } from "./fixtures/windows-processes.mjs";
 
 // What the Windows Local runtime rests on, checked against the real system calls. The rules without system calls are in tests/windows-support.test.ts.
 const run = promisify(execFile), icacls = join(process.env.SystemRoot ?? "", "System32", "icacls.exe");
@@ -137,7 +137,7 @@ test("a command runs in Bash from Git for Windows with its exact text, and stopp
   const long = "x".repeat(60_000);
   assert.match((await command(`value='${long}'; echo "length \${#value}"`)).text, /length 60000/, "longer than a Windows command line");
   const seconds = unique(), abort = new AbortController();
-  const running = command(`(sleep ${seconds} &); sleep ${seconds} & nohup setsid sleep ${seconds} >/dev/null 2>&1 & node -e "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1e3)','${seconds}'],{detached:true,stdio:'ignore'}).unref()"; sleep ${seconds}`, abort.signal, ciTime(60_000));
+  const running = command(lingeringTree(seconds), abort.signal, ciTime(60_000));
   await eventually(async () => (await processesWith(seconds)).length >= 5, 30_000, "the generated processes");
   abort.abort();
   const stopped = await running;
@@ -171,7 +171,7 @@ test("programs come from absolute PATH folders only, and batch files refuse argu
 });
 
 test("a named pipe admits only this user, and a name that is already taken is refused", { ...windowsOnly, timeout: ciTime(30_000) }, async (t) => {
-  const root = await folder(t), endpoint = localEndpoint(root, "generated.sock"), server = createServer((socket) => { socket.end("generated"); });
+  const root = await folder(t), endpoint = localEndpoint(root, "generated.sock"), server = createServer((socket) => { socket.on("error", () => {}).end("generated"); });
   t.after(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
   await listenPrivately(server, endpoint);
   assert.equal(await isPrivateEndpoint(endpoint), true);

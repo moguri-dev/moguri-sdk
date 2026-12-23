@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixtureProvider } from "../fixture.ts";
 import { eventually, sessionDriver } from "./local-runtime-driver.mjs";
-import { accountsWithAccess, processesWith } from "./windows-processes.mjs";
+import { accountsWithAccess, lingeringTree, processesWith } from "./windows-processes.mjs";
 
 const installed = process.argv[2];
 if (!installed) throw new Error("Provide the independently installed package root.");
@@ -19,7 +19,7 @@ const project = join(root, "project"), seconds = String(100_000 + Math.floor(Mat
 await mkdir(project);
 
 // Background jobs, one that left its session, a native program that detached itself, and the foreground command: all must stop.
-const tree = `(sleep ${seconds} &); sleep ${seconds} & nohup setsid sleep ${seconds} >/dev/null 2>&1 & node -e "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1e3)','${seconds}'],{detached:true,stdio:'ignore'}).unref()"; sleep ${seconds}`;
+const tree = lingeringTree(seconds);
 const model = await fixtureProvider({ exposeModels: true, respond: (request) => {
   const index = request.messages.findLastIndex((message) => message.role === "user");
   const prompt = JSON.stringify(request.messages[index]?.content ?? ""), tools = request.messages.slice(index + 1).filter((message) => message.role === "tool").length;
