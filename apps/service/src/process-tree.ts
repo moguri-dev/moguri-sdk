@@ -53,7 +53,13 @@ export function ownChild<T extends ChildProcess>(child: T): T {
   if (!windows || !child.pid) return child;
   const pid = child.pid;
   ownTree(pid);
-  child.once("exit", () => { const job = jobs.get(pid); if (job !== undefined && jobActiveProcesses(job) === 0) release(pid, job); });
+  // A console host leaves the job a moment after its program. Anything that stays longer remains owned until this process exits.
+  const settle = (delay: number) => {
+    const job = jobs.get(pid);
+    if (job === undefined) return;
+    if (jobActiveProcesses(job) === 0) release(pid, job); else if (delay < 10_000) setTimeout(() => settle(delay * 4), delay).unref();
+  };
+  child.once("exit", () => settle(50));
   return child;
 }
 
