@@ -13,7 +13,9 @@ test("installer metadata stays readable while it is replaced, and a file with a 
     let writing = true;
     const writer = (async () => { for (let index = 1; index <= 1500; index++) { await writeFile(`${path}.next`, String(index), { mode: 0o600 }); await rename(`${path}.next`, path); } writing = false; })();
     const readers = Array.from({ length: 8 }, async () => { while (writing) assert.match(await readPrivateInstallerFile(path), /^\d+$/); });
-    await Promise.all([writer, ...readers]);
+    // The writer ends first in every case, so a failed read is reported and not hidden by the cleanup.
+    const results = await Promise.allSettled([writer, ...readers]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
     assert.equal(await readPrivateInstallerFile(path), "1500");
     await link(path, join(directory, "second-name"));
     await assert.rejects(readPrivateInstallerFile(path), /changed ownership, size or type/);

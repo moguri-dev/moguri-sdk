@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +14,13 @@ import { processMayExist } from "../packages/client/src/process-exists.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { letOthersIn } from "./fixtures/access.ts";
+
+/** The generated service writes its owner just after it is published, which is when its clients return. */
+async function startupOwners(directory: string): Promise<{ pid: number }[]> {
+  const path = join(directory, "generated-startup-owners.jsonl");
+  await waitFor(() => existsSync(path) && readFileSync(path, "utf8").endsWith("\n"));
+  return readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { pid: number });
+}
 
 async function lifecycleFixture(options: {
   health?: (connection: Connection, directory: string) => Promise<void>;
@@ -263,7 +270,7 @@ test("concurrent stale-lock startup clients publish only one recovered writer", 
     const connections = await Promise.all(Array.from({ length: 8 }, () => ensureConnection({ stateDir: directory, servicePath: resolve("tests/fixtures/startup-service.ts") })));
     connection = connections[0]!;
     for (const current of connections) assert.deepEqual(current, connection);
-    const owners = (await readFile(join(directory, "generated-startup-owners.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { pid: number });
+    const owners = await startupOwners(directory);
     assert.deepEqual(owners, [{ pid: connection.pid }]);
     await assert.rejects(() => lstat(join(directory, "service.lock.recovery")), { code: "ENOENT" });
   } catch (error) {
@@ -295,7 +302,7 @@ test("a startup launch that reaches the writer lock after its adopted owner stop
     await stopMoguriService(directory, { expectedConnection: connection });
     await writeFile(join(directory, "generated-startup-gate"), "", { mode: 0o600 });
     await waitFor(() => !processMayExist(late), 60_000);
-    const owners = (await readFile(join(directory, "generated-startup-owners.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { pid: number });
+    const owners = await startupOwners(directory);
     assert.deepEqual(owners, [{ pid: connection.pid }]);
     for (const name of ["service.lock", "service.lock.recovery", "connection.json"]) await assert.rejects(() => lstat(join(directory, name)), { code: "ENOENT" });
     assert.match(await readFile(join(directory, "service.log"), "utf8"), /launch was requested for an earlier startup state/);
