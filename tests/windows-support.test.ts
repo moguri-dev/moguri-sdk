@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { keychainEntry, type KeychainEntry } from "../apps/service/src/os-keychain.ts";
 import { assertDiskPath, assertHostPathName, foldPath, isDiskPath, isReservedWindowsName } from "../packages/client/src/host-paths.ts";
 import { excludesOthers, parseAcl, parseSid, trustedOwner, WRITE_RIGHTS } from "../packages/client/src/windows-acl.ts";
-import { insideHostPath, isHostPath, MoguriError } from "../packages/protocol/src/core.ts";
+import { insideHostPath, isHostPath, MoguriError } from "../packages/sdk/src/index.ts";
 
 // The parts of Windows support that are plain rules, so every platform checks them. tests/windows-host.test.ts runs the system calls.
 const user = "S-1-5-21-1000-2000-3000-1001", other = "S-1-5-21-1000-2000-3000-1002";
