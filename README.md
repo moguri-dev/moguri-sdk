@@ -1,7 +1,7 @@
 # Moguri SDK
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
-![Platform: macOS arm64 | Linux](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Linux-lightgrey.svg)
+![Platform: macOS arm64 | Linux | Windows x64](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Linux%20%7C%20Windows%20x64-lightgrey.svg)
 ![Status: beta](https://img.shields.io/badge/status-beta-yellow.svg)
 
 `@moguri-dev/sdk` is the shared foundation of [Moguri](https://github.com/moguri-dev),
@@ -12,15 +12,15 @@ and terminal UI are clients of this package.
 
 > [!NOTE]
 > This is a **beta** for macOS on Apple silicon (Node.js 26). The local
-> runtime also runs on Linux, with a Secret Service keyring and without the
-> macOS-only features; see [platform support](docs/platform-support.md). The
+> runtime also runs on Linux, with a Secret Service keyring, and on Windows
+> x64, with Git for Windows, both without the macOS-only features; see [platform support](docs/platform-support.md). The
 > source, releases and package are public. GitHub Packages still needs a token to
 > install any npm package, and nothing is on npmjs yet.
 
 ## Quick start
 
 Run a small agent with no account, key or source checkout. You need Node.js
-26.4 or newer and Git, on macOS or Linux.
+26.4 or newer and Git, on macOS, Linux or Windows (in Git Bash).
 
 ```sh
 mkdir my-agent && cd my-agent

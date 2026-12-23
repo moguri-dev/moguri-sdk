@@ -19,7 +19,7 @@ merged.
 - Search [existing issues](https://github.com/moguri-dev/moguri-sdk/issues)
   first. Product-wide planning lives in the
   [Moguri desktop repository](https://github.com/moguri-dev/moguri/issues).
-- **Bugs:** include the SDK version, your macOS version or Linux distribution, the client or
+- **Bugs:** include the SDK version, your macOS or Windows version or Linux distribution, the client or
   consumer, the environment (Local, Sandbox or Remote), what you
   expected, and the smallest steps that reproduce it. Use generated data;
   never paste credentials, tokens or private repository content.
@@ -30,7 +30,7 @@ merged.
 ## Development setup
 
 You need macOS on Apple silicon for the full suite, and Node.js 26 from
-[`.node-version`](.node-version). Linux runs everything except the checks for
+[`.node-version`](.node-version). Linux and Windows run everything except the checks for
 macOS-only features; [platform support](docs/platform-support.md) lists what
 it needs.
 

@@ -19,33 +19,34 @@ decision [D08](architecture/decisions.md#d08-platforms)).
 | --- | --- | --- |
 | `@moguri-dev/sdk` | Any modern JavaScript runtime, browsers and phone web views included | No Node API. It needs a reachable service: the loopback API, or the phone gateway from another device. |
 | `@moguri-dev/sdk/react` | Same as above, with React | Same. |
-| `@moguri-dev/sdk/node` | Node.js 26 on macOS and Linux | Finds, starts and stops the local service, so it is only useful where the Local runtime below is supported. |
-| `@moguri-dev/sdk/mcp` | Node.js 26 on macOS and Linux | A local service to connect to. |
-| `@moguri-dev/sdk/remote-bridge`, `moguri-worker` | Node.js 26 on macOS and Linux | Runs on an SSH host as the Remote worker. It refuses other platforms. |
-| `@moguri-dev/sdk/testing` | Node.js 26 on macOS and Linux | Unstable; for client repositories' own suites. |
+| `@moguri-dev/sdk/node` | Node.js 26 on macOS, Linux and Windows x64 | Finds, starts and stops the local service, so it is only useful where the Local runtime below is supported. |
+| `@moguri-dev/sdk/mcp` | Node.js 26 on macOS, Linux and Windows x64 | A local service to connect to. |
+| `@moguri-dev/sdk/remote-bridge`, `moguri-worker` | Node.js 26 on macOS and Linux | Runs on an SSH host as the Remote worker. It refuses other platforms, Windows included. |
+| `@moguri-dev/sdk/testing` | Node.js 26 on macOS, Linux and Windows x64 | Unstable; for client repositories' own suites. |
 | `@moguri-dev/sdk/sandbox-distribution` | macOS on Apple silicon | Assembles the Sandbox distribution. |
 
-Windows is not supported for any Node entry. Nothing checks the browser-safe
-client on Windows either.
+npm refuses to install the package on any other operating system (`os` in
+`package.json`), also for the browser-safe entry.
 
 ## Local runtime
 
-| Capability | macOS (Apple silicon) | Linux | Anything else |
-| --- | --- | --- | --- |
-| Local sessions: agent turns, file edits, commands | Supported | Supported | Not ready. The capability says so and nothing runs locally. |
-| Stopping a command | Its process group | Its process group, plus descendants that left the group (see below) | n/a |
-| User and agent terminals | Supported | Supported | n/a |
-| Restart recovery | Supported | Supported | n/a |
-| Credentials and the data key | Keychain | Secret Service keyring over D-Bus. No keyring, no start. | n/a |
-| Private state location | `~/Library/Application Support/Moguri` | `$XDG_STATE_HOME/moguri`, or `~/.local/state/moguri` | n/a |
-| Remote env (SSH) | Supported | Supported | n/a |
-| Phone gateway behind Tailscale Serve | Supported | Supported | n/a |
-| Keep awake while agents work | `caffeinate` | `systemd-inhibit` idle lock, when logind is there | Unsupported, with the reason |
-| Sandbox env (SendBox) | Supported | Unsupported, with the reason. Never falls back to Local. | Unsupported |
-| Virtual disks | `hdiutil` disk images | Unsupported, with the reason | Unsupported |
-| Stainless browser | Supported | Unsupported, with the reason | Unsupported |
-| App updates | Packaged app only | Unsupported, with the reason | Unsupported |
-| Speech and transcription runtimes | Supported | Not qualified | Unsupported |
+| Capability | macOS (Apple silicon) | Linux | Windows (x64) | Anything else |
+| --- | --- | --- | --- | --- |
+| Local sessions: agent turns, file edits, commands | Supported | Supported | Supported with Git for Windows. Without it Local is not ready and says what to install. | Not ready. The capability says so and nothing runs locally. |
+| Shell for commands | `/bin/sh` | `/bin/sh` | Bash from Git for Windows. Never PowerShell, `cmd.exe` or WSL. | n/a |
+| Stopping a command | Its process group | Its process group, plus descendants that left the group (see below) | Its Job Object: the whole tree, detached descendants included | n/a |
+| User and agent terminals | Supported | Supported | Supported through ConPTY | n/a |
+| Restart recovery | Supported | Supported | Supported | n/a |
+| Credentials and the data key | Keychain | Secret Service keyring over D-Bus. No keyring, no start. | Credential Manager | n/a |
+| Private state location | `~/Library/Application Support/Moguri` | `$XDG_STATE_HOME/moguri`, or `~/.local/state/moguri` | `%LOCALAPPDATA%\Moguri` | n/a |
+| Remote env (SSH) | Supported | Supported | As the client, with the OpenSSH client of Windows. A Windows computer cannot be the Remote host. | n/a |
+| Phone gateway behind Tailscale Serve | Supported | Supported | Not checked against a real tailnet | n/a |
+| Keep awake while agents work | `caffeinate` | `systemd-inhibit` idle lock, when logind is there | System power request | Unsupported, with the reason |
+| Sandbox env (SendBox) | Supported | Unsupported, with the reason. Never falls back to Local. | Unsupported, with the reason. Never falls back to Local. | Unsupported |
+| Virtual disks | `hdiutil` disk images | Unsupported, with the reason | Unsupported, with the reason | Unsupported |
+| Stainless browser | Supported | Unsupported, with the reason | Unsupported, with the reason | Unsupported |
+| App updates | Packaged app only | Unsupported, with the reason | Unsupported, with the reason | Unsupported |
+| Speech and transcription runtimes | Supported | Not qualified | Unsupported, with the reason | Unsupported |
 
 "Unsupported, with the reason" means the status the SDK returns carries a
 sentence a client can show, and the matching command is refused with the same
@@ -213,24 +214,81 @@ logins work the same on both hosts.
 - Not verified on a real desktop session, on x64 outside CI, or on
   distributions other than Debian 12 and Ubuntu.
 
-## What Windows will need
+## Windows
 
-Windows is the next phase
-([moguri#161](https://github.com/moguri-dev/moguri/issues/161)) and none of
-it is done. The Local runtime assumes POSIX in these places:
+### What "supported on Windows" was checked against
 
-- **Process supervision.** Commands run under `/bin/sh` in a `node-pty`
-  process group and are stopped with signals to the group. Windows needs
-  ConPTY, a shell choice and Job Objects to contain and stop a process tree.
-- **Credentials.** The keyring wrapper needs a Windows Credential Manager
-  path with the same no-plain-text rule.
-- **Private state.** Owner and mode checks use POSIX uid and permission bits;
-  Windows needs ACL checks and a `%LOCALAPPDATA%` location.
-- **Terminals and the SSH bridge.** Both use POSIX PTYs and OpenSSH control
-  sockets.
-- **Keep awake.** `SetThreadExecutionState` or `powercfg` requests.
-- **Paths.** Path policy, case folding and the script guard are written for
-  POSIX paths and shells.
+- The whole `npm test` suite runs on `windows-latest` (Windows Server 2025,
+  x64) in CI. A test that cannot apply names its reason with `notOnWindows()`.
+- `tests/windows-host.test.ts` checks the real system calls: access lists, Job
+  Objects, named pipes, Credential Manager, power requests, long paths and the
+  OpenSSH client.
+- The `Windows Local runtime` CI job packs the SDK, installs it into a separate
+  consumer and drives the installed service with a scripted model: an edit, a
+  command that waits for approval, a stopped turn that leaves no descendant, a
+  terminal, a restart that resumes the session, and a stored credential. A
+  skipped check fails that job.
 
-Until that work lands, every platform other than macOS and Linux reports
-Local as not ready, with the reason.
+Not verified: a real Windows 11 desktop, Windows on Arm (Local reports not
+ready there), a Remote session from Windows to a real Mac or Linux host, and
+the phone gateway behind a real tailnet.
+
+### Windows prerequisites
+
+- Windows 11 or Windows Server 2025, x64, and Node.js 26.
+- [Git for Windows](https://git-scm.com/downloads/win). Agents run their
+  commands in its Bash. Moguri finds it through its registry entry, the `git`
+  on `PATH` or the usual folders. It never uses the `bash.exe` in `System32`,
+  which starts WSL.
+- `rg` (ripgrep) on `PATH`.
+- For Remote, the OpenSSH Client, an optional feature that Windows normally
+  has installed.
+
+Nothing needs a compiler: every native module ships a prebuilt binary for
+Windows x64.
+
+### Private state on Windows
+
+State lives in `%LOCALAPPDATA%\Moguri`. The rule is the same as elsewhere,
+expressed as an access list instead of mode bits: the owner must be the
+current user, SYSTEM or Administrators, and nobody else may have access. A
+folder or file that lets another account in is refused, not repaired. Symbolic
+links and junctions are refused where symbolic links are.
+
+### Commands and process trees on Windows
+
+Every command, script, terminal, agent and worker starts inside a Job Object
+that ends everything in it when it is stopped, and also when the service
+itself dies. Detaching, `nohup` or losing the parent does not leave the job.
+
+- Windows has no gentle stop signal. Stopping a command ends it at once, so a
+  program cannot clean up first.
+- The process joins its job right after it starts. What it managed to start in
+  that short time is found by its parent and joins too.
+- A program that asks a Windows service, Task Scheduler or WMI to start
+  something is not the parent of that process, so it is not stopped.
+- Batch files (`.cmd`, `.bat`) run only with arguments that `cmd.exe` cannot
+  interpret; others are refused. An npm-installed `claude.cmd` or `codex.cmd`
+  is affected. Install the native program instead.
+
+### Paths on Windows
+
+Projects must be on a local disk with a drive letter. Network shares (`\\server\share`),
+mapped network drives and device paths are refused. Paths are compared without
+regard to case or slash direction, may be longer than 260 characters, and may
+not use names Windows reserves (`CON`, `NUL`, `file.txt:stream`).
+
+Git for Windows usually turns `core.autocrlf` on. Moguri keeps that setting,
+so an untouched file does not look edited, and it reviews and commits the bytes
+`git add` would store. Candidate and compound workflows compare exact bytes: a
+file whose line endings on disk differ from what Git checks out is refused with
+a conflict until it is checked out again.
+
+### Known gaps on Windows
+
+- No Sandbox env, virtual disks, Stainless, in-app updates or speech.
+- Credential Manager limits one entry to 2,560 bytes. Longer secrets, such as
+  sign-in tokens, are split over several entries with a checksum.
+- Keep awake stops idle sleep. Closing the lid still suspends.
+- Client apps built with Electron must leave `koffi` and `node-pty` outside
+  their `asar` archive, because Windows loads their binaries from disk.
