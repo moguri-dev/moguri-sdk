@@ -105,8 +105,9 @@ skips the suite: its first job links the verified branch run and the others
 show as skipped. Any other `main` commit, such as a merge of a branch behind
 `main`, runs everything. Audit
 and typecheck run once on Ubuntu. `npm test` runs on macOS, Ubuntu and Windows,
-split into three shards per OS (four on Windows), because one shared macOS runner needs about 100
-minutes for the whole suite. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
+split into three shards per OS (six on Windows), because one shared macOS
+runner needs about 100 minutes for the whole suite and a Windows runner about
+150. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
 to Node, which assigns test files round-robin in glob order, so the shards
 partition the suite exactly; leave it unset to run everything. `verify:sdk`
 runs in its own macOS job, the reference host for the full packed-consumer
