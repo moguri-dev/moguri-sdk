@@ -101,7 +101,7 @@ test("the Linux driver holds a logind idle lock for the owning service PID, and 
 });
 
 test("hosts with no idle-sleep port report why instead of pretending", async () => {
-  await assert.rejects(() => new NativePowerDriver("win32").start(() => {}), /Keeping the computer awake is supported on macOS and Linux only, not on win32\. Nothing is keeping this computer awake/);
+  await assert.rejects(() => new NativePowerDriver("freebsd").start(() => {}), /Keeping the computer awake is supported on macOS, Linux and Windows only, not on freebsd\. Nothing is keeping this computer awake/);
 });
 
 test("a real logind idle lock is taken for the service and released with no helper left behind", { ...linuxQualification("systemd-logind and systemd-inhibit"), timeout: ciTime(30_000) }, async (t) => {

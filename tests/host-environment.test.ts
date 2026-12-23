@@ -31,5 +31,6 @@ test("a Linux service inherits only the session bus, runtime directory and state
   assert.deepEqual(hostSessionEnvironment(ambient, "linux"), { DBUS_SESSION_BUS_ADDRESS: "unix:path=/generated/bus", XDG_RUNTIME_DIR: "/generated/runtime", XDG_STATE_HOME: "/generated/state" });
   assert.deepEqual(hostSessionEnvironment({ XDG_RUNTIME_DIR: "/generated/runtime", DBUS_SESSION_BUS_ADDRESS: "" }, "linux"), { XDG_RUNTIME_DIR: "/generated/runtime" });
   assert.deepEqual(hostSessionEnvironment({}, "linux"), {});
-  for (const platform of ["darwin", "win32", "freebsd"] as const) assert.deepEqual(hostSessionEnvironment(ambient, platform), {});
+  for (const platform of ["darwin", "freebsd"] as const) assert.deepEqual(hostSessionEnvironment(ambient, platform), {});
+  assert.deepEqual(hostSessionEnvironment(ambient, "win32"), { NoDefaultCurrentDirectoryInExePath: "1" });
 });

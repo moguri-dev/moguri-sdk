@@ -62,10 +62,10 @@ test("Local is ready on a qualified host and an unqualified platform still refus
   const fixture = await setupFixture(); t.after(fixture.close);
   const local = () => fixture.service.controller.snapshot().capabilities.find((capability) => capability.env === "Local")!;
   assert.deepEqual(local(), { env: "Local", ...localEnvReadiness(process.platform) });
-  assert.equal(local().ready, process.platform === "darwin" || process.platform === "linux");
+  assert.equal(local().ready, ["darwin", "linux", "win32"].includes(process.platform));
   const platform = t.mock.property(process, "platform", "freebsd");
   try {
-    assert.equal(local().ready, false); assert.match(local().reason, /qualified on macOS and Linux only, not on freebsd/);
+    assert.equal(local().ready, false); assert.match(local().reason, /qualified on macOS, Linux and Windows only, not on freebsd/);
     await assert.rejects(fixture.configure, { code: "env_unavailable" });
   } finally { platform.mock.restore(); }
   if (local().ready) await fixture.configure();
