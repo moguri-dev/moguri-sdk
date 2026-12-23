@@ -4,16 +4,20 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parse, UpdateInstallJournalSchema, UpdateInstallerIntentSchema, type UpdateInstallJournal, type UpdateInstallerIntent } from "../../../packages/protocol/src/index.ts";
 
+/** Reads a private installer file. Its writer replaces it by rename, so a reader that opened the old file just before that finds it without a name (no links) and opens the new one. */
 export async function readPrivateInstallerFile(path: string): Promise<string> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const metadata = await file.stat();
-    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.nlink !== 1 || metadata.size > 64 * 1024) throw new Error("The original installer metadata changed ownership, size or type.");
-    const buffer = Buffer.alloc(64 * 1024 + 1); let offset = 0;
-    while (offset < buffer.length) { const result = await file.read(buffer, offset, buffer.length - offset, offset); if (!result.bytesRead) break; offset += result.bytesRead; }
-    if (offset > 64 * 1024) throw new Error("Installer metadata exceeded its exact size bound.");
-    return buffer.subarray(0, offset).toString("utf8");
-  } finally { await file.close(); }
+  for (let attempt = 1; ; attempt++) {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const metadata = await file.stat();
+      if (metadata.nlink === 0 && attempt < 20) continue;
+      if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.nlink !== 1 || metadata.size > 64 * 1024) throw new Error("The original installer metadata changed ownership, size or type.");
+      const buffer = Buffer.alloc(64 * 1024 + 1); let offset = 0;
+      while (offset < buffer.length) { const result = await file.read(buffer, offset, buffer.length - offset, offset); if (!result.bytesRead) break; offset += result.bytesRead; }
+      if (offset > 64 * 1024) throw new Error("Installer metadata exceeded its exact size bound.");
+      return buffer.subarray(0, offset).toString("utf8");
+    } finally { await file.close(); }
+  }
 }
 export async function readInstallJournal(path: string): Promise<UpdateInstallJournal> {
   return parse(UpdateInstallJournalSchema, JSON.parse(await readPrivateInstallerFile(path)));
