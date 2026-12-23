@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, isAbsolute } from "node:path";
+import { basename, dirname, join, isAbsolute } from "node:path";
 import { REPOSITORY_WORKTREES } from "../../../packages/protocol/src/platform.ts";
 import {
   MoguriError, defaultProjectSettings, generatedBranchName, readOnlySource, type ManagedWorkspace, type WorkspaceInspection, type Project, type Session, type Snapshot,
@@ -10,6 +10,9 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { runProgram } from "./program.ts";
 import { profileIndexId } from "./store.ts";
+import { canonicalPathSync, isUserOwned, isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
+import { gitPath, isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export function assertProjectFolder(project: Pick<Project, "name" | "path">): void {
   const missing = () => new MoguriError("project_folder_missing", `The "${project.name}" project folder no longer exists at ${project.path}. If it moved, choose Change attached folder for this project; otherwise remove the project. No other folder was used.`, 409);
@@ -105,9 +108,9 @@ export class ManagedWorkspaces {
     if (!isAbsolute(home)) throw new MoguriError("workspace_folder", "The worktrees folder in Settings must be an absolute path. Nothing was created.", 409);
     const name = basename(project.path).normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 100) || "repository";
     const parent = join(home, name);
-    await mkdir(parent, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(parent, { recursive: true });
     const metadata = await lstat(parent);
-    if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.()) throw new MoguriError("workspace_ownership", `The worktrees folder ${parent} is not a folder you own. Inspect it; no other path was used.`, 409);
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserOwned(parent, metadata)) throw new MoguriError("workspace_ownership", `The worktrees folder ${parent} is not a folder you own. Inspect it; no other path was used.`, 409);
     return { kind: "home", parent: await realpath(parent) };
   }
   /** Keeps `.moguri/` out of Git: at once through the repository's own exclude file, and in the worktree's `.gitignore` so the first PR carries it. */
@@ -165,9 +168,9 @@ export class ManagedWorkspaces {
     catch (error) { this.active.delete(id); throw error; }
   }
   private git(project: Project, args: string[], signal: AbortSignal, extra: string[] = [], network = false) {
-    return runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", ...extra, "--literal-pathspecs", ...args], {
+    return runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", NO_HOOKS, "-c", "submodule.recurse=false", ...extra, "--literal-pathspecs", ...args], {
       cwd: project.path, signal, timeoutMs: 30_000, maxBytes: 512 * 1024, label: "Managed workspace Git operation",
-      env: { ...(!network ? { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } : {}),
+      env: { ...(!network ? { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig() } : {}),
         ...(network && process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
         GIT_LFS_SKIP_SMUDGE: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
     });
@@ -199,7 +202,7 @@ export class ManagedWorkspaces {
     for (const field of text.split("\0")) {
       if (field.startsWith("worktree ")) {
         if (current) registrations.push(current);
-        const path = field.slice(9), managed = this.host.snapshot().managedWorkspaces.find((workspace) => workspace.projectId === project.id && workspace.path === path && workspace.status !== "removed");
+        const path = gitPath(field.slice(9)), managed = this.host.snapshot().managedWorkspaces.find((workspace) => workspace.projectId === project.id && workspace.path === path && workspace.status !== "removed");
         current = { path, branch: null, head: null, locked: false, managedId: managed?.id ?? null };
       } else if (current && field.startsWith("HEAD ")) current.head = field.slice(5);
       else if (current && field.startsWith("branch ")) current.branch = field.slice(7).replace(/^refs\/heads\//, "");
@@ -228,9 +231,9 @@ export class ManagedWorkspaces {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)) throw new MoguriError("workspace_identity", "Project identity is unsafe for an owned workspace.");
     const disk = this.volume?.current() ?? null;
     const root = disk ? join(disk.root, this.profileFolder()) : await realpath(this.stateDir), parent = join(root, "worktrees", projectId);
-    await mkdir(parent, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(parent, { recursive: true });
     const metadata = await lstat(parent);
-    if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await realpath(parent) !== parent) throw new MoguriError("workspace_ownership", "The managed worktree parent is not canonical/private/user-owned. Inspect it; no arbitrary path was used.", 409);
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(parent, metadata) || await realpath(parent) !== parent) throw new MoguriError("workspace_ownership", "The managed worktree parent is not canonical/private/user-owned. Inspect it; no arbitrary path was used.", 409);
     return { parent, ...(disk ? { volume: { kind: "virtual-disk" as const, diskId: disk.diskId } } : {}) };
   }
   /** A folder name for each group member: its project name made path-safe, unique case-insensitively in the group. */
@@ -248,11 +251,11 @@ export class ManagedWorkspaces {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new MoguriError("workspace_identity", "Session identity is unsafe for a group workspace.");
     const disk = this.volume?.current() ?? null;
     const base = disk ? join(disk.root, this.profileFolder()) : await realpath(this.stateDir), groups = join(base, "groups"), root = join(groups, sessionId);
-    await mkdir(groups, { recursive: true, mode: 0o700 });
-    await mkdir(root, { mode: 0o700 });
+    await makePrivateDirectory(groups, { recursive: true });
+    await makePrivateDirectory(root);
     for (const folder of [groups, root]) {
       const metadata = await lstat(folder);
-      if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await realpath(folder) !== folder) {
+      if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(folder, metadata) || await realpath(folder) !== folder) {
         throw new MoguriError("workspace_ownership", "The group workspace folder is not canonical/private/user-owned. Inspect it; no arbitrary path was used.", 409);
       }
     }
@@ -334,7 +337,7 @@ export class ManagedWorkspaces {
     let metadata;
     try { metadata = lstatSync(captured.root, { bigint: true }); }
     catch { throw new MoguriError("workspace_changed", "The group chat's folder is unavailable. Inspect it; no original checkout was used.", 409); }
-    if (!metadata.isDirectory() || metadata.isSymbolicLink() || String(metadata.ino) !== captured.inode || realpathSync(captured.root) !== captured.root) {
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || String(metadata.ino) !== captured.inode || canonicalPathSync(captured.root) !== captured.root) {
       throw new MoguriError("workspace_changed", "The group chat's folder identity changed. Inspect it before continuing; no fallback root was used.", 409);
     }
     return captured.root;
@@ -368,7 +371,7 @@ export class ManagedWorkspaces {
         if (!(error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code)))) throw error;
         throw new MoguriError("repository_changed", "An original captured repository is unavailable. No replacement root was used.", 409);
       }
-      if (!metadata.isDirectory() || metadata.isSymbolicLink() || realpathSync(binding.root.root) !== binding.root.root ||
+      if (!metadata.isDirectory() || metadata.isSymbolicLink() || canonicalPathSync(binding.root.root) !== binding.root.root ||
         String(metadata.ino) !== binding.root.inode) throw new MoguriError("repository_changed", "The captured repository directory identity changed. No newer, aliased or replacement root was used.", 409);
       return project;
     }
@@ -382,7 +385,7 @@ export class ManagedWorkspaces {
     let metadata;
     try { metadata = lstatSync(workspace.path, { bigint: true }); }
     catch { throw new MoguriError("workspace_changed", "The managed root is unavailable. Inspect/reconcile it; no base folder was reused.", 409); }
-    if (!metadata.isDirectory() || metadata.isSymbolicLink() || String(metadata.ino) !== workspace.identity.inode || realpathSync(workspace.path) !== workspace.path) throw new MoguriError("workspace_changed", "The managed directory identity changed. Inspect it before continuing; no fallback root.", 409);
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || String(metadata.ino) !== workspace.identity.inode || canonicalPathSync(workspace.path) !== workspace.path) throw new MoguriError("workspace_changed", "The managed directory identity changed. Inspect it before continuing; no fallback root.", 409);
     return { ...project, path: workspace.path };
   }
   /** Projects from a trusted workspace folder are read-only sources: writes must target one of Moguri's own worktrees. */
@@ -789,7 +792,7 @@ export class ManagedWorkspaces {
     const done = Promise.withResolvers<void>();
     try {
       const project = this.host.project(workspace.projectId);
-      if (workspace.placement) await mkdir(workspace.placement.parent, { recursive: true, mode: 0o700 });
+      if (workspace.placement) await makePrivateDirectory(workspace.placement.parent, { recursive: true });
       // A group member comes back in its own folder of the chat's folder, which archiving kept (D101).
       const { parent, volume } = workspace.placement || workspace.group ? { parent: dirname(workspace.path), volume: workspace.group ? workspace.volume : undefined } : await this.parent(project.id),
         path = workspace.placement || workspace.group ? workspace.path : join(parent, workspace.id);

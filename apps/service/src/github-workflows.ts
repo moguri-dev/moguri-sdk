@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { stripMarkdownComments } from "../../../packages/protocol/src/markdown.ts";
-import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MoguriError, gitPushMethod, type GitPushMethod, observedPrReadiness, isRecord, parse, kanbanIssueSignature, readOnlySource, type CommandResult, type EventInput } from "../../../packages/protocol/src/index.ts";
 import {
@@ -29,6 +28,9 @@ import { applyRemoteChange, inspectRemoteChange } from "./project-remote.ts";
 import { repositoryUrl } from "./project-clone.ts";
 import { MyWorkObservationSchema, MyWorkRequestSchema, MyWorkThreadSchema, type MyWorkObservation, type MyWorkPull,
   type MyWorkSource } from "../../../packages/protocol/src/my-work.ts";
+import { openNoFollow } from "../../../packages/client/src/private-files.ts";
+import { gitCheckinBytes, gitFileModes } from "./git-checkin.ts";
+import { gitPath } from "./git-isolation.ts";
 export { githubRootQuarantined };
 
 export interface GitHubWorkflowOptions {
@@ -88,7 +90,7 @@ function validateGitFiles(paths: string[]): void {
   if (new Set(paths.map((path) => path.normalize("NFC").toLowerCase())).size !== paths.length) throw new MoguriError("git_paths", "Select distinct portable file paths, not aliases or directory-wide staging.");
   for (const path of paths) {
     validateProjectPath(path);
-    if (!path.isWellFormed() || path.includes("\0") || path.includes("\\") || path !== normalize(path) || path === "." || isProtectedProjectPath(path)) throw new MoguriError("git_paths", "Select explicit canonical relative repository files, never aliases, directories or protected Git metadata.");
+    if (!path.isWellFormed() || path.includes("\0") || path.includes("\\") || path !== posix.normalize(path) || path === "." || isProtectedProjectPath(path)) throw new MoguriError("git_paths", "Select explicit canonical relative repository files, never aliases, directories or protected Git metadata.");
   }
 }
 
@@ -376,7 +378,7 @@ export class GitHubWorkflows {
       this.git(root, ["rev-parse", "--absolute-git-dir"], signal),
       this.git(root, ["config", "--null", "--list"], signal),
     ]);
-    const index = indexName.trim(), directory = await realpath(gitDirectory.trim());
+    const index = gitPath(indexName.trim()), directory = await realpath(gitDirectory.trim());
     if (!isAbsolute(index) || resolve(index) !== index || await realpath(resolve(index, "..")) !== directory) throw new MoguriError("github_index", "Git's index is not the exact bound worktree index. No alternate index or fallback was used.", 409);
     let indexBytes: Buffer;
     try {
@@ -462,7 +464,7 @@ export class GitHubWorkflows {
       signal.throwIfAborted();
       const absolute = await scopedPath(root, path, true);
       let file: Awaited<ReturnType<typeof open>>;
-      try { file = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW); }
+      try { file = await openNoFollow(absolute); }
       catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
         files.push({ path, digest: null, blob: null, mode: null, bytes: 0 }); continue;
@@ -483,7 +485,9 @@ export class GitHubWorkflows {
         const expected = createHash(format).update(`blob ${length}\0`).update(bytes).digest("hex");
         if (!sha.test(blob) || blob !== expected || metadata.dev !== current.dev || metadata.ino !== current.ino ||
           metadata.mode !== current.mode) throw new MoguriError("git_file_changed", "A selected file changed while its original bytes were captured. Review it again before staging.", 409);
-        files.push({ path, digest: createHash("sha256").update(bytes).digest("hex"), blob, mode: metadata.mode & 0o111 ? "100755" : "100644", bytes: bytes.length });
+        const [stored] = await gitCheckinBytes(root, [{ path, bytes }], signal);
+        files.push({ path, digest: createHash("sha256").update(bytes).digest("hex"), blob: createHash(format).update(`blob ${stored!.length}\0`).update(stored!).digest("hex"),
+          mode: (await gitFileModes(root, [{ path, mode: metadata.mode }], signal)).get(path)!, bytes: bytes.length });
         totalBytes += bytes.length;
         if (totalBytes > 8 * 1024 * 1024) throw new MoguriError("git_paths", "The complete staging review exceeds 8 MiB. Select a smaller exact set; no file prefix was staged.", 409);
       } finally { await file.close(); }
@@ -1145,7 +1149,7 @@ export class GitHubWorkflows {
         if (attributes.length !== action.paths.length * 9) throw new MoguriError("git_attributes", "Git did not return every exact file/transformation attribute. No missing value was treated as safe.", 409);
         const configuration = await readGit(root, ["config", "--null", "--list"], signal);
         if (attributes.some((value, index) => index % 3 === 2 && !["unspecified", "unset"].includes(value)) ||
-          configuration.split("\0").some((entry) => /^core\.autocrlf\n(?:true|input)$/i.test(entry))) throw new MoguriError("git_filtered_path", "Built-in exact-byte staging does not apply filters or text normalization. Review the configured Git transformation explicitly; no file was staged.", 409);
+          process.platform !== "win32" && configuration.split("\0").some((entry) => /^core\.autocrlf\n(?:true|input)$/i.test(entry))) throw new MoguriError("git_filtered_path", "Built-in exact-byte staging does not apply filters or text normalization. Review the configured Git transformation explicitly; no file was staged.", 409);
       }
     }
     if (action.kind === "git.commit") {
