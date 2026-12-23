@@ -8,6 +8,7 @@ import { MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 import { removePost77FixtureMarkers, retainedCiphertextRows, writeLegacyState } from "./fixtures/legacy-state.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
 test("detach opt-out survives service restart without crossing the immutable profile boundary", async () => {
   const fixture = await profileFixture();
@@ -54,7 +55,7 @@ test("a failed schema-60 migration preserves ciphertext, receipts and schema-59 
 });
 
 test("schema-59 upgrade reattaches retained legacy consoles without creating or replaying a global UI intent", async () => {
-  const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_RETAINED_CONSOLE\\n'; exec cat"] };
+  const program = shellTerminal("printf 'GENERATED_RETAINED_CONSOLE\\n'; exec cat");
   const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
   try {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -19,12 +19,12 @@ import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { removeClaudeAgentFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 async function fakeClaude(directory: string, auth = "api_key"): Promise<{ executable: string; log: string }> {
-  const executable = join(directory, "claude"), log = join(directory, "fake-claude.log");
-  await writeFile(executable, `#!/bin/sh\nFAKE_CLAUDE_AUTH='${auth}' FAKE_CLAUDE_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const log = join(directory, "fake-claude.log");
+  const executable = generatedProgram(join(directory, "claude"), { node: fake, env: { FAKE_CLAUDE_AUTH: auth, FAKE_CLAUDE_LOG: log } });
   return { executable, log };
 }
 async function claudeFixture(transport: ClaudeAgentTransport, auth = "api_key") {

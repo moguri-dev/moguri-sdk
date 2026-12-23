@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,13 +18,13 @@ import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { removeHostedCloudAcpFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
 async function acpFixture(harness: AcpHarness, options: { auth?: string; version?: string } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-acp-"));
-  const executable = join(directory, ACP_AGENT_SPECS[harness].command), log = join(directory, "fake-acp.log");
-  await writeFile(executable, `#!/bin/sh\nFAKE_ACP_AUTH='${options.auth ?? "ok"}' FAKE_ACP_VERSION='${options.version ?? "1.6.0"}' FAKE_ACP_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const log = join(directory, "fake-acp.log");
+  const executable = generatedProgram(join(directory, ACP_AGENT_SPECS[harness].command), { node: fake, env: { FAKE_ACP_AUTH: options.auth ?? "ok", FAKE_ACP_VERSION: options.version ?? "1.6.0", FAKE_ACP_LOG: log } });
   // Generated ambient Google credentials must never reach the agent.
   const environment = { PATH: process.env.PATH, HOME: directory, GEMINI_API_KEY: "generated-ambient-gemini-key", GOOGLE_APPLICATION_CREDENTIALS: "/generated/adc.json" };
   const fixture = await setupFixture({ platform: { acpAgents: { [harness]: { executable, environment } } } });

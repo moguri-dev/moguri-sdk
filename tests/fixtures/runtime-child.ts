@@ -12,6 +12,7 @@ import { githubApplicationFixture } from "../github-workflows-fixture.ts";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { GeneratedIntakeClock } from "./intake-clock.ts";
+import { shellTerminal } from "./generated-program.ts";
 
 const generatedModelSchema = Type.Object({
   id: Type.String(), name: Type.String(), contextWindow: Type.Integer({ minimum: 8192, maximum: 10_000_000 }),
@@ -48,7 +49,7 @@ process.once("message", (raw: unknown) => {
     const service = projectWork?.service ?? await startService({ stateDir: raw.stateDir, provider, retentionKey: GENERATED_RETENTION_KEY, platform: {
       ...(clock ? { intakeClock: clock } : {}), remote: { vault, modelsVault: vault }, ...(Array.isArray(raw.nativeCommand) ? { sandbox: { vault, command: raw.nativeCommand } } : {}), terminal: raw.rawTerminal === true ?
         { vault, defaultRoot: home, executable: process.execPath, args: ["-e", "process.stdin.setRawMode(true); process.stdin.on('data',d=>process.stdout.write(d)); process.stdout.write('GENERATED_CHILD_TERMINAL_READY\\n');"] } :
-        { vault, defaultRoot: home, executable: "/bin/sh", args: ["-c", "printf 'GENERATED_CHILD_TERMINAL_READY\\n'; exec cat"] },
+        { vault, defaultRoot: home, ...shellTerminal("printf 'GENERATED_CHILD_TERMINAL_READY\\n'; exec cat") },
     } });
     release = projectWork ? projectWork.close : () => service.close();
     if (clock) process.on("message", (message: unknown) => {

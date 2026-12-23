@@ -3,6 +3,7 @@
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import pty from "node-pty";
 import { npm, tsc } from "./tool-commands.mjs";
 // CI stretches harness deadlines on slower shared runners (#1).
@@ -41,7 +42,7 @@ try {
         terminal.write(pending.shift().keys);
       }
     });
-    terminal.onExit(({ exitCode }) => { clearTimeout(timer); done({ exitCode, output: output.replaceAll("\r\n", "\n") }); });
+    terminal.onExit(({ exitCode }) => { clearTimeout(timer); done({ exitCode, output: stripVTControlCharacters(output).replaceAll("\r\n", "\n") }); });
   });
   const expect = (run, label, checks) => {
     for (const [name, pattern] of Object.entries(checks)) {

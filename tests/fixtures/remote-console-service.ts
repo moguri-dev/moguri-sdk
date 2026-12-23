@@ -8,6 +8,7 @@ import { TerminalInspectSchema, TerminalOwnerInfoSchema, TerminalReadSchema, typ
 import { frameDigest } from "../../apps/service/src/worker-wire.ts";
 import type { RemoteTerminalChannel } from "../../apps/service/src/remote-terminal-channel.ts";
 import { remoteFixture } from "./remote-service.ts";
+import { shellTerminal } from "./generated-program.ts";
 
 export async function remoteConsoleServiceFixture() {
   const f = await remoteFixture({ exposeModels: false }), sdk = await new MoguriSdk(f.service.connection).ready();
@@ -53,7 +54,7 @@ export async function remoteConsoleServiceFixture() {
     await f.terminalVault.write(slot(), key);
     const attached = await consoles.connect(parse(PreparedRemoteTerminalOwnerSchema, owner), key, randomUUID(), () => { channel = undefined; }, AbortSignal.timeout(10_000), true);
     channel = attached.channel; recordOwner(parse(RemoteTerminalOwnerSchema, attached.info.owner));
-    const launch: TerminalLaunch = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_PRODUCTION_REMOTE_CONSOLE\\n'; pwd; exec cat"] };
+    const launch: TerminalLaunch = shellTerminal("printf 'GENERATED_PRODUCTION_REMOTE_CONSOLE\\n'; pwd; exec cat");
     const terminal = (): TerminalState => {
       const id = randomUUID(), title = "Generated Remote user console";
       return { id, sessionId: scope.sessionId, projectId: scope.projectId, workspaceId: null, title, cols: 80, rows: 24, pid: null, status: "starting",

@@ -14,8 +14,9 @@ import { TerminalChannel } from "../apps/service/src/terminal-channel.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { writeLegacyState, removePost44FixtureMarkers } from "./fixtures/legacy-state.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_RECOVERY_READY\\n'; exec cat"] };
+const program = shellTerminal("printf 'GENERATED_RECOVERY_READY\\n'; exec cat");
 
 test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts without deleting user state", async () => {
   const root = await mkdtemp(join(tmpdir(), "moguri-terminal-migration-")), path = join(root, "state.sqlite"), key = randomBytes(32);

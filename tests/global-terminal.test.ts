@@ -7,8 +7,9 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_GLOBAL_READY\\n'; exec cat"] };
+const program = shellTerminal("printf 'GENERATED_GLOBAL_READY\\n'; exec cat");
 
 test("the default Local console root is configured HOME, never the Moguri state directory", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();

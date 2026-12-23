@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -141,8 +142,7 @@ test("private metadata uses only explicitly selected local GitHub CLI access, no
     await generatedRepository(fixture.project); await git(fixture.project, "remote", "add", "origin", "https://github.com/generated/example.git");
     const bin = join(fixture.directory, "generated-gh-bin"); await mkdir(bin);
     const output = JSON.stringify(metadata()).replace('"private":false', '"private":true').replace('"visibility":"public"', '"visibility":"private"');
-    await writeFile(join(bin, "gh"), `#!/bin/sh\nprintf '%s' '${output}'\n`, { mode: 0o700 });
-    generatedGh = join(bin, "gh");
+    generatedGh = generatedProgram(join(bin, "gh"), { shell: `printf '%s' '${output}'` });
     const configuration = (await sdk.projects.configuration(fixture.session().projectId)).configuration;
     await sdk.projects.configure(configuration.projectId, { ...configuration.values, repo: { ...configuration.values.repo, githubAccess: "gh-cli" } }, configuration.revision);
     const preview = (await sdk.repositories.preview(fixture.sessionId)).preview;

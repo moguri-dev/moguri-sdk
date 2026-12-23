@@ -13,6 +13,7 @@ import { MoguriSdk, parse, projectEvents, TerminalOwnerSchema, type EventInput, 
 import { setupFixture } from "./fixture.ts";
 import { writeLegacyState, assertCurrentSchema, removePost44FixtureMarkers } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
 const hash = "a".repeat(64), other = "b".repeat(64);
 const remote = {
@@ -81,7 +82,7 @@ test("unready Remote owner reconciliation preserves nullable preparation without
 });
 
 test("schema-24 Local console state migrates without replacing the original owner/PTY or ciphertext", { timeout: ciTime(25_000) }, async () => {
-  const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_SCHEMA24_OWNER\\n'; exec cat"] };
+  const program = shellTerminal("printf 'GENERATED_SCHEMA24_OWNER\\n'; exec cat");
   const f = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(f.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

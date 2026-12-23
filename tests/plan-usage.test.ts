@@ -4,7 +4,7 @@ import { envelope } from "../apps/service/src/controller.ts";
 import { claudePlanWindow, codexPlanReport } from "../apps/service/src/harness-limits.ts";
 import { PLAN_REFRESH_INTERVAL_MS, PlanUsage, type PlanUsageHost } from "../apps/service/src/plan-usage.ts";
 import { readAcpUsage } from "../apps/service/src/acp-agent.ts";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,7 @@ import { builtinSlashClash, describePlanSummary, describePlanWindow, executeUsag
 import { waitFor } from "./fixture.ts";
 import { harnessFixture } from "./fixtures/harness.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
 
 const now = Date.parse("2030-01-01T10:00:00.000Z"), later = "2030-01-01T12:00:00.000Z", observedAt = "2030-01-01T09:00:00.000Z";
 const window = (usedPercent: number | null, change: Partial<PlanWindow> = {}): PlanWindow =>
@@ -140,9 +141,7 @@ test("sparse updates keep known fields, failed reads keep earlier values and Ant
 test("an agent's own usage report is sent for only when it offers the command, and stays plain text", { timeout: ciTime(60_000) }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-usage-")), fake = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
   const executable = async (name: string, usage: string) => {
-    const path = join(directory, name);
-    await writeFile(path, `#!/bin/sh\nFAKE_ACP_USAGE='${usage}' FAKE_ACP_LOG='${join(directory, `${name}.log`)}' exec '${process.execPath}' '${fake}' "$@"\n`); await chmod(path, 0o755);
-    return path;
+    return generatedProgram(join(directory, name), { node: fake, env: { FAKE_ACP_USAGE: usage, FAKE_ACP_LOG: join(directory, `${name}.log`) } });
   };
   const environment = { PATH: process.env.PATH!, HOME: directory }, signal = new AbortController().signal;
   try {
