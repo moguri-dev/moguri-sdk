@@ -1,17 +1,20 @@
-import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
+import { closeSync, fstatSync, lstatSync, readFileSync } from "node:fs";
+import { lstat, open, readFile, realpath, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { isRecord, parse, StateLocationSchema, type StateLocation } from "../../protocol/src/index.ts";
+import { canonicalPathSync, isUserPrivate, makePrivateDirectory, openNoFollowSync, replaceFile, syncDirectory } from "./private-files.ts";
 
 const safeId = /^[A-Za-z0-9_-]{1,128}$/;
 /**
- * Where private state goes by default: Application Support on macOS; elsewhere the XDG state home, which is XDG_STATE_HOME when it is
- * an absolute path and ~/.local/state otherwise. Every caller still applies the same owner and mode checks to what it finds there.
+ * Where private state goes by default: Application Support on macOS; the same folder name in %LOCALAPPDATA% on Windows; elsewhere
+ * the XDG state home, which is XDG_STATE_HOME when it is an absolute path and ~/.local/state otherwise. Every caller still applies the
+ * same owner and privacy checks to what it finds there.
  */
 export function defaultStateHome(name: { mac: string; xdg: string }, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
   if (platform === "darwin") return join(homedir(), "Library", "Application Support", name.mac);
+  if (platform === "win32") return join(env.LOCALAPPDATA && isAbsolute(env.LOCALAPPDATA) ? env.LOCALAPPDATA : join(homedir(), "AppData", "Local"), name.mac);
   const configured = env.XDG_STATE_HOME;
   return join(configured && isAbsolute(configured) ? configured : join(homedir(), ".local", "state"), name.xdg);
 }
@@ -19,17 +22,17 @@ export const stateLocationDirectory = () => process.env.MOGURI_LOCATION_DIR ? re
   defaultStateHome({ mac: "Moguri Location", xdg: "moguri-location" });
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
 function readPrivateJson(path: string): unknown {
-  const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = openNoFollowSync(path);
   try {
     const metadata = fstatSync(file);
-    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.size > 64 * 1024 || metadata.nlink !== 1) throw new Error("The private state locator changed ownership, type, mode or size. No root was substituted.");
+    if (!metadata.isFile() || !isUserPrivate(path, metadata) || metadata.size > 64 * 1024 || metadata.nlink !== 1) throw new Error("The private state locator changed ownership, type, mode or size. No root was substituted.");
     return JSON.parse(readFileSync(file, "utf8"));
   } finally { closeSync(file); }
 }
 function locatorRoot(directory: string): string {
   if (lstatSync(directory).isSymbolicLink()) throw new Error("The private locator directory cannot be a symbolic link.");
-  const root = realpathSync(directory), file = openSync(root, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try { const metadata = fstatSync(file); if (!metadata.isDirectory() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077) throw new Error("The state locator must be a private user-owned directory."); }
+  const root = canonicalPathSync(directory), file = openNoFollowSync(root);
+  try { const metadata = fstatSync(file); if (!metadata.isDirectory() || !isUserPrivate(root, metadata)) throw new Error("The state locator must be a private user-owned directory."); }
   finally { closeSync(file); }
   return root;
 }
@@ -50,7 +53,7 @@ export function readDefaultStateLocation(directory = stateLocationDirectory()): 
   return location;
 }
 export async function privateLocationDirectory(directory: string): Promise<string> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(directory, { recursive: true });
   return locatorRoot(directory);
 }
 async function writeJson(directory: string, name: string, value: unknown): Promise<void> {
@@ -59,8 +62,8 @@ async function writeJson(directory: string, name: string, value: unknown): Promi
   const pending = join(root, `.location-${randomUUID()}.tmp`), file = await open(pending, "wx", 0o600);
   try {
     await file.writeFile(JSON.stringify(value)); await file.sync(); await file.close();
-    await rename(pending, path);
-    const parent = await open(root, "r"); try { await parent.sync(); } finally { await parent.close(); }
+    await replaceFile(pending, path);
+    await syncDirectory(root);
   } catch (error) {
     await file.close();
     await unlink(pending).catch((cleanup: unknown) => { if (!missing(cleanup)) throw new AggregateError([error, cleanup], "State locator publication and exact temporary-file cleanup failed."); });

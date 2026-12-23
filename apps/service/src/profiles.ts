@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
   GLOBAL_PROFILE_ID, PROFILE_ID, MoguriError, projectEvents, type BudgetEntry, type BudgetPlan, type CommandEnvelope, type CommandResult, type ControlDefaults,
@@ -15,6 +15,7 @@ import { remoteRootQuarantined } from "./remote.ts";
 import { githubRootQuarantined } from "../../../packages/protocol/src/github-workflows.ts";
 import { candidateEnvWriteRoots } from "./candidate-envs.ts";
 import type { SettingsMaterial } from "./settings-file.ts";
+import { isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 interface Options {
   controller(store: EventStore, stateDir: string, hooks: ProfileHooks): ControlPlane;
@@ -138,20 +139,20 @@ export class ProfileRuntime {
     if (id === PROFILE_ID) return this.stateDir;
     if (!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(id)) throw new MoguriError("profile_identity", "This is not an owned profile identity. No arbitrary directory was used.");
     const root = await realpath(this.stateDir), parent = join(root, "profiles");
-    await mkdir(parent, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+    await makePrivateDirectory(parent).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
     const owned = async (path: string) => {
       const metadata = await lstat(path);
-      if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await realpath(path) !== path) throw new MoguriError("profile_directory", "The profile resource directory is not canonical/private/user-owned. Nothing was adopted.", 409);
+      if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(path, metadata) || await realpath(path) !== path) throw new MoguriError("profile_directory", "The profile resource directory is not canonical/private/user-owned. Nothing was adopted.", 409);
     };
     await owned(parent);
     const path = join(parent, id), marker = JSON.stringify({ schemaVersion: 1, profileId: id, owner: "moguri" });
     if (create) {
-      await mkdir(path, { mode: 0o700 }); await owned(path);
+      await makePrivateDirectory(path); await owned(path);
       await writeArtifactExport(join(path, "profile-owner.json"), { filename: "profile-owner.json", mediaType: "application/json", text: marker, digest: digest(marker) });
     } else {
       await owned(path);
       const metadata = await lstat(join(path, "profile-owner.json"));
-      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || await readFile(join(path, "profile-owner.json"), "utf8") !== marker) throw new MoguriError("profile_directory", "The exact profile ownership marker is missing/changed. No adoption or replay occurred.", 409);
+      if (!metadata.isFile() || metadata.isSymbolicLink() || !isUserPrivate(join(path, "profile-owner.json"), metadata) || await readFile(join(path, "profile-owner.json"), "utf8") !== marker) throw new MoguriError("profile_directory", "The exact profile ownership marker is missing/changed. No adoption or replay occurred.", 409);
     }
     return path;
   }

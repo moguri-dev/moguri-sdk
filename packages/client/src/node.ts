@@ -1,14 +1,16 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { access, lstat, mkdir, open, realpath } from "node:fs/promises";
+import { access, lstat, open, realpath } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecord, PROTOCOL_VERSION, type Connection } from "../../protocol/src/index.ts";
 import { defaultStateHome, processMayExist, readDefaultStateLocation } from "./state-location.ts";
 import { hostExecutablePath, hostSessionEnvironment } from "./host-environment.ts";
 import { readPrivateServiceFile, readServiceGeneration, readServiceLock, SERVICE_LAUNCH_GENERATION_ENV, ServiceFileChanged, serviceFileInTransition, type PrivateServiceFile } from "./service-files.ts";
+import { isUserPrivate, makePrivateDirectory } from "./private-files.ts";
 
 export function stateDirectory(): string {
   if (process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0") return resolve(process.env.MOGURI_STATE_DIR);
@@ -78,9 +80,8 @@ export class ServiceStartupUnconfirmed extends Error {
 }
 async function startupRoot(stateDir: string): Promise<{ stateDir: string; rootId: string }> {
   const selected = await lstat(stateDir, { bigint: true }), root = await realpath(stateDir), current = await lstat(root, { bigint: true });
-  const uid = process.getuid?.();
-  if (uid === undefined || !selected.isDirectory() || selected.isSymbolicLink() || selected.uid !== BigInt(uid) || selected.mode & 0o077n ||
-    selected.dev !== current.dev || selected.ino !== current.ino || !current.isDirectory() || current.uid !== BigInt(uid) || current.mode & 0o077n) {
+  if (!selected.isDirectory() || selected.isSymbolicLink() || !isUserPrivate(stateDir, selected) ||
+    selected.dev !== current.dev || selected.ino !== current.ino || !current.isDirectory() || !isUserPrivate(root, current)) {
     throw new Error("The original service root changed or is not private/user-owned. No different owner was adopted or started.");
   }
   return { stateDir: root, rootId: `${current.dev}:${current.ino}` };
@@ -273,7 +274,7 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
       if (!retryable(error)) throw error;
     }
     options.signal?.throwIfAborted();
-    await mkdir(stateDir, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(stateDir, { recursive: true });
     try {
       const root = await captureRoot(), launchGeneration = await readServiceGeneration(root.stateDir);
       const existingLock = await readServiceLock(join(root.stateDir, "service.lock"));
@@ -301,8 +302,8 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
       logStart = (await log.stat()).size;
       options.signal?.throwIfAborted(); await captureRoot();
       const child = spawn(runtime, [...(servicePath.endsWith(".ts") ? ["--import", "tsx"] : []), servicePath], {
-        detached: true, stdio: ["ignore", log.fd, log.fd],
-        env: { PATH: hostExecutablePath(process.env.PATH), HOME: process.env.HOME, ...hostSessionEnvironment(), MOGURI_STATE_DIR: stateDir,
+        detached: true, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
+        env: { PATH: hostExecutablePath(process.env.PATH), HOME: process.env.HOME ?? (process.platform === "win32" ? homedir() : undefined), ...hostSessionEnvironment(), MOGURI_STATE_DIR: stateDir,
           MOGURI_STATE_DIR_EXPLICIT: (options.explicitStateDir ?? Boolean(options.stateDir || process.env.MOGURI_STATE_DIR && process.env.MOGURI_STATE_DIR_EXPLICIT !== "0")) ? "1" : "0",
           [SERVICE_LAUNCH_GENERATION_ENV]: launchGeneration ?? "none",
           ...(process.env.MOGURI_LOCATION_DIR ? { MOGURI_LOCATION_DIR: process.env.MOGURI_LOCATION_DIR } : {}),

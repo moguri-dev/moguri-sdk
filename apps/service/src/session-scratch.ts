@@ -1,7 +1,8 @@
-import { mkdirSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, isAbsolute, resolve } from "node:path";
+import { join, isAbsolute, resolve } from "node:path";
+import { canonicalPathSync, makePrivateDirectorySync } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 const safe = (sessionId: string) => sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128);
 /** A session's own folder under the system temporary directory (D99). It is created on first use and removed when the session ends. */
@@ -9,8 +10,8 @@ export function sessionScratch(sessionId: string, base = tmpdir()): string { ret
 /** Creates the folder, private to the user, and returns its real path (macOS `/tmp` is a link). */
 export function ensureSessionScratch(sessionId: string, base = tmpdir()): string {
   const path = sessionScratch(sessionId, base);
-  mkdirSync(path, { recursive: true, mode: 0o700 });
-  return realpathSync(path);
+  makePrivateDirectorySync(path, { recursive: true });
+  return canonicalPathSync(path);
 }
 export function insideScratch(scratch: string, path: string): boolean {
   const scoped = relative(scratch, resolve(path));
