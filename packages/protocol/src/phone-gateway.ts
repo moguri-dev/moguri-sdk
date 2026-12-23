@@ -7,7 +7,8 @@ import { phonePaneCommandViolation } from "./phone-panes.ts";
  * Protocol 127 (D86). The phone gateway: a second loopback listener, off by default, that a paired phone reaches through
  * Tailscale Serve. It never shares the main service token. See docs/architecture/phone-gateway.md.
  */
-export const PHONE_GATEWAY_DEFAULT_PORT = 47_821;
+/** Not 47821: Fire Tools listens there by default, and Moguri's Tailscale address would show it whenever Moguri is not running. */
+export const PHONE_GATEWAY_DEFAULT_PORT = 47_831;
 export const PHONE_PAIRING_TTL_MS = 5 * 60_000;
 export const PHONE_MAX_DEVICES = 20;
 export const PHONE_MAX_LOGINS = 20;

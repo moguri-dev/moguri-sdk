@@ -2896,7 +2896,7 @@ entrypoints is not executable by a standalone Node process.
 design in moguri-dev/moguri-mobile-client#1.
 
 - **Separate listener.** The phone reaches a second HTTP/WebSocket listener on
-  `127.0.0.1` (default port 47821), never the main service port or its
+  `127.0.0.1` (default port 47831), never the main service port or its
   full-authority token. It is off by default. Moguri never enables Tailscale
   Funnel or changes Tailscale configuration; it only shows the
   `tailscale serve` command for the user to run.
