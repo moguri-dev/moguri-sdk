@@ -5,6 +5,7 @@ import { MoguriError, type Project, type ProjectCloneIntent } from "../../../pac
 import { runProgram } from "./program.ts";
 import { makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 import { isolatedGitConfig, NO_HOOKS, NO_PROMPT } from "./git-isolation.ts";
+import { assertDiskPath, assertHostPathName } from "../../../packages/client/src/host-paths.ts";
 
 export const localRootsOverlap = (left: string, right: string): boolean => isAbsolute(left) && isAbsolute(right) &&
   (left === right || left.startsWith(right.endsWith(sep) ? right : `${right}${sep}`) || right.startsWith(left.endsWith(sep) ? left : `${left}${sep}`));
@@ -34,6 +35,7 @@ export async function prepareProjectClone(repository: string, path: string, poli
   const source = repositoryUrl(repository);
   if (!isAbsolute(path) || resolve(path) !== path || !basename(path) || /[\0\r\n]/.test(path)) throw new MoguriError("clone_destination", "Choose an explicit new absolute destination inside an existing folder.");
   const parent = await realpath(dirname(path)), metadata = await lstat(parent, { bigint: true }), destination = join(parent, basename(path));
+  assertDiskPath(parent); assertHostPathName(basename(path));
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new MoguriError("clone_destination", "The chosen clone parent is not a canonical directory.");
   try { await lstat(destination); }
   catch (error) {
