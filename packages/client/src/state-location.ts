@@ -3,6 +3,8 @@ import { lstat, open, readFile, realpath, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { processMayExist } from "./process-exists.ts";
+export { processMayExist };
 import { isRecord, parse, StateLocationSchema, type StateLocation } from "../../protocol/src/index.ts";
 import { canonicalPathSync, isUserPrivate, makePrivateDirectory, openNoFollowSync, replaceFile, syncDirectory } from "./private-files.ts";
 
@@ -78,9 +80,6 @@ export async function setDefaultStateLocation(directory: string, keyId: string):
   const current = readDefaultStateLocation(directory);
   if (current && current.keyId !== keyId) throw new Error("Another whole store owns default discovery. No default or explicit override was replaced.");
   await writeJson(directory, "default.json", { schemaVersion: 1, keyId });
-}
-export function processMayExist(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 export async function claimStoreIdentity(directory: string, keyId: string, dataDir: string): Promise<() => Promise<void>> {
   if (!safeId.test(keyId)) throw new Error("A canonical whole-store identity is required before claiming a writer.");

@@ -21,7 +21,7 @@ import { pinnedInstalledApplication } from "./bundle-tree.ts";
 import type { CommandEnvironment, CommandOwner } from "./queued-commands.ts";
 import type { CommandEnvelope, CommandResult, PlatformQuery, PlatformResponse } from "../../../packages/protocol/src/index.ts";
 import { assertOwnedServiceFile, readPrivateServiceFile, readServiceGeneration, readServiceLock, removeOwnedServiceFile, rotateServiceGeneration, type PrivateServiceFile, type ServiceLaunch } from "../../../packages/client/src/service-files.ts";
-import { processMayExist } from "../../../packages/client/src/state-location.ts";
+import { processMayExist } from "../../../packages/client/src/process-exists.ts";
 import { LoopDelay } from "./loop-delay.ts";
 import { PhoneGateway, queryCancelled, type PhoneGatewayOptions } from "./phone-gateway.ts";
 import { SettingsFileRuntime } from "./settings-file.ts";

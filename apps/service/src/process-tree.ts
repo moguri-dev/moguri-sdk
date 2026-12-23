@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
-import { processMayExist } from "../../../packages/client/src/state-location.ts";
+import { processMayExist } from "../../../packages/client/src/process-exists.ts";
 import { assignToJob, closeNative, createdAt, createKillOnCloseJob, jobActiveProcesses, listProcesses, openOwnedProcess, startedAt, terminateJob } from "../../../packages/client/src/windows-native.ts";
 
 const windows = process.platform === "win32";

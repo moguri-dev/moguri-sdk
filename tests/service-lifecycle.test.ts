@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { ensureConnection, readConnection, restartMoguriService, stopMoguriService } from "../packages/sdk/src/node.ts";
 import { MoguriSdk, PROTOCOL_VERSION, type Connection } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { processMayExist } from "../packages/client/src/state-location.ts";
+import { processMayExist } from "../packages/client/src/process-exists.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
