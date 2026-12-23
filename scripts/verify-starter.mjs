@@ -82,3 +82,5 @@ try {
 } finally {
   await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+// On Windows node-pty keeps a thread for every ended terminal, which would keep this script running.
+process.exit(0);

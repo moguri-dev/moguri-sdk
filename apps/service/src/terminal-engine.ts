@@ -9,6 +9,12 @@ import { terminalEnvironment, terminalShell } from "./terminal-shell.ts";
 const windows = process.platform === "win32";
 const SCRIPT_FROM_ENVIRONMENT = 'script=$MOGURI_TERMINAL_SCRIPT; unset MOGURI_TERMINAL_SCRIPT; eval "$script"';
 
+/** node-pty leaves a thread behind for every ended Windows terminal, and its `kill()` signals process IDs that may already belong to other programs. */
+function releaseConsole(terminal: pty.IPty): void {
+  const agent = (terminal as unknown as { _agent?: { _inSocket?: { destroy(): void }; _conoutSocketWorker?: { dispose(): void } } })._agent;
+  if (!agent?._inSocket || !agent._conoutSocketWorker) { console.error("This node-pty build does not expose its console connection. An ended terminal keeps one thread until its owner exits."); return; }
+  agent._inSocket.destroy(); agent._conoutSocketWorker.dispose();
+}
 export interface TerminalLaunchOptions { executable?: string; args?: string[] }
 interface OwnedTerminal { state: TerminalState; pty: pty.IPty; output: string; baseOffset: number; console: { stop(): void }; stopping?: Promise<TerminalState>; done: Promise<void>; ended: () => void }
 export class TerminalEngine {
@@ -44,7 +50,7 @@ export class TerminalEngine {
       }
     });
     processPty.onExit(() => {
-      entry.ended(); host.stop();
+      entry.ended(); host.stop(); if (windows) releaseConsole(processPty);
       if (this.owned.has(state.id) && !entry.stopping) void this.close(state.id).catch((error: unknown) => console.error("Terminal cleanup failed:", error instanceof Error ? error.message : "Unknown PTY error"));
     });
     this.changed(state);
