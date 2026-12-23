@@ -5,7 +5,7 @@ export const windowsOnly: { skip: string | false } = { skip: process.platform !=
 /** These connect to a whole Remote host. The connection a Windows client makes is checked in tests/windows-host.test.ts. */
 export const remoteHost = notOnWindows("a Remote host is a Mac or Linux computer.");
 export const speechRuntime = notOnWindows("no speech runtime is qualified there.");
-export const appUpdate = notOnWindows("an update replaces a packaged macOS app.");
+export const appUpdate = notOnWindows("an update replaces a packaged macOS or Linux app.");
 export const sandboxStage = notOnWindows("Sandbox has no Windows port, and its private staging keeps POSIX file modes.");
 export const virtualDisk = notOnWindows("virtual disks have no Windows port.");
 export const posixSignals = notOnWindows("it checks process groups and POSIX signals. Job Objects are checked in tests/windows-host.test.ts.");

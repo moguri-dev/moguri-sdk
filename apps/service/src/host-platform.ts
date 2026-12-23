@@ -37,10 +37,10 @@ export function sandboxHostUnsupported(platform: NodeJS.Platform = process.platf
   return `Sandbox is unsupported on this host: it needs the native SendBox adapter, which is qualified for Apple-silicon macOS only. ${noPortNote(platform)} Sandbox chats never fall back to Local.`;
 }
 
-/** Why the packaged-app updater cannot run here, or null on macOS. */
+/** Why the packaged app cannot look for updates here, or null on macOS and Linux. */
 export function updatesHostUnsupported(platform: NodeJS.Platform = process.platform): string | null {
-  if (platform === "darwin") return null;
-  return `Updates are unsupported on this host: only the packaged macOS app checks for and installs them. ${noPortNote(platform)} Update Moguri the way it was installed.`;
+  if (platform === "darwin" || platform === "linux") return null;
+  return `Updates are unsupported on this host: only the packaged macOS and Linux apps check for them. ${noPortNote(platform)} Update Moguri the way it was installed.`;
 }
 
 /** Why virtual disks cannot be made here, or null on macOS. */

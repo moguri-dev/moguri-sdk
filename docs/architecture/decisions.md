@@ -29,7 +29,7 @@ These decisions define the implementation stack and constraints for the [impleme
 | D05 | Moguri owns a thin agent loop and uses `pi-ai` for providers and authentication. | `pi-ai` stops supporting a required provider, or its API churn costs more than an own adapter. |
 | D06 | Rust helpers handle process control, PTYs, file search and Git reads. | A spike shows Node equivalents meet the budgets with less complexity. |
 | D07 | The local client API is HTTP on loopback plus WebSocket events, protected by a token; Remote workers use a separate scoped SSH channel. | Non-SSH network clients require a different authenticated transport. |
-| D08 | macOS ships first, Linux next, then Windows. The Local runtime is qualified on macOS, Linux and Windows x64 (revised 2026-12-23, below). | A packaged Linux or Windows app exists. |
+| D08 | macOS ships first, Linux next, then Windows. The Local runtime is qualified on macOS, Linux and Windows x64 (revised 2026-12-23, below). | A packaged Windows app exists. |
 | D09 | The VS Code and `vslocal` extension follows a stable TUI and desktop protocol. | The protocol stays unstable after the first release. |
 | D10 | Env defaults to Local; Sandbox uses native SendBox. User-only allowed-env policy may permit only Sandbox or Remote for new turns. | Phase 0 cannot prove the worker boundary, transport, or required containment on a supported host. |
 | D11 | Users choose a fixed model or `kupo`, a synthetic router/orchestrator spanning approved local and hosted models with single, cascade, and critique/revision workflows. | Evaluation cannot meet the chosen quality, cost, latency, or isolation budgets. |
@@ -440,6 +440,11 @@ runtime is qualified natively on Windows x64; WSL is not used.
 Considered and not done: Windows on Arm (nothing checks it), PowerShell as a
 second shell, updates (they need a packaged, signed app first) and speech (its
 upstream runtimes publish Windows builds that nobody has qualified here).
+
+**Revision, 2026-12-23.** The desktop app ships for Linux as a `.deb` and an
+AppImage, and updates work there
+([D116](#d116-linux-updates-an-appimage-replaces-itself-everything-else-gets-a-command)).
+The client also passes `APPIMAGE`, `APPDIR` and `HOMEBREW_PREFIX`.
 
 ## D09. VS Code and `vslocal` extension
 
@@ -4046,3 +4051,46 @@ already under a project.
   is not ours. Only developing the SDK itself needs the token.
 - **Unchanged.** Explicit Single and Compound policies keep their own
   `classifierModelId`.
+
+## D116. Linux updates: an AppImage replaces itself, everything else gets a command
+
+**Decision, 2026-12-23.** Owner request. Protocol 137. The rules are in
+[platform support](../platform-support.md#app-updates-on-linux).
+
+- **One updater.** Linux uses the macOS service, setting, schedule, records,
+  journal and shutdown. Only the package, the proof of origin and the
+  replacement differ.
+- **Who installs.** Moguri replaces only an AppImage whose file and folder the
+  user can write. For the rest it gives the exact command, because asking for
+  root from an app that runs agents is a power it should not have. A `.deb` is
+  downloaded and verified first, so apt installs bytes that Moguri checked.
+- **Found by its runtime, not by a variable.** The service looks at where its
+  own Node runs from. `APPIMAGE` counts only when `APPDIR` contains that
+  runtime, because a terminal inside another AppImage passes its own value on.
+  A cask owns an AppImage only when the Caskroom links to that file.
+- **Keyless signature.** The release workflow already made GitHub artifact
+  attestations. The updater now requires one. It pins the workflow and also the
+  source repository's numeric ID, because any repository can call a public
+  reusable workflow and would sign under that workflow's name. The bundle is a
+  release asset, so the check needs no GitHub API beyond the release itself.
+- **The app names its own display.** The installer opens the new version after
+  the old one quit. Chromium overwrites the environment block that
+  `/proc/<pid>/environ` shows, so the desktop sends an allowlisted set of session
+  variables with the install request. Other variables may hold secrets and are
+  refused.
+- **Reused.** `@sigstore/verify`, `@sigstore/bundle` and `@sigstore/tuf`
+  (Apache-2.0), the libraries npm uses for provenance. `sigstore` itself was
+  left out because it also signs. Tests sign with `@sigstore/mock`.
+- **Rollback.** The helper starts the new version and waits for its service to
+  write `started` to the journal. A rollback needs a failed exit. A slow start
+  or a normal quit is not proof of failure and keeps both files.
+- **Manual updates never block.** A verified package that only the user can
+  install does not stop automatic checks, so a newer version still shows.
+- **Late packages.** Linux packages are attached after the release is
+  published. The updater takes the newest release that has its architecture's
+  manifest, which the workflow uploads last.
+- **Old versions are unaffected.** The new assets have new names, and the macOS
+  manifest and `SHA256SUMS` do not change.
+
+**Not done.** macOS updates have no attestation check, there is no apt
+repository, and Linux updates are whole files, not patches.

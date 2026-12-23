@@ -7,9 +7,9 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import semver from "semver";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import {
-  GLOBAL_PROFILE_ID, HOMEBREW_UPGRADE_COMMAND, LEGACY_UPDATE_TOKEN_SLOT, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, UpdateManifestSchema, type ApplicationUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
+  GLOBAL_PROFILE_ID, HOMEBREW_UPGRADE_COMMAND, LEGACY_UPDATE_TOKEN_SLOT, LinuxUpdateManifestSchema, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, releaseNotesUrl, UpdateManifestSchema, type ApplicationUpdate, type LinuxUpdateManifest, type ManualUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
   type UpdateInstallRequest, type UpdateInstallReview, type UpdateInstallerIntent, type UpdateInstallJournal,
 } from "../../../packages/protocol/src/index.ts";
 import { McpKeychain, type SecretVault } from "./gateway.ts";
@@ -19,7 +19,9 @@ import { PatchUnsuitable, stageUpdateArchive } from "./update-archive.ts";
 import { stageUpdatePatch, type RangeRead } from "./update-patch.ts";
 import type { UpdateProgress } from "../../../packages/protocol/src/application-updates.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
-import { bundleTreeSha512, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
+import { bundleTreeSha512, fileDigest, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
+import { appImageBlocked, homebrewOwnsAppImage, inspectLinuxPackage, linuxHomebrewPrefixes, shellArgument, type LinuxApplication, type PackageReaders } from "./linux-application.ts";
+import { sigstoreRoot, verifyPackageAttestation, type SigstoreRoot } from "./update-attestation.ts";
 import { readInstallJournal, writeInstallJournal } from "./update-installation.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
 import { updatesHostUnsupported } from "./host-platform.ts";
@@ -33,7 +35,8 @@ const STALL_MS = 30_000;
 /** Consecutive failed attempts, none of which received anything, before a byte range is given up. */
 const RANGE_ATTEMPTS = 5;
 const integer = Type.Integer({ minimum: 1 }), text = Type.String({ minLength: 1, maxLength: 200 });
-const Asset = Type.Object({ id: integer, name: text, size: Type.Integer({ minimum: 1, maximum: 1024 * 1024 * 1024 }) });
+// GitHub lists an asset that is still uploading with size 0. It never matches a manifest, and must not fail the whole listing.
+const Asset = Type.Object({ id: integer, name: text, size: Type.Integer({ minimum: 0, maximum: 1024 * 1024 * 1024 }) });
 const Release = Type.Object({ id: integer, tag_name: text, draft: Type.Boolean(), prerelease: Type.Boolean(), published_at: Type.Union([Type.String(), Type.Null()]), assets: Type.Array(Asset, { maxItems: 1000 }) });
 // Releases are public and always read anonymously (protocol 130); no credential is ever sent to GitHub.
 const apiHeaders = (accept = "application/vnd.github+json") => ({ Accept: accept, "User-Agent": "Moguri-updater", "X-GitHub-Api-Version": "2022-11-28" });
@@ -83,8 +86,13 @@ export interface UpdateOptions {
   stallMs?: number;
   installationRoot?: string; quarantine?: (path: string, id: string) => Promise<void>;
   installerSource?: string; installerRuntime?: string;
-  /** Homebrew prefixes whose Caskroom may own the packaged app. Defaults to HOMEBREW_PREFIX, /opt/homebrew and /usr/local. */
+  /** Homebrew prefixes whose Caskroom may own the packaged app. Defaults to HOMEBREW_PREFIX and the platform's standard prefixes. */
   homebrewPrefixes?: string[];
+  /** The packaged Linux app this service runs from. Selects the Linux packages and how they are installed. */
+  linux?: LinuxApplication;
+  packageReaders?: PackageReaders;
+  /** Sigstore's trusted keys. Defaults to its public instance, verified through TUF. */
+  trustRoot?: () => Promise<SigstoreRoot>;
 }
 /** Homebrew records each installed cask under <prefix>/Caskroom/<token>; replacing such an app in place would desynchronize brew. */
 export async function homebrewCaskroom(prefixes: readonly string[]): Promise<string | null> {
@@ -106,6 +114,8 @@ async function removeOwnedDirectory(path: string): Promise<void> {
   if (!found.isDirectory() || found.isSymbolicLink() || found.uid !== process.getuid?.()) throw new Error(`${path} is no longer the updater's own directory, so it was kept.`);
   await rm(path, { recursive: true, force: true, maxRetries: 2 });
 }
+const linuxStem = (tag: string, arch: string) => `Moguri-${semver.valid(tag)}-linux-${arch}`;
+const reviewed = (body: Omit<UpdateInstallReview, "digest">): UpdateInstallReview => ({ ...body, digest: createHash("sha256").update(JSON.stringify(body)).digest("hex") });
 const absent = async (path: string) => {
   try { await lstat(path); return false; }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return true; throw error; }
@@ -114,7 +124,7 @@ const absent = async (path: string) => {
  * Decides a retained installation's outcome from actual evidence after a restart, so a settled install no longer blocks every later check.
  * A live helper or an unverifiable destination stays unconfirmed; the running reviewed bundle proves completion or that nothing was replaced.
  */
-export async function reconcileInstallation(value: ApplicationUpdate, running: { root?: string; version: string }): Promise<Pick<ApplicationUpdate, "status" | "diagnostic">> {
+export async function reconcileInstallation(value: ApplicationUpdate, running: { root?: string; version: string }): Promise<Pick<ApplicationUpdate, "status" | "diagnostic" | "rolledBack">> {
   const installation = value.installation!, review = installation.review, target = value.release?.manifest.version;
   let journal: UpdateInstallJournal | null = null;
   try {
@@ -125,15 +135,17 @@ export async function reconcileInstallation(value: ApplicationUpdate, running: {
     ? { status: "installed" as const, diagnostic: `Moguri ${target ?? "update"} was installed in ${review.destination}, but Moguri couldn't confirm it's running from there. Quit Moguri and open it from ${review.destination}.` }
     : { status: "partial" as const, diagnostic: journal?.diagnostic ?? (journal ? "Original installation is unconfirmed. Inspect its exact private journal/backup; no action was replayed." :
       "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry.") };
-  const settled = journal && ["installed", "partial", "cancelled"].includes(journal.state);
+  const settled = journal && ["installed", "partial", "cancelled", "started", "rolled_back"].includes(journal.state);
   if (!settled && installation.helperPid && processMayExist(installation.helperPid)) return unconfirmed;
   if (running.root !== review.destination || !target || !semver.valid(running.version) || !semver.valid(target)) return unconfirmed;
-  const hash = () => bundleTreeSha512(review.destination).catch(() => null);
+  const hash = () => (review.package === "appimage" ? fileSha512 : bundleTreeSha512)(review.destination).catch(() => null);
   if (semver.gte(running.version, target)) {
-    if (await hash() === value.release!.manifest.bundleSha512) return { status: "completed", diagnostic: "The update finished installing." };
+    if (await hash() === review.bundleSha512) return { status: "completed", diagnostic: "The update finished installing." };
     return { status: "completed", diagnostic: `Moguri ${running.version} replaced this update to ${target}.` };
   }
-  if (await absent(review.backup) || await hash() === review.oldBundleSha512) {
+  const current = await hash();
+  if (journal?.state === "rolled_back" && current === review.oldBundleSha512) return { status: "failed", diagnostic: `${journal.diagnostic} Check for updates yourself to try it again.`, rolledBack: true };
+  if (await absent(review.backup) || current === review.oldBundleSha512) {
     return { status: "failed", diagnostic: `The original installation never replaced the app: Moguri ${running.version} still runs from the reviewed location (installer journal: ${journal?.state ?? "missing"}). Nothing was replayed; check for updates again.` };
   }
   return unconfirmed;
@@ -146,6 +158,8 @@ export class ApplicationUpdates {
   private closed = false;
   private cleaning?: Promise<void>;
   private manager: UpdateStatus["manager"] = null;
+  /** Why this user cannot replace the running AppImage; null when Moguri can. */
+  private blocked: string | null = null;
   private readonly keyId: string;
   private readonly stallMs: number;
   private readonly fetch: typeof fetch;
@@ -165,12 +179,39 @@ export class ApplicationUpdates {
       diagnostic: "The original update was interrupted. Exact staged/backup bytes are retained; no download, install or restart was replayed." });
   }
   status(): UpdateStatus {
-    const enabled = Boolean(this.options && semver.valid(this.options.version) && process.platform === "darwin");
+    const linux = this.options?.linux, enabled = Boolean(this.options && semver.valid(this.options.version) && (linux || process.platform === "darwin"));
+    const kind = linux?.kind ?? (this.options?.installationRoot ? "macos" as const : undefined), manual = enabled ? this.manualUpdate() : undefined;
     return { enabled, currentVersion: this.options?.version ?? runtimeBuildVersion(),
-      installable: Boolean(enabled && this.options?.installationRoot && !this.manager), manager: this.manager,
+      installable: Boolean(enabled && this.installedAt() && !this.manager && !this.blocked), manager: this.manager,
+      ...(kind ? { package: kind } : {}), ...(manual ? { manual } : {}),
       operation: structuredClone([...this.records.values()].at(-1) ?? null),
       ...(this.progress ? { progress: { ...this.progress } } : {}),
-      diagnostic: !enabled ? updatesHostUnsupported() ?? "Updates are available only in the packaged macOS app. This development build can't check for or install them." : this.manager ? homebrewDiagnostic : null };
+      diagnostic: !enabled ? updatesHostUnsupported() ?? `Updates are available only in the packaged ${process.platform === "darwin" ? "macOS" : "Linux"} app. This development build can't check for or install them.`
+        : this.manager ? homebrewDiagnostic : null };
+  }
+  /** What an update replaces: Moguri.app, or the AppImage file. Undefined when Moguri never replaces this installation. */
+  private installedAt(): string | undefined {
+    const linux = this.options?.linux;
+    return linux ? linux.kind === "appimage" ? linux.appImage : undefined : this.options?.installationRoot;
+  }
+  /** The newest version a check found that only the user can install here, with the exact command to do it. */
+  private manualUpdate(): ManualUpdate | undefined {
+    const linux = this.options?.linux, current = this.options!.version;
+    const offered = [...this.records.values()].flatMap((record) => {
+      const staged = record.status === "ready" ? record.stagedBundle : null, version = staged ? record.release?.manifest.version : record.status === "completed" ? record.available : undefined;
+      return version && semver.gt(version, current) ? [{ version, staged }] : [];
+    }).sort((a, b) => semver.compare(a.version, b.version)).at(-1);
+    if (!offered) return undefined;
+    const base = { version: offered.version, releaseNotesUrl: releaseNotesUrl(offered.version) };
+    if (this.manager === "homebrew") return { ...base, method: "homebrew", command: HOMEBREW_UPGRADE_COMMAND, reason: "Homebrew installed Moguri, so Homebrew updates it. A new version can reach Homebrew a little later than GitHub." };
+    if (!linux || linux.kind === "appimage" && !this.blocked) return undefined;
+    if (linux.kind === "directory") return { ...base, method: "download", command: null, reason: "Moguri runs from a folder that no package installed, so it can't tell how to update it. Download the new version from the release page." };
+    if (!offered.staged) return undefined;
+    const from = shellArgument(offered.staged), to = linux.appImage ? shellArgument(linux.appImage) : null;
+    const unquotable = " Its path has characters that can't be pasted safely, so there is no command to copy.";
+    if (linux.kind === "deb") return { ...base, method: "apt", command: from && `sudo apt install ${from}`,
+      reason: `Moguri was installed as a .deb package, and only an administrator can update it. The new package is downloaded and verified.${from ? "" : unquotable}` };
+    return { ...base, method: "replace", command: from && to && `sudo install -m 0755 ${from} ${to}`, reason: `${this.blocked} The new version is downloaded and verified.${from && to ? "" : unquotable}` };
   }
   read(id: string): ApplicationUpdate {
     const value = this.records.get(id); if (!value) throw new MoguriError("update_missing", "This exact retained update does not exist. No newer operation was substituted.", 404);
@@ -178,11 +219,16 @@ export class ApplicationUpdates {
   }
   history(): ApplicationUpdate[] { return structuredClone([...this.records.values()].slice(-100).reverse()); }
   hasPendingInstallation(): boolean { return [...this.records.values()].some(pendingInstallation); }
-  /** Rechecks whether Homebrew owns the packaged app; a source runtime with no installation root is never package-managed. */
+  /**
+   * Rechecks whether Homebrew owns the packaged app, and whether this user may replace it. A source runtime is never package-managed, and
+   * a .deb never comes from Homebrew.
+   */
   private async detectManager(): Promise<UpdateStatus["manager"]> {
-    const root = this.options?.installationRoot;
-    const manager = root && await homebrewCaskroom(this.options?.homebrewPrefixes ?? [process.env.HOMEBREW_PREFIX ?? "", "/opt/homebrew", "/usr/local"]) ? "homebrew" : null;
-    if (manager !== this.manager) { this.manager = manager; this.changed(); }
+    const at = this.installedAt(), linux = this.options?.linux;
+    const caskroom = at ? await homebrewCaskroom(this.options?.homebrewPrefixes ?? (linux ? linuxHomebrewPrefixes() : [process.env.HOMEBREW_PREFIX ?? "", "/opt/homebrew", "/usr/local"])) : null;
+    const manager = caskroom && (!linux || await homebrewOwnsAppImage(await realpath(caskroom), at!)) ? "homebrew" : null;
+    const blocked = linux && at && !manager ? await appImageBlocked(at) : null;
+    if (manager !== this.manager || blocked !== this.blocked) { this.manager = manager; this.blocked = blocked; this.changed(); }
     return manager;
   }
   async initialize(): Promise<void> {
@@ -191,23 +237,41 @@ export class ApplicationUpdates {
     catch (error) { console.error("Moguri update: Homebrew ownership could not be checked; it will be rechecked before any install.", error instanceof Error ? error.message : error); }
     for (const value of this.records.values()) {
       if (!value.installation || !pendingInstallation(value)) continue;
-      try { this.record({ ...value, ...await reconcileInstallation(value, { root: this.options?.installationRoot, version: this.options?.version ?? runtimeBuildVersion() }) }); }
+      try {
+        const outcome = await reconcileInstallation(value, { root: this.installedAt(), version: this.options?.version ?? runtimeBuildVersion() });
+        if (outcome.status === "completed" && value.installation.review.package === "appimage") await this.confirmStarted(value);
+        this.record({ ...value, ...outcome });
+      }
       catch (error) {
         console.error("Moguri update: retained installation evidence could not be read:", error instanceof Error ? error.message : error);
         this.record({ ...value, status: "partial", diagnostic: "The original installation receipt is missing or unverifiable. Preserved intent/backup cannot authorize another install or automatic retry." });
       }
     }
-    if (this.status().enabled) this.cleaning = this.removeLeftovers();
+    if (this.status().enabled) {
+      for (const value of this.records.values()) if (value.status === "ready" && value.release && semver.lte(value.release.manifest.version, this.options!.version)) {
+        this.record({ ...value, status: "completed", diagnostic: `Moguri ${this.options!.version} is already running, so this download of ${value.release.manifest.version} isn't needed.` });
+      }
+      this.cleaning = this.removeLeftovers();
+    }
+  }
+  /** Tells the AppImage installer, which watches its journal, that the new version runs. Without it a later crash would look like a failed update. */
+  private async confirmStarted(value: ApplicationUpdate): Promise<void> {
+    const { journal, intentDigest } = value.installation!;
+    if (!intentDigest) return;
+    try { await writeInstallJournal(journal, { schemaVersion: 1, id: value.id, intentDigest, state: "started", diagnostic: null }); }
+    catch (error) { console.error("Moguri update: the installer could not be told that the new version started:", error instanceof Error ? error.message : error); }
   }
   /**
    * Deletes what settled updates left behind: downloads, installer copies and previous apps, about 1.5 GB each. Runs only after
    * reconciliation, so the previous app is kept until the new version is confirmed running. Pending and ready updates are kept.
    */
   private async removeLeftovers(): Promise<void> {
+    // A later check can reuse the verified package an earlier one downloaded, so a folder stays while any ready update points into it.
+    const used = new Set([...this.records.values()].flatMap((record) => record.status === "ready" && record.stagedBundle ? [basename(dirname(record.stagedBundle))] : []));
     for (const { id, status, installation } of [...this.records.values()]) {
       if (this.closed) return;
       if (!SETTLED.includes(status)) continue;
-      const paths = [join(this.root, id), join(this.root, `installer-${id}`)];
+      const paths = [...(used.has(id) ? [] : [join(this.root, id)]), join(this.root, `installer-${id}`)];
       if (installation) paths.push(join(dirname(installation.review.destination), `.Moguri-update-${id}`));
       for (const path of paths) {
         try { await removeOwnedDirectory(path); }
@@ -254,15 +318,16 @@ export class ApplicationUpdates {
     if (!finish.intent) throw new MoguriError("update_intent", "An original root-owned user update command is required.", 409);
     if ([...this.records.values()].some((record) => record.commandId === finish.intent!.id)) throw new MoguriError("update_no_replay", "This original update command already has retained work. Inspect it; no network or executable was replayed.", 409);
     if (this.active) throw new MoguriError("update_busy", "One original update check/download is already owned. No duplicate was started.", 409);
-    if (this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Moguri couldn't confirm that the last update finished installing, so it won't download another yet. Quit Moguri and open it from Applications, then check again.", 409);
+    if (this.hasPendingInstallation()) throw new MoguriError("update_install_pending", `Moguri couldn't confirm that the last update finished installing, so it won't download another yet. Quit Moguri and open it ${this.options?.linux ? "again" : "from Applications"}, then check again.`, 409);
     const pending = [...this.records.values()].some((record) => ["partial", "installing", "installed"].includes(record.status) ||
-      record.status === "ready" && record.release && semver.gt(record.release.manifest.version, this.options!.version));
+      // Moguri cannot install these itself, so waiting for the user must not hide a newer version.
+      record.status === "ready" && record.release && !this.manualUpdate() && semver.gt(record.release.manifest.version, this.options!.version));
     if (command.automatic && (!this.automatic() || pending)) throw new MoguriError("update_automatic_blocked", "Automatic checks are disabled or an exact staged/partial update needs review. Nothing was retried.", 409);
     const value: ApplicationUpdate = { id: randomUUID(), commandId: finish.intent.id, status: "checking", currentVersion: this.options!.version,
       release: null, stagedBundle: null, installation: null, diagnostic: null };
     const result = finish([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update: value } }], { id: value.id });
     this.records.set(value.id, value);
-    const abort = new AbortController(), done = Promise.resolve().then(() => this.check(value, abort.signal)).catch((error: unknown) => {
+    const abort = new AbortController(), done = Promise.resolve().then(() => this.check(value, abort.signal, command.automatic)).catch((error: unknown) => {
       const current = this.read(value.id), cancelled = abort.signal.aborted;
       const diagnostic = error instanceof Error ? error.message : "Update verification failed. No executable was installed.";
       console.error("Moguri update:", cancelled ? "cancelled; original partial bytes retained" : diagnostic);
@@ -331,7 +396,7 @@ export class ApplicationUpdates {
       }
     }.bind(this);
   }
-  private async check(value: ApplicationUpdate, signal: AbortSignal): Promise<void> {
+  private async check(value: ApplicationUpdate, signal: AbortSignal, automatic: boolean): Promise<void> {
     const fetcher = this.fetch;
     this.report({ phase: "checking", version: null, receivedBytes: 0, totalBytes: 0, reusedBytes: 0 });
     const repo = await resolveReleaseRepository(fetcher, signal);
@@ -341,26 +406,26 @@ export class ApplicationUpdates {
       .sort((a, b) => semver.rcompare(a.tag_name, b.tag_name));
     const highest = [...this.records.values()].filter((record) => record.release && ["ready", "installing", "installed", "completed"].includes(record.status))
       .map((record) => record.release!.manifest.version).sort(semver.rcompare)[0];
-    const release = eligible[0];
+    const linux = this.options!.linux, arch = this.options!.arch ?? process.arch;
+    if (arch !== "arm64" && arch !== "x64") throw new MoguriError("update_architecture", "This actual process architecture has no qualified update.");
+    // Linux packages are attached after a release is published, so the newest release that already has this architecture's counts.
+    const release = linux ? eligible.find((entry) => entry.assets.some((asset) => asset.name === `${linuxStem(entry.tag_name, arch)}.manifest.json`)) : eligible[0];
+    if (!release && eligible[0]) {
+      this.record({ ...value, status: "completed", diagnostic: `Moguri ${semver.valid(eligible[0].tag_name)} is released, but its Linux packages for ${arch} aren't available yet. Nothing was downloaded; Moguri will look again.` }); return;
+    }
     if (highest && semver.gt(highest, value.currentVersion) && (!release || semver.lt(release.tag_name, highest))) throw new MoguriError("update_rollback", "The feed omitted a newer already observed release. No older bundle or account fallback was accepted.");
-    if (release && await this.detectManager()) { this.record({ ...value, status: "completed", diagnostic: `Moguri ${semver.valid(release.tag_name)} is available. ${homebrewDiagnostic} Nothing was downloaded.` }); return; }
+    if (release && await this.detectManager()) { this.record({ ...value, status: "completed", available: semver.valid(release.tag_name)!, diagnostic: `Moguri ${semver.valid(release.tag_name)} is available. ${homebrewDiagnostic} Nothing was downloaded.` }); return; }
     if (!release) { this.record({ ...value, status: "completed", diagnostic: `No newer eligible release was observed. No application was downloaded or replaced.` }); return; }
     if (!release.published_at || !Number.isFinite(Date.parse(release.published_at)) || Date.parse(release.published_at) > Date.now() + 5 * 60_000) throw new MoguriError("update_release", "The actual release publication time is missing or invalid.");
-    const version = semver.valid(release.tag_name)!, arch = this.options!.arch ?? process.arch;
-    if (arch !== "arm64" && arch !== "x64") throw new MoguriError("update_architecture", "This actual process architecture has no qualified update.");
-    const manifests = release.assets.filter((asset) => asset.name === `Moguri-${version}-macos-${arch}.manifest.json`);
-    if (manifests.length !== 1 || manifests[0]!.size > 1024 * 1024) throw new MoguriError("update_manifest", "This release has no single bounded architecture-specific integrity manifest.");
-    const manifestAsset = manifests[0]!, manifestBytes = await boundedBody(await this.asset(repo.base, manifestAsset.id, signal), manifestAsset.size, signal);
-    if (manifestBytes.length !== manifestAsset.size) throw new MoguriError("update_manifest", "Actual manifest bytes do not match their exact asset size.");
-    const manifest = parse(UpdateManifestSchema, JSON.parse(manifestBytes.toString("utf8")));
+    const version = semver.valid(release.tag_name)!;
+    if (linux) { await this.checkLinux({ value, linux, arch, version, repo, release, automatic, signal }); return; }
+    const { id: manifestAssetId, json } = await this.jsonAsset(repo.base, release, `Moguri-${version}-macos-${arch}.manifest.json`, signal);
+    const manifest = parse(UpdateManifestSchema, json);
     const archives = release.assets.filter((asset) => asset.name === manifest.archive.name);
     if (manifest.version !== version || manifest.arch !== arch || manifest.archive.name !== `Moguri-${version}-macos-${arch}.zip` || archives.length !== 1 || archives[0]!.size !== manifest.archive.bytes) throw new MoguriError("update_asset_identity", "The manifest/release/architecture/archive identities do not agree. Nothing was staged.");
-    const selected: UpdateRelease = { repositoryId: repo.id, releaseId: release.id, manifestAssetId: manifestAsset.id, archiveAssetId: archives[0]!.id, manifest };
+    const selected: UpdateRelease = { repositoryId: repo.id, releaseId: release.id, manifestAssetId, archiveAssetId: archives[0]!.id, manifest };
     this.record({ ...value, status: "downloading", release: selected });
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
-    const root = await lstat(this.root);
-    if (!root.isDirectory() || root.isSymbolicLink() || root.uid !== process.getuid?.() || root.mode & 0o077) throw new MoguriError("update_directory", "The private update resource root changed. No downloaded code was written.");
-    const directory = join(await realpath(this.root), value.id); await mkdir(directory, { mode: 0o700 });
+    const directory = await this.stagingDirectory(value.id);
     const archive = join(directory, manifest.archive.name), installed = this.options?.patch !== false ? this.options?.installationRoot : undefined;
     const base = { version: manifest.version, reusedBytes: 0 };
     // What a patch must fetch is known only after its index is read and compared, so it starts without a total.
@@ -383,45 +448,132 @@ export class ApplicationUpdates {
     }
     if (!bundle) {
     if (typeof source === "string") source = await this.asset(repo.base, selected.archiveAssetId, signal);
-    const response = source;
-    try {
-      const file = await open(archive, "wx", 0o600);
-      try {
-      if (!response.body) throw new MoguriError("update_body", "The actual update asset has no body.");
-      const reader = response.body.getReader(); let bytes = 0;
-      try {
-        while (true) { signal.throwIfAborted(); const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength;
-          if (bytes > manifest.archive.bytes) throw new MoguriError("update_asset_limit", "The archive exceeded its exact manifest size. No excess bytes were accepted.");
-          await file.writeFile(next.value);
-          this.report({ phase: "downloading", ...base, receivedBytes: bytes, totalBytes: manifest.archive.bytes }); }
-        if (bytes !== manifest.archive.bytes) throw new MoguriError("update_asset_size", "The archive ended before its exact reviewed byte count.");
-        await file.sync();
-      } finally { await reader.cancel(); reader.releaseLock(); }
-      } finally { await file.close(); }
-    } finally { await response.body?.cancel(); }
+    await this.save(source, archive, manifest.archive.bytes, version, signal);
     this.report({ phase: "verifying", ...base, receivedBytes: manifest.archive.bytes, totalBytes: manifest.archive.bytes });
     bundle = await stageUpdateArchive(archive, join(directory, "unpacked"), manifest, signal);
     }
     await (this.options!.quarantine ?? quarantineUpdate)(bundle, value.id);
     signal.throwIfAborted(); this.record({ ...value, status: "ready", release: selected, stagedBundle: bundle, diagnostic: `Exact release and bundle bytes verified. Unsigned/ad-hoc integrity is not Apple signing or notarization. Installation and restart require separate actual-user review.` });
   }
+  private async privateRoot(): Promise<string> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    const root = await lstat(this.root);
+    if (!root.isDirectory() || root.isSymbolicLink() || root.uid !== process.getuid?.() || root.mode & 0o077) throw new MoguriError("update_directory", "The private update resource root changed. No downloaded code was written.");
+    return realpath(this.root);
+  }
+  private async stagingDirectory(id: string): Promise<string> {
+    const directory = join(await this.privateRoot(), id); await mkdir(directory, { mode: 0o700 }); return directory;
+  }
+  /** Reads one small JSON asset, which a release must carry exactly once under this name. */
+  private async jsonAsset(base: string, release: Static<typeof Release>, name: string, signal: AbortSignal): Promise<{ id: number; json: unknown }> {
+    const matches = release.assets.filter((asset) => asset.name === name);
+    if (matches.length !== 1 || matches[0]!.size > 1024 * 1024) throw new MoguriError("update_manifest", `This release has no single bounded ${name}. Nothing was downloaded.`);
+    const { id, size } = matches[0]!, bytes = await boundedBody(await this.asset(base, id, signal), size, signal);
+    if (bytes.length !== size) throw new MoguriError("update_manifest", `${name} does not match its exact asset size.`);
+    try { return { id, json: JSON.parse(bytes.toString("utf8")) }; }
+    catch { throw new MoguriError("update_manifest", `${name} is not valid JSON.`); }
+  }
+  /** Streams one asset into a new private file, up to exactly the byte count its manifest names. */
+  private async save(response: Response, path: string, expected: number, version: string, signal: AbortSignal): Promise<void> {
+    try {
+      const file = await open(path, "wx", 0o600);
+      try {
+        if (!response.body) throw new MoguriError("update_body", "The actual update asset has no body.");
+        const reader = response.body.getReader(); let bytes = 0;
+        try {
+          while (true) {
+            signal.throwIfAborted(); const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength;
+            if (bytes > expected) throw new MoguriError("update_asset_limit", "The archive exceeded its exact manifest size. No excess bytes were accepted.");
+            await file.writeFile(next.value);
+            this.report({ phase: "downloading", version, reusedBytes: 0, receivedBytes: bytes, totalBytes: expected });
+          }
+          if (bytes !== expected) throw new MoguriError("update_asset_size", "The archive ended before its exact reviewed byte count.");
+          await file.sync();
+        } finally { await reader.cancel(); reader.releaseLock(); }
+      } finally { await file.close(); }
+    } finally { await response.body?.cancel(); }
+  }
+  /**
+   * Downloads and verifies the package this installation can use: its exact size and SHA-512 from the manifest, the release workflow's
+   * signed attestation, and what the package says it contains. Nothing from it runs before the first two pass.
+   */
+  private async checkLinux({ value, linux, arch, version, repo, release, automatic, signal }: { value: ApplicationUpdate; linux: LinuxApplication; arch: "arm64" | "x64"; version: string;
+    repo: { id: number; base: string }; release: Static<typeof Release>; automatic: boolean; signal: AbortSignal }): Promise<void> {
+    const records = [...this.records.values()];
+    if (automatic && records.some((record) => record.rolledBack && record.release?.manifest.version === version)) {
+      this.record({ ...value, status: "completed", diagnostic: `Moguri ${version} didn't start last time, so automatic checks skip it. Check for updates yourself to try it again.` }); return;
+    }
+    if (linux.kind === "directory") {
+      this.record({ ...value, status: "completed", available: version, diagnostic: `Moguri ${version} is available. This copy of Moguri wasn't installed from a package, so nothing was downloaded.` }); return;
+    }
+    const kind = linux.kind, stem = linuxStem(version, arch);
+    const { id: manifestAssetId, json } = await this.jsonAsset(repo.base, release, `${stem}.manifest.json`, signal);
+    const manifest = parse(LinuxUpdateManifestSchema, json), file = manifest.packages[kind];
+    const assets = release.assets.filter((asset) => asset.name === file.name);
+    if (manifest.version !== version || manifest.arch !== arch || file.name !== `${stem}.${kind === "deb" ? "deb" : "AppImage"}` || assets.length !== 1 || assets[0]!.size !== file.bytes) {
+      throw new MoguriError("update_asset_identity", "The manifest, release, architecture and package don't agree. Nothing was downloaded.");
+    }
+    const ready = `${kind === "deb" ? "The .deb package" : "The AppImage"} is downloaded. Its bytes match the release manifest, and Moguri's release workflow signed it.`;
+    const previous = records.filter((record) => record.status === "ready" && record.stagedBundle && record.release);
+    for (const record of previous) {
+      if (record.release!.manifest.version !== version || basename(record.stagedBundle!) !== file.name || await fileSha512(record.stagedBundle!).catch(() => null) !== file.sha512) continue;
+      // The same path keeps a command the user already copied valid.
+      this.supersede(previous); this.record({ ...value, status: "ready", release: record.release, stagedBundle: record.stagedBundle, diagnostic: ready }); return;
+    }
+    const attestation = await this.jsonAsset(repo.base, release, `${stem}.sigstore.json`, signal);
+    const root = await this.privateRoot(), trustRoot = await (this.options!.trustRoot ?? (() => sigstoreRoot(join(root, "sigstore"), this.stallMs)))(); signal.throwIfAborted();
+    const selected: UpdateRelease = { repositoryId: repo.id, releaseId: release.id, manifestAssetId, archiveAssetId: assets[0]!.id, attestationAssetId: attestation.id, manifest };
+    this.record({ ...value, status: "downloading", release: selected });
+    const directory = await this.stagingDirectory(value.id), path = join(directory, file.name);
+    this.report({ phase: "downloading", version, receivedBytes: 0, totalBytes: file.bytes, reusedBytes: 0 });
+    await this.save(await this.asset(repo.base, selected.archiveAssetId, signal), path, file.bytes, version, signal);
+    this.report({ phase: "verifying", version, receivedBytes: file.bytes, totalBytes: file.bytes, reusedBytes: 0 });
+    try {
+      if (await fileSha512(path) !== file.sha512) throw new MoguriError("update_digest", `${file.name} doesn't match the release's SHA-512. Nothing was installed.`, 409);
+      verifyPackageAttestation(attestation.json, { name: file.name, sha256: await fileDigest(path, "sha256"), version }, trustRoot);
+      if (kind === "appimage") await chmod(path, 0o700);
+      await inspectLinuxPackage({ kind, path, version, arch, workDirectory: directory, readers: this.options!.packageReaders });
+    } catch (error) { await rm(path, { force: true }); throw error; }
+    signal.throwIfAborted();
+    this.supersede(previous); this.record({ ...value, status: "ready", release: selected, stagedBundle: path, diagnostic: ready });
+  }
+  private supersede(records: ApplicationUpdate[]): void {
+    for (const record of records) this.record({ ...record, status: "completed", diagnostic: `A later check replaced this download of Moguri ${record.release!.manifest.version}.` });
+  }
   async installPreview(id: string): Promise<UpdateInstallReview> {
-    const value = this.read(id), destination = this.options?.installationRoot;
+    const value = this.read(id), linux = this.options?.linux, destination = this.installedAt();
     if (await this.detectManager()) throw new MoguriError("update_homebrew_managed", homebrewDiagnostic, 409);
-    if (!destination || process.platform !== "darwin") throw new MoguriError("update_install_unqualified", "An unpackaged/source runtime cannot replace the checkout. Installation needs the actual owned packaged application.", 409);
+    if (this.blocked || linux && !destination) throw new MoguriError("update_install_manual", `${this.status().manual?.reason ?? this.blocked ?? "Moguri can't replace this installation itself."} Nothing was replaced.`, 409);
+    if (!destination || !linux && process.platform !== "darwin") throw new MoguriError("update_install_unqualified", "An unpackaged/source runtime cannot replace the checkout. Installation needs the actual owned packaged application.", 409);
     if (value.status !== "ready" || !value.release || !value.stagedBundle || this.installer) throw new MoguriError("update_install_state", "Review one actual verified ready bundle; original partial/consumed installations cannot replay.", 409);
+    if (!semver.gt(value.release.manifest.version, this.options!.version)) throw new MoguriError("update_downgrade", `Moguri ${this.options!.version} is running, so ${value.release.manifest.version} is not an update. Nothing was replaced.`, 409);
+    const manifest = value.release.manifest;
+    if ("packages" in manifest) return this.appImagePreview(id, destination, value.stagedBundle, manifest);
     const metadata = await lstat(destination);
     if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || await realpath(destination) !== destination || basename(destination) !== "Moguri.app") throw new MoguriError("update_install_root", "The actual packaged destination changed ownership or canonical identity. No other application was selected.", 409);
     await access(dirname(destination), constants.W_OK);
-    await verifyBundleIdentity(destination, this.options!.version, value.release.manifest.arch);
+    await verifyBundleIdentity(destination, this.options!.version, manifest.arch);
     await verifyStandaloneInstallerRuntime(this.options?.installerRuntime ?? process.execPath);
-    await verifyBundleIdentity(value.stagedBundle, value.release.manifest.version, value.release.manifest.arch);
+    await verifyBundleIdentity(value.stagedBundle, manifest.version, manifest.arch);
     const actual = await bundleTreeSha512(value.stagedBundle);
-    if (actual !== value.release.manifest.bundleSha512) throw new MoguriError("update_bundle_changed", "Actual staged application bytes changed. Review cannot authorize them.", 409);
+    if (actual !== manifest.bundleSha512) throw new MoguriError("update_bundle_changed", "Actual staged application bytes changed. Review cannot authorize them.", 409);
     const directory = join(dirname(destination), `.Moguri-update-${id}`);
-    const body = { id, version: value.release.manifest.version, destination, stagedBundle: value.stagedBundle,
-      candidateSibling: join(directory, "Moguri.app"), backup: join(directory, "previous.app"), oldBundleSha512: await bundleTreeSha512(destination), bundleSha512: actual };
-    return { ...body, digest: createHash("sha256").update(JSON.stringify(body)).digest("hex") };
+    return reviewed({ id, version: manifest.version, destination, stagedBundle: value.stagedBundle,
+      candidateSibling: join(directory, "Moguri.app"), backup: join(directory, "previous.app"), oldBundleSha512: await bundleTreeSha512(destination), bundleSha512: actual });
+  }
+  private async appImagePreview(id: string, destination: string, staged: string, manifest: LinuxUpdateManifest): Promise<UpdateInstallReview> {
+    const { version, arch } = manifest, readers = this.options!.packageReaders;
+    if (await realpath(destination) !== destination) throw new MoguriError("update_install_root", "The running AppImage moved or was replaced by a link. Quit Moguri and open it again.", 409);
+    try { await inspectLinuxPackage({ kind: "appimage", path: destination, version: this.options!.version, arch, workDirectory: this.root, readers }); }
+    catch (error) {
+      console.error("Moguri update: the running AppImage's file could not be confirmed:", error instanceof Error ? error.message : error);
+      throw new MoguriError("update_install_root", `${destination} is no longer the Moguri ${this.options!.version} that is running, so it was not replaced. Quit Moguri and open it again.`, 409);
+    }
+    const bundleSha512 = await fileSha512(staged);
+    if (bundleSha512 !== manifest.packages.appimage.sha512) throw new MoguriError("update_bundle_changed", "The downloaded AppImage changed after it was verified. Check for updates again. Nothing was replaced.", 409);
+    const directory = join(dirname(destination), `.Moguri-update-${id}`);
+    return reviewed({ id, version, destination, stagedBundle: staged, candidateSibling: join(directory, "Moguri.AppImage"), backup: join(directory, "previous.AppImage"),
+      oldBundleSha512: await fileSha512(destination), bundleSha512, package: "appimage" });
   }
   prepareInstallation(request: UpdateInstallRequest, requestedProfileId: string, requested?: AbortSignal): Promise<{ id: string; journal: string; intentDigest: string }> {
     if (this.preparing) return Promise.reject(new MoguriError("update_install_pending", "The original installer preparation is already owned. No duplicate was started.", 409));
@@ -433,6 +585,9 @@ export class ApplicationUpdates {
     if (this.closed || this.active || this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Finish original owned work or inspect its unconfirmed installation before a new install.", 409);
     const review = await this.installPreview(request.id);
     signal.throwIfAborted();
+    if (review.package === "appimage" && process.env.MOGURI_TEST_WINDOW !== "hidden" && !(request.session?.HOME && request.session.PATH && (request.session.DISPLAY || request.session.WAYLAND_DISPLAY))) {
+      throw new MoguriError("update_install_session", "Install this update from the Moguri window. Nothing else can say which display the new version opens on.", 409);
+    }
     if (review.digest !== request.expectedDigest) throw new MoguriError("update_install_review_changed", "The actual old/staged bundle bytes or destination changed. Review again before installation.", 409);
     if (this.installer || this.hasPendingInstallation()) throw new MoguriError("update_install_pending", "Another original installation was admitted during review. No duplicate helper was started.", 409);
     const value = this.read(request.id), helperDirectory = join(await realpath(this.root), `installer-${value.id}`), journal = join(helperDirectory, "journal.json");
@@ -440,10 +595,15 @@ export class ApplicationUpdates {
     try {
       await mkdir(helperDirectory, { mode: 0o700 });
       await mkdir(dirname(review.candidateSibling), { mode: 0o700 });
-      await cp(review.stagedBundle, review.candidateSibling, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
+      const appImage = review.package === "appimage", digest = appImage ? fileSha512 : bundleTreeSha512;
+      if (appImage) {
+        await copyFile(review.stagedBundle, review.candidateSibling, constants.COPYFILE_EXCL);
+        await chmod(review.candidateSibling, (await lstat(review.destination)).mode & 0o755 | 0o700);
+        const file = await open(review.candidateSibling, "r"); try { await file.sync(); } finally { await file.close(); }
+      } else await cp(review.stagedBundle, review.candidateSibling, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
       signal.throwIfAborted();
-      if (await bundleTreeSha512(review.candidateSibling) !== review.bundleSha512) throw new Error("The actual same-filesystem candidate copy changed. No application was replaced.");
-      await (this.options?.quarantine ?? quarantineUpdate)(review.candidateSibling, value.id);
+      if (await digest(review.candidateSibling) !== review.bundleSha512) throw new Error("The actual same-filesystem candidate copy changed. No application was replaced.");
+      if (!appImage) await (this.options?.quarantine ?? quarantineUpdate)(review.candidateSibling, value.id);
       const runtime = join(helperDirectory, "node"), helper = join(helperDirectory, "installer.mjs");
       const sourceRuntime = this.options?.installerRuntime ?? process.execPath, sourceHelper = this.options?.installerSource ?? fileURLToPath(new URL("./update-installer.mjs", import.meta.url));
       const runtimeDigest = await fileSha512(sourceRuntime), helperDigest = await fileSha512(sourceHelper);
@@ -452,13 +612,14 @@ export class ApplicationUpdates {
       if (await fileSha512(runtime) !== runtimeDigest || await fileSha512(helper) !== helperDigest) throw new Error("The copied current trusted installer/runtime did not verify.");
       const intent: UpdateInstallerIntent = { schemaVersion: 1, id: value.id, keyId: this.keyId, version: review.version, arch: value.release!.manifest.arch,
         destination: review.destination, candidate: review.candidateSibling, backup: review.backup, journal, oldBundleSha512: review.oldBundleSha512, bundleSha512: review.bundleSha512,
-        servicePid: process.pid, desktopPid: request.desktopPid, runtime: { path: runtime, sha512: runtimeDigest }, helper: { path: helper, sha512: helperDigest } };
+        servicePid: process.pid, desktopPid: request.desktopPid, runtime: { path: runtime, sha512: runtimeDigest }, helper: { path: helper, sha512: helperDigest },
+        ...(appImage ? { package: "appimage" as const, session: request.session, store: { path: await realpath(this.store.path), schema: Number(this.store.db.prepare("PRAGMA user_version").get()?.user_version) } } : {}) };
       const text = JSON.stringify(intent), intentDigest = createHash("sha256").update(text).digest("hex"), intentPath = join(helperDirectory, "intent.json"), file = await open(intentPath, "wx", 0o600);
       try { await file.writeFile(text); await file.sync(); } finally { await file.close(); }
       await writeInstallJournal(journal, { schemaVersion: 1, id: value.id, intentDigest, state: "prepared", diagnostic: null });
       signal.throwIfAborted();
-      if (await bundleTreeSha512(review.destination) !== review.oldBundleSha512) throw new Error("The actual current app changed during trusted helper preparation. No copied runtime or replacement was executed.");
-      const child = spawn(runtime, [helper, intentPath, intentDigest], { stdio: ["ignore", "ignore", "pipe", "ipc"], env: {
+      if (await digest(review.destination) !== review.oldBundleSha512) throw new Error("The actual current app changed during trusted helper preparation. No copied runtime or replacement was executed.");
+      const child = spawn(runtime, [helper, intentPath, intentDigest], { cwd: helperDirectory, stdio: ["ignore", "ignore", "pipe", "ipc"], env: {
         PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME,
         ...(process.env.MOGURI_TEST_WINDOW === "hidden" ? { MOGURI_TEST_WINDOW: "hidden" } : {}),
       } });

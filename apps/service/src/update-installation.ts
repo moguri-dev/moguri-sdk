@@ -4,16 +4,20 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parse, UpdateInstallJournalSchema, UpdateInstallerIntentSchema, type UpdateInstallJournal, type UpdateInstallerIntent } from "../../../packages/protocol/src/index.ts";
 
+/** Reads a private installer file. Its writer replaces it by rename, so a reader that opened the old file just before that finds it without a name (no links) and opens the new one. */
 export async function readPrivateInstallerFile(path: string): Promise<string> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const metadata = await file.stat();
-    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.nlink !== 1 || metadata.size > 64 * 1024) throw new Error("The original installer metadata changed ownership, size or type.");
-    const buffer = Buffer.alloc(64 * 1024 + 1); let offset = 0;
-    while (offset < buffer.length) { const result = await file.read(buffer, offset, buffer.length - offset, offset); if (!result.bytesRead) break; offset += result.bytesRead; }
-    if (offset > 64 * 1024) throw new Error("Installer metadata exceeded its exact size bound.");
-    return buffer.subarray(0, offset).toString("utf8");
-  } finally { await file.close(); }
+  for (let attempt = 1; ; attempt++) {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const metadata = await file.stat();
+      if (metadata.nlink === 0 && attempt < 20) continue;
+      if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.nlink !== 1 || metadata.size > 64 * 1024) throw new Error("The original installer metadata changed ownership, size or type.");
+      const buffer = Buffer.alloc(64 * 1024 + 1); let offset = 0;
+      while (offset < buffer.length) { const result = await file.read(buffer, offset, buffer.length - offset, offset); if (!result.bytesRead) break; offset += result.bytesRead; }
+      if (offset > 64 * 1024) throw new Error("Installer metadata exceeded its exact size bound.");
+      return buffer.subarray(0, offset).toString("utf8");
+    } finally { await file.close(); }
+  }
 }
 export async function readInstallJournal(path: string): Promise<UpdateInstallJournal> {
   return parse(UpdateInstallJournalSchema, JSON.parse(await readPrivateInstallerFile(path)));
@@ -23,8 +27,8 @@ export async function waitForUpdateInstallArm(path: string, id: string, intentDi
   do {
     const value = await readInstallJournal(path);
     if (value.id !== id || value.intentDigest !== intentDigest) throw new Error("The exact original installation journal changed. No newer operation or helper was adopted.");
-    if (value.state === "armed" || value.state === "replacing" || value.state === "installed") return value;
-    if (value.state === "partial" || value.state === "cancelled") throw new Error(value.diagnostic ?? "Original installation is unconfirmed. No restart or replacement was retried.");
+    if (value.state === "armed" || value.state === "replacing" || value.state === "installed" || value.state === "started") return value;
+    if (["partial", "cancelled", "rolled_back"].includes(value.state)) throw new Error(value.diagnostic ?? "Original installation is unconfirmed. No restart or replacement was retried.");
     await new Promise((resolve) => setTimeout(resolve, 50));
   } while (Date.now() < deadline);
   throw new Error("The original installation shutdown/arm remains unconfirmed. Inspect its exact journal and backup; no retry was attempted.");
@@ -45,7 +49,9 @@ export function installerIntent(value: unknown): UpdateInstallerIntent {
   const intent = parse(UpdateInstallerIntentSchema, value);
   for (const path of [intent.destination, intent.candidate, intent.backup, intent.journal, intent.runtime.path, intent.helper.path]) if (!isAbsolute(path) || resolve(path) !== path) throw new Error("Installer paths must remain exact absolute reviewed paths.");
   const installation = join(dirname(intent.destination), `.Moguri-update-${intent.id}`);
-  if (intent.candidate !== join(installation, "Moguri.app") || intent.backup !== join(installation, "previous.app") ||
+  const suffix = intent.package === "appimage" ? "AppImage" : "app";
+  if (intent.package === "appimage" && (!intent.store || !isAbsolute(intent.store.path))) throw new Error("An AppImage installer needs the state database it must not strand.");
+  if (intent.candidate !== join(installation, `Moguri.${suffix}`) || intent.backup !== join(installation, `previous.${suffix}`) ||
     intent.journal !== join(dirname(intent.helper.path), "journal.json") || intent.runtime.path !== join(dirname(intent.helper.path), "node")) throw new Error("Installer paths lost their original sibling/helper binding.");
   return intent;
 }

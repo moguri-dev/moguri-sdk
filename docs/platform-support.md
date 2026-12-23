@@ -45,7 +45,7 @@ npm refuses to install the package on any other operating system (`os` in
 | Sandbox env (SendBox) | Supported | Unsupported, with the reason. Never falls back to Local. | Unsupported, with the reason. Never falls back to Local. | Unsupported |
 | Virtual disks | `hdiutil` disk images | Unsupported, with the reason | Unsupported, with the reason | Unsupported |
 | Stainless browser | Supported | Unsupported, with the reason | Unsupported, with the reason | Unsupported |
-| App updates | Packaged app only | Unsupported, with the reason | Unsupported, with the reason | Unsupported |
+| App updates | Packaged app only | Packaged app only: an AppImage the user can write updates itself, any other package gets the exact command ([below](#app-updates-on-linux)) | Unsupported, with the reason | Unsupported |
 | Speech and transcription runtimes | Supported | Not qualified | Unsupported, with the reason | Unsupported |
 
 "Unsupported, with the reason" means the status the SDK returns carries a
@@ -118,7 +118,9 @@ data key next time.
 
 Clients start the service with a minimal environment. On Linux it also gets
 `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` from the
-client, and nothing else from the session.
+client, plus `APPIMAGE`, `APPDIR` and `HOMEBREW_PREFIX`, which tell it how the
+app was installed. It gets nothing else from the session, and it removes the
+two AppImage values before it runs any command.
 
 ### State and configuration
 
@@ -140,10 +142,52 @@ is no unit to start it at login. A systemd user unit that runs the service
 inside the graphical session would be the equivalent; it is not shipped or
 tested.
 
-Without a packaged Linux app, the service cannot find the bundled phone
-client or the "ask Moguri" reference on its own. A client that wants them sets
-`MOGURI_PHONE_CLIENT_DIR` and `MOGURI_REFERENCE_DIR` before it starts the
+The desktop app ships for Linux as a `.deb` and an AppImage. A service that
+runs from either finds the bundled phone client and the "ask Moguri" reference
+by itself. A service from an npm install has neither: a client that wants them
+sets `MOGURI_PHONE_CLIENT_DIR` and `MOGURI_REFERENCE_DIR` before it starts the
 service.
+
+### App updates on Linux
+
+The service checks the same public releases on the same schedule and setting as
+on macOS. What happens next depends on how the running app was installed,
+which `UpdateStatus.package` reports:
+
+| Installed as | What Moguri does |
+| --- | --- |
+| AppImage whose file and folder the user can write | Downloads and verifies the new AppImage, then replaces the file and restarts after the user confirms |
+| AppImage the user cannot write | Downloads and verifies it, then shows the `sudo install` command that replaces it |
+| `.deb` | Downloads and verifies it, then shows the `sudo apt install` command for that file |
+| Homebrew cask | Downloads nothing and shows the Homebrew command |
+| Anything else, such as an unpacked folder | Downloads nothing and links to the release |
+
+Moguri never runs `sudo`, `pkexec` or `brew` for the user. The command is in
+`UpdateStatus.manual`, already quoted for a shell.
+
+A download counts as verified only when all of this holds:
+
+1. The release comes from the pinned repository and is newer than the running
+   version.
+2. The size and SHA-512 match that architecture's manifest.
+3. A [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+   for these exact bytes and this file name was signed by the
+   `linux-package.yml` workflow of `moguri-dev/moguri`, on a GitHub-hosted
+   runner, from `main` or the version's tag. It is a keyless Sigstore
+   signature, so there is no key to keep or lose. The keys that check it come
+   from Sigstore's own update repository, `tuf-repo-cdn.sigstore.dev`. When
+   that host cannot be reached, the update is refused, not trusted.
+4. The package itself says it is Moguri, with that version and processor.
+
+macOS updates check 1, 2 and 4. They have no attestation check yet.
+
+An AppImage is replaced with one atomic rename, so its path always holds a
+complete app. The old file stays in a private folder beside it until the new
+version's service has started. If the new version exits with an error before
+that, the old one goes back and reopens, and automatic checks skip that
+version. The old version does not go back when the new one already migrated the
+state database, because the old one could no longer read it. The status then
+names the file that was kept.
 
 ### Stopping commands
 
@@ -192,9 +236,13 @@ logins work the same on both hosts.
 
 ## Known gaps on Linux
 
-- No Sandbox env, virtual disks, Stainless or in-app updates.
-- No packaged app, no start at login, and no bundled phone client or
-  reference (see above).
+- No Sandbox env, virtual disks or Stainless.
+- Only an AppImage updates itself. A `.deb`, a Homebrew install and a
+  read-only AppImage need the user to run a command
+  ([above](#app-updates-on-linux)), and there is no apt repository.
+- The desktop app ships as a `.deb` and an AppImage. An npm install of the
+  SDK or TUI has no bundled phone client or reference (see above).
+- No start at login for the service.
 - Keep awake is an idle lock only.
 - One user per host. Scratch folders live in `/tmp/moguri`, which belongs to
   the first user whose service creates it, so another user's tools are refused

@@ -96,8 +96,8 @@ test("a credential over Credential Manager's 2,560-byte limit is split, replaced
 });
 
 test("every child process hides its Windows console window", () => {
-  // These never start a process on Windows: the Remote worker's own side, the macOS updater and the guest's terminal.
-  const elsewhere = new Set(["remote-bridge.ts", "terminal-bridge.ts", "private-control.ts", "updates.ts"]);
+  // These never start a process on Windows: the Remote worker's own side, the macOS and Linux updater and the guest's terminal.
+  const elsewhere = new Set(["remote-bridge.ts", "terminal-bridge.ts", "private-control.ts", "updates.ts", "update-installer.ts"]);
   const folder = "apps/service/src", missing: string[] = [];
   for (const name of readdirSync(folder).filter((name) => name.endsWith(".ts") && !elsewhere.has(name))) {
     const text = readFileSync(join(folder, name), "utf8");

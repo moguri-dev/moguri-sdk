@@ -8,8 +8,9 @@ import semver from "semver";
 
 export const MAX_BUNDLE_BYTES = 4 * 1024 * 1024 * 1024;
 export const MAX_BUNDLE_ENTRIES = 100_000;
-export async function fileSha512(path: string): Promise<string> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW), hash = createHash("sha512");
+export const fileSha512 = (path: string): Promise<string> => fileDigest(path, "sha512");
+export async function fileDigest(path: string, algorithm: "sha512" | "sha256"): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW), hash = createHash(algorithm);
   try {
     const before = await file.stat(), buffer = Buffer.alloc(64 * 1024); let offset = 0;
     if (!before.isFile()) throw new Error("Bundle hashing requires a regular no-follow file.");

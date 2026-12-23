@@ -2,7 +2,7 @@ import { MoguriClient as TransportClient, ClientError } from "../../client/src/i
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
-import type { DashboardQuery, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
+import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
 import { kupoProfileDraft, lineageDraft } from "./compound.ts";
@@ -1213,9 +1213,9 @@ export class MoguriSdk extends TransportClient {
       check: (automatic = false, commandId?: string) => this.command({ type: "application.update.check", automatic }, commandId),
       cancel: (id: string) => this.command({ type: "application.update.cancel", id }),
       installPreview: (id: string) => this.query({ type: "application.update.install_preview", id }),
-      install: async (id: string, expectedDigest: string, desktopPid: number, confirm: true): Promise<{ id: string; journal: string; intentDigest: string }> => {
+      install: async (id: string, expectedDigest: string, desktopPid: number, confirm: true, session?: DesktopSession): Promise<{ id: string; journal: string; intentDigest: string }> => {
         // The service copies and verifies the whole bundle before replying; if this reply is lost it cancels the unarmed installer and records the install as failed.
-        const value = await this.request("/v1/application", { action: "update-install", id, expectedDigest, desktopPid, confirm }, undefined, this.connection, UPDATE_INSTALL_REQUEST_TIMEOUT_MS);
+        const value = await this.request("/v1/application", { action: "update-install", id, expectedDigest, desktopPid, confirm, ...(session ? { session } : {}) }, undefined, this.connection, UPDATE_INSTALL_REQUEST_TIMEOUT_MS);
         if (!isRecord(value) || value.id !== id || value.accepted !== true || typeof value.journal !== "string" || typeof value.intentDigest !== "string" || !/^[a-f0-9]{64}$/.test(value.intentDigest)) throw new ClientError("update_install_ack", "The exact original installation was not acknowledged. Inspect retained intent; no install or restart was replayed.");
         return { id, journal: value.journal, intentDigest: value.intentDigest };
       },

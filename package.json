@@ -94,6 +94,9 @@
     "@opentelemetry/sdk-metrics": "3.1.0",
     "@opentelemetry/sdk-trace": "3.1.0",
     "@opentelemetry/semantic-conventions": "1.45.0",
+    "@sigstore/bundle": "5.0.1",
+    "@sigstore/tuf": "5.0.2",
+    "@sigstore/verify": "4.1.5",
     "@types/node": "26.6.5",
     "@types/ws": "8.18.2",
     "ajv": "8.20.0",
@@ -143,6 +146,8 @@
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.325",
     "@playwright/test": "1.64.1",
+    "@sigstore/mock": "0.13.3",
+    "@sigstore/protobuf-specs": "0.5.2",
     "@types/cacache": "20.0.1",
     "@types/react": "19.3.0",
     "@types/sax": "1.2.7",
