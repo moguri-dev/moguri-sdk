@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,7 @@ import { removeSettingsFileFixtureMarker } from "./fixtures/legacy-state.ts";
 import { connectGithubSdk, githubServiceFixture } from "./github-workflows-fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const HTTPS = "https://github.com/generated-owner/fixture.git", SSH = "git@github.com:generated-owner/fixture.git";
 async function repository(config = "") {
@@ -25,7 +26,7 @@ async function repository(config = "") {
     execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", ...env } }).trim();
   git(["init", "--initial-branch=main"]);
   const previous = process.env.HOME; process.env.HOME = home;
-  return { directory, root, home, git, close: async () => { process.env.HOME = previous; await rm(directory, { recursive: true, force: true }); } };
+  return { directory, root, home, git, close: async () => { process.env.HOME = previous; await removeGenerated(directory); } };
 }
 
 test("a push method changes only network remotes and is layered global then project", () => {
@@ -162,5 +163,5 @@ test("updating keeps HTTPS for projects that pushed over HTTPS and gives new one
     // The choice the user made after the update stays; a folder that was away is checked once it is back; new projects use the default.
     assert.deepEqual([await method(app.sdk, ids.https!), await method(app.sdk, ids.missing!), await method(app.sdk, added)], [undefined, "https", undefined]);
     await app.close();
-  } finally { process.env.HOME = home; await rm(directory, { recursive: true, force: true }); }
+  } finally { process.env.HOME = home; await removeGenerated(directory); }
 });

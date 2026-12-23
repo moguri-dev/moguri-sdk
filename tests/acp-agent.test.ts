@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import { removeHostedCloudAcpFixtureMarker, retainedCiphertextRows } from "./fix
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
 async function acpFixture(harness: AcpHarness, options: { auth?: string; version?: string } = {}) {
@@ -32,7 +33,7 @@ async function acpFixture(harness: AcpHarness, options: { auth?: string; version
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, [ACP_AGENT_SPECS[harness].settingsKey]: { ...defaultAcpAgentSettings(), enabled: true } } }));
   const entries = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
-  return { ...fixture, entries, close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, entries, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 
 test("ACP session updates group into Moguri steps, permission requests introduce calls and unrequested tools are flagged", () => {

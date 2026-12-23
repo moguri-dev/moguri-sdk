@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { generatedDocx } from "./fixtures/documents.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 type Harness = "claude" | "codex";
 const limits = { timeout: ciTime(90_000) };
@@ -48,7 +49,7 @@ async function harnessFixture(harness: Harness) {
   const settled = (id: string) => waitFor(() => { const current = session(id); return current.messages.some((message) => message.role === "user") && !current.turnId && !current.queue.length ? current : false; }, 30_000);
   /** Only what the stand-in received as prompts, after any earlier ones. */
   const prompts = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { prompt?: string }).flatMap((entry) => entry.prompt ? [entry.prompt] : []);
-  return { ...fixture, sdk, session, chat, send, settled, prompts, close: async () => { sdk.disconnect(); await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, sdk, session, chat, send, settled, prompts, close: async () => { sdk.disconnect(); await fixture.close(); await removeGenerated(directory); } };
 }
 
 for (const harness of ["claude", "codex"] as const) {

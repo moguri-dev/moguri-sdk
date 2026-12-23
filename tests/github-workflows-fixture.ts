@@ -1,7 +1,7 @@
 import type { IntakeClock } from "../apps/service/src/session-intake.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -15,6 +15,7 @@ import { defaultBoard, MoguriError } from "../packages/protocol/src/index.ts";
 import { appendLegacyProjectSession } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 export async function connectGithubSdk(sdk: MoguriSdk): Promise<void> {
   await sdk.connect();
@@ -69,9 +70,9 @@ export async function githubServiceFixture(options: GitHubWorkflowOptions = {}, 
     const scope: GithubScope = { env: "Local", projectId, sessionId };
     const session = () => sdk!.getState().snapshot!.sessions.find((value) => value.id === sessionId)!;
     return { directory, root, remote, hooks, stateDir, service, sdk, scope, projectId, sessionId, session, git, bare, githubProgram: options.runProgram,
-      close: async () => { sdk!.disconnect(); await service!.close(); await rm(directory, { recursive: true, force: true }); } };
+      close: async () => { sdk!.disconnect(); await service!.close(); await removeGenerated(directory); } };
   } catch (error) {
-    sdk?.disconnect(); await service?.close(); await rm(directory, { recursive: true, force: true }); throw error;
+    sdk?.disconnect(); await service?.close(); await removeGenerated(directory); throw error;
   }
 }
 export async function githubApplicationFixture(options: { provider?: ProviderAdapter; ownedNetwork?: boolean; retentionKey?: Buffer; integrations?: IntegrationOptions;

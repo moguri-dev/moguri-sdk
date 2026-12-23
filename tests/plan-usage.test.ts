@@ -4,7 +4,7 @@ import { envelope } from "../apps/service/src/controller.ts";
 import { claudePlanWindow, codexPlanReport } from "../apps/service/src/harness-limits.ts";
 import { PLAN_REFRESH_INTERVAL_MS, PlanUsage, type PlanUsageHost } from "../apps/service/src/plan-usage.ts";
 import { readAcpUsage } from "../apps/service/src/acp-agent.ts";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import { waitFor } from "./fixture.ts";
 import { harnessFixture } from "./fixtures/harness.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const now = Date.parse("2030-01-01T10:00:00.000Z"), later = "2030-01-01T12:00:00.000Z", observedAt = "2030-01-01T09:00:00.000Z";
 const window = (usedPercent: number | null, change: Partial<PlanWindow> = {}): PlanWindow =>
@@ -148,7 +149,7 @@ test("an agent's own usage report is sent for only when it offers the command, a
     assert.equal(await readAcpUsage("antigravity-agent", await executable("new", "yes"), environment, signal), "Generated models  weekly  62% left  resets in 3 days\nAccount [account]");
     await assert.rejects(readAcpUsage("antigravity-agent", await executable("old", "none"), environment, signal), /doesn't offer its usage report/);
     assert.ok(!(await readFile(join(directory, "old.log"), "utf8")).includes("session/prompt"), "nothing is sent to an agent that would treat it as a prompt");
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });
 
 test("the report separates unknown plans and /usage is a built-in name", () => {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { agentHarnessOf, codexAgentModelId, codexAgentModelName, defaultCodexAge
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-codex.mjs", import.meta.url));
 async function codexFixture(auth = "chatgpt") {
@@ -25,7 +26,7 @@ async function codexFixture(auth = "chatgpt") {
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, codexAgent: { ...defaultCodexAgentSettings(), enabled: true } } }));
   const entries = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
-  return { ...fixture, log, entries, close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, log, entries, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 const modelId = codexAgentModelId("gpt-generated");
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -20,6 +20,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { removeClaudeAgentFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 async function fakeClaude(directory: string, auth = "api_key"): Promise<{ executable: string; log: string }> {
@@ -34,7 +35,7 @@ async function claudeFixture(transport: ClaudeAgentTransport, auth = "api_key") 
   const settings = fixture.service.controller.snapshot().settings;
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, claudeAgent: { ...defaultClaudeAgentSettings(), enabled: true, transport } } }));
-  return { ...fixture, executable, log, close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, executable, log, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 const modelId = claudeAgentModelId("sonnet");
 const argument = (args: string[], name: string) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1); };
@@ -101,7 +102,7 @@ test("Claude Agent's own output folders are exact to the native session and surv
     await mkdir(results, { recursive: true }); await writeFile(join(home, "secret.txt"), "generated");
     await symlink(join(home, "secret.txt"), join(results, "link.txt"));
     assert.equal(read("Read", { file_path: join(results, "link.txt") }), false);
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally { await removeGenerated(home); }
 });
 
 test("Claude Agent maps tools onto Moguri policy subjects, curates its environment and stays out of Kupo pools", async () => {
