@@ -1,16 +1,16 @@
 import { fork } from "node:child_process";
-import { createRequire } from "node:module";
 import { isRecord, MoguriError } from "../../../packages/protocol/src/core.ts";
 import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
 import type { McpOperation } from "./mcp-worker.ts";
+import { sourceLoader } from "./source-loader.ts";
 
 export async function runMcpConnector(operation: McpOperation, workerPath: string, signal: AbortSignal,
   started?: (pid: number) => void): Promise<unknown> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = ownChild(fork(workerPath, [], {
-      execPath: process.execPath, execArgv: [...(workerPath.endsWith(".ts") ? ["--import", createRequire(import.meta.url).resolve("tsx")] : []), "--max-old-space-size=128"],
+      execPath: process.execPath, execArgv: [...sourceLoader(workerPath), "--max-old-space-size=128"],
       ...OWNED_SPAWN, stdio: ["ignore", "ignore", "pipe", "ipc"],
       env: { ...hostSessionVariables(), PATH: process.env.PATH, HOME: process.env.HOME },
     }));

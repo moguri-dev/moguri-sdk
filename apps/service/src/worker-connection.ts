@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 import { ownChild, signalTree } from "./process-tree.ts";
 import type { ParentMessage } from "./worker-protocol.ts";
+import { sourceLoader } from "./source-loader.ts";
 
 export interface WorkerFrame { executionId: string; sequence: number; digest: string; env?: "Sandbox" }
 export type WorkerConnectionEvents = {
@@ -18,7 +19,7 @@ export interface WorkerConnection {
 }
 export function localWorker(path: string, turnId: string): WorkerConnection {
   const child = ownChild(fork(path, [], {
-    execPath: process.execPath, execArgv: path.endsWith(".ts") ? ["--import", "tsx"] : [],
+    execPath: process.execPath, execArgv: sourceLoader(path),
     stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true,
     env: { ...hostSessionVariables(), PATH: process.env.PATH, HOME: process.env.HOME, ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}), MOGURI_TURN_ID: turnId },
   }));

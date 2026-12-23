@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+import { isHostChild, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 export { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 import { PlatformCommandSchema, TOOL_SCRIPT_NAME, defaultSettings, normalizeSettings, type ApplicationConfiguration, type ApplicationUpdate, type StorageMove, type NotificationSound, type UserSettings, type CapabilityEntry, type Proposal, type CapabilityJob, type PlatformSnapshot, type IssueBoard, type LocalIssue, type CacheReceipt, type SessionMode, type SessionKind, type SessionChanges, type ProjectConfiguration, type NavigationFolder, type RetainedArtifact, type TerminalState, type SessionGroup } from "./platform.ts";
 export * from "./platform.ts";
@@ -2036,7 +2036,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             if (!repository.workspaceId) return projects.get(repository.projectId)?.path !== repository.root.root;
             const workspace = managedWorkspaces.get(repository.workspaceId), groupRoot = event.payload.groupRoot;
             return !groupRoot || workspace?.projectId !== repository.projectId || workspace.status !== "ready" || workspace.path !== repository.root.root ||
-              !workspace.group || workspace.group.sessionId !== event.session_id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path ||
+              !workspace.group || workspace.group.sessionId !== event.session_id || !isHostChild(workspace.path, groupRoot.root, workspace.group.folder) ||
               workspace.identity?.inode !== repository.root.inode;
           }) ||
           event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !pending && !repositories.some((repository) => repository.workspaceId) ||
@@ -2189,7 +2189,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           if (!binding.workspaceId) return index >= before.length || JSON.stringify(binding.root) !== JSON.stringify(before[index]!.root);
           const workspace = managedWorkspaces.get(binding.workspaceId);
           return workspace?.projectId !== binding.projectId || workspace.status !== "ready" || workspace.path !== binding.root.root || !workspace.group ||
-            workspace.group.sessionId !== session.id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path || workspace.identity?.inode !== binding.root.inode;
+            workspace.group.sessionId !== session.id || !isHostChild(workspace.path, groupRoot.root, workspace.group.folder) || workspace.identity?.inode !== binding.root.inode;
         })) {
         throw new MoguriError("session_repositories_corrupt", "A group chat's repository change lost its exact members, worktrees or folder. No member was dropped or replaced.", 409);
       }

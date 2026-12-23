@@ -1,11 +1,12 @@
 import { Type, type Static } from "typebox";
+import { HOST_PATH } from "./core.ts";
 import type { ModelInfo } from "./index.ts";
 
 /** Codex Agent runs the user's own installed Codex CLI through `codex app-server` with the user's own `codex login`. */
 export const CODEX_AGENT_PROVIDER_ID = "codex-agent";
 export const CodexAgentSettingsSchema = Type.Object({
   enabled: Type.Boolean(),
-  executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), Type.Null()]),
+  executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), Type.Null()]),
 }, { additionalProperties: false });
 export type CodexAgentSettings = Static<typeof CodexAgentSettingsSchema>;
 /** Off by default: enabling is the user's explicit consent to run their own Codex install. */

@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from "typebox";
+import { HOST_PATH_LINE } from "./core.ts";
 import { GitPushMethodSchema } from "./git-push.ts";
 import { Value } from "typebox/value";
 import { McpServerSchema, SandboxSchema } from "./config.ts";
@@ -145,7 +146,7 @@ export const defaultProjectConfiguration = (projectId: string): ProjectConfigura
 });
 export interface NavigationFolder { id: string; name: string; order: number; revision: number; color?: string }
 export const SessionHomeRootSchema = object({
-  root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/[^\\u0000\\r\\n]*$" }),
+  root: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH_LINE }),
   device: Type.String({ pattern: "^[0-9]+$", maxLength: 40 }), inode: Type.String({ pattern: "^[0-9]+$", maxLength: 40 }),
 });
 export type SessionHomeRoot = Static<typeof SessionHomeRootSchema>;

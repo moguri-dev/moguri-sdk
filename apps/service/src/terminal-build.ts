@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import type { RemoteTerminalBuild } from "../../../packages/protocol/src/terminals.ts";
 import { terminalShell } from "./terminal-shell.ts";
+import { sourceLoader } from "./source-loader.ts";
 
 export const terminalBridgePath = () => fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./terminal-bridge.ts" : "./terminal-bridge.mjs", import.meta.url));
 export const terminalBrokerPath = () => fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./terminal-broker.ts" : "./terminal-broker.mjs", import.meta.url));
@@ -24,7 +24,7 @@ export async function probeTerminalDigests(): Promise<{ terminalBuild?: Pick<Rem
 }
 export async function remoteTerminalBuild(): Promise<RemoteTerminalBuild> {
   const digests = await terminalBuildDigests(), path = terminalBridgePath(), shell = terminalShell();
-  return { command: [process.execPath, ...(path.endsWith(".ts") ? ["--import", createRequire(import.meta.url).resolve("tsx")] : []), path, "--moguri-terminal-bridge"],
+  return { command: [process.execPath, ...sourceLoader(path), path, "--moguri-terminal-bridge"],
     ...digests, shell };
 }
 export async function probeTerminalBuild(): Promise<{ terminalBuild?: RemoteTerminalBuild; terminalDiagnostic: string }> {

@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { HOST_PATH } from "../../../packages/protocol/src/core.ts";
 import { ClaudeAgentTransportSchema } from "../../../packages/protocol/src/index.ts";
 import { EXTRA_WORKTREE_RULE } from "../../../packages/protocol/src/session-lifecycle.ts";
 import { HarnessSessionToolSchema } from "./harness-session-tools.ts";
@@ -25,9 +26,9 @@ const outcome = Type.Union([Type.Literal("completed"), Type.Literal("stopped"), 
 export const ClaudeWorkerStartSchema = Type.Object({
   kind: Type.Literal("claude.start"),
   transport: ClaudeAgentTransportSchema,
-  executable: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+  executable: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   environment: Type.Record(Type.String(), Type.String()),
-  root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+  root: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   /** Empty only when the user sent images without text. */
   prompt: Type.String({ maxLength: 1024 * 1024 }),
   model: Type.String({ minLength: 1, maxLength: 64 }),
@@ -36,7 +37,7 @@ export const ClaudeWorkerStartSchema = Type.Object({
   readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)), group: Type.Optional(Type.Literal(true)),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
   /** D99: folders outside `root` the agent may also use, such as the session's temporary folder. */
-  extraRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), { maxItems: 8 })),
+  extraRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), { maxItems: 8 })),
   /** PNG images the user attached to this prompt, as base64, in attachment order. */
   images: Type.Optional(Type.Array(Type.Object({ mediaType: Type.Literal("image/png"), data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }) }, { additionalProperties: false }), { maxItems: 16 })),
   /** Protocol 128: name the chat from this first prompt with one separate tool-less call of the same model. */
@@ -45,9 +46,9 @@ export const ClaudeWorkerStartSchema = Type.Object({
 export type ClaudeWorkerStart = Static<typeof ClaudeWorkerStartSchema>;
 export const CodexWorkerStartSchema = Type.Object({
   kind: Type.Literal("codex.start"),
-  executable: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+  executable: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   environment: Type.Record(Type.String(), Type.String()),
-  root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+  root: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   prompt: Type.String({ minLength: 1, maxLength: 1024 * 1024 }),
   model: Type.String({ minLength: 1, maxLength: 256 }),
   /** A Codex thread to resume; null starts a new thread whose ID Codex assigns. */
@@ -56,17 +57,17 @@ export const CodexWorkerStartSchema = Type.Object({
   developerInstructions: Type.String({ maxLength: 16 * 1024 }),
   clientVersion: Type.String({ minLength: 1, maxLength: 64 }),
   /** D101: extra folders the workspace-write sandbox may write, such as the common Git folders of the chat's worktrees. */
-  writableRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }), { maxItems: 8 })),
+  writableRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), { maxItems: 8 })),
 }, { additionalProperties: false });
 export type CodexWorkerStart = Static<typeof CodexWorkerStartSchema>;
 /** Protocol 124 (D79). One ACP agent turn: `agy acp` or `gemini --acp`. */
 export const AcpWorkerStartSchema = Type.Object({
   kind: Type.Literal("acp.start"),
   harness: Type.Union([Type.Literal("antigravity-agent"), Type.Literal("gemini-agent")]),
-  executable: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+  executable: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   args: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 4 }),
   environment: Type.Record(Type.String(), Type.String()),
-  root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+  root: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   prompt: Type.String({ minLength: 1, maxLength: 1024 * 1024 }),
   /** The agent's model ID to select; empty keeps the agent's own default. */
   model: Type.String({ maxLength: 256 }),

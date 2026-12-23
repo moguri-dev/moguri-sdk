@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { terminalEnvironment, terminalShell } from "./terminal-shell.ts";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 import {
   MoguriError, parse, PreparedRemoteTerminalOwnerSchema, RemoteTerminalOwnerSchema, type Snapshot, type TerminalBinding, type TerminalInput, type TerminalOwner, type LocalTerminalOwner, type TerminalState, type RuntimeCloseOptions,
 } from "../../../packages/protocol/src/index.ts";
@@ -21,6 +20,7 @@ import type { TerminalLaunchOptions } from "./terminal-engine.ts";
 import { localEndpoint, removeEndpoint } from "./local-endpoint.ts";
 import { frameDigest } from "./worker-wire.ts";
 import type { RemoteConsoles, RemoteConsoleAdmission } from "./remote-terminals.ts";
+import { sourceLoader } from "./source-loader.ts";
 import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
 
 export interface TerminalOptions extends TerminalLaunchOptions {
@@ -190,7 +190,7 @@ export class TerminalManager {
     let cleanupReadiness = () => {};
     try {
       this.admissionAbort.signal.throwIfAborted();
-      const execArgv = this.brokerPath.endsWith(".ts") ? ["--import", createRequire(import.meta.url).resolve("tsx")] : [];
+      const execArgv = sourceLoader(this.brokerPath);
       child = fork(this.brokerPath, ["--moguri-terminal-owner", owner.id], { execArgv, detached: true, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
         env: terminalEnvironment(directory) });
       child.on("error", () => console.error("The newly owned terminal broker reported a process startup/control failure."));

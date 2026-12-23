@@ -1,11 +1,11 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { HOST_PATH_LINE, MoguriError } from "./core.ts";
 import { SessionHomeRootSchema } from "./sessions.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const id = Type.String({ minLength: 1, maxLength: 128 }), hash = Type.String({ pattern: "^[a-f0-9]{64}$" });
-const path = Type.String({ minLength: 1, maxLength: 4096, pattern: "^/[^\\u0000\\r\\n]*$" });
+const path = Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH_LINE });
 const relative = Type.String({ minLength: 1, maxLength: 4096, pattern: "^(?:\\.|(?!/)(?!(?:.*/)?\\.\\.?(?:/|$))[^\\u0000\\r\\n]*[^/\\u0000\\r\\n])$" });
 const nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
 const count = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });

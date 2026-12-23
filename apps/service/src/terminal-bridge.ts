@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { fork } from "node:child_process";
-import { createRequire } from "node:module";
 import { lstat, readFile, readdir, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -13,6 +12,7 @@ import { TERMINAL_FRAME_BYTES, TerminalRequestSchema } from "./terminal-protocol
 import { RemoteTerminalInitSchema } from "./remote-terminal-protocol.ts";
 import { JsonLineChannel } from "./worker-wire.ts";
 import { terminalEnvironment } from "./terminal-shell.ts";
+import { sourceLoader } from "./source-loader.ts";
 import { isUserPrivate, makePrivateDirectory } from "../../../packages/client/src/private-files.ts";
 
 const ownerName = (owner: RemoteTerminalOwner) => `mo-${createHash("sha256").update(owner.scopeDigest).digest("hex").slice(0, 12)}`;
@@ -64,7 +64,7 @@ async function start(owner: PreparedRemoteTerminalOwner, key: string): Promise<P
     throw error;
   }
   const path = terminalBrokerPath(), child = fork(path, ["--moguri-terminal-owner", owner.id], {
-    execArgv: path.endsWith(".ts") ? ["--import", createRequire(import.meta.url).resolve("tsx")] : [], detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
+    execArgv: sourceLoader(path), detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
     env: terminalEnvironment(owner.directory),
   });
   if (!child.pid) throw new MoguriError("terminal_remote_pid", "Remote broker admission has no observed PID. Preserve its original key/endpoint; no retry.", 409);

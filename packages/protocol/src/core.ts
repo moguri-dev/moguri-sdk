@@ -12,5 +12,9 @@ export const isRecord = (value: unknown): value is Record<string, unknown> => va
 
 /** An absolute path on the computer running the service: `/Users/...` on macOS and Linux, `C:\\Users\\...` on Windows. Network and device paths are not. */
 export const isHostPath = (path: string): boolean => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
+/** isHostPath as a schema pattern, and the same for a path on one line. */
+export const HOST_PATH = "^(?:/|[A-Za-z]:[\\\\/])", HOST_PATH_LINE = `${HOST_PATH}[^\\u0000\\r\\n]*$`;
+/** Whether `path` is the entry `name` directly inside `root`, on either kind of host. */
+export const isHostChild = (path: string, root: string, name: string): boolean => path === `${root}/${name}` || !root.startsWith("/") && path === `${root}\\${name}`;
 /** Whether `path` is `root` or lies inside it, for paths written the way isHostPath accepts. */
 export const insideHostPath = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`) || !root.startsWith("/") && path.startsWith(`${root}\\`);

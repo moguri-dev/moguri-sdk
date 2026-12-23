@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from "typebox";
+import { HOST_PATH_LINE } from "./core.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const id = Type.String({ minLength: 1, maxLength: 128 });
@@ -34,7 +35,7 @@ export type RepositoryCreationStep = Static<typeof RepositoryCreationStepSchema>
  */
 export const RepositoryCreationSchema = object({
   id, sessionId: id, turnId: id, owner, name, visibility,
-  path: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/[^\\u0000\\r\\n]*$" }),
+  path: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH_LINE }),
   description: Type.Optional(description),
   status: Type.Union([Type.Literal("creating"), Type.Literal("preparing"), Type.Literal("moving"), Type.Literal("moved"),
     Type.Literal("failed"), Type.Literal("unconfirmed"), Type.Literal("dismissed")]),
