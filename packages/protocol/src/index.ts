@@ -1838,7 +1838,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           [...jobs.values()].some((other) => other.projectClone?.commandId === job.projectClone?.commandId)) throw new MoguriError("clone_corrupt", "Clone job lost its independent original command and exact Local destination. No effects were replayed.", 409);
         const intent = job.projectClone!;
         if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => !insideHostPath(intent.path, root)) ||
-          !insideHostPath(intent.path, intent.parent)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
+          intent.path === intent.parent || !insideHostPath(intent.path, intent.parent)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
       }
       if (job.operationId) {
         const operation = githubOperations.get(job.operationId) ?? linearOperations.get(job.operationId) ?? myWorkRefreshes.get(job.operationId);
