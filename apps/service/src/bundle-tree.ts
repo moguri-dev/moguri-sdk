@@ -142,6 +142,30 @@ export async function translocationOrigin(root: string, mountTable: () => Promis
   try { return await realpath(origin) === origin ? origin : null; }
   catch { return null; }
 }
+const TRANSLOCATION_MOUNT = / on (\/private\/var\/folders\/.+\/AppTranslocation\/[0-9A-Fa-f-]{36}) \(nullfs/;
+const unmountTranslocation = async (mount: string) => {
+  const options = { timeout: 15_000, maxBuffer: 64 * 1024 };
+  try { await promisify(execFile)("/sbin/umount", [mount], options); }
+  // A child that outlived the app can keep the read-only view busy. The view holds no data of its own.
+  catch { await promisify(execFile)("/usr/sbin/diskutil", ["unmount", "force", mount], options); }
+};
+/**
+ * Removes Gatekeeper's read-only views of `root`. One that survives a bundle replacement points at the moved app, and macOS then
+ * refuses to open the new one: "Resource busy", error -47. Returns the mounts that could not be removed; never throws.
+ */
+export async function detachTranslocations(root: string, mountTable: () => Promise<string> = readMountTable, unmount: (mount: string) => Promise<void> = unmountTranslocation): Promise<string[]> {
+  let table: string;
+  try { table = await mountTable(); }
+  catch (error) { console.error("Moguri: the mount table could not be read:", error instanceof Error ? error.message : error); return []; }
+  const remaining: string[] = [];
+  for (const line of table.split("\n")) {
+    const mount = TRANSLOCATION_MOUNT.exec(line)?.[1];
+    if (!mount || !line.startsWith(`${root} on ${mount} (`)) continue;
+    try { await unmount(mount); }
+    catch (error) { console.error(`Moguri: the translocated view ${mount} could not be removed:`, error instanceof Error ? error.message : error); remaining.push(mount); }
+  }
+  return remaining;
+}
 export async function verifyStandaloneInstallerRuntime(path: string): Promise<void> {
   if (process.platform !== "darwin") throw new Error("The captured installer runtime is qualified only on macOS.");
   const result = await promisify(execFile)("/usr/bin/otool", ["-L", path], { timeout: 5000, maxBuffer: 64 * 1024 });

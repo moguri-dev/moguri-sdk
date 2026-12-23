@@ -4,13 +4,13 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { bundleTreeSha512, fileSha512, verifyBundleIdentity } from "./bundle-tree.ts";
+import { bundleTreeSha512, detachTranslocations, fileSha512, verifyBundleIdentity } from "./bundle-tree.ts";
 import { installerIntent, readInstallJournal, readPrivateInstallerFile, writeInstallJournal } from "./update-installation.ts";
 import type { UpdateInstallJournal, UpdateInstallerIntent } from "../../../packages/protocol/src/index.ts";
 
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
 export async function performBundleReplacement(intent: UpdateInstallerIntent, intentDigest: string, hooks: {
-  launch: (path: string) => Promise<void>; afterBackup?: () => Promise<void>;
+  launch: (path: string) => Promise<void>; afterBackup?: () => Promise<void>; detach?: (root: string) => Promise<string[]>;
 }): Promise<void> {
   const write = (state: UpdateInstallJournal["state"], diagnostic: string | null = null) => writeInstallJournal(intent.journal, { schemaVersion: 1, id: intent.id, intentDigest, state, diagnostic });
   let verified = false;
@@ -23,13 +23,14 @@ export async function performBundleReplacement(intent: UpdateInstallerIntent, in
     await verifyBundleIdentity(intent.candidate, intent.version, intent.arch);
     try { await lstat(intent.backup); throw new Error("The exact previous-app backup path already exists. It was not overwritten."); } catch (error) { if (!missing(error)) throw error; }
     await write("replacing");
+    const attached = await (hooks.detach ?? detachTranslocations)(intent.destination);
     await rename(intent.destination, intent.backup); await hooks.afterBackup?.();
     try { await lstat(intent.destination); throw new Error("Another destination appeared after preserving the old app. Nothing there was overwritten."); } catch (error) { if (!missing(error)) throw error; }
     await rename(intent.candidate, intent.destination);
     const parent = await open(dirname(intent.destination), "r"); try { await parent.sync(); } finally { await parent.close(); }
     if (await bundleTreeSha512(intent.destination) !== intent.bundleSha512) throw new Error("The actual replacement bytes did not verify. The previous app and original stage remain retained.");
     verified = true;
-    await write("installed", `Moguri ${intent.version} was installed and is reopening.`);
+    await write("installed", `Moguri ${intent.version} was installed and is reopening.${attached.length ? " macOS still holds a view of the previous app. If Moguri does not open (error -47), restart the Mac." : ""}`);
     await hooks.launch(intent.destination);
   } catch (error) {
     await write(verified ? "installed" : "partial", error instanceof Error ? error.message : "Application replacement is unconfirmed. Inspect original candidate, destination and previous-app backup.");

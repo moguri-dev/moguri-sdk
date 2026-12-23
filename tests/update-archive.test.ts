@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { pinnedInstalledApplication, translocationOrigin, verifyBundleIdentity } from "../apps/service/src/bundle-tree.ts";
+import { detachTranslocations, pinnedInstalledApplication, translocationOrigin, verifyBundleIdentity } from "../apps/service/src/bundle-tree.ts";
 import { stageUpdateArchive } from "../apps/service/src/update-archive.ts";
 import { generatedZip } from "./fixtures/documents.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
@@ -73,6 +73,18 @@ test("a translocated app resolves to its original location from the nullfs mount
     assert.equal(await translocationOrigin(running, table(origin)), origin);
     assert.equal(await translocationOrigin(running, table(join(directory, "Missing", "Moguri.app"))), null);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("only the translocated views of the replaced app are detached, and one that stays is reported", async () => {
+  const mount = (id: string) => `/private/var/folders/ab/generated/T/AppTranslocation/${id}-C0AB-4A2E-80CB-FDE8F813D91D`;
+  const line = (origin: string, at: string) => `${origin} on ${at} (nullfs, local, nodev, nosuid, read-only, nobrowse, mounted by generated)\n`;
+  const root = "/Applications/Moguri.app", first = mount("A23EB23D"), second = mount("B23EB23D");
+  const table = async () => line(root, first) + line("/Applications/Other.app", mount("C23EB23D")) + line("/Users/generated/Applications/Moguri.app", mount("D23EB23D")) +
+    line(root, "/Volumes/Generated") + line(root, second);
+  const attempted: string[] = [];
+  assert.deepEqual(await detachTranslocations(root, table, async (path) => { attempted.push(path); if (path === second) throw new Error("generated busy mount"); }), [second]);
+  assert.deepEqual(attempted, [first, second]);
+  assert.deepEqual(await detachTranslocations(root, async () => { throw new Error("generated mount failure"); }, async () => { throw new Error("must not run"); }), []);
 });
 
 test("the pinned app is the original location of a translocated bundle, and stays translocated when that original doesn't verify", { skip: process.platform !== "darwin" }, async () => {
