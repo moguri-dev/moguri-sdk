@@ -10,9 +10,10 @@ import { promisify } from "node:util";
 import { ensureConnection, readConnection, restartMoguriService, stopMoguriService } from "../packages/sdk/src/node.ts";
 import { MoguriSdk, PROTOCOL_VERSION, type Connection } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { processMayExist } from "../packages/client/src/state-location.ts";
+import { processMayExist } from "../packages/client/src/process-exists.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { letOthersIn } from "./fixtures/access.ts";
 
 async function lifecycleFixture(options: {
   health?: (connection: Connection, directory: string) => Promise<void>;
@@ -341,7 +342,8 @@ test("corrupt, non-private and symlinked connection metadata cannot become permi
     try {
       await rename(path, original);
       if (kind === "symlink") await symlink(original, path);
-      else await writeFile(path, kind === "json" ? "{invalid generated JSON" : await readFile(original, "utf8"), { mode: kind === "permissions" ? 0o644 : 0o600 });
+      else await writeFile(path, kind === "json" ? "{invalid generated JSON" : await readFile(original, "utf8"), { mode: 0o600 });
+      if (kind === "permissions") letOthersIn(path, 0o644);
       await assert.rejects(() => ensureConnection({ stateDir }));
       await assert.rejects(() => stopMoguriService(stateDir, { preserveTerminals: true }));
       await assert.rejects(() => lstat(join(stateDir, "service.log")), { code: "ENOENT" });

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { accessSync, constants } from "node:fs";
+import { requestSystemAwake } from "../../../packages/client/src/windows-native.ts";
 import type { PowerStatus, Snapshot } from "../../../packages/protocol/src/index.ts";
 
 export interface PowerLease { stop(): Promise<void> }
@@ -29,7 +30,9 @@ export class NativePowerDriver implements PowerDriver {
         return this.hold(inhibit, ["--what=idle", "--who=Moguri", "--why=Agents are working", "--mode=block", "/bin/sh", "-c", HOLD_WHILE_ALIVE, "sh", String(process.pid)],
           { stdio: ["ignore", "pipe", "pipe"], env: { PATH: "/usr/bin:/bin" }, detached: true }, true, exited);
       }
-      default: return Promise.reject(new Error(`Keeping the computer awake is supported on macOS and Linux only, not on ${this.platform}. ${NOT_AWAKE}`));
+      // D08. A power request held by this process itself, so Windows drops it if the service ends for any reason.
+      case "win32": return Promise.resolve().then(() => { const release = requestSystemAwake("Moguri agents are working"); return { stop: () => Promise.resolve(release()) }; });
+      default: return Promise.reject(new Error(`Keeping the computer awake is supported on macOS, Linux and Windows only, not on ${this.platform}. ${NOT_AWAKE}`));
     }
   }
   /** `acknowledged` helpers print "held" once they own the lock and run in their own process group, which is stopped as a whole. */

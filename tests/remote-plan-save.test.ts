@@ -7,8 +7,9 @@ import { remotePlanFixture as setupPlan } from "./fixtures/remote-plan-service.t
 import { holdRemoteFrame } from "./fixtures/remote-frame-gate.ts";
 import { waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("Remote saves require the reviewed binding even when both old and new plan files are absent", { timeout: ciTime(20_000) }, async () => {
+test("Remote saves require the reviewed binding even when both old and new plan files are absent", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     await assert.rejects(() => f.sdk.plans.save(f.sessionId, "Generated missing binding.", "absent"), /binding|not supplied/i);
@@ -24,7 +25,7 @@ test("Remote saves require the reviewed binding even when both old and new plan 
   } finally { await f.close(); }
 });
 
-test("changing a Remote mapping before write authorization preserves both old and new roots", { timeout: ciTime(20_000) }, async (t) => {
+test("changing a Remote mapping before write authorization preserves both old and new roots", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     const gate = holdRemoteFrame(t, f.controller.remote, "approval");
@@ -43,7 +44,7 @@ test("changing a Remote mapping before write authorization preserves both old an
   } finally { await f.close(); }
 });
 
-test("read-only restriction before authorization cannot leave a plan effect or a synthetic steer in the queue", { timeout: ciTime(20_000) }, async (t) => {
+test("read-only restriction before authorization cannot leave a plan effect or a synthetic steer in the queue", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     const gate = holdRemoteFrame(t, f.controller.remote, "approval");
@@ -58,7 +59,7 @@ test("read-only restriction before authorization cannot leave a plan effect or a
   } finally { await f.close(); }
 });
 
-test("exact Remote save stop before authorization is stopped without a file effect", { timeout: ciTime(20_000) }, async (t) => {
+test("exact Remote save stop before authorization is stopped without a file effect", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     const gate = holdRemoteFrame(t, f.controller.remote, "approval");
@@ -74,7 +75,7 @@ test("exact Remote save stop before authorization is stopped without a file effe
   } finally { await f.close(); }
 });
 
-test("stop after actual Remote bytes were written is partial and retains the original-boundary artifact", { timeout: ciTime(20_000) }, async (t) => {
+test("stop after actual Remote bytes were written is partial and retains the original-boundary artifact", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     const gate = holdRemoteFrame(t, f.controller.remote, "user-plan.complete");
@@ -93,7 +94,7 @@ test("stop after actual Remote bytes were written is partial and retains the ori
   } finally { await f.close(); }
 });
 
-test("a failed exact result acknowledgement is reconciled without another write or a successful save claim", { timeout: ciTime(20_000) }, async (t) => {
+test("a failed exact result acknowledgement is reconciled without another write or a successful save claim", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     const commit = f.service.store.commit.bind(f.service.store);
@@ -120,7 +121,7 @@ test("a failed exact result acknowledgement is reconciled without another write 
   } finally { await f.close(); }
 });
 
-test("an old completed save stop cannot cancel a newer exact Remote plan operation", { timeout: ciTime(20_000) }, async (t) => {
+test("an old completed save stop cannot cancel a newer exact Remote plan operation", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     await f.sdk.plans.save(f.sessionId, "Generated first complete save.\n", "absent", f.bindingDigest);
@@ -137,7 +138,7 @@ test("an old completed save stop cannot cancel a newer exact Remote plan operati
   } finally { await f.close(); }
 });
 
-test("the shared plan save creates exact Remote bytes and an independent boundary-bound artifact without a model or Local fallback", { timeout: ciTime(20_000) }, async () => {
+test("the shared plan save creates exact Remote bytes and an independent boundary-bound artifact without a model or Local fallback", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     const before = await f.sdk.plans.read(f.sessionId), text = "Generated explicit Remote user plan.\n";
@@ -162,7 +163,7 @@ test("the shared plan save creates exact Remote bytes and an independent boundar
   } finally { await f.close(); }
 });
 
-test("a stale Remote plan digest preserves actual changed bytes and never reports a saved artifact", { timeout: ciTime(20_000) }, async () => {
+test("a stale Remote plan digest preserves actual changed bytes and never reports a saved artifact", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     const base = await f.sdk.plans.read(f.sessionId);
@@ -179,7 +180,7 @@ test("a stale Remote plan digest preserves actual changed bytes and never report
   } finally { await f.close(); }
 });
 
-test("question-only mode and denied/read-only Remote plan folders cannot be bypassed by manual saves", { timeout: ciTime(20_000) }, async () => {
+test("question-only mode and denied/read-only Remote plan folders cannot be bypassed by manual saves", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     await f.sdk.sessions.mode(f.sessionId, "read-only");
@@ -196,7 +197,7 @@ test("question-only mode and denied/read-only Remote plan folders cannot be bypa
   } finally { await f.close(); }
 });
 
-test("identical Remote plan command IDs return the same artifact and cannot launch a second write", { timeout: ciTime(20_000) }, async () => {
+test("identical Remote plan command IDs return the same artifact and cannot launch a second write", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     const command = envelope({ type: "plan.save", sessionId: f.sessionId, text: "Generated idempotent Remote plan.\n", expectedDigest: "absent", expectedBinding: f.bindingDigest });
@@ -209,7 +210,7 @@ test("identical Remote plan command IDs return the same artifact and cannot laun
   } finally { await f.close(); }
 });
 
-test("shared plan slash saves preserve exact spaces, tabs and newlines rather than normalizing JSON content", { timeout: ciTime(20_000) }, async () => {
+test("shared plan slash saves preserve exact spaces, tabs and newlines rather than normalizing JSON content", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     const text = "Generated  two spaces.\n\tGenerated indented line.\n";
@@ -221,7 +222,7 @@ test("shared plan slash saves preserve exact spaces, tabs and newlines rather th
   } finally { await f.close(); }
 });
 
-test("the exact 128-KiB plan byte bound survives JSON escaping in the typed Remote result", { timeout: ciTime(20_000) }, async () => {
+test("the exact 128-KiB plan byte bound survives JSON escaping in the typed Remote result", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     const text = "\n".repeat(128 * 1024);
@@ -235,7 +236,7 @@ test("the exact 128-KiB plan byte bound survives JSON escaping in the typed Remo
   } finally { await f.close(); }
 });
 
-test("a retained-artifact commit failure after Remote bytes were written stays partial and cannot replay its command", { timeout: ciTime(20_000) }, async (t) => {
+test("a retained-artifact commit failure after Remote bytes were written stays partial and cannot replay its command", { ...remoteHost, timeout: ciTime(20_000) }, async (t) => {
   const f = await setupPlan();
   try {
     const commit = f.service.store.commit.bind(f.service.store);

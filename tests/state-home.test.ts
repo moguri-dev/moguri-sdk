@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { defaultStateHome, stateLocationDirectory } from "../packages/client/src/state-location.ts";
 import { stateDirectory } from "../packages/client/src/node.ts";
+import { posixPaths } from "./fixtures/windows.ts";
 
-test("default state lives in Application Support on macOS and under XDG_STATE_HOME on Linux", () => {
+test("default state lives in Application Support on macOS and under XDG_STATE_HOME on Linux", posixPaths, () => {
   const home = homedir();
   assert.equal(defaultStateHome({ mac: "Moguri", xdg: "moguri" }, "darwin", { XDG_STATE_HOME: "/generated/xdg-state" }), join(home, "Library", "Application Support", "Moguri"));
   assert.equal(defaultStateHome({ mac: "Moguri", xdg: "moguri" }, "linux", {}), join(home, ".local", "state", "moguri"));
@@ -17,7 +18,7 @@ test("default state lives in Application Support on macOS and under XDG_STATE_HO
   }
 });
 
-test("the service and its locator resolve the same XDG base, and explicit overrides still win", { skip: process.platform === "darwin" && "XDG_STATE_HOME does not apply on macOS." }, (t) => {
+test("the service and its locator resolve the same XDG base, and explicit overrides still win", { skip: process.platform !== "linux" && "XDG_STATE_HOME applies on Linux only." }, (t) => {
   const saved = { ...process.env };
   t.after(() => { for (const key of ["XDG_STATE_HOME", "MOGURI_STATE_DIR", "MOGURI_STATE_DIR_EXPLICIT", "MOGURI_LOCATION_DIR"]) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } });
   delete process.env.MOGURI_STATE_DIR; delete process.env.MOGURI_STATE_DIR_EXPLICIT; delete process.env.MOGURI_LOCATION_DIR;

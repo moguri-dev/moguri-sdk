@@ -1,11 +1,13 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { PhoneGatewayOptions } from "../apps/service/src/phone-gateway.ts";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import type { PreparedModel, ProviderAdapter } from "../apps/service/src/provider.ts";
 import { startService } from "../apps/service/src/server.ts";
+import type { EventStore } from "../apps/service/src/store.ts";
+import { GLOBAL_PROFILE_ID, type StoredEvent } from "../packages/protocol/src/index.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { isRecord, MoguriError, type ProviderState, type Session } from "../packages/protocol/src/index.ts";
 import { runProgram } from "../apps/service/src/program.ts";
@@ -19,6 +21,7 @@ import { legacySessionControlsJournal } from "./fixtures/legacy-session-controls
 import { legacyCheckpointJournal } from "./fixtures/legacy-checkpoint-journal.ts";
 import type { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 export const GENERATED_RETENTION_KEY = Buffer.alloc(32, 0x67);
 export async function admitGeneratedSkill(sdk: MoguriSdk, sessionId: string, skillId: string, expectedDigest: string) {
   const { inspection } = await sdk.skills.inspect(sessionId, skillId, expectedDigest);
@@ -280,7 +283,7 @@ export async function setupFixture(options: GeneratedProviderOptions & { workerP
       try { await release(); } catch (error) { failures.push(error); }
     }
     if (failures.length) throw new AggregateError(failures, `Generated fixture cleanup is unconfirmed; retained ${directory}.`);
-    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeGenerated(directory);
   })();
   try {
     await Promise.all([mkdir(project), mkdir(home)]);
@@ -347,4 +350,10 @@ export async function setupFixture(options: GeneratedProviderOptions & { workerP
     try { await close(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Generated fixture setup and owned cleanup both failed."); }
     throw error;
   }
+}
+
+/** The events every profile shares. They are read through a store of their own, which has to be closed: Windows does not remove an open file. */
+export function globalEvents(store: EventStore): StoredEvent[] {
+  const global = store.view(GLOBAL_PROFILE_ID);
+  try { return global.events(); } finally { global.close(); }
 }

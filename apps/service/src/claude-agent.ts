@@ -1,12 +1,17 @@
 import { spawn } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
-import { constants, realpathSync } from "node:fs";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { constants } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
 import {
   CLAUDE_AGENT_MODELS, CLAUDE_AGENT_PROVIDER_ID, claudeAgentModelInfo, defaultClaudeAgentSettings, isRecord, MoguriError,
   type AgentAuthMethod, type ClaudeAgentSettings, type ModelOffering, type ModelProvider, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
+import { findWindowsProgram, hostProgram } from "./windows-programs.ts";
+import { environmentValue, hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface ClaudeAgentOptions {
   /** Absolute executable used instead of discovery. Generated fixtures use this; product users set it in Settings. */
@@ -30,9 +35,9 @@ export function defaultInstallLocations(home = homedir()): string[] {
 }
 /** Only the user's own shell variables and the harness's documented auth/config variables reach it; Moguri's control-plane secrets never do. */
 export function harnessEnvironment(base: NodeJS.ProcessEnv, executable: string, allowed: RegExp): Record<string, string> {
-  const environment: Record<string, string> = {};
+  const environment: Record<string, string> = hostSessionVariables(base);
   for (const [key, value] of Object.entries(base)) if (value !== undefined && (basics.includes(key) || allowed.test(key))) environment[key] = value;
-  const directories = [resolve(executable, ".."), "/opt/homebrew/bin", "/usr/local/bin", join(base.HOME ?? homedir(), ".local", "bin"), ...(base.PATH ?? "/usr/bin:/bin").split(delimiter)];
+  const directories = [resolve(executable, ".."), ...(process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"]), join(base.HOME ?? homedir(), ".local", "bin"), ...(environmentValue(base, "PATH") ?? "/usr/bin:/bin").split(delimiter)];
   environment.PATH = [...new Set(directories.filter(Boolean))].join(delimiter);
   environment.HOME ??= homedir();
   // The desktop starts the service with only PATH and HOME. Harnesses that keep sign-in in the macOS
@@ -56,11 +61,20 @@ export async function executableFile(path: string): Promise<string | null> {
 export async function resolveClaudeExecutable(settings: ClaudeAgentSettings, options: ClaudeAgentOptions = {}, environment: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   return resolveHarnessExecutable("claude", options.executable ?? settings.executablePath, options.installLocations ?? defaultInstallLocations(environment.HOME ?? homedir()), environment);
 }
+/** The same folders on Windows, plus where npm puts global commands. A path without a drive letter means the current drive, which nobody vouches for. */
+function windowsInstallFolders(locations: string[], environment: NodeJS.ProcessEnv): string[] {
+  const roaming = environmentValue(environment, "APPDATA");
+  return [...new Set([...locations.map((path) => dirname(path)), ...(roaming ? [join(roaming, "npm")] : [])])].filter((path) => /^[a-z]:\\/i.test(path));
+}
 /** An explicit absolute path wins; otherwise PATH, then the harness's documented install locations. Never a shell lookup. */
 export async function resolveHarnessExecutable(name: string, explicit: string | null | undefined, installLocations: string[], environment: NodeJS.ProcessEnv): Promise<string | null> {
   if (explicit) {
     if (!isAbsolute(explicit)) throw new MoguriError("agent_harness_path", "Set an absolute executable path. No relative or shell lookup was attempted.", 400);
     return executableFile(explicit);
+  }
+  if (process.platform === "win32") {
+    const found = findWindowsProgram(name, environment) ?? findWindowsProgram(name, { PATH: windowsInstallFolders(installLocations, environment).join(delimiter), PATHEXT: ".EXE;.CMD" });
+    return found && executableFile(found);
   }
   const candidates = [...(environment.PATH ?? "").split(delimiter).filter((entry) => isAbsolute(entry)).map((entry) => join(entry, name)), ...installLocations];
   for (const candidate of candidates) {
@@ -71,12 +85,11 @@ export async function resolveHarnessExecutable(name: string, explicit: string | 
 }
 export async function runClaudeProbe(executable: string, args: string[], environment: Record<string, string>, signal: AbortSignal, timeoutMs = 10_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
   signal.throwIfAborted();
-  const child = spawn(executable, args, { cwd: environment.HOME, env: environment, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+  const program = hostProgram(executable, args);
+  const child = ownChild(spawn(program.command, program.args, { cwd: environment.HOME, env: environment, ...OWNED_SPAWN, stdio: ["ignore", "pipe", "pipe"], windowsVerbatimArguments: program.windowsVerbatimArguments }));
   let stdout = "", stderr = "", stopped = false;
   const kill = (name: NodeJS.Signals) => {
-    if (!child.pid) return;
-    try { if (process.platform === "win32") child.kill(name); else process.kill(-child.pid, name); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) console.error("Claude Code probe cleanup unconfirmed."); }
+    if (child.pid && signalTree(child.pid, name) === "unconfirmed") console.error("Claude Code probe cleanup unconfirmed.");
   };
   const stop = () => { if (stopped) return; stopped = true; kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 1500).unref(); };
   const timer = setTimeout(stop, timeoutMs);
@@ -218,7 +231,7 @@ export function claudePolicyCall(call: ToolCall, root: string): ToolCall {
 export const claudeEditTool = (name: string) => editTools.has(name);
 
 const nativeSessionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const canonical = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+const canonical = (path: string) => { try { return canonicalPathSync(path); } catch { return path; } };
 /** Claude Code names a project folder after its working directory with every non-alphanumeric character replaced. */
 const projectSlug = (root: string) => root.replace(/[^a-zA-Z0-9]/g, "-");
 /** The exact folders where Claude Code writes this native session's own background task output and spilled tool results. */

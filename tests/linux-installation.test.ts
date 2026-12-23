@@ -11,6 +11,7 @@ import { launchAndConfirm, performAppImageReplacement, type LaunchOutcome } from
 import { readInstallJournal, writeInstallJournal } from "../apps/service/src/update-installation.ts";
 import { reconcileInstallation } from "../apps/service/src/updates.ts";
 import type { ApplicationUpdate, UpdateInstallerIntent } from "../packages/protocol/src/index.ts";
+import { appUpdate } from "./fixtures/windows.ts";
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 const intentDigest = "c".repeat(64), deadPid = 2 ** 22 + 17;
@@ -38,7 +39,7 @@ async function installation(t: TestContext, next: string, old = "exit 0") {
   return { directory, intent, replace, reopened, journal, reconcile, database };
 }
 
-test("the new AppImage takes the old one's place and the old file stays until the new version confirms it started", async (t) => {
+test("the new AppImage takes the old one's place and the old file stays until the new version confirms it started", appUpdate, async (t) => {
   const { intent, replace, reopened, journal, reconcile } = await installation(t, "sleep 5");
   await replace({ launch: async (path) => {
     assert.equal(await fileSha512(path), intent.bundleSha512); assert.equal(await fileSha512(intent.backup), intent.oldBundleSha512);
@@ -47,7 +48,7 @@ test("the new AppImage takes the old one's place and the old file stays until th
   assert.equal((await reconcile("1.1.0")).status, "completed"); assert.deepEqual(reopened, []); assert.equal((await journal()).state, "started");
 });
 
-test("a new version that fails to start is rolled back and the old one reopens", async (t) => {
+test("a new version that fails to start is rolled back and the old one reopens", appUpdate, async (t) => {
   const { directory, intent, replace, reopened, journal, reconcile } = await installation(t, "exit 3");
   await replace();
   assert.equal(await fileSha512(intent.destination), intent.oldBundleSha512); assert.equal(await exists(intent.backup), false); assert.deepEqual(reopened, [intent.oldBundleSha512]);
@@ -56,45 +57,45 @@ test("a new version that fails to start is rolled back and the old one reopens",
   const outcome = await reconcile("1.0.0"); assert.equal(outcome.status, "failed"); assert.equal(outcome.rolledBack, true); assert.match(outcome.diagnostic!, /try it again/);
 });
 
-test("a file that can't be executed at all is rolled back too", async (t) => {
+test("a file that can't be executed at all is rolled back too", appUpdate, async (t) => {
   const { intent, replace, journal } = await installation(t, "exit 0"); await chmod(intent.candidate, 0o600);
   await replace(); assert.equal((await journal()).state, "rolled_back"); assert.equal(await fileSha512(intent.destination), intent.oldBundleSha512);
 });
 
-test("the old version is not put back once the new one has migrated the data", async (t) => {
+test("the old version is not put back once the new one has migrated the data", appUpdate, async (t) => {
   const { intent, replace, reopened, journal, database } = await installation(t, "exit 3");
   await replace({ launch: async () => { const db = new DatabaseSync(database); db.exec("PRAGMA user_version=138"); db.close(); return { status: "failed", reason: "generated" }; } });
   assert.equal((await journal()).state, "installed"); assert.match((await journal()).diagnostic!, /already updated your data.*previous\.AppImage/);
   assert.equal(await fileSha512(intent.destination), intent.bundleSha512); assert.equal(await fileSha512(intent.backup), intent.oldBundleSha512); assert.deepEqual(reopened, []);
 });
 
-test("a start nobody confirmed keeps both versions and rolls nothing back", async (t) => {
+test("a start nobody confirmed keeps both versions and rolls nothing back", appUpdate, async (t) => {
   const { intent, replace, reopened } = await installation(t, "exit 0"); await replace();
   assert.equal(await fileSha512(intent.destination), intent.bundleSha512); assert.equal(await exists(intent.backup), true); assert.deepEqual(reopened, []);
 });
 
-test("an interruption before the swap leaves the old AppImage in place, reopens it and doesn't block later updates", async (t) => {
+test("an interruption before the swap leaves the old AppImage in place, reopens it and doesn't block later updates", appUpdate, async (t) => {
   const { intent, replace, reopened, journal, reconcile } = await installation(t, "exit 0");
   await assert.rejects(replace({ afterBackup: async () => { throw new Error("Generated interruption."); } }), /Generated interruption/);
   assert.equal(await fileSha512(intent.destination), intent.oldBundleSha512); assert.deepEqual(reopened, [intent.oldBundleSha512]); assert.equal((await journal()).state, "partial");
   assert.equal((await reconcile("1.0.0")).status, "failed");
 });
 
-test("a power loss right after the swap is settled by the version that runs next", async (t) => {
+test("a power loss right after the swap is settled by the version that runs next", appUpdate, async (t) => {
   const { intent, reconcile } = await installation(t, "exit 0");
   await writeInstallJournal(intent.journal, { schemaVersion: 1, id: intent.id, intentDigest, state: "replacing", diagnostic: null });
   await link(intent.destination, intent.backup); await rm(intent.destination); await link(intent.candidate, intent.destination);
   assert.equal((await reconcile("1.1.0")).status, "completed");
 });
 
-test("an AppImage or download that changed after the review is not touched", async (t) => {
+test("an AppImage or download that changed after the review is not touched", appUpdate, async (t) => {
   for (const which of ["destination", "candidate"] as const) {
     const { intent, replace, journal } = await installation(t, "exit 0"); await writeFile(intent[which], "generated change"); const before = await fileSha512(intent.destination);
     await assert.rejects(replace(), /changed after it was checked/); assert.equal(await fileSha512(intent.destination), before); assert.equal(await exists(intent.backup), false); assert.equal((await journal()).state, "partial");
   }
 });
 
-test("the packaged Linux app is recognized by where its own runtime lives, not by APPIMAGE alone", async (t) => {
+test("the packaged Linux app is recognized by where its own runtime lives, not by APPIMAGE alone", appUpdate, async (t) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-linux-app-"))); t.after(() => rm(directory, { recursive: true, force: true }));
   const mount = join(directory, "mount"), root = join(mount, "opt/Moguri"), app = join(root, "resources/app"), execPath = join(app, "node_modules/node/bin/node"), appImage = join(directory, "Moguri.AppImage"), dpkgList = join(directory, "moguri.list");
   await mkdir(join(app, "node_modules/node/bin"), { recursive: true }); await writeFile(execPath, ""); await writeFile(appImage, "");

@@ -9,6 +9,7 @@ import { LocalDictation, NEMOTRON_MODEL, type SpeechOptions } from "../apps/serv
 import { defaultSettings } from "../packages/protocol/src/platform.ts";
 import { waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { speechRuntime } from "./fixtures/windows.ts";
 
 const weights = Buffer.from("generated recognizer weights");
 async function recognizer(extra: string[] = [], options: Pick<SpeechOptions, "finalizationTimeoutMs"> = {}) {
@@ -48,7 +49,7 @@ test("stopping during model verification cannot start microphone capture afterwa
     await assert.rejects(access(fixture.marker), { code: "ENOENT" });
   } finally { await fixture.close(); }
 });
-test("a user stop finalizes only the owned local recording", async () => {
+test("a user stop finalizes only the owned local recording", speechRuntime, async () => {
   const fixture = await recognizer();
   try {
     const capture = fixture.capture("generated-finalize");
@@ -73,7 +74,7 @@ test("unconfirmed microphone output cannot become a successful transcript", asyn
     await assert.rejects(fixture.capture("generated-unconfirmed"), /microphone readiness/);
   } finally { await fixture.close(); }
 });
-test("graceful stop drains a slow final transcript instead of applying the cancellation kill deadline", { timeout: ciTime(12_000) }, async () => {
+test("graceful stop drains a slow final transcript instead of applying the cancellation kill deadline", { ...speechRuntime, timeout: ciTime(12_000) }, async () => {
   const fixture = await recognizer(["--finalize-delay", "3400"]);
   try {
     const capture = fixture.capture("generated-slow-finalize");
@@ -82,7 +83,7 @@ test("graceful stop drains a slow final transcript instead of applying the cance
     assert.equal((await capture).text, "Generated local dictation.");
   } finally { await fixture.close(); }
 });
-test("slow native finalization is not killed after three seconds or interrupted by another stop", { timeout: ciTime(10_000) }, async () => {
+test("slow native finalization is not killed after three seconds or interrupted by another stop", { ...speechRuntime, timeout: ciTime(10_000) }, async () => {
   const fixture = await recognizer(["--finalize-delay", "3300"]);
   try {
     const capture = fixture.capture("generated-slow-finalize");
@@ -119,7 +120,7 @@ test("cancellation during finalization discards the transcript and stops the exa
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   } finally { await fixture.close(); }
 });
-test("a recognizer exceeding the finalization deadline fails explicitly without returning partial text", async () => {
+test("a recognizer exceeding the finalization deadline fails explicitly without returning partial text", speechRuntime, async () => {
   const fixture = await recognizer(["--finalize-delay", "1000"], { finalizationTimeoutMs: 50 });
   try {
     const capture = fixture.capture("generated-finalization-deadline");
@@ -136,7 +137,7 @@ test("failed recognition exposes its bounded runtime diagnostic rather than losi
     await assert.rejects(fixture.capture("generated-audio-error"), /Generated recognizer could not initialize the audio device/);
   } finally { await fixture.close(); }
 });
-test("native speech failure retains the actual signal and actionable stderr instead of an anonymous signal", async () => {
+test("native speech failure retains the actual signal and actionable stderr instead of an anonymous signal", speechRuntime, async () => {
   const fixture = await recognizer(["--exit-signal", "SIGTERM"]);
   try {
     await assert.rejects(fixture.voice.transcribe("generated-native-signal", "microphone", defaultSettings().voice, new AbortController().signal),

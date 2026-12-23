@@ -8,6 +8,7 @@ import { factoryControls, projectEvents, PROTOCOL_VERSION, type Snapshot } from 
 import { waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { linuxQualification } from "./fixtures/linux-qualification.ts";
+import { posixSignals } from "./fixtures/windows.ts";
 
 function snapshot(): Snapshot {
   const store = new EventStore(":memory:");
@@ -81,7 +82,7 @@ test("native driver binds the actual owning service PID and only stops its gener
   assert.equal(unexpected, 0);
 });
 
-test("the Linux driver holds a logind idle lock for the owning service PID, and reports a refusal or a missing helper", async () => {
+test("the Linux driver holds a logind idle lock for the owning service PID, and reports a refusal or a missing helper", posixSignals, async () => {
   let invocation: { command: string; args: readonly string[]; detached: unknown } | undefined, unexpected = 0;
   const helper = (script: string) => new NativePowerDriver("linux", (command, args, options) => {
     invocation = { command, args, detached: options.detached };
@@ -101,7 +102,7 @@ test("the Linux driver holds a logind idle lock for the owning service PID, and 
 });
 
 test("hosts with no idle-sleep port report why instead of pretending", async () => {
-  await assert.rejects(() => new NativePowerDriver("win32").start(() => {}), /Keeping the computer awake is supported on macOS and Linux only, not on win32\. Nothing is keeping this computer awake/);
+  await assert.rejects(() => new NativePowerDriver("freebsd").start(() => {}), /Keeping the computer awake is supported on macOS, Linux and Windows only, not on freebsd\. Nothing is keeping this computer awake/);
 });
 
 test("a real logind idle lock is taken for the service and released with no helper left behind", { ...linuxQualification("systemd-logind and systemd-inhibit"), timeout: ciTime(30_000) }, async (t) => {

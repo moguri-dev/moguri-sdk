@@ -1,11 +1,13 @@
+import { spawn } from "node:child_process";
 import * as pty from "node-pty";
 import { setTimeout as sleep } from "node:timers/promises";
-import { MAX_TEXT, MoguriError } from "../../../packages/protocol/src/core.ts";
+import { MAX_TEXT } from "../../../packages/protocol/src/core.ts";
 import { stripVTControlCharacters } from "node:util";
 import { performance } from "node:perf_hooks";
 import { textFilePage } from "./files.ts";
 import { randomUUID } from "node:crypto";
-import { COMMAND_MARK, stopMarked } from "./process-tree.ts";
+import { COMMAND_MARK, hasSurvivors, OWNED_SPAWN, ownChild, stopGroup, stopMarked } from "./process-tree.ts";
+import { bashFromInput, gitBashEnvironment, requireGitBash } from "./windows-programs.ts";
 
 export function commandTail(text: string, maximum = MAX_TEXT): string {
   const bytes = Buffer.from(text);
@@ -14,34 +16,32 @@ export function commandTail(text: string, maximum = MAX_TEXT): string {
   return bytes.subarray(start).toString("utf8");
 }
 
-function signalGroup(pid: number, signal: NodeJS.Signals | 0): "present" | "absent" | "unconfirmed" {
-  try { process.kill(-pid, signal); return "present"; } catch (error) {
-    if (error instanceof Error && "code" in error) {
-      if (error.code === "ESRCH") return "absent";
-      if (error.code === "EPERM") return "unconfirmed";
-    }
-    throw error;
-  }
+interface CommandShell { pid: number; onData(listener: (text: string) => void): void; exited: Promise<{ exitCode: number; signal?: number }>; drained(): Promise<void> }
+function posixShell(root: string, command: string, environment: Record<string, string>): CommandShell {
+  const terminal = pty.spawn("/bin/sh", ["-c", command], { cwd: root, cols: 120, rows: 30,
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1", ...environment } });
+  return { pid: terminal.pid, onData: (listener) => { terminal.onData(listener); }, exited: new Promise((resolve) => terminal.onExit(resolve)), drained: () => Promise.resolve() };
 }
-export const groupExists = (pid: number) => signalGroup(pid, 0) !== "absent";
-export async function stopGroup(pid: number): Promise<boolean> {
-  if (!Number.isInteger(pid) || pid <= 1) throw new MoguriError("process_ownership", "An owned process group must have a PID greater than one.");
-  if (signalGroup(pid, "SIGTERM") === "absent") return true;
-  // macOS can transiently return EPERM while an owned group exits. Only ESRCH confirms cleanup.
-  for (let i = 0; i < 10 && groupExists(pid); i++) await sleep(30);
-  if (groupExists(pid) && signalGroup(pid, "SIGKILL") === "absent") return true;
-  for (let i = 0; i < 20 && groupExists(pid); i++) await sleep(30);
-  return !groupExists(pid);
+/** Git Bash over pipes. A pseudoconsole would redraw the output as screen updates, so on Windows a command has no terminal. */
+async function gitBashShell(root: string, command: string, environment: Record<string, string>): Promise<CommandShell> {
+  const bash = requireGitBash(), launch = bashFromInput(bash, `exec 2>&1; ${command}`);
+  const child = ownChild(spawn(launch.command, launch.args, { cwd: root, ...OWNED_SPAWN, stdio: ["pipe", "pipe", "pipe"],
+    env: { HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1", ...environment,
+      ...gitBashEnvironment(bash, { ...process.env, ...(environment.PATH ? { PATH: environment.PATH } : {}) }) } }));
+  const exited = new Promise<{ exitCode: number }>((resolve) => child.once("exit", (code) => resolve({ exitCode: code ?? 1 }))), closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+  child.stdin.on("error", (error: NodeJS.ErrnoException) => { if (!["EPIPE", "EOF"].includes(error.code ?? "")) console.error("Command input failed:", error.code); });
+  child.stdin.end(launch.input);
+  return { pid: child.pid!, exited, drained: () => Promise.race([closed, sleep(1000, undefined, { ref: false })]),
+    onData: (listener) => { for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", listener); } };
 }
 export async function runCommand(root: string, command: string, timeoutMs: number, signal: AbortSignal, output: (text: string) => void, started: (pid: number) => void, environment: Record<string, string> = {}) {
   signal.throwIfAborted();
   const beginning = performance.now();
   // Linux can find descendants that left the process group by the mark they inherit; macOS has no equivalent of /proc/<pid>/environ.
   const mark = process.platform === "linux" ? randomUUID() : undefined;
-  const terminal = pty.spawn("/bin/sh", ["-c", command], {
-    cwd: root, cols: 120, rows: 30,
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, TERM: "dumb", LANG: "en_US.UTF-8", NO_COLOR: "1", ...environment, ...(mark ? { [COMMAND_MARK]: mark } : {}) },
-  });
+  const marked = { ...environment, ...(mark ? { [COMMAND_MARK]: mark } : {}) };
+  const terminal = process.platform === "win32" ? await gitBashShell(root, command, marked) : posixShell(root, command, marked);
   started(terminal.pid);
   let text = "";
   let clipped = false;
@@ -63,9 +63,10 @@ export async function runCommand(root: string, command: string, timeoutMs: numbe
   const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
   try {
     if (signal.aborted) stop();
-    const exit = await new Promise<{ exitCode: number; signal?: number }>((resolve) => terminal.onExit(resolve));
-    const hadBackgroundSurvivors = !stopped && signalGroup(terminal.pid, 0) === "present";
+    const exit = await terminal.exited;
+    const hadBackgroundSurvivors = !stopped && await hasSurvivors(terminal.pid);
     const groupClean = stopped ? await stopped : await stopGroup(terminal.pid);
+    await terminal.drained();
     const cancelled = signal.aborted || timedOut;
     // A stopped or timed-out command must leave nothing running. A command that finished keeps the same rule as on macOS: its group.
     const detached = mark && cancelled ? await stopMarked(mark) : { stopped: 0, clean: true };

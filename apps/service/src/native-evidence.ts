@@ -1,8 +1,8 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { join, isAbsolute } from "node:path";
 import { isRecord, MoguriError } from "../../../packages/protocol/src/index.ts";
+import { isUserPrivate, openNoFollow } from "../../../packages/client/src/private-files.ts";
 
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const hex = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -137,15 +137,15 @@ function manifest(value: unknown): { id: string; entries: Entry[] } {
 
 async function privateDirectory(path: string): Promise<string> {
   const actual = await realpath(path), metadata = await lstat(path);
-  if (actual !== path || !metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077) fail("Native evidence directory is not canonical, private and user-owned.");
+  if (actual !== path || !metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(path, metadata)) fail("Native evidence directory is not canonical, private and user-owned.");
   return actual;
 }
 async function bytes(path: string, limit: number): Promise<Buffer> {
   if (await realpath(path) !== path) return fail("Native evidence cannot follow a filesystem alias.");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openNoFollow(path);
   try {
     const metadata = await file.stat();
-    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o022 || metadata.size > limit) return fail("Native evidence file is not regular, owned and bounded.");
+    if (!metadata.isFile() || !isUserPrivate(path, metadata, "read") || metadata.size > limit) return fail("Native evidence file is not regular, owned and bounded.");
     const chunks: Buffer[] = []; let total = 0;
     while (true) {
       const chunk = Buffer.alloc(Math.min(64 * 1024, limit + 1 - total)), read = await file.read(chunk, 0, chunk.length, null);

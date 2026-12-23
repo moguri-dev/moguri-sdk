@@ -17,7 +17,7 @@ function scripted(request: Record<string, unknown>) {
   if (latest.some((message) => message.role === "tool")) return { text: `Generated tool result: ${text}` };
   const call = /CALL (\w+) (\{.*\})/.exec(text);
   if (call) return { tool: { name: call[1]!, args: JSON.parse(call[2]!) as Record<string, unknown> } };
-  if (/HOLD/.test(text)) return { tool: { name: "run_command", args: { command: "sleep 3", timeoutMs: 10000 } } };
+  if (/HOLD/.test(text)) return { tool: { name: "run_command", args: { command: `sleep ${ciTime(3)}`, timeoutMs: ciTime(10_000) } } };
   return { text: "Generated reply." };
 }
 type Service = Awaited<ReturnType<typeof setupFixture>>["service"];
@@ -95,7 +95,7 @@ test("an orchestrator reads its group's chats and sends them work, and nothing b
     const started = fixture.service.controller.events(0).filter((event) => event.event_type === "turn.started" && event.session_id === worker).at(-1)!;
     assert.equal(started.turn_id, turnId, "the steer joins the running turn instead of starting another");
     assert.ok(steered.messages.some((message) => message.turnId === turnId && message.text.startsWith("Delegated by") && message.text.endsWith("Generated steered task.")));
-    assert.ok(fixture.requests.some((request) => /sleep 3[\s\S]*delegated-session-task[\s\S]*Generated steered task/.test(JSON.stringify(request.messages))), "the model got it in the same turn");
+    assert.ok(fixture.requests.some((request) => /sleep \d+[\s\S]*delegated-session-task[\s\S]*Generated steered task/.test(JSON.stringify(request.messages))), "the model got it in the same turn");
 
     for (const args of [{ action: "stop", targetSessionId: worker, expectedTurnId: null }, { action: "hold", targetSessionId: worker }, { action: "dispatch", targetSessionId: outside, text: "Generated task." }]) {
       const count = session(worker).messages.length + session(outside).messages.length;

@@ -20,7 +20,7 @@ It imports only `@moguri-dev/sdk` and `@moguri-dev/sdk/node`.
 
 ## Run the demo
 
-You need Node.js 26.4 or newer and Git, on macOS or Linux.
+You need Node.js 26.4 or newer and Git, on macOS, Linux or Windows (in Git Bash).
 Install the SDK and copy the starter as the
 [quick start](https://github.com/moguri-dev/moguri-sdk#quick-start) shows, then:
 

@@ -1,6 +1,7 @@
+import { requireWindowsPython } from "./windows-programs.ts";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, delimiter, join, parse } from "node:path";
 import * as cacache from "cacache";
 import { isRecord, MoguriError, type CacheReceipt, type DependencyPackage, type DependencyPlan, type Project } from "../../../packages/protocol/src/index.ts";
@@ -10,6 +11,7 @@ import { runProgram } from "./program.ts";
 import { digest } from "./store.ts";
 import { cacheUrl } from "./dependency-registries.ts";
 import { dependencyRoot, safeManifestPath } from "./dependency-manifests.ts";
+import { makePrivateDirectory, removeTree, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 type Manager = "python" | "cargo" | "go";
 export interface NativeDependencyCacheOptions {
@@ -56,7 +58,7 @@ export class NativeDependencyCache {
       goProxy: cacheUrl(this.options.nativeSources?.goProxy ?? "https://proxy.golang.org/", this.options.allowLoopback, true),
     };
   }
-  private tool(manager: Manager): string { return this.options.nativeTools?.[manager] ?? (manager === "python" ? "python3" : manager); }
+  private tool(manager: Manager): string { return this.options.nativeTools?.[manager] ?? (manager !== "python" ? manager : process.platform === "win32" ? requireWindowsPython() : "python3"); }
   private async cargoWorkingDirectory(root: string): Promise<string> {
     const directory = parse(root).root;
     for (const name of ["config", "config.toml"]) if (await lstat(join(directory, ".cargo", name)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; })) throw new MoguriError("cache_runtime", "A filesystem-root Cargo configuration prevents an isolated native cache command. Remove that ambiguity or use a qualified execution boundary; project and personal Cargo configuration is never evaluated.", 409);
@@ -64,14 +66,15 @@ export class NativeDependencyCache {
   }
   private async scratch() {
     const runtime = join(this.stateDirectory, "dependency-cache", "native-runtime");
-    await mkdir(runtime, { recursive: true, mode: 0o700 });
-    const path = await mkdtemp(join(runtime, "owned-")); await mkdir(join(path, "home"), { mode: 0o700 }); await mkdir(join(path, "scratch"), { mode: 0o700 });
+    await makePrivateDirectory(runtime, { recursive: true });
+    const path = await mkdtemp(join(runtime, "owned-")); await makePrivateDirectory(join(path, "home")); await makePrivateDirectory(join(path, "scratch"));
     return path;
   }
   private environment(root: string): NodeJS.ProcessEnv {
     return { PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: join(root, "home"), TMPDIR: join(root, "scratch"),
+      ...(process.platform === "win32" ? { USERPROFILE: join(root, "home"), TEMP: join(root, "scratch"), TMP: join(root, "scratch"), APPDATA: join(root, "config"), LOCALAPPDATA: join(root, "cache") } : {}),
       XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"), XDG_DATA_HOME: join(root, "data"), NO_COLOR: "1",
-      PIP_CONFIG_FILE: "/dev/null", PIP_DISABLE_PIP_VERSION_CHECK: "1", PIP_NO_INPUT: "1",
+      PIP_CONFIG_FILE: process.platform === "win32" ? "nul" : "/dev/null", PIP_DISABLE_PIP_VERSION_CHECK: "1", PIP_NO_INPUT: "1",
       GOENV: "off", GOWORK: "off", GOTOOLCHAIN: "local", GOTELEMETRY: "off", GOFLAGS: "", GOPATH: join(root, "gopath"), GOCACHE: join(root, "go-build-cache"),
       GOSUMDB: "off", GOPRIVATE: "", GONOPROXY: "", GONOSUMDB: "", GOVCS: "*:off",
       CARGO_HOME: join(root, "cargo-home"), CARGO_NET_GIT_FETCH_WITH_CLI: "false", CARGO_NET_OFFLINE: "true" };
@@ -82,7 +85,7 @@ export class NativeDependencyCache {
       try { await runProgram(this.tool("go"), ["clean", "-modcache"], { cwd: root, env: { ...this.environment(root), GOMODCACHE: moduleCache }, signal: AbortSignal.timeout(10_000), label: "Owned Go cache cleanup" }); }
       catch { throw new MoguriError("cache_cleanup_partial", "The owned native cache could not be cleaned. It remains in private staging; no automatic execution or cleanup fallback was attempted.", 409); }
     }
-    await rm(root, { recursive: true, force: true });
+    await removeTree(root);
   }
   private async file(project: Project, path: string): Promise<{ path: string; text: string; digest: string }> {
     await safeManifestPath(project.path, path); return { ...await readProjectFile(project.path, path, 4 * 1024 * 1024), path };
@@ -298,7 +301,7 @@ export class NativeDependencyCache {
         progress(`Prepared ${resolutions.size}/${plan.packages.length} exact ${manager} dependency sources; executable builds remain blocked.`);
       }
       for (const file of input.files) if (manager !== "python" || file === input.files.at(-1)) await writeFile(join(root, file.path), file.text, { mode: 0o600 });
-      await mkdir(nativeCache, { mode: 0o700 });
+      await makePrivateDirectory(nativeCache);
       if (manager === "python") {
         const wheels = join(root, "verified-wheels"); await mkdir(wheels);
         await mkdir(join(nativeCache, "wheels"));
@@ -379,17 +382,17 @@ export class NativeDependencyCache {
       await guard?.(); signal.throwIfAborted();
       for (const artifact of artifacts.values()) { signal.throwIfAborted(); await cacache.put(this.content, this.artifactKey(artifact), artifact.bytes!, { integrity: `sha512-${createHash("sha512").update(artifact.bytes!).digest("base64")}`, metadata: { source: artifact.url, originalIntegrity: artifact.pin } }); }
       for (const [key, resolution] of resolutions) { signal.throwIfAborted(); await cacache.put(this.content, key, JSON.stringify(resolution.map(({ bytes: _bytes, ...artifact }) => artifact)), { algorithms: ["sha512"] }); }
-      const destination = plan.cachePath!, parent = dirname(destination); await mkdir(parent, { recursive: true, mode: 0o700 });
+      const destination = plan.cachePath!, parent = dirname(destination); await makePrivateDirectory(parent, { recursive: true });
       await writeFile(join(nativeCache, "reviewed-plan.json"), JSON.stringify({ digest: expected, manager, lockDigest: plan.lockDigest, scripts: "blocked" }), { mode: 0o600 });
       await publishNativeCache(destination, signal, async () => {
         const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
         if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new MoguriError("cache_target", "The native cache publication target is not a regular owned directory.");
         const backup = `${destination}.previous-${digest(root).slice(0, 12)}`;
         signal.throwIfAborted(); await guard?.();
-        if (existing) await rename(destination, backup);
-        try { await rename(nativeCache, destination); }
-        catch (error) { if (existing) await rename(backup, destination).catch(() => { throw new MoguriError("cache_partial", "The previous native cache remains protected at its .previous path; restoration is unconfirmed.", 409); }); throw error; }
-        if (existing) await rm(backup, { recursive: true, force: true });
+        if (existing) await replaceFile(destination, backup);
+        try { await replaceFile(nativeCache, destination); }
+        catch (error) { if (existing) await replaceFile(backup, destination).catch(() => { throw new MoguriError("cache_partial", "The previous native cache remains protected at its .previous path; restoration is unconfirmed.", 409); }); throw error; }
+        if (existing) await removeTree(backup);
       });
       return { projectId: project.id, manager, digest: expected, lockDigest: plan.lockDigest, checkedAt: new Date().toISOString(), packages: plan.packages.length, reused, downloadedBytes, scripts: "blocked" };
     } finally { await this.cleanup(root); }

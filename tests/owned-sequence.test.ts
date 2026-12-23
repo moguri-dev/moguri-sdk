@@ -262,7 +262,7 @@ test("failed atomic stop-intent journals still cancel actual inference without p
 test("the captured operation deadline stops actual in-flight work and cannot launch a replacement role", async () => {
   const f = await fixture();
   try {
-    const started = await f.start({ ...f.input, timeoutMs: 4000, input: { ...f.input.input, task: "generated slow owned deadline" } });
+    const started = await f.start({ ...f.input, timeoutMs: ciTime(4000), input: { ...f.input.input, task: "generated slow owned deadline" } });
     await waitFor(() => f.requests.length === 1);
     const record = await f.settled(started.id);
     assert.ok(["stopped", "partial"].includes(record.status)); assert.match(record.diagnostic ?? "", /deadline expired/);

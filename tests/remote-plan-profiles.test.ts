@@ -7,8 +7,9 @@ import { createSshTarget } from "./fixtures/ssh-target.ts";
 import { holdRemoteFrame } from "./fixtures/remote-frame-gate.ts";
 import { waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("user Remote saves serialize shared pinned roots across profile/target aliases without sharing artifacts", { timeout: ciTime(30_000) }, async (t) => {
+test("user Remote saves serialize shared pinned roots across profile/target aliases without sharing artifacts", { ...remoteHost, timeout: ciTime(30_000) }, async (t) => {
   const f = await profileFixture(() => {
     const secrets = new Map<string, string>();
     return { remote: { vault: { read: async (key) => secrets.get(key) ?? null, write: async (key, value) => { secrets.set(key, value); }, remove: async (key) => { secrets.delete(key); } } } };

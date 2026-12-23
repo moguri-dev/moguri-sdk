@@ -11,9 +11,10 @@ import { isRecord, type StoredEvent } from "../packages/protocol/src/index.ts";
 import { setupFixture, waitFor, type GeneratedProviderOptions } from "./fixture.ts";
 import { removeSourceTrustTelemetryFixtureMarkers } from "./fixtures/legacy-state.ts";
 import { remoteFixture } from "./fixtures/remote-service.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 const mac = { timeout: ciTime(60_000) };
-const native = { skip: process.platform !== "darwin" && process.platform !== "linux", timeout: ciTime(60_000) };
+const native = { ...remoteHost, timeout: ciTime(60_000) };
 const blocking = { name: "run_command", args: { command: "printf GENERATED_STARTED; while [ ! -f generated-release ]; do sleep 0.05; done; printf GENERATED_BACKGROUND_DONE > generated-done.txt; printf GENERATED_BACKGROUND_DONE", timeoutMs: 30_000 } };
 const second = { name: "run_command", args: { command: "printf GENERATED_SECOND > generated-second.txt", timeoutMs: 5000 } };
 const NOTICE = "<moguri-background-command>";

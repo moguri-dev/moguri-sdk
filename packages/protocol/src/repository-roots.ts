@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { HOST_PATH } from "./core.ts";
 
 export const SessionRepositorySchema = Type.Object({
   projectId: Type.String({ minLength: 1, maxLength: 128 }), name: Type.String({ minLength: 1, maxLength: 128 }),
@@ -8,7 +9,7 @@ export const SessionRepositorySchema = Type.Object({
   workspaceId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 }, { additionalProperties: false });
 /** Protocol 131 (D97): the Moguri-owned folder holding a group chat's member worktrees, one subfolder each. */
-export const SessionGroupRootSchema = Type.Object({ root: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+export const SessionGroupRootSchema = Type.Object({ root: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   device: Type.String({ pattern: "^[0-9]+$", maxLength: 40 }), inode: Type.String({ pattern: "^[0-9]+$", maxLength: 40 }) }, { additionalProperties: false });
 export type SessionGroupRoot = Static<typeof SessionGroupRootSchema>;
 export const SessionRepositoriesSchema = Type.Array(SessionRepositorySchema, { minItems: 1, maxItems: 1000 });

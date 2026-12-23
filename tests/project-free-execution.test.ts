@@ -7,6 +7,8 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { executeTool } from "../apps/service/src/tools.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
+import { slashed } from "../packages/client/src/host-paths.ts";
+import { printFolder } from "./fixtures/generated-program.ts";
 
 async function send(sdk: MoguriSdk, sessionId: string, text: string) {
   const draft = sdk.getState().snapshot!.sessions.find((session) => session.id === sessionId)!.draft;
@@ -17,7 +19,7 @@ async function send(sdk: MoguriSdk, sessionId: string, text: string) {
 test("an ordinary Local chat binds configured Home and runs pwd through its actual approved Agent terminal without creating a project", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-chat-home-")), home = join(directory, "home");
   await mkdir(home); await writeFile(join(home, "generated-home.txt"), "Generated Home file.\n");
-  const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "pwd", timeoutMs: 2000 } }, platform: { terminal: { defaultRoot: home } } });
+  const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: printFolder, timeoutMs: 2000 } }, platform: { terminal: { defaultRoot: home } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const created = await sdk.sessions.create(null, "Generated Home-backed chat", { modelId: fixture.modelId });
@@ -31,7 +33,7 @@ test("an ordinary Local chat binds configured Home and runs pwd through its actu
     await sdk.approvals.respond(created.id!, approval.id, true);
     await waitFor(() => session().status === "completed");
     const result = fixture.service.controller.events(0).find((event) => event.session_id === created.id && event.event_type === "tool.completed");
-    assert.ok(result?.event_type === "tool.completed"); assert.match(result.payload.text, new RegExp((await realpath(home)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.ok(result?.event_type === "tool.completed"); assert.match(result.payload.text, new RegExp(slashed(await realpath(home)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(result.payload.outcome, "completed");
     assert.equal(fixture.service.controller.snapshot().projects.length, 1);
     assert.equal(session().projectId, null);
@@ -48,7 +50,7 @@ test("the public SDK's exact approved standalone command retains its own Home wr
     const created = await sdk.sessions.create(null, "Generated standalone Home command");
     const catalogue = await sdk.tools.catalog(created.id!, "run_command"), tool = catalogue.tools.find((tool) => tool.name === "run_command");
     assert.ok(tool);
-    const started = await sdk.tools.execute(created.id!, tool.name, { command: "pwd", timeoutMs: 2000 }, tool.schemaDigest);
+    const started = await sdk.tools.execute(created.id!, tool.name, { command: printFolder, timeoutMs: 2000 }, tool.schemaDigest);
     const approval = await waitFor(() => fixture.service.controller.snapshot().sessions.find((session) => session.id === created.id)?.pendingApproval);
     await sdk.approvals.respond(created.id!, approval.id, true);
     await waitFor(() => fixture.service.controller.snapshot().jobs.find((job) => job.id === started.id && job.status === "completed"));
@@ -58,7 +60,7 @@ test("the public SDK's exact approved standalone command retains its own Home wr
     const commands = await sdk.agentTerminals.list(created.id!);
     assert.equal(commands.activity.entries.length, 1);
     const output = await sdk.agentTerminals.read(created.id!, commands.activity.entries[0]!.id);
-    assert.ok(output.content?.text.includes(await realpath(fixture.home)));
+    assert.ok(output.content?.text.includes(slashed(await realpath(fixture.home))));
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
@@ -115,7 +117,7 @@ test("explicit project-free Autopilot writes and reads generated Home files with
 });
 
 test("an ordinary Home chat's model can reread its actual Agent command but never the private User console", async () => {
-  const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "pwd", timeoutMs: 2000 } }, agentTerminalRead: true });
+  const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: printFolder, timeoutMs: 2000 } }, agentTerminalRead: true });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const created = await sdk.sessions.create(null, "Generated Home Agent reread", { modelId: fixture.modelId });
@@ -127,7 +129,7 @@ test("an ordinary Home chat's model can reread its actual Agent command but neve
     const results = fixture.service.controller.events(0).filter((event) => event.session_id === created.id && event.event_type === "tool.completed");
     assert.equal(results.length, 3);
     assert.ok(results.some((event) => event.event_type === "tool.completed" && event.payload.call.name === "read_agent_terminal" &&
-      event.payload.call.arguments.action === "read" && event.payload.text.includes(home)));
+      event.payload.call.arguments.action === "read" && event.payload.text.includes(slashed(home))));
     assert.equal(JSON.stringify(fixture.requests).includes("GENERATED_TERMINAL_READY"), false);
     assert.equal(fixture.service.controller.snapshot().chatWriters.filter((writer) => writer.sessionId === created.id).length, 1);
   } finally { sdk.disconnect(); await fixture.close(); }
@@ -152,7 +154,7 @@ process.stdout.write(JSON.stringify({repository: args[3], cwd: process.cwd(), ur
     const output = JSON.parse(command.payload.text).output;
     assert.equal(typeof output, "string");
     assert.ok(output.includes('"repository":"generated-owner/generated-repo"'));
-    assert.ok(output.includes(await realpath(fixture.home)));
+    assert.ok(output.includes(JSON.stringify(await realpath(fixture.home))));
     assert.ok(output.includes("https://github.com/generated-owner/generated-repo/pull/42"));
     assert.equal(fixture.service.controller.snapshot().sessions.find((session) => session.id === created.id)?.projectId, null);
     assert.equal(fixture.service.controller.snapshot().projects.length, 1);
@@ -228,7 +230,7 @@ test("project-free automatic approval never overrides a command denial, read-onl
 
 test("remembered Home command approvals stay session/profile-owned without manufacturing a project grant", async (t) => {
   for (const scope of ["session", "global"] as const) await t.test(scope, async () => {
-    const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: "pwd", timeoutMs: 2000 } } });
+    const fixture = await setupFixture({ toolCall: { name: "run_command", args: { command: printFolder, timeoutMs: 2000 } } });
     const sdk = await new MoguriSdk(fixture.service.connection).ready();
     try {
       const created = await sdk.sessions.create(null, "Generated remembered Home", { modelId: fixture.modelId });

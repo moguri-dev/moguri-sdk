@@ -11,7 +11,7 @@ import {
 } from "../packages/protocol/src/index.ts";
 import { isAskMoguriSession, MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { EventStore, protocol137SchemaMarkers } from "../apps/service/src/store.ts";
-import { setupFixture, waitFor } from "./fixture.ts";
+import { globalEvents, setupFixture, waitFor } from "./fixture.ts";
 import { generatedDocx } from "./fixtures/documents.ts";
 import { call, command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -148,7 +148,7 @@ test("a paired phone chooses model, effort, Env and budget for new and running s
     const kupo = sdk.settings.get()!.revision;
     assert.deepEqual(await refusal(await command(origin, device.token, { type: "queue.add", sessionId: plain.id, expectedRevision: 0, text: "/kupo decision auto" })), scope);
     assert.equal((await sdk.refresh(), sdk.settings.get()!.revision), kupo);
-    const admitted = fixture.service.store.view(GLOBAL_PROFILE_ID).events().flatMap((event) => event.event_type === "application.phone_command_admitted" ? [event.payload.commandType] : []);
+    const admitted = globalEvents(fixture.service.store).flatMap((event) => event.event_type === "application.phone_command_admitted" ? [event.payload.commandType] : []);
     assert.deepEqual(admitted, ["session.create", "session.configure", "session.create", "session.configure", "session.configure", "session.configure", "session.configure", "draft.save"],
       "only the commands the gateway let through are recorded as the phone's");
   } finally { sdk.disconnect(); await fixture.close(); }

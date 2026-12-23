@@ -170,6 +170,104 @@ jobs:
           if grep -E "^(not )?ok .* # SKIP" "$RUNNER_TEMP/linux-runtime.tap"; then
             echo "::error::A Linux host qualification was skipped. Every check in this job must run."; exit 1
           fi
+  # The same suite on Windows Server 2025 x64. Tests of features that have no Windows port skip themselves with a reason.
+  # The native Cargo sits behind rustup proxies, as on macOS. The runner's TEMP is an 8.3 short path on its slow disk, so TEMP moves to the
+  # work disk, closed to other accounts as a real user's is.
+  test-windows:
+    name: Test (windows-latest, shard ${{ matrix.shard }}/6)
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          registry-url: https://npm.pkg.github.com
+          scope: "@moguri-dev"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Install ripgrep and find the native Cargo
+        shell: bash
+        run: |
+          temporary="$RUNNER_TEMP\\user" && mkdir "$temporary"
+          MSYS_NO_PATHCONV=1 icacls "$temporary" /inheritance:r /grant:r "$USERNAME:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
+          printf 'TEMP=%s\nTMP=%s\n' "$temporary" "$temporary" >> "$GITHUB_ENV"
+          # The suite asserts exact bytes. The tests about line endings turn the conversion on themselves.
+          git config --system core.autocrlf false
+          choco install ripgrep --no-progress --yes
+          cygpath -w "$(dirname "$(cygpath "$(rustup which cargo)")")" >> "$GITHUB_PATH"
+          rg --version
+      - run: npm ci --no-fund --no-progress
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm run build
+      - run: npm exec -- playwright install chromium
+      - run: npm test
+        env:
+          NODE_OPTIONS: --test-reporter=tap
+          MOGURI_TEST_SHARD: ${{ matrix.shard }}/6
+          MOGURI_TEST_TIME_SCALE: "4"
+          MOGURI_LATENCY_BUDGETS: skip
+      - if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: generated-test-evidence-windows-latest-shard-${{ matrix.shard }}
+          path: |
+            test-results/
+            .moguri/artifacts/
+          if-no-files-found: ignore
+  # The Windows half of D08: the packed SDK in a separate consumer, started as a client starts it, with the real Credential Manager,
+  # Job Objects, ConPTY and named pipes. A skip here fails the job, as it does in the Linux job.
+  windows-runtime:
+    name: Windows Local runtime (windows-latest)
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          registry-url: https://npm.pkg.github.com
+          scope: "@moguri-dev"
+      - name: Install ripgrep
+        shell: bash
+        run: |
+          temporary="$RUNNER_TEMP\\user" && mkdir "$temporary"
+          MSYS_NO_PATHCONV=1 icacls "$temporary" /inheritance:r /grant:r "$USERNAME:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
+          printf 'TEMP=%s\nTMP=%s\n' "$temporary" "$temporary" >> "$GITHUB_ENV"
+          choco install ripgrep --no-progress --yes
+          rg --version
+      - run: npm ci --no-fund --no-progress
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm run build
+      # The README quick start, driven in a real pseudoconsole.
+      - run: npm run verify:starter
+        env:
+          MOGURI_TEST_TIME_SCALE: "4"
+      - name: Qualify the installed Local runtime
+        shell: bash
+        env:
+          MOGURI_WINDOWS_QUALIFICATION: "1"
+          MOGURI_TEST_TIME_SCALE: "4"
+          MOGURI_LATENCY_BUDGETS: skip
+        run: |
+          set -o pipefail
+          node --import tsx --test --test-concurrency=1 --test-force-exit --test-reporter=tap \
+            tests/windows-support.test.ts tests/windows-host.test.ts tests/windows-local-runtime.test.ts | tee "$RUNNER_TEMP/windows-runtime.tap"
+          if grep -E "^(not )?ok .* # SKIP" "$RUNNER_TEMP/windows-runtime.tap"; then
+            echo "::error::A Windows host qualification was skipped. Every check in this job must run."; exit 1
+          fi
   # The full packed-consumer checks run on macOS, the reference host; the job above qualifies the packed SDK on Linux. This job also
   # measures the product latency budgets, which are hard gates locally (including verify:sdk before tagging). On shared runners every sample is only
   # reported: a miss is a warning to investigate, never a failed main build or a reason to raise a budget. Sharing one runner

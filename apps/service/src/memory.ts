@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import * as vec from "sqlite-vec";
 import { Value } from "typebox/value";
 import { MoguriError, MemoryBindingSchema, MemoryIndexSchema, MemoryTargetSchema, type MemoryBinding, type MemoryIndex, type MemoryTarget, type GraphNode, type GraphEdge, type MemoryHit } from "../../../packages/protocol/src/index.ts";
@@ -9,6 +9,7 @@ import { matchesFolder } from "./project-policy.ts";
 import type { IgnoreScope } from "./ignore-rules.ts";
 import { repositoryFiles, repositoryIgnored, repositorySourceDigest, RepositorySourceCapture, type SourceRecord } from "./repository-source.ts";
 import { frameDigest } from "./worker-wire.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 const dimensions = 384;
 export interface MemoryScope { id: string; path: string }

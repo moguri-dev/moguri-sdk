@@ -1,0 +1,2 @@
+# Git for Windows checks text out with CRLF by default. Scripts, fixtures and digests here need the bytes that were committed.
+* text=auto eol=lf

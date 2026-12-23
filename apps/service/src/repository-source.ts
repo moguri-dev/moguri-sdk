@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
-import { lstatSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { lstatSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import { isProtectedProjectPath, readProjectFile, scopedPath } from "./files.ts";
 import { ignoredPath, readIgnoreScope, type IgnoreScope } from "./ignore-rules.ts";
 import { matchesFolder } from "./project-policy.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export const SOURCE_FRAME_BYTES = 2 * 1024 * 1024;
 export const SOURCE_BYTES = 64 * 1024 * 1024;
@@ -66,7 +68,7 @@ export async function sourceRoot(root: string): Promise<SourceRoot> {
   return { root, device: String(metadata.dev), inode: String(metadata.ino) };
 }
 export function sourceRootSync(root: string): SourceRoot {
-  const canonical = realpathSync(root), metadata = lstatSync(root, { bigint: true });
+  const canonical = canonicalPathSync(root), metadata = lstatSync(root, { bigint: true });
   if (canonical !== root || !metadata.isDirectory() || metadata.isSymbolicLink()) throw new MoguriError("memory_root", "Repository memory needs its exact canonical directory, not an alias or replacement.");
   return { root, device: String(metadata.dev), inode: String(metadata.ino) };
 }

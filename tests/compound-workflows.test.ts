@@ -12,7 +12,7 @@ async function waitForValidation(f: Awaited<ReturnType<typeof compoundApiFixture
   return waitFor(() => {
     const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === id);
     return value?.status === "waiting_validation" && value.validations.length === count ? value : null;
-  }, 12000);
+  }, 60_000);
 }
 async function approve(f: Awaited<ReturnType<typeof compoundApiFixture>>, id: string, count: number) {
   const value = await waitForValidation(f, id, count), review = (await f.sdk.compound.read(id)).pendingValidation;
@@ -20,7 +20,7 @@ async function approve(f: Awaited<ReturnType<typeof compoundApiFixture>>, id: st
   await f.sdk.compound.review(id, review.validationId, value.revision, review.digest, true);
 }
 
-test("public Cascade uses the actual selected route, pauses before staging/tests and recommends only the actually tested isolated candidate", { timeout: ciTime(30000) }, async () => {
+test("public Cascade uses the actual selected route, pauses before staging/tests and recommends only the actually tested isolated candidate", { timeout: ciTime(90_000) }, async () => {
   const f = await compoundApiFixture();
   try {
     await f.configure();
@@ -38,7 +38,7 @@ test("public Cascade uses the actual selected route, pauses before staging/tests
     const finished = await waitFor(() => {
       const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === started.id);
       return value?.status === "proposed" && !f.session().turnId ? value : null;
-    });
+    }, 60_000);
     assert.equal(finished.route?.draftId, f.ids[1]); assert.ok(finished.selectedCandidateId);
     const result = await f.sdk.compound.read(started.id);
     assert.match(result.validations[0]!.result!.text, /GENERATED_REAL_PROJECT_TEST_PASSED/);
@@ -54,7 +54,7 @@ test("public Cascade uses the actual selected route, pauses before staging/tests
   } finally { await f.close(); }
 });
 
-test("a known real project-test failure escalates once into the second clean worktree without resetting or applying the failed draft", { timeout: ciTime(30000) }, async () => {
+test("a known real project-test failure escalates once into the second clean worktree without resetting or applying the failed draft", { timeout: ciTime(90_000) }, async () => {
   const f = await compoundApiFixture();
   try {
     f.options[1]!.replyText = JSON.stringify({ ...f.proposal, patch: { ...f.proposal.patch, edits: [{ ...f.proposal.patch.edits[0]!, text: "Generated failing draft.\n" }] } });
@@ -69,7 +69,7 @@ test("a known real project-test failure escalates once into the second clean wor
     const done = await waitFor(() => {
       const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === started.id);
       return value?.status === "proposed" && !f.session().turnId ? value : null;
-    });
+    }, 60_000);
     assert.deepEqual(done.steps.map((step) => step.role), ["router", "draft", "escalation"]);
     assert.equal(done.selectedCandidateId, done.validations[1]?.candidateId);
     assert.equal(await f.source(), "generated original\n");
@@ -84,7 +84,7 @@ test("a known real project-test failure escalates once into the second clean wor
   } finally { await f.close(); }
 });
 
-test("real critique covers the task plan, architecture and implementation but cannot override failed tests or accept the revision source", { timeout: ciTime(40000) }, async (t) => {
+test("real critique covers the task plan, architecture and implementation but cannot override failed tests or accept the revision source", { timeout: ciTime(90_000) }, async (t) => {
   const f = await compoundApiFixture();
   try {
     const models = f.sdk.getState().snapshot!.provider.models, draft = models.find((model) => model.id === f.ids[1])!, critic = models.find((model) => model.id === f.ids[3])!;
@@ -110,13 +110,13 @@ test("real critique covers the task plan, architecture and implementation but ca
     assert.equal(revision.phase, "revision"); assert.equal(revision.validations[0]?.status, "failed");
     assert.equal(f.providers[3]!.requests.length, 1); assert.equal(f.providers[1]!.requests.length, 2);
     const criticInput = JSON.stringify(f.providers[3]!.requests[0]!.messages);
-    for (const value of [f.input.input.task, f.proposal.plan, f.proposal.architecture, "Generated failing draft.", "[exit=7]"]) assert.ok(criticInput.includes(value));
+    for (const value of [f.input.input.task, f.proposal.plan, f.proposal.architecture, "Generated failing draft.", "[exit=7]"]) assert.ok(criticInput.includes(value), `The critic did not see: ${value}`);
     assert.equal(criticInput.includes("GENERATED_ROUTER_REASON_NOT_SOLVER_CONTEXT"), false);
     await approve(f, started.id, 2);
     const done = await waitFor(() => {
       const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === started.id);
       return value?.status === "proposed" && !f.session().turnId ? value : null;
-    });
+    }, 60_000);
     assert.deepEqual(done.steps.map((step) => step.role), ["router", "draft", "critic", "revision"]);
     const retained = await f.sdk.compound.read(started.id);
     const actualCritic = retained.roles.find((role) => role.step.role === "critic");

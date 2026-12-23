@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { insideHostPath, isHostPath, MoguriError } from "./core.ts";
 import { ProjectCloneIntentSchema, SessionHomeRootSchema } from "./sessions.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
@@ -76,14 +76,14 @@ export function projectRepositoryImport(previous: RepositoryImportBatch | undefi
   if (!Value.Check(RepositoryImportBatchSchema, value)) return corrupt();
   const next = value;
   if (new Set(next.items.map((item) => item.line)).size !== next.items.length ||
-    next.leaseRoots.some((root) => !root.startsWith("/") || root.includes("\0") || !next.items.some((item) =>
-      ["clone", "register"].includes(item.disposition) && (item.path === root || item.path.startsWith(`${root}/`)))) ||
+    next.leaseRoots.some((root) => !isHostPath(root) || root.includes("\0") || !next.items.some((item) =>
+      ["clone", "register"].includes(item.disposition) && insideHostPath(item.path, root))) ||
     next.items.some((item) => item.clone && (item.disposition !== "clone" || item.clone.path !== item.path || item.clone.projectId !== item.projectId ||
       item.clone.repository !== item.repository || item.clone.policyRevision !== next.policyRevision || item.clone.commandDigest !== next.commandDigest ||
       item.clone.commandId !== next.commandId || !item.clone.leaseRoots.includes(item.path) || item.clone.leaseRoots.some((root) => !next.leaseRoots.includes(root))) ||
       ["clone", "register"].includes(item.disposition) && !next.leaseRoots.includes(item.path) ||
       item.root && item.root.root !== item.path ||
-      item.disposition === "clone" && !item.clone || !item.path.startsWith("/") || item.path.includes("\0") ||
+      item.disposition === "clone" && !item.clone || !isHostPath(item.path) || item.path.includes("\0") ||
       ["failed", "partial", "cancelled"].includes(item.status) && !item.diagnostic ||
       item.status === "imported" && (item.disposition !== "clone" || !item.projectId) ||
       item.status === "registered" && !["register", "registered"].includes(item.disposition) ||

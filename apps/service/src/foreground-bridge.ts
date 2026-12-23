@@ -8,17 +8,18 @@ import { workerCatalog } from "./worker-queries.ts";
 import { repositoryContext } from "./project-policy.ts";
 import type { ForegroundSink } from "./execution-journal.ts";
 import { executeModelReadinessQuery } from "./model-readiness-bridge.ts";
+import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 
 const proxyVariables = ["ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"] as const;
 export function foregroundEnvironment(runId: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: process.env.HOME, MOGURI_TURN_ID: runId };
+  const env: NodeJS.ProcessEnv = { ...hostSessionVariables(), PATH: process.env.PATH, HOME: process.env.HOME, MOGURI_TURN_ID: runId };
   for (const key of proxyVariables) if (process.env[key] !== undefined) env[key] = process.env[key];
   return env;
 }
 export function foregroundWorker(workerPath: string, init: BridgeInit, info: BridgeInfo, wire: ForegroundSink): { receive(raw: unknown): Promise<void>; disconnect(): void } {
   if (!init.runId || !init.key) throw new Error("Foreground execution needs its exact run identity.");
   const status: BridgeStatus = { runId: init.runId, workerPid: null, port: 0, acknowledged: 0, sequence: 0, status: "launching", cancellation: "none", cleanup: "pending", diagnostic: null };
-  const child = fork(workerPath, [], { execPath: process.execPath, execArgv: process.execArgv, stdio: ["ignore", "ignore", "pipe", "ipc"], env: foregroundEnvironment(init.runId) });
+  const child = fork(workerPath, [], { execPath: process.execPath, execArgv: process.execArgv, stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true, env: foregroundEnvironment(init.runId) });
   let started = false, settled = false, lost = false, finalAcknowledged = false, final: Extract<WorkerRequest, { kind: "finished" }> | undefined, queued = 0;
   const pending = new Map<number, number>();
   const queries = new Map<string, AbortController>();

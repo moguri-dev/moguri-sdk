@@ -9,10 +9,11 @@ import { stageUpdatePatch, type RangeRead } from "../apps/service/src/update-pat
 import { bundleTreeSha512 } from "../apps/service/src/bundle-tree.ts";
 import { generatedZip } from "./fixtures/documents.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
+import { appUpdate } from "./fixtures/windows.ts";
 
 const identity = process.platform === "darwin" ? undefined : async () => undefined;
 
-test("an update copies unchanged files from the installed app, fetches only changed ones by range and still must match the release digest", async () => {
+test("an update copies unchanged files from the installed app, fetches only changed ones by range and still must match the release digest", appUpdate, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-patch-"));
   try {
     const installed = await generatedApplication(join(directory, "installed"), "0.31.0-alpha.1"), release = await generatedApplication(join(directory, "release"), "0.31.0-alpha.2");
@@ -38,7 +39,7 @@ test("an update copies unchanged files from the installed app, fetches only chan
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("an archive index larger than the first read is fetched at once instead of entry by entry", async () => {
+test("an archive index larger than the first read is fetched at once instead of entry by entry", appUpdate, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-index-"));
   try {
     const installed = await generatedApplication(join(directory, "installed"), "0.31.0-alpha.1"), release = await generatedApplication(join(directory, "release"), "0.31.0-alpha.2");
@@ -54,7 +55,7 @@ test("an archive index larger than the first read is fetched at once instead of 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a large changed file reports progress while it downloads", async () => {
+test("a large changed file reports progress while it downloads", appUpdate, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-stream-"));
   try {
     const release = await generatedApplication(join(directory, "release"), "0.31.0-alpha.2"), seen: number[] = [];

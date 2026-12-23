@@ -5,14 +5,16 @@ import { prepareSpeech, prepareTranscribe } from "./prepare-speech.mjs";
 import { buildCache, cacheImports, inlineDecision } from "./build-cache.mjs";
 import { workerManifest } from "./worker-image-payload.mjs";
 import { writeThirdPartyNotices } from "./third-party-notices.mjs";
+import { tsc } from "./tool-commands.mjs";
 import { dirname, relative, resolve, sep } from "node:path";
 
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist", { recursive: true });
-const speech = await prepareSpeech(), transcribe = await prepareTranscribe();
+// Voice is not qualified on Windows, so no native speech runtime is downloaded or packaged there.
+const speech = process.platform === "win32" ? null : await prepareSpeech(), transcribe = speech && await prepareTranscribe();
 // npm pack drops symlinks, so the runtimes' versioned library links are copied as regular files.
-await cp(new URL("../.native/speech", import.meta.url), "dist/native/speech", { recursive: true, dereference: true });
-await cp(new URL("../.native/transcribe", import.meta.url), "dist/native/transcribe", { recursive: true, dereference: true });
+if (speech) await cp(new URL("../.native/speech", import.meta.url), "dist/native/speech", { recursive: true, dereference: true });
+if (speech) await cp(new URL("../.native/transcribe", import.meta.url), "dist/native/transcribe", { recursive: true, dereference: true });
 const version = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 // The exact source commit, so About can name it. CI and release builds set MOGURI_BUILD_COMMIT; a local build reads Git.
 const commit = (() => {
@@ -88,6 +90,6 @@ const bundledIds = bundled.flatMap((result) => [
   ...[result].flat().flatMap((output) => output?.output ?? []).flatMap((chunk) => chunk.moduleIds ?? Object.keys(chunk.modules ?? {})),
 ]);
 const notices = await writeThirdPartyNotices(bundledIds, "dist/THIRD_PARTY_NOTICES.md");
-execFileSync("node_modules/.bin/tsc", ["-p", "tsconfig.sdk.json"], { stdio: "inherit" });
+tsc(["-p", "tsconfig.sdk.json"], { stdio: "inherit" });
 console.log(`Third-party notices: ${notices.length} bundled packages in dist/THIRD_PARTY_NOTICES.md.`);
-console.log(`Built the SDK entrypoints/types, service, runtime and workers. Pinned local speech runtimes: ${speech}, ${transcribe}. No model weights downloaded.`);
+console.log(`Built the SDK entrypoints/types, service, runtime and workers. ${speech ? `Pinned local speech runtimes: ${speech}, ${transcribe}. No model weights downloaded.` : "No speech runtime on Windows."}`);

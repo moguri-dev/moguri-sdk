@@ -12,6 +12,7 @@ import type { LinuxApplication } from "../apps/service/src/linux-application.ts"
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedAppImage, generatedDeb, generatedInstalledAppImage, generatedLinuxRelease, generatedReaders, generatedSigstore, serveLinuxReleases, type GeneratedLinuxRelease } from "./fixtures/linux-updates.ts";
+import { appUpdate } from "./fixtures/windows.ts";
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 async function settled<T>(read: () => Promise<T | null>, timeout = 20_000): Promise<T> {
@@ -44,7 +45,7 @@ async function linuxHost(t: TestContext, build: (attest: Awaited<ReturnType<type
   return { ...await start(), start, feed, directory, appImage, sigstore, cleanup, trusted: () => trusted };
 }
 
-test("an AppImage its user can write downloads, verifies and offers the new version for installation", async (t) => {
+test("an AppImage its user can write downloads, verifies and offers the new version for installation", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")]);
   assert.deepEqual([(await host.status()).enabled, (await host.status()).installable, (await host.status()).package], [true, true, "appimage"]);
   const update = await host.check(true);
@@ -57,7 +58,7 @@ test("an AppImage its user can write downloads, verifies and offers the new vers
   await assert.rejects(host.sdk.application.updates.check(true), /exact staged/);
 });
 
-test("packages that fail any check are refused, deleted and never offered", async (t) => {
+test("packages that fail any check are refused, deleted and never offered", appUpdate, async (t) => {
   const name = "Moguri-1.1.0-linux-x64", cases: { name: string; build: Parameters<typeof linuxHost>[1]; reason: RegExp }[] = [
     { name: "a wrong hash", reason: /doesn't match the release's SHA-512/, build: async (attest) => {
       const release = await generatedLinuxRelease(attest, "1.1.0"), changed = Buffer.from(release.appImage); changed[changed.length - 2]! ^= 1; release.assets.set(`${name}.AppImage`, changed); return [release]; } },
@@ -80,7 +81,7 @@ test("packages that fail any check are refused, deleted and never offered", asyn
   });
 });
 
-test("an older release is never offered, and a release without Linux packages yet is reported as such", async (t) => {
+test("an older release is never offered, and a release without Linux packages yet is reported as such", appUpdate, async (t) => {
   const older = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "0.9.0"), await generatedLinuxRelease(attest, "1.1.0-beta.1")]);
   const none = await older.check(); assert.equal(none.status, "completed"); assert.match(none.diagnostic!, /No newer eligible release/); assert.equal(none.available, undefined);
   const early = await linuxHost(t, async (attest) => { const release = await generatedLinuxRelease(attest, "1.2.0"); release.assets.clear(); release.assets.set("Moguri-1.2.0-macos-arm64.dmg", Buffer.alloc(0)); return [release]; });
@@ -89,7 +90,7 @@ test("an older release is never offered, and a release without Linux packages ye
   assert.equal((await early.check(true)).release?.manifest.version, "1.1.0");
 });
 
-test("a .deb is downloaded and verified, then only the user installs it with the exact quoted command", async (t) => {
+test("a .deb is downloaded and verified, then only the user installs it with the exact quoted command", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")], { kind: "deb" });
   const update = await host.check(true); assert.equal(update.status, "ready", update.diagnostic!); assert.deepEqual(await readFile(update.stagedBundle!), generatedDeb("1.1.0"));
   let status = await host.status(); assert.equal(status.installable, false); assert.equal(status.package, "deb");
@@ -107,7 +108,7 @@ test("a .deb is downloaded and verified, then only the user installs it with the
   for (const path of [update.stagedBundle!, newer.stagedBundle!]) assert.equal(await exists(path), false);
 });
 
-test("an AppImage in a folder its user can't write is offered with the command that replaces it", { skip: process.getuid?.() === 0 && "root can write everywhere" }, async (t) => {
+test("an AppImage in a folder its user can't write is offered with the command that replaces it", { skip: appUpdate.skip || process.getuid?.() === 0 && "root can write everywhere" }, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")], { folder: "It's shared" }), folder = dirname(host.appImage);
   await chmod(folder, 0o555); host.cleanup.push(() => chmod(folder, 0o755));
   const update = await host.check(); assert.equal(update.status, "ready", update.diagnostic!);
@@ -117,7 +118,7 @@ test("an AppImage in a folder its user can't write is offered with the command t
   assert.deepEqual(await readFile(host.appImage), generatedAppImage("1.0.0"));
 });
 
-test("Homebrew updates an AppImage its cask installed, and only that one", async (t) => {
+test("Homebrew updates an AppImage its cask installed, and only that one", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")], { prefixes: (directory) => [join(directory, "homebrew")] });
   const caskroom = join(host.directory, "homebrew/Caskroom/moguri/1.0.0"), other = join(host.directory, "Other.AppImage"); await mkdir(caskroom, { recursive: true });
   await writeFile(other, "generated"); await symlink(other, join(caskroom, "Moguri.AppImage"));
@@ -130,33 +131,33 @@ test("Homebrew updates an AppImage its cask installed, and only that one", async
   assert.equal(status.manual?.method, "homebrew"); assert.equal(status.manual?.command, "brew update && brew upgrade --cask moguri");
 });
 
-test("a copy no package installed only says where the new version is", async (t) => {
+test("a copy no package installed only says where the new version is", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")], { kind: "directory" }), update = await host.check();
   assert.equal(update.available, "1.1.0"); assert.equal(host.feed.requests.some((url) => url.startsWith("/download/")), false);
   const { manual } = await host.status(); assert.deepEqual([manual?.method, manual?.command, manual?.version], ["download", null, "1.1.0"]);
 });
 
-test("automatic checks skip a version that was rolled back, and a check the user asks for offers it again", async (t) => {
+test("automatic checks skip a version that was rolled back, and a check the user asks for offers it again", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")]), update = await host.check(), global = host.service.store.view("_global");
   global.commit([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update: { ...update, status: "failed", rolledBack: true } } }]); global.close(); await host.close();
   const later = await host.start(), skipped = await later.check(true); assert.equal(skipped.status, "completed"); assert.match(skipped.diagnostic!, /didn't start last time/);
   assert.equal((await later.check()).status, "ready");
 });
 
-test("an AppImage is not replaced for a client that can't say which display the new version opens on", async (t) => {
+test("an AppImage is not replaced for a client that can't say which display the new version opens on", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")]), update = await host.check(), { review } = await host.sdk.application.updates.installPreview(update.id);
   for (const session of [undefined, { HOME: "/home/generated", PATH: "/usr/bin" }]) await assert.rejects(host.sdk.application.updates.install(update.id, review.digest, process.pid, true, session), { code: "update_install_session" });
   assert.deepEqual(await readFile(host.appImage), generatedAppImage("1.0.0")); assert.equal((await host.sdk.application.updates.status()).update.installable, true);
 });
 
-test("a running AppImage that was swapped underneath, or a download that changed, is not replaced", async (t) => {
+test("a running AppImage that was swapped underneath, or a download that changed, is not replaced", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")]), update = await host.check();
   await writeFile(host.appImage, generatedAppImage("1.0.5")); await assert.rejects(host.sdk.application.updates.installPreview(update.id), /no longer the Moguri 1\.0\.0/);
   await writeFile(host.appImage, generatedAppImage("1.0.0")); await writeFile(update.stagedBundle!, generatedAppImage("1.1.0", "arm64"));
   await assert.rejects(host.sdk.application.updates.installPreview(update.id), /changed after it was verified/);
 });
 
-test("the built installer waits for the app and service to quit, swaps the AppImage, and the new version settles the update", { timeout: ciTime(60_000) }, async (t) => {
+test("the built installer waits for the app and service to quit, swaps the AppImage, and the new version settles the update", { ...appUpdate, timeout: ciTime(60_000) }, async (t) => {
   const fixture = await setupFixture(), directory = await realpath(fixture.directory), cleanup: (() => unknown)[] = [() => fixture.close()]; await fixture.service.close();
   t.after(async () => { for (const step of cleanup.reverse()) await step(); });
   await mkdir(join(directory, "linux"));

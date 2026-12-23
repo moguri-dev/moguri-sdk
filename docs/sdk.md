@@ -2414,6 +2414,14 @@ archives retain their separately
 recorded qualification; protocol-16/17/18/19/20/21 SSH receipts remain inspectable without
 reattaching or continuing an old worker.
 
+## Paths of the service's computer
+
+Paths in snapshots and events are written the way the service's computer writes
+them: `/Users/me/app` on macOS and Linux, `C:\Users\me\app` on Windows. Do not
+test them with `startsWith("/")` or split them on `/`. `isHostPath(path)` tells
+whether a path is absolute there, and `insideHostPath(path, root)` whether it is
+`root` or inside it. Paths relative to a project always use `/`.
+
 ## Connect to the shared service
 
 ```ts

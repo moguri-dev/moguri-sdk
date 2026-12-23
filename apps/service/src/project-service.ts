@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   defaultProjectConfiguration, defaultProjectSettings, defaultSettings, gitPushMethod, isRecord, McpServerSchema, MoguriError, parse,
   type Project, type ProjectConfiguration, type ProjectSettings, type SessionWorkspaceResponse, type Snapshot,
 } from "../../../packages/protocol/src/index.ts";
-import { isProtectedProjectPath, writeProjectFile } from "./files.ts";
+import { isProtectedProjectPath, readRegularFile, scopedPath, writeProjectFile } from "./files.ts";
 import { validateSettings } from "./permissions.ts";
 import { assertFolderAccess, assertFolderName, folderPolicy, validateProjectPath, readOptionalProjectFile, repositoryContext, type FolderPolicy } from "./project-policy.ts";
 import { runProgram } from "./program.ts";
@@ -14,6 +14,9 @@ import { gitUpstreamRemote, readWorkspaceGit } from "./project-git.ts";
 import { exactPushEnvironment, pushProblem, pushUrl } from "./push-method.ts";
 import { prepareProjectDirectory } from "./project-directory.ts";
 import { repositoryLayout } from "./repository-layout.ts";
+import { NO_HOOKS } from "./git-isolation.ts";
+import { gitCheckinBytes } from "./git-checkin.ts";
+import { removeTree } from "../../../packages/client/src/private-files.ts";
 
 export interface ReviewedGitFile { path: string; text: string; mode?: "100644" | "100755" }
 export interface ReviewedGitCommit { branch: string; base: string; commit: string }
@@ -79,7 +82,7 @@ export class ProjectService {
     return { type: "project.repositories" as const, ...layout, upstream };
   }
   private git(project: Project, args: string[], signal: AbortSignal, env?: NodeJS.ProcessEnv, extra: string[] = []) {
-    return runProgram("git", ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsync=all", ...extra, "--literal-pathspecs", ...args], { cwd: project.path, signal, env, label: "Project Git operation", timeoutMs: 30_000, maxBytes: 512 * 1024 });
+    return runProgram("git", ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", NO_HOOKS, "-c", "core.fsync=all", ...extra, "--literal-pathspecs", ...args], { cwd: project.path, signal, env, label: "Project Git operation", timeoutMs: 30_000, maxBytes: 512 * 1024 });
   }
   async gitView(project: Project, includeDiff: boolean, signal: AbortSignal, checkoutFilters?: string[]): Promise<Extract<SessionWorkspaceResponse, { type: "project.git" }>> {
     const settings = this.configuration(project.id).values;
@@ -144,7 +147,11 @@ export class ProjectService {
     const ref = (await this.git(project, ["rev-parse", "--verify", `refs/heads/${expected.branch}`], signal)).trim();
     const blob = (await this.git(project, ["rev-parse", "--verify", `${expected.commit}:${path}`], signal)).trim();
     const file = (await this.git(project, ["hash-object", "--no-filters", "--", path], signal)).trim();
-    if (ref !== expected.commit || blob !== file) throw new MoguriError("artifact_commit_changed", "The reviewed local branch or committed artifact copy changed. Stored documents were preserved.", 409);
+    const normalized = async () => {
+      const bytes = await readRegularFile(await scopedPath(project.path, path), 8 * 1024 * 1024), [stored] = await gitCheckinBytes(project.path, [{ path, bytes }], signal);
+      return createHash(blob.length === 40 ? "sha1" : "sha256").update(`blob ${stored!.length}\0`).update(stored!).digest("hex");
+    };
+    if (ref !== expected.commit || blob !== file && (process.platform !== "win32" || blob !== await normalized())) throw new MoguriError("artifact_commit_changed", "The reviewed local branch or committed artifact copy changed. Stored documents were preserved.", 409);
   }
   async inspectReviewedCommit(project: Project, files: ReviewedGitFile[], expected: { branch: string; base: string; commit: string | null }, signal: AbortSignal): Promise<string | null> {
     await this.git(project, ["check-ref-format", `refs/heads/${expected.branch}`], signal);
@@ -171,16 +178,17 @@ export class ProjectService {
     try {
       const env = { GIT_INDEX_FILE: join(temporary, "index"), GIT_CONFIG_NOSYSTEM: "1" };
       await this.git(project, ["read-tree", base], signal, env);
-      for (const file of files) {
+      const stored = await gitCheckinBytes(project.path, files.map((file) => ({ path: file.path, bytes: Buffer.from(file.text) })), signal);
+      for (const [index, file] of files.entries()) {
         validateProjectPath(file.path);
-        const staged = join(temporary, randomUUID()); await writeFile(staged, file.text, { mode: 0o600, signal });
+        const staged = join(temporary, randomUUID()); await writeFile(staged, stored[index]!, { mode: 0o600, signal });
         const hash = (await this.git(project, ["hash-object", "-w", "--no-filters", staged], signal, env)).trim();
         await this.git(project, ["update-index", "--add", "--cacheinfo", `${file.mode ?? "100644"},${hash},${file.path}`], signal, env);
       }
       signal.throwIfAborted();
       const tree = (await this.git(project, ["write-tree"], signal, env)).trim();
       return (await this.git(project, ["commit-tree", tree, "-p", base, "--no-gpg-sign", "-m", message], signal, env)).trim();
-    } finally { await rm(temporary, { recursive: true, force: true }); }
+    } finally { await removeTree(temporary); }
   }
   async defaults(project: Project, branch: string, signal: AbortSignal): Promise<{ branch: string; commit: string; created: string[] }> {
     const settings = this.configuration(project.id).values;

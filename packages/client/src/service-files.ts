@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, open, rename, unlink } from "node:fs/promises";
+import { lstat, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isRecord } from "../../protocol/src/index.ts";
+import { isUserPrivate, openNoFollow, replaceFile } from "./private-files.ts";
 
 export const missingServiceFile = (error: unknown): boolean => error instanceof Error && "code" in error && error.code === "ENOENT";
 export interface PrivateServiceFile { text: string; metadata: Stats }
@@ -22,12 +23,27 @@ export class ServiceFileChanged extends Error {
 /** A private service file was read while its owner was writing, replacing or removing it; rerunning discovery is safe. */
 export const serviceFileInTransition = (error: unknown): boolean => error instanceof ServiceFileChanged || error instanceof ServiceFileDisappeared;
 
+/** Windows reads the access list by path, so a file replaced or removed after it was opened is a transition, not a privacy failure. */
+async function privateAtPath(path: string, metadata: Stats): Promise<boolean> {
+  if (process.platform !== "win32") return isUserPrivate(path, metadata);
+  try {
+    if (isUserPrivate(path, metadata)) return true;
+    const current = await lstat(path);
+    if (current.ino !== metadata.ino || current.dev !== metadata.dev) throw new ServiceFileChanged(path);
+    return false;
+  } catch (error) {
+    if (missingServiceFile(error)) throw new ServiceFileDisappeared(path, error);
+    throw error;
+  }
+}
 export async function readPrivateServiceFile(path: string): Promise<PrivateServiceFile> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const file = await openNoFollow(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "ESTALE" ? new ServiceFileDisappeared(path, error) : error;
+  });
   try {
     const metadata = await file.stat();
     if (metadata.nlink === 0) throw new ServiceFileDisappeared(path, new Error("The original opened metadata was unlinked before inspection."));
-    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || metadata.mode & 0o077 || metadata.nlink !== 1 || metadata.size > 16_384) {
+    if (!metadata.isFile() || !await privateAtPath(path, metadata) || metadata.nlink !== 1 || metadata.size > 16_384) {
       throw new Error(`Moguri service metadata at ${path} is not a bounded private user-owned regular file. No owner or state was replaced.`);
     }
     const bytes = Buffer.alloc(16_385);
@@ -110,7 +126,7 @@ export async function rotateServiceGeneration(stateDir: string): Promise<void> {
   try {
     const file = await open(pending, "wx", 0o600);
     try { await file.writeFile(randomBytes(16).toString("hex")); await file.sync(); } finally { await file.close(); }
-    await rename(pending, generationPath(stateDir));
+    await replaceFile(pending, generationPath(stateDir));
   } catch (error) {
     try { await unlink(pending); }
     catch (cleanup) { if (!missingServiceFile(cleanup)) throw new AggregateError([error, cleanup], `The service generation was not published and its pending file ${pending} remains.`); }

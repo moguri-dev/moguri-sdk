@@ -244,7 +244,7 @@ silent for 355.18 minutes. The macOS logs also retain earlier Git cleanup
 warnings; their underlying signal failure is not proven by a local pass.
 Hosted macOS capacity and Ubuntu image-transition notices remain distinct.
 
-Local supervision is qualified on macOS and Linux (D08,
+Local supervision is qualified on macOS, Linux and Windows x64 (D08,
 [platform support](../platform-support.md)), so the generated fixtures run
 against the real readiness guard on both and no longer substitute a
 primitive-supervision fact on Linux. Any other platform still reports

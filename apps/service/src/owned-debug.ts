@@ -5,7 +5,9 @@ import { Type } from "typebox";
 import type { DebugProtocol } from "@vscode/debugprotocol";
 import { isRecord, MoguriError, parse } from "../../../packages/protocol/src/core.ts";
 import { DebugToolSchema } from "../../../packages/protocol/src/tooling.ts";
-import { stopGroup } from "./supervisor.ts";
+import { hostVariables } from "../../../packages/client/src/host-environment.ts";
+import { OWNED_SPAWN, ownChild, stopGroup } from "./process-tree.ts";
+import { hostProgram } from "./windows-programs.ts";
 
 const responseSchema = Type.Object({
   type: Type.Literal("response"), seq: Type.Integer({ minimum: 0 }), request_seq: Type.Integer({ minimum: 1 }),
@@ -105,8 +107,9 @@ export class OwnedDebugRuntime {
     if (args.action === "start") {
       if (this.child || !args.adapter) throw new MoguriError("dap_adapter", "Select one exact adapter executable and stop any existing owned adapter first.");
       this.closing = undefined; this.buffer = Buffer.alloc(0); this.events = []; this.stderr = ""; this.omittedEvents = 0; this.ended = ended; this.target = "none"; this.disconnected = false;
-      const child = spawn(args.adapter, args.args ?? [], { cwd: root, detached: true, stdio: ["pipe", "pipe", "pipe"],
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, LANG: "en_US.UTF-8" } });
+      const program = hostProgram(args.adapter, args.args ?? []);
+      const child = ownChild(spawn(program.command, program.args, { cwd: root, ...OWNED_SPAWN, stdio: ["pipe", "pipe", "pipe"], windowsVerbatimArguments: program.windowsVerbatimArguments,
+        env: { ...hostVariables(), PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, LANG: "en_US.UTF-8" } }));
       this.child = child;
       child.stdout.on("data", (chunk: Buffer) => this.receive(chunk));
       child.stderr.on("data", (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString("utf8")).slice(-8000); });

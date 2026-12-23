@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { projectIdentifier, type Project } from "../../../packages/protocol/src/index.ts";
+import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
 
 function canonical(path: string): string | null {
-  try { return realpathSync(path); } catch { return null; }
+  try { return canonicalPathSync(path); } catch { return null; }
 }
 function git(path: string, args: string[]): string | null {
   try {
-    return execFileSync("git", ["-C", path, ...args], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+    return execFileSync("git", ["-C", path, ...args], { encoding: "utf8", timeout: 2000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
   } catch { return null; }
 }
 /** The repository a directory belongs to: its shared Git directory (worktrees included) and its origin URL, when Git can tell. */

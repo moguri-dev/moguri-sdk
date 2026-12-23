@@ -36,16 +36,17 @@ test("a project-free Local chat shares its captured Home directory with its priv
     session = sdk.getState().snapshot!.sessions.find((value) => value.id === session.id)!;
     await send(sdk, session, "Generated project-free question without workspace operations.");
     await waitFor(() => fixture.service.controller.snapshot().sessions.find((value) => value.id === session.id)?.status === "completed");
-    const request = fixture.requests[0]!;
-    assert.equal(JSON.stringify(request.messages).includes(fixture.project), false);
-    assert.equal(JSON.stringify(request.messages).includes("Generated bound-project-only instructions."), false);
+    // Windows paths are escaped once per JSON layer around them, so both sides are compared with single backslashes.
+    const sent = JSON.stringify(fixture.requests[0]!.messages).replace(/\\+/g, "\\");
+    assert.equal(sent.includes(fixture.project), false);
+    assert.equal(sent.includes("Generated bound-project-only instructions."), false);
     for (const name of ["read_file", "write_file", "run_command", "read_agent_terminal"]) {
       assert.equal((await sdk.tools.catalog(session.id, name)).tools.some((tool) => tool.name === name), true);
     }
     for (const name of ["memory_search", "github_write", "create_issue", "project_work"]) {
       assert.equal((await sdk.tools.catalog(session.id, name)).tools.some((tool) => tool.name === name), false);
     }
-    assert.ok(JSON.stringify(request.messages).includes(session.homeRoot!.root));
+    assert.ok(sent.includes(session.homeRoot!.root));
     assert.equal(fixture.service.controller.snapshot().sessions.find((value) => value.id === session.id)?.usage.length, 1);
     await assert.rejects(() => sdk.sessions.organize(session.id, { parentSessionId: fixture.sessionId }), /scope|project/i);
   } finally { sdk.disconnect(); await fixture.close(); }

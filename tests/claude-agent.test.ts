@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { ClaudeTurnInput } from "../apps/service/src/claude-turn-input.ts";
@@ -19,12 +19,13 @@ import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { removeClaudeAgentFixtureMarker, retainedCiphertextRows } from "./fixtures/legacy-state.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 async function fakeClaude(directory: string, auth = "api_key"): Promise<{ executable: string; log: string }> {
-  const executable = join(directory, "claude"), log = join(directory, "fake-claude.log");
-  await writeFile(executable, `#!/bin/sh\nFAKE_CLAUDE_AUTH='${auth}' FAKE_CLAUDE_LOG='${log}' exec '${process.execPath}' '${fake}' "$@"\n`);
-  await chmod(executable, 0o755);
+  const log = join(directory, "fake-claude.log");
+  const executable = generatedProgram(join(directory, "claude"), { node: fake, env: { FAKE_CLAUDE_AUTH: auth, FAKE_CLAUDE_LOG: log } });
   return { executable, log };
 }
 async function claudeFixture(transport: ClaudeAgentTransport, auth = "api_key") {
@@ -34,7 +35,7 @@ async function claudeFixture(transport: ClaudeAgentTransport, auth = "api_key") 
   const settings = fixture.service.controller.snapshot().settings;
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, claudeAgent: { ...defaultClaudeAgentSettings(), enabled: true, transport } } }));
-  return { ...fixture, executable, log, close: async () => { await fixture.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { ...fixture, executable, log, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 const modelId = claudeAgentModelId("sonnet");
 const argument = (args: string[], name: string) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1); };
@@ -86,7 +87,7 @@ test("Claude Agent's own output folders are exact to the native session and surv
     const session = "11111111-2222-4333-8444-555555555555", root = "/generated/root.repo";
     const dirs = claudeOwnOutputDirectories(session, root, { HOME: home }, 501);
     const results = join(home, ".claude", "projects", "-generated-root-repo", session, "tool-results");
-    assert.ok(dirs.includes(results)); assert.ok(dirs.includes(join("/tmp", "claude-501", "-generated-root-repo", session, "tasks")));
+    assert.ok(dirs.includes(results)); assert.ok(dirs.includes(resolve("/tmp", "claude-501", "-generated-root-repo", session, "tasks")));
     assert.deepEqual(claudeOwnOutputDirectories("../escape", root, { HOME: home }, 501), []);
     assert.deepEqual(claudeOwnOutputDirectories(session, root, { HOME: home, CLAUDE_CONFIG_DIR: join(home, "config") }, 501).filter((dir) => dir.includes("tool-results")), [join(home, "config", "projects", "-generated-root-repo", session, "tool-results")]);
     const read = (name: string, input: Record<string, unknown>) => claudeOwnOutputRead({ id: "r", name, arguments: input }, dirs);
@@ -101,7 +102,7 @@ test("Claude Agent's own output folders are exact to the native session and surv
     await mkdir(results, { recursive: true }); await writeFile(join(home, "secret.txt"), "generated");
     await symlink(join(home, "secret.txt"), join(results, "link.txt"));
     assert.equal(read("Read", { file_path: join(results, "link.txt") }), false);
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally { await removeGenerated(home); }
 });
 
 test("Claude Agent maps tools onto Moguri policy subjects, curates its environment and stays out of Kupo pools", async () => {
@@ -110,12 +111,12 @@ test("Claude Agent maps tools onto Moguri policy subjects, curates its environme
   assert.deepEqual(claudePolicyCall({ id: "b", name: "Edit", arguments: { file_path: "/generated/root/src/a.ts" } }, root), { id: "b", name: "write_file", arguments: { path: "src/a.ts" } });
   assert.equal(claudePolicyCall({ id: "c", name: "Write", arguments: { file_path: "/elsewhere/a.ts" } }, root)?.arguments.path, "../../elsewhere/a.ts");
   assert.equal(claudePolicyCall({ id: "d", name: "Task", arguments: {} }, root).name, "claude:Task");
-  const environment = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", ANTHROPIC_API_KEY: "generated", MOGURI_TOKEN: "secret", GITHUB_TOKEN: "secret", AWS_PROFILE: "generated" }, "/generated/bin/claude");
+  const environment = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", ANTHROPIC_API_KEY: "generated", MOGURI_TOKEN: "secret", GITHUB_TOKEN: "secret", AWS_PROFILE: "generated" }, resolve("/generated/bin/claude"));
   assert.equal(environment.ANTHROPIC_API_KEY, "generated"); assert.equal(environment.AWS_PROFILE, "generated");
   assert.equal(environment.MOGURI_TOKEN, undefined); assert.equal(environment.GITHUB_TOKEN, undefined);
-  assert.ok(environment.PATH!.split(":").includes("/generated/bin"));
+  assert.ok(environment.PATH!.split(delimiter).includes(resolve("/generated/bin")));
   assert.equal(environment.USER, userInfo().username); assert.equal(environment.LOGNAME, userInfo().username);
-  const named = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", USER: "generated-user" }, "/generated/bin/claude");
+  const named = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", USER: "generated-user" }, resolve("/generated/bin/claude"));
   assert.equal(named.USER, "generated-user"); assert.equal(named.LOGNAME, "generated-user");
   assert.equal(parseAuthStatus(1, JSON.stringify({ authMethod: "claude.ai" })), "none");
   assert.equal(parseAuthStatus(0, JSON.stringify({ authMethod: "claude.ai", email: "generated@example.invalid" })), "claude.ai");
@@ -340,8 +341,9 @@ test("Claude Agent keeps hard denials, flags unapproved results, kills its proce
     assert.equal(first.status, "completed", first.lastError ?? ""); assert.equal(first.agentSession?.resumed, false);
     assert.notEqual(first.agentSession?.nativeSessionId, argument(unconfirmed, "--session-id"));
     // Claude may read its own task output and tool results outside the root, but not another session's or an escape from them.
+    // Where Claude Code keeps task output on Windows is not documented, so only its tool results are recognized there.
     const own = await turn("generated claude own output");
-    assert.ok(own.messages.some((message) => message.text === "Generated own output reads: true,true,false,false"), own.lastError ?? "");
+    assert.ok(own.messages.some((message) => message.text === `Generated own output reads: ${process.platform !== "win32"},true,false,false`), own.lastError ?? "");
     // D96: context filling from the last main-agent call, the reported window, and Claude Code's own compaction.
     assert.deepEqual([own.agentContext?.usedTokens, own.agentContext?.contextWindow, own.agentContext?.compactions], [1240, 200_000, 0]);
     const compacted = await turn("generated claude compact");

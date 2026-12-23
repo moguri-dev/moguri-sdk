@@ -7,11 +7,12 @@ import { compoundModelBinding } from "../apps/service/src/compound-policy.ts";
 import { digest } from "../apps/service/src/store.ts";
 import type { CompoundResponse } from "../packages/sdk/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 type ValidationReview = Extract<CompoundResponse, { type: "compound.read" }>["pendingValidation"];
 
 test("public compound options bind the classifier and every route role before preview or paid dispatch", {
-  timeout: ciTime(40_000),
+  timeout: ciTime(90_000),
 }, async () => {
   const f = await compoundApiFixture({ reasoning: true, hostedRoles: true });
   try {
@@ -42,7 +43,7 @@ test("public compound options bind the classifier and every route role before pr
 });
 
 for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pattern} forwards the exact window and no manual Kupo effort to every actual role without capacity relabeling`, {
-  timeout: ciTime(40_000),
+  timeout: ciTime(90_000),
 }, async () => {
   const f = await compoundApiFixture({ reasoning: true, hostedRoles: true });
   try {
@@ -71,7 +72,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pa
       const pending = await waitFor(() => {
         const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === id);
         return value?.status === "waiting_validation" && value.validations.length === count ? value : null;
-      }, 12000);
+      }, 60_000);
       const review: ValidationReview = (await f.sdk.compound.read(id)).pendingValidation;
       assert.ok(review);
       if (count === 1) f.options[1]!.replyText = JSON.stringify(f.proposal);
@@ -80,7 +81,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pa
     const done = await waitFor(() => {
       const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === id);
       return value?.status === "proposed" && !f.session().turnId ? value : null;
-    }, 12000);
+    }, 60_000);
     assert.deepEqual(done.steps.map((step) => step.role), pattern === "cascade" ? ["router", "draft", "escalation"] : ["router", "draft", "critic", "revision"]);
     for (const request of [...f.requests, ...f.providers.flatMap((provider) => provider.requests)]) assert.equal(request.reasoning_effort ?? null, null);
     const starts = f.service.controller.events(0).filter((event) => event.event_type === "model.started" && event.turn_id === id);
@@ -95,7 +96,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pa
   } finally { await f.close(); }
 });
 
-for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${pattern} preserves exact pooled windows through failed draft tests and the later ${pattern === "cascade" ? "escalation" : "critic/revision"}`, {
+for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${pattern} preserves exact pooled windows through failed draft tests and the later ${pattern === "cascade" ? "escalation" : "critic/revision"}`, { ...remoteHost,
   timeout: ciTime(360_000),
 }, async () => {
   const f = await remoteCompoundFixture(pattern);
@@ -119,7 +120,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${patte
     const done = await waitFor(() => {
       const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === id);
       return value?.status === "proposed" && !f.session().turnId ? value : null;
-    }, 30000);
+    }, 60_000);
     assert.deepEqual(done.steps.map((step) => step.role), pattern === "cascade" ? ["router", "draft", "escalation"] : ["router", "draft", "critic", "revision"]);
     assert.equal(done.validations[0]?.status, "failed");
     assert.equal(done.validations[1]?.status, "passed");
@@ -143,7 +144,7 @@ test("a peer journal options change during validation cannot authorize a later r
     const pending = await waitFor(() => {
       const value = f.service.controller.snapshot().compoundWorkflows.find((record) => record.id === id);
       return value?.status === "waiting_validation" ? value : null;
-    }, 12000);
+    }, 60_000);
     const review = (await f.sdk.compound.read(id)).pendingValidation;
     assert.ok(review);
     const session = f.session();

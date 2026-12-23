@@ -8,9 +8,11 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { remoteFixture } from "./fixtures/remote-service.ts";
 import { RemoteConsoles } from "../apps/service/src/remote-terminals.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-const native = { timeout: ciTime(30_000) };
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_REMOTE_SDK_READY\\n'; pwd; exec cat"] };
+const native = { ...remoteHost, timeout: ciTime(30_000) };
+const program = shellTerminal("printf 'GENERATED_REMOTE_SDK_READY\\n'; pwd; exec cat");
 async function configure(sdk: MoguriSdk, f: Awaited<ReturnType<typeof remoteFixture>>) { await f.probe(); await sdk.sessions.env(f.sessionId, "Remote"); }
 async function output(sdk: MoguriSdk, id: string, marker: string) {
   for (let index = 0; index < 150; index++) {
@@ -58,7 +60,7 @@ test("an explicit service restart reattaches the same public Remote owner/PTY an
     await output(sdk, opened.id!, "GENERATED_REMOTE_BEFORE_SERVICE_RESTART");
     sdk.disconnect(); await f.service.close({ preserveTerminals: true });
     restarted = await startService({ stateDir: join(f.directory, "state"), provider: f.provider, retentionKey: f.retentionKey,
-      platform: { terminal: { vault: f.terminalVault, executable: "/bin/sh", args: ["-c", "printf 'GENERATED_REMOTE_REPLACEMENT_FORBIDDEN\\n'; exec cat"] } } });
+      platform: { terminal: { vault: f.terminalVault, ...shellTerminal("printf 'GENERATED_REMOTE_REPLACEMENT_FORBIDDEN\\n'; exec cat") } } });
     const current = await new MoguriSdk(restarted.connection).ready();
     try {
       assert.equal((await current.remote.status()).remote.ready, false);

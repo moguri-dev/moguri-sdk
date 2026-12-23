@@ -154,7 +154,9 @@ test("the independent in-process watchdog stops a CPU-blocked parser without rel
       child.once("error", reject); child.once("close", (code, signal) => resolve({ code, signal }));
     });
 
-    assert.match(output, /GENERATED_WATCHDOG_READY/, stderr); assert.equal(result.signal, "SIGKILL"); assert.equal(emergencyUsed, false);
+    assert.match(output, /GENERATED_WATCHDOG_READY/, stderr); assert.equal(emergencyUsed, false);
+    // Windows has no signals to report: a process that kills itself ends with code 1.
+    assert.deepEqual(result, process.platform === "win32" ? { code: 1, signal: null } : { code: null, signal: "SIGKILL" });
   } finally { clearTimeout(emergency); if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL"); }
 });
 

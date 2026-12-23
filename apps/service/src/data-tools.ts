@@ -2,14 +2,16 @@ import { fork } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { extname } from "node:path";
-import { lstat, mkdtemp, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoguriError, isRecord, defaultProjectSettings, type ToolCall } from "../../../packages/protocol/src/index.ts";
 import { scopedPath, readRegularFile, bytesDigest, writeProjectBytes } from "./files.ts";
 import { peakMemoryGrant } from "./peak-memory.ts";
-import { stopGroup } from "./supervisor.ts";
+import { OWNED_SPAWN, ownChild, stopGroup } from "./process-tree.ts";
+import { modulesFolder } from "./module-folder.ts";
 import { repositoryInstructionLayers, type FolderPolicy } from "./project-policy.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
 
 export async function runDataTask(request: { kind: string; arguments: Record<string, unknown>; path?: string; source?: string; seed?: unknown; root?: string; webAccess?: import("../../../packages/protocol/src/web-policy.ts").WebAccess; stainlessExecutable?: string; stainlessDefault?: boolean }, signal: AbortSignal,
   started: (pid: number) => void = () => {}, writesDatabase = false): Promise<unknown> {
@@ -18,19 +20,19 @@ export async function runDataTask(request: { kind: string; arguments: Record<str
   const worker = request.kind === "playwright" ? "playwright-worker.mjs" : "data-worker.mjs";
   const path = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? `../../../dist/${worker}` : `./${worker}`, import.meta.url));
   const dependency = createRequire(import.meta.url).resolve("docx");
-  const modules = dependency.slice(0, dependency.indexOf("/node_modules/") + "/node_modules".length);
-  if (!modules.endsWith("/node_modules")) throw new MoguriError("tool_worker", "Structured tools need a qualified installed module boundary.");
+  const modules = modulesFolder(dependency);
+  if (!modules) throw new MoguriError("tool_worker", "Structured tools need a qualified installed module boundary.");
   const dbFiles = request.path ? ["", "-wal", "-shm", "-journal"].map((suffix) => request.path + suffix) : [];
-  const temporary = request.kind === "playwright" ? await mkdtemp(join(tmpdir(), "moguri-owned-app-")) : undefined;
+  const temporary = request.kind === "playwright" ? await makePrivateTemporary(join(tmpdir(), "moguri-owned-app-")) : undefined;
   const temporaryOwner = temporary ? await lstat(temporary) : undefined;
   const effectful = writesDatabase || request.kind === "playwright";
   const actualRequest = temporary ? { ...request, temporary } : request;
-  const child = fork(path, [], { detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"], env: { NODE_NO_WARNINGS: "1",
+  const child = ownChild(fork(path, [], { ...OWNED_SPAWN, stdio: ["ignore", "ignore", "pipe", "ipc"], env: { NODE_NO_WARNINGS: "1",
     ...(temporary ? { HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary } : {}) },
     execArgv: request.kind === "playwright" ? ["--max-old-space-size=128"] : ["--max-old-space-size=128", "--disallow-code-generation-from-strings", "--permission", "--allow-worker",
       ...(["language.definition", "language.references"].includes(request.kind) ? ["--allow-child-process"] : []),
       `--allow-fs-read=${modules}`, `--allow-fs-read=${path}`, ...peakMemoryGrant(), ...dbFiles.map((file) => `--allow-fs-read=${file}`),
-      ...(writesDatabase ? dbFiles.map((file) => `--allow-fs-write=${file}`) : [])] });
+      ...(writesDatabase ? dbFiles.map((file) => `--allow-fs-write=${file}`) : [])] }));
   let reply: unknown, stderr = "", reason: string | null = null, stopping: Promise<boolean> | undefined, clean = false;
   const stop = () => { reason ??= "Structured tool cancelled."; if (child.pid) stopping ??= stopGroup(child.pid); };
   signal.addEventListener("abort", stop, { once: true });
@@ -59,7 +61,7 @@ export async function runDataTask(request: { kind: string; arguments: Record<str
       if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== temporaryOwner.dev || current.ino !== temporaryOwner.ino || current.uid !== temporaryOwner.uid) {
         throw new MoguriError("tool_partial", "The original private app profile changed ownership. No replacement directory was deleted; inspect the retained app operation.", 409);
       }
-      await rm(temporary, { recursive: true, force: true });
+      await removeTree(temporary);
     }
     else if (temporary) console.error("Owned app temporary profile retained for unconfirmed cleanup:", temporary);
   }

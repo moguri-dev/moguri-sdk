@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { runProgram } from "../../apps/service/src/program.ts";
 import type { ProviderAdapter } from "../../apps/service/src/provider.ts";
 import { githubServiceFixture } from "../github-workflows-fixture.ts";
+import { generatedProgram } from "./generated-program.ts";
 
 const environment = { PATH: process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "-c", "commit.gpgsign=false", ...args],
@@ -59,19 +60,19 @@ export async function groupGithubFixture(names = ["generated-api", "generated-we
   } });
   remotes = join(fixture.directory, "remotes"); await mkdir(remotes);
   const ssh = join(fixture.directory, "generated-git-ssh.mjs");
-  await writeFile(ssh, `#!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+  await writeFile(ssh, `import { spawnSync } from "node:child_process";
 const match = /^(git-upload-pack|git-receive-pack) 'generated-owner\\/([a-z-]+)\\.git'$/.exec(process.argv.at(-1));
 if (!match || !${JSON.stringify(names)}.includes(match[2])) process.exit(65);
 const result = spawnSync(match[1], [${JSON.stringify(remotes)} + "/" + match[2] + ".git"], { stdio: "inherit", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
 process.exit(result.status ?? 67);
-`, { mode: 0o700 });
+`);
+  const sshCommand = JSON.stringify(generatedProgram(join(fixture.directory, "generated-git-ssh"), { node: ssh }).replaceAll("\\", "/"));
   const projects: { id: string; name: string; path: string }[] = [];
   for (const name of names) {
     const path = join(fixture.directory, name); await mkdir(path);
     git(remotes, "init", "-q", "--bare", "--initial-branch=main", `${name}.git`); git(path, "init", "-q", "-b", "main");
     await writeFile(join(path, "AGENTS.md"), `Generated rules of ${name}.\n`);
-    for (const [key, value] of [["user.name", "Generated"], ["user.email", "generated@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", fixture.hooks], ["core.sshCommand", JSON.stringify(ssh)]] as const) git(path, "config", key, value);
+    for (const [key, value] of [["user.name", "Generated"], ["user.email", "generated@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", fixture.hooks], ["core.sshCommand", sshCommand]] as const) git(path, "config", key, value);
     git(path, "add", "."); git(path, "commit", "-q", "-m", "Generated base"); git(path, "remote", "add", "origin", repository(name).ssh_url); git(path, "push", "-q", "origin", "main");
     projects.push({ id: (await fixture.sdk.projects.add(path)).id!, name, path });
   }

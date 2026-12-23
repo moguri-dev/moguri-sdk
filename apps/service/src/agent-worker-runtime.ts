@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
+import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
+import { hostProgram } from "./windows-programs.ts";
 import { agentParentMessage, type AgentParentMessage, type AgentWorkerMessage } from "./agent-harness-protocol.ts";
 
 /** Shared IPC and process-group ownership for external harness workers (one harness process per Moguri turn). */
@@ -23,21 +25,19 @@ export class HarnessProcess {
   constructor(public label: string) {}
   spawn(command: string, args: string[], cwd: string, environment: Record<string, string | undefined>): ChildProcess {
     if (this.child) throw new Error(`Moguri owns exactly one ${this.label} process per turn.`);
-    const owned = spawn(command, args, { cwd, env: environment, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    const program = hostProgram(command, args);
+    const owned = ownChild(spawn(program.command, program.args, { cwd, env: environment, ...OWNED_SPAWN, stdio: ["pipe", "pipe", "pipe"], windowsVerbatimArguments: program.windowsVerbatimArguments }));
     this.child = owned;
     if (owned.pid) send({ kind: "agent.process", pid: owned.pid });
     owned.stderr?.on("data", (chunk: Buffer) => { this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-4096); });
     return owned;
   }
-  /** The group outlives its leader: tools the harness started stay members after it exits. Only ESRCH confirms an empty group. */
+  /** The group outlives its leader: tools the harness started stay members after it exits. Only an empty group confirms cleanup. */
   signal(signal: NodeJS.Signals | 0): boolean {
     if (!this.child?.pid) return false;
-    try { process.kill(-this.child.pid, signal); return true; }
-    catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-      console.error(`${this.label} process-group signal failed; cleanup is unconfirmed.`);
-      return true;
-    }
+    const state = signalTree(this.child.pid, signal);
+    if (state === "unconfirmed") console.error(`${this.label} process-group signal failed; cleanup is unconfirmed.`);
+    return state !== "absent";
   }
   async settle(): Promise<boolean> {
     if (!this.signal(0)) return true;

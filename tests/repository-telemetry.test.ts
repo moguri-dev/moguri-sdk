@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { generatedProgram } from "./fixtures/generated-program.ts";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -14,6 +15,7 @@ import { generatedRepositoryMetadata as metadata } from "./fixtures/repository-i
 import { routedFixture } from "./fixtures/single-routing.ts";
 import { runProgram } from "../apps/service/src/program.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 test("verified repository snapshots bind future actual model/tool attribution while origin/license changes never rewrite old charges", async () => {
   let license = "MIT", lookups = 0;
   const fixture = await setupFixture({ platform: { integrations: { fetch: async (url, init) => {
@@ -141,8 +143,7 @@ test("private metadata uses only explicitly selected local GitHub CLI access, no
     await generatedRepository(fixture.project); await git(fixture.project, "remote", "add", "origin", "https://github.com/generated/example.git");
     const bin = join(fixture.directory, "generated-gh-bin"); await mkdir(bin);
     const output = JSON.stringify(metadata()).replace('"private":false', '"private":true').replace('"visibility":"public"', '"visibility":"private"');
-    await writeFile(join(bin, "gh"), `#!/bin/sh\nprintf '%s' '${output}'\n`, { mode: 0o700 });
-    generatedGh = join(bin, "gh");
+    generatedGh = generatedProgram(join(bin, "gh"), { shell: `printf '%s' '${output}'` });
     const configuration = (await sdk.projects.configuration(fixture.session().projectId)).configuration;
     await sdk.projects.configure(configuration.projectId, { ...configuration.values, repo: { ...configuration.values.repo, githubAccess: "gh-cli" } }, configuration.revision);
     const preview = (await sdk.repositories.preview(fixture.sessionId)).preview;
@@ -154,7 +155,7 @@ test("private metadata uses only explicitly selected local GitHub CLI access, no
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("actual SSH attribution observes the remote origin, rejects host CLI fallback and records real remote model provenance", { timeout: ciTime(25_000) }, async () => {
+test("actual SSH attribution observes the remote origin, rejects host CLI fallback and records real remote model provenance", { ...remoteHost, timeout: ciTime(25_000) }, async () => {
   const fixture = await remoteFixture({ platform: { integrations: { fetch: async () => Response.json(metadata()) } } }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const host = initializeGeneratedRepository(fixture.project), remote = initializeGeneratedRepository(fixture.workspace);

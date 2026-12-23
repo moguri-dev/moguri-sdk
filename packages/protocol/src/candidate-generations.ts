@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { LocalCandidateRootSchema as CandidateRootSchema, sameCandidateRoot, type CandidateDocument } from "./candidates.ts";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const id = Type.String({ minLength: 1, maxLength: 128 });
@@ -50,7 +50,7 @@ export function projectCandidateGeneration(previous: CandidateGenerationRecord |
     next.source.workspaceId === next.stage.workspaceId || next.source.root === next.stage.root ||
     next.source.device === next.stage.device && next.source.inode === next.stage.inode ||
     next.source.gitCommonDir !== next.stage.gitCommonDir || next.source.head !== next.stage.head ||
-    ![next.source.root, next.stage.root, next.source.gitCommonDir].every((path) => path.startsWith("/") && path.isWellFormed() && !path.includes("\0")) ||
+    ![next.source.root, next.stage.root, next.source.gitCommonDir].every((path) => isHostPath(path) && path.isWellFormed() && !path.includes("\0")) ||
     !validTime(next.createdAt) || !validTime(next.updatedAt)) corrupt("Generation lost its original distinct Local source/staging base or valid observations.");
   if ((next.stepId === null) !== (next.providerId === null) || (next.stepId === null) !== (next.apiModelId === null) ||
     next.stepId === null && (next.resultDigest !== null || next.proposalDocumentDigest !== null) ||

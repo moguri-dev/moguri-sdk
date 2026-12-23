@@ -1,17 +1,19 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { MoguriError, parse } from "../../../packages/protocol/src/core.ts";
 import { TerminalBindingSchema, type TerminalBinding, type TerminalOwner, type PreparedTerminalOwner } from "../../../packages/protocol/src/terminals.ts";
 import type { RemoteIdentity } from "../../../packages/protocol/src/execution.ts";
+import { isLocalEndpoint, isPrivateEndpoint } from "./local-endpoint.ts";
 import { frameDigest } from "./worker-wire.ts";
+import { canonicalPathSync, isUserPrivate } from "../../../packages/client/src/private-files.ts";
 
 export function terminalBinding(scope: { profileId: string; workspaceId: string | null; root: string } &
   ({ sessionId: string | null; projectId: string | null; env?: "Local" } | { sessionId: string; projectId: string; env: "Remote"; peerDigest: string })): TerminalBinding {
   if (!isAbsolute(scope.root)) throw new MoguriError("terminal_root", "A terminal needs an explicit canonical root. No previous folder was reused.", 409);
   const state = lstatSync(scope.root, { bigint: true });
-  if (!state.isDirectory() || state.isSymbolicLink() || realpathSync(scope.root) !== scope.root) throw new MoguriError("terminal_root", "The exact terminal root is no longer a canonical directory. Inspect it before input.", 409);
+  if (!state.isDirectory() || state.isSymbolicLink() || canonicalPathSync(scope.root) !== scope.root) throw new MoguriError("terminal_root", "The exact terminal root is no longer a canonical directory. Inspect it before input.", 409);
   // Version-1 bindings retain this exact property order across service upgrades.
   const identity = { profileId: scope.profileId, sessionId: scope.sessionId, projectId: scope.projectId, workspaceId: scope.workspaceId, root: scope.root,
     ...(scope.env === "Remote" ? { env: "Remote" as const, peerDigest: scope.peerDigest } : { env: "Local" as const }), device: String(state.dev), inode: String(state.ino) };
@@ -31,14 +33,13 @@ export function preparedTerminalOwner(owner: TerminalOwner): PreparedTerminalOwn
 }
 export async function assertTerminalEndpoint(owner: TerminalOwner, socket = true): Promise<void> {
   const prepared = preparedTerminalOwner(owner);
-  if (prepared.endpoint !== join(prepared.directory, "control.sock") || !isAbsolute(prepared.directory) || !/^mo-[a-zA-Z0-9]{6,12}$/.test(basename(prepared.directory)) || Buffer.byteLength(prepared.endpoint) >= 104 ||
+  if (!isLocalEndpoint(prepared.endpoint, prepared.directory, "control.sock") || !isAbsolute(prepared.directory) || !/^mo-[a-zA-Z0-9]{6,12}$/.test(basename(prepared.directory)) ||
     owner.scopeDigest !== terminalOwnerScope(owner)) throw new MoguriError("terminal_endpoint", "Terminal owner endpoint/scope metadata is invalid. Nothing was adopted.", 409);
   const directory = await lstat(prepared.directory);
-  if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid?.() || directory.mode & 0o077 ||
+  if (!directory.isDirectory() || directory.isSymbolicLink() || !isUserPrivate(prepared.directory, directory) ||
     await realpath(prepared.directory) !== prepared.directory) throw new MoguriError("terminal_endpoint", "Terminal runtime directory is not canonical, private and user-owned. Nothing was adopted.", 409);
   if (!socket) return;
-  const endpoint = await lstat(prepared.endpoint);
-  if (!endpoint.isSocket() || endpoint.isSymbolicLink() || endpoint.uid !== process.getuid?.() || endpoint.mode & 0o077) throw new MoguriError("terminal_endpoint", "Terminal control socket is not private and owned. No authentication/input was sent.", 409);
+  if (!await isPrivateEndpoint(prepared.endpoint)) throw new MoguriError("terminal_endpoint", "Terminal control socket is not private and owned. No authentication/input was sent.", 409);
 }
 export function terminalKey(key: string): Buffer {
   const bytes = Buffer.from(key, "base64");

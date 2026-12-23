@@ -1,11 +1,11 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { HOST_PATH_LINE, insideHostPath, MoguriError } from "./core.ts";
 import { SessionHomeRootSchema } from "./sessions.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const id = Type.String({ minLength: 1, maxLength: 128 }), hash = Type.String({ pattern: "^[a-f0-9]{64}$" });
-const path = Type.String({ minLength: 1, maxLength: 4096, pattern: "^/[^\\u0000\\r\\n]*$" });
+const path = Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH_LINE });
 const relative = Type.String({ minLength: 1, maxLength: 4096, pattern: "^(?:\\.|(?!/)(?!(?:.*/)?\\.\\.?(?:/|$))[^\\u0000\\r\\n]*[^/\\u0000\\r\\n])$" });
 const nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
 const count = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
@@ -78,9 +78,10 @@ export const isWorkspaceFolderCommand = (value: unknown): value is WorkspaceFold
 export const isWorkspaceFolderQuery = (value: unknown): value is WorkspaceFolderQuery => Value.Check(WorkspaceFolderQuerySchema, value);
 /** Projects registered from a workspace folder are read-only sources: Moguri works only in its own worktrees. */
 export const readOnlySource = (project: { workspaceFolderId?: string } | null | undefined): boolean => Boolean(project?.workspaceFolderId);
-/** A path relative to the folder root; the root itself is ".". */
+/** A path relative to the folder root, always with `/`; the root itself is ".". */
 export const folderRelativePath = (root: string, path: string): string | null =>
-  path === root ? "." : path.startsWith(root === "/" ? "/" : `${root}/`) ? path.slice(root === "/" ? 1 : root.length + 1) : null;
+  path === root ? "." : !insideHostPath(path, root) ? null : root.startsWith("/") ? path.slice(root === "/" ? 1 : root.length + 1) :
+    path.slice(root.length).replaceAll("\\", "/").replace(/^\//, "");
 
 export function projectWorkspaceFolder(previous: WorkspaceFolder | undefined, value: unknown): WorkspaceFolder {
   const corrupt = (): never => { throw new MoguriError("workspace_folder_corrupt", "A workspace folder lost its original root, trust or monotonic revision. State was preserved.", 409); };

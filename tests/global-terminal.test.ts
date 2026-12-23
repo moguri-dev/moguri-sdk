@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, realpath, rename } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { replaceFile } from "../packages/client/src/private-files.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
-const program = { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_GLOBAL_READY\\n'; exec cat"] };
+const program = shellTerminal("printf 'GENERATED_GLOBAL_READY\\n'; exec cat");
 
 test("the default Local console root is configured HOME, never the Moguri state directory", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -53,7 +56,9 @@ test("global input rechecks Local policy and the exact root inode while inspecti
     await assert.rejects(() => sdk.terminal.openGlobal(fixture.project), /policy|Local/i);
     assert.equal((await sdk.terminal.read(id)).terminal.status, "running");
     await sdk.command({ type: "policy.set", allowedEnvs: ["Local", "Sandbox", "Remote"] });
-    await rename(fixture.project, join(fixture.directory, "old-root")); await mkdir(fixture.project);
+    // The console's program works in this folder. Bash lets Windows rename it once it has started.
+    for (let output = ""; !output.includes("GENERATED_GLOBAL_READY"); await delay(25)) output = (await sdk.terminal.read(id)).data;
+    await replaceFile(fixture.project, join(fixture.directory, "old-root")); await mkdir(fixture.project);
     await assert.rejects(() => sdk.terminal.resize(id, 90, 30), /root|identity/i);
     await sdk.terminal.close(id);
     assert.equal((await sdk.terminal.read(id)).terminal.status, "closed");

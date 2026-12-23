@@ -1,11 +1,13 @@
 import { lstat, realpath } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import type { CandidateNativeRootGrant } from "../../../packages/protocol/src/candidate-workspaces.ts";
 import type { CandidateWorkerOperation } from "./candidate-worker-protocol.ts";
 import { candidateStagePath } from "./candidate-worker.ts";
 import { inspectNativeStage, type NativeStage } from "./native-staging.ts";
 import type { SourceRoot } from "./repository-source.ts";
+import { isUserPrivate } from "../../../packages/client/src/private-files.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export async function nativeCandidateRootGrant(stage: NativeStage, operation: CandidateWorkerOperation, guest: SourceRoot): Promise<CandidateNativeRootGrant> {
   const fail = (): never => { throw new MoguriError("candidate_native_identity", "The exact owned host-private root or versioned namespace changed. No VM inode, live checkout or replacement directory was adopted.", 409); };
@@ -26,8 +28,7 @@ export async function nativeCandidateRootGrant(stage: NativeStage, operation: Ca
   let path = stage.workspace, metadata = await lstat(path, { bigint: true });
   for (const part of parts) {
     path = join(path, part); metadata = await lstat(path, { bigint: true });
-    if (!metadata.isDirectory() || metadata.isSymbolicLink() || metadata.uid !== BigInt(process.getuid?.() ?? -1) ||
-      metadata.mode & 0o077n || await realpath(path) !== path) return fail();
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() || !isUserPrivate(path, metadata) || await realpath(path) !== path) return fail();
   }
   if (relative(stage.workspace, path) !== parts.join("/")) return fail();
   const identity = { device: String(metadata.dev), inode: String(metadata.ino) };

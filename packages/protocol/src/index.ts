@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
-export { MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+import { insideHostPath, isHostChild, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
+export { insideHostPath, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 import { PlatformCommandSchema, TOOL_SCRIPT_NAME, defaultSettings, normalizeSettings, type ApplicationConfiguration, type ApplicationUpdate, type StorageMove, type NotificationSound, type UserSettings, type CapabilityEntry, type Proposal, type CapabilityJob, type PlatformSnapshot, type IssueBoard, type LocalIssue, type CacheReceipt, type SessionMode, type SessionKind, type SessionChanges, type ProjectConfiguration, type NavigationFolder, type RetainedArtifact, type TerminalState, type SessionGroup } from "./platform.ts";
 export * from "./platform.ts";
 export * from "./build-info.ts";
@@ -1511,7 +1511,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const prior = managedWorkspaces.get(event.payload.workspace.id), group = event.payload.workspace.group;
       const placement = event.payload.workspace.placement;
       if (prior && prior.status !== "removed" && JSON.stringify(prior.placement) !== JSON.stringify(placement) ||
-        placement && (!["home", "repository"].includes(placement.kind) || typeof placement.parent !== "string" || !placement.parent.startsWith("/") || placement.parent.length > 4096)) {
+        placement && (!["home", "repository"].includes(placement.kind) || typeof placement.parent !== "string" || !isHostPath(placement.parent) || placement.parent.length > 4096)) {
         throw new MoguriError("workspace_placement_corrupt", "A worktree lost its original folder. State was preserved.", 409);
       }
       if (prior && JSON.stringify(prior.group) !== JSON.stringify(group) ||
@@ -1837,8 +1837,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           event.session_id != null || event.project_id != null || event.artifact_id != null || jobs.has(job.id) ||
           [...jobs.values()].some((other) => other.projectClone?.commandId === job.projectClone?.commandId)) throw new MoguriError("clone_corrupt", "Clone job lost its independent original command and exact Local destination. No effects were replayed.", 409);
         const intent = job.projectClone!;
-        if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => root !== intent.path && !intent.path.startsWith(`${root}/`)) ||
-          !intent.path.startsWith(intent.parent === "/" ? "/" : `${intent.parent}/`)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
+        if (!intent.leaseRoots.includes(intent.path) || intent.leaseRoots.some((root) => !insideHostPath(intent.path, root)) ||
+          intent.path === intent.parent || !insideHostPath(intent.path, intent.parent)) throw new MoguriError("clone_corrupt", "Clone leases no longer belong to the exact destination and its containing roots. No alternate authority was inferred.", 409);
       }
       if (job.operationId) {
         const operation = githubOperations.get(job.operationId) ?? linearOperations.get(job.operationId) ?? myWorkRefreshes.get(job.operationId);
@@ -2036,7 +2036,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
             if (!repository.workspaceId) return projects.get(repository.projectId)?.path !== repository.root.root;
             const workspace = managedWorkspaces.get(repository.workspaceId), groupRoot = event.payload.groupRoot;
             return !groupRoot || workspace?.projectId !== repository.projectId || workspace.status !== "ready" || workspace.path !== repository.root.root ||
-              !workspace.group || workspace.group.sessionId !== event.session_id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path ||
+              !workspace.group || workspace.group.sessionId !== event.session_id || !isHostChild(workspace.path, groupRoot.root, workspace.group.folder) ||
               workspace.identity?.inode !== repository.root.inode;
           }) ||
           event.payload.groupRoot !== undefined && (!Value.Check(SessionGroupRootSchema, event.payload.groupRoot) || !pending && !repositories.some((repository) => repository.workspaceId) ||
@@ -2189,7 +2189,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           if (!binding.workspaceId) return index >= before.length || JSON.stringify(binding.root) !== JSON.stringify(before[index]!.root);
           const workspace = managedWorkspaces.get(binding.workspaceId);
           return workspace?.projectId !== binding.projectId || workspace.status !== "ready" || workspace.path !== binding.root.root || !workspace.group ||
-            workspace.group.sessionId !== session.id || `${groupRoot.root}/${workspace.group.folder}` !== workspace.path || workspace.identity?.inode !== binding.root.inode;
+            workspace.group.sessionId !== session.id || !isHostChild(workspace.path, groupRoot.root, workspace.group.folder) || workspace.identity?.inode !== binding.root.inode;
         })) {
         throw new MoguriError("session_repositories_corrupt", "A group chat's repository change lost its exact members, worktrees or folder. No member was dropped or replaced.", 409);
       }

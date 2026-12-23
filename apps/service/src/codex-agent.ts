@@ -1,4 +1,4 @@
-import { relative, resolve, join } from "node:path";
+import { resolve, join } from "node:path";
 import { homedir } from "node:os";
 import {
   CODEX_AGENT_PROVIDER_ID, codexAgentModelInfo, defaultCodexAgentSettings, MoguriError, PROTOCOL_VERSION,
@@ -7,6 +7,8 @@ import {
 import { harnessEnvironment, resolveHarnessExecutable } from "./claude-agent.ts";
 import { CodexAppServer, isJson, parseCodexVersion } from "./codex-app-server.ts";
 import { codexPlanReport, type PlanReport } from "./harness-limits.ts";
+import { signalTree } from "./process-tree.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface CodexAgentOptions {
   /** Absolute executable used instead of discovery. Generated fixtures use this; product users set it in Settings. */
@@ -25,9 +27,7 @@ export const defaultCodexInstallLocations = (home = homedir()) => [join(home, ".
 function stopGroup(server: CodexAppServer): Promise<void> {
   const pid = server.child.pid;
   const kill = (signal: NodeJS.Signals) => {
-    if (!pid) return;
-    try { if (process.platform === "win32") server.child.kill(signal); else process.kill(-pid, signal); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) console.error("Codex probe cleanup unconfirmed."); }
+    if (pid && signalTree(pid, signal) === "unconfirmed") console.error("Codex probe cleanup unconfirmed.");
   };
   server.close();
   const exited = server.child.exitCode !== null || server.child.signalCode !== null;

@@ -51,6 +51,7 @@ relicensing it.
 | TypeBox | MIT | Public command and private worker validation |
 | `ws` | MIT | Authenticated local event transport |
 | `node-pty` | MIT | Local PTYs and process ownership |
+| `koffi` 3.5.1 | MIT | Calls the Windows API for access lists, Job Objects, named pipes and power requests; prebuilt, loaded on Windows only |
 | `ghostty-web` 0.4.0 and its Ghostty WASM core | MIT | Maintained embedded desktop terminal, VT parsing and canvas rendering; self-hosted WASM, not a custom terminal emulator |
 | `@napi-rs/keyring` | MIT | Explicit OS credential backend |
 | `react-markdown`, `remark-gfm` | MIT | Safe Markdown presentation |

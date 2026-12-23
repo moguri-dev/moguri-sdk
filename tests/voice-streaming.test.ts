@@ -11,8 +11,9 @@ import { promisify } from "node:util";
 import { awaitProcessCleanup, PROCESS_CLEANUP_DEADLINE_MS, PROCESS_KILL_ESCALATION_MS, startSpeechServer, type SpeechServer } from "../apps/service/src/speech-stream.ts";
 import { MoguriError } from "../packages/protocol/src/core.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { speechRuntime } from "./fixtures/windows.ts";
 
-test("native buffered stdout cannot hide an already ready authenticated recognizer", { skip: process.platform === "win32", timeout: ciTime(10_000) }, async () => {
+test("native buffered stdout cannot hide an already ready authenticated recognizer", { ...speechRuntime, timeout: ciTime(10_000) }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-buffered-speech-")), executable = join(directory, "buffered-speech");
   let server: SpeechServer | undefined;
   try {
@@ -81,7 +82,7 @@ test("recognizer cleanup limits tolerate a loaded runner instead of failing a sl
   assert.ok(PROCESS_CLEANUP_DEADLINE_MS >= PROCESS_KILL_ESCALATION_MS * 3);
 });
 
-test("recognizer cleanup escalates to SIGKILL, waits for the confirmed exit and reports only an unconfirmed one", { skip: process.platform === "win32", timeout: ciTime(10_000) }, async () => {
+test("recognizer cleanup escalates to SIGKILL, waits for the confirmed exit and reports only an unconfirmed one", { ...speechRuntime, timeout: ciTime(10_000) }, async () => {
   const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);console.log('ready')"], { stdio: ["ignore", "pipe", "ignore"] });
   const exited = new Promise<void>((done) => child.once("close", () => done()));
   await new Promise((ready) => child.stdout.once("data", ready));

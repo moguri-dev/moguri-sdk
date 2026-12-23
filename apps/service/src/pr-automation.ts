@@ -10,6 +10,7 @@ import { runProgram } from "./program.ts";
 import { gitReadFilters } from "./project-git.ts";
 import { pullRequestLink } from "./project-integrations.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
 
 export interface CiJob { id: number; runId: number; name: string; headSha: string; status: string; conclusion: string | null; startedAt: string | null; completedAt: string | null; url: string | null }
 /** Everything the CI automation does outside Moguri. Tests replace it with generated responses; production uses the controller gh account and GitHub Status. */
@@ -84,9 +85,9 @@ const RETRYABLE = new Set(["failure", "timed_out"]);
 
 /** Read-only Git, with the same hook/filter suppression as other workspace reads; some commands report through exit 1. */
 async function git(root: string, args: string[], signal: AbortSignal, filters: string[]): Promise<string> {
-  return runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", ...filters, ...args], {
+  return runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", NO_HOOKS, "-c", "submodule.recurse=false", ...filters, ...args], {
     cwd: root, signal, label: "Verify a conflict resolution", timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024, okCodes: [0, 1],
-    env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_LFS_SKIP_SMUDGE: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+    env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(), GIT_LFS_SKIP_SMUDGE: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
   });
 }
 export type ConflictVerification = NonNullable<ConflictResolutionRecord["verification"]>;

@@ -52,11 +52,16 @@
   "engines": {
     "node": ">=26.4.0 <27"
   },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "postinstall": "node scripts/prepare-native.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test --test-concurrency=1 --test-force-exit ${MOGURI_TEST_SHARD:+--test-shard=$MOGURI_TEST_SHARD} tests/*.test.ts",
+    "test": "node scripts/test.mjs",
     "test:latency": "node --import tsx --test --test-concurrency=1 --test-force-exit tests/latency-budgets.test.ts tests/service-issue-responsiveness.test.ts tests/issue-history-responsiveness.test.ts tests/event-read-indexes.test.ts tests/work-item-comments.test.ts tests/service-startup-discovery.test.ts tests/model-refresh.test.ts tests/attachment-captures.test.ts",
     "verify:sdk": "node scripts/verify-sdk.mjs",
     "verify:starter": "node scripts/verify-starter.mjs",
@@ -103,6 +108,7 @@
     "fflate": "0.8.3",
     "htmlparser2": "12.0.0",
     "ignore": "7.0.12",
+    "koffi": "3.5.1",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm-task-list-item": "2.0.0",
     "micromark-extension-gfm-task-list-item": "2.1.0",
@@ -175,6 +181,7 @@
     "@google/genai": false,
     "protobufjs": false,
     "fsevents": false,
+    "koffi@3.5.1": false,
     "pnpm@12.14.0": false
   },
   "files": [

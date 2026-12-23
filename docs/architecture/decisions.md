@@ -29,7 +29,7 @@ These decisions define the implementation stack and constraints for the [impleme
 | D05 | Moguri owns a thin agent loop and uses `pi-ai` for providers and authentication. | `pi-ai` stops supporting a required provider, or its API churn costs more than an own adapter. |
 | D06 | Rust helpers handle process control, PTYs, file search and Git reads. | A spike shows Node equivalents meet the budgets with less complexity. |
 | D07 | The local client API is HTTP on loopback plus WebSocket events, protected by a token; Remote workers use a separate scoped SSH channel. | Non-SSH network clients require a different authenticated transport. |
-| D08 | macOS ships first, Linux next, Windows later. The Local runtime is qualified on macOS and Linux (revised 2026-12-21, below). | Windows users become a priority. |
+| D08 | macOS ships first, Linux next, then Windows. The Local runtime is qualified on macOS, Linux and Windows x64 (revised 2026-12-23, below). | A packaged Windows app exists. |
 | D09 | The VS Code and `vslocal` extension follows a stable TUI and desktop protocol. | The protocol stays unstable after the first release. |
 | D10 | Env defaults to Local; Sandbox uses native SendBox. User-only allowed-env policy may permit only Sandbox or Remote for new turns. | Phase 0 cannot prove the worker boundary, transport, or required containment on a supported host. |
 | D11 | Users choose a fixed model or `kupo`, a synthetic router/orchestrator spanning approved local and hosted models with single, cascade, and critique/revision workflows. | Evaluation cannot meet the chosen quality, cost, latency, or isolation budgets. |
@@ -383,6 +383,63 @@ either, so clients start the service on both), a sleep lock for keep awake
 for headless hosts (it would be plain text at rest), and any Windows work
 (phase 2). Revisit when a packaged Linux app exists, when a desktop is found
 that ignores the idle lock, or when Windows starts.
+
+**Revision, 2026-12-23 (protocol 137, no new field).** Windows is phase 2 of
+[moguri#161](https://github.com/moguri-dev/moguri/issues/161). The Local
+runtime is qualified natively on Windows x64; WSL is not used.
+[Platform support](../platform-support.md) has the matrix and the limits.
+
+- **Shell.** Agents get Bash from Git for Windows, the shell they already write
+  for. Without it Local is not ready and names what to install. There is no
+  fallback to PowerShell or `cmd.exe`, and WSL's `bash.exe` is never taken.
+- **Windows calls.** `koffi`, a prebuilt foreign function interface, calls the
+  Win32 API from `packages/client/src/windows-native.ts` and is loaded on
+  Windows only. It needs no compiler and no install script. A helper program of
+  our own would need signing and a build for each architecture, and a
+  PowerShell helper is slow to start and can be blocked by policy.
+- **Private state.** Mode bits mean nothing on Windows, so the check reads the
+  access list of the opened object. The owner is the user, SYSTEM or
+  Administrators, and any entry that lets another account in refuses the file.
+  Administrators stay allowed because Windows lets them take ownership anyway.
+  New private folders are created with a protected list in one step, and a
+  replaced file keeps the list the user had set.
+- **Process trees.** Each child joins a Job Object right after it starts, in
+  the same tick, with "kill on close" and no breakaway. Stopping ends the job,
+  and the job also ends with the service. `taskkill` and parent-ID walks were
+  rejected: they race with reused process IDs and miss orphans. What a child
+  started before it joined is found by parent and creation time. A process ID
+  without a job is never signalled. The limits are that there is no gentle stop
+  and that work handed to a Windows service or Task Scheduler is not contained.
+- **Terminals and local sockets.** Terminals use ConPTY through `node-pty`.
+  Unix sockets become named pipes with a random name, created as the first
+  instance, with an access list for this user, SYSTEM and Administrators. A
+  client checks the pipe's owner and list before it sends anything. The
+  existing key proof on each connection is unchanged.
+- **Reviewed scripts.** The reviewed bytes go to the interpreter over a pipe,
+  never through a file that could change after review. The command review reads
+  Windows spellings like the portable ones: `NODE.EXE` is `node`, and `cmd`,
+  `wscript`, `mshta`, `py` and `wsl` are interpreters too. Commands that install
+  software, elevate, schedule a task, add a service or write the registry ask
+  like their counterparts elsewhere.
+- **Credentials.** Credential Manager holds at most 2,560 bytes per entry, so a
+  longer value is split. The parts are written first and the entry that names
+  them, with their digest, last. Nothing is stored in plain text.
+- **Programs.** Only absolute `PATH` folders are searched, never the current
+  one. Batch files get only arguments that `cmd.exe` cannot interpret, and
+  other arguments are refused rather than escaped.
+- **Git.** The isolated Git configuration keeps the user's line-ending
+  settings. Reviews and commits use the bytes `git add` would store.
+- **Paths.** Only local disk paths with a drive letter. Network paths are
+  refused, because their access lists and file identities are the server's
+  claims.
+- **Remote.** Windows' own OpenSSH client works because Moguri never needed
+  connection multiplexing. The Remote host itself stays Mac or Linux.
+- **No port, said plainly.** Sandbox, virtual disks, Stainless, updates and
+  speech report that they are unsupported, with the reason.
+
+Considered and not done: Windows on Arm (nothing checks it), PowerShell as a
+second shell, updates (they need a packaged, signed app first) and speech (its
+upstream runtimes publish Windows builds that nobody has qualified here).
 
 **Revision, 2026-12-23.** The desktop app ships for Linux as a `.deb` and an
 AppImage, and updates work there

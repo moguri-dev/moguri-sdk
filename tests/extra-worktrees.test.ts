@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { ExtraWorktrees, extraWorktreeDenial, extraWorktreeRoot, worktreeAddTargets } from "../apps/service/src/extra-worktrees.ts";
 import { authorizeTool } from "../apps/service/src/permissions.ts";
 import { defaultSettings } from "../packages/protocol/src/index.ts";
+import { posixPaths } from "./fixtures/windows.ts";
+import { slashed } from "../packages/client/src/host-paths.ts";
 
 const env = { HOME: "/home/generated" };
 
-test("a session may create its own worktree only at <root>/<repository>/wt-<topic>", () => {
+test("a session may create its own worktree only at <root>/<repository>/wt-<topic>", posixPaths, () => {
   assert.equal(extraWorktreeRoot(env), "/home/generated/.moguri/worktrees");
   assert.equal(extraWorktreeRoot({ ...env, MOGURI_WORKTREES_DIR: "/data/generated-trees" }), "/data/generated-trees");
   for (const allowed of [
@@ -56,7 +58,7 @@ test("ending a session removes its own clean extra worktrees and keeps ones with
     const local = { HOME: home }, root = extraWorktreeRoot(local), clean = join(root, "sample", "wt-clean"), dirty = join(root, "sample", "wt-dirty"), other = join(root, "sample", "wt-other");
     const worktrees = new ExtraWorktrees(local, () => undefined);
     for (const [session, path] of [["session-a", clean], ["session-a", dirty], ["session-b", other]] as const) {
-      const command = `git worktree add ${path} -b ${path.split("/").at(-1)}`;
+      const command = `git worktree add ${slashed(path)} -b ${basename(path)}`;
       worktrees.note(session, command); git(repo, ...command.split(" ").slice(1));
     }
     worktrees.note("session-a", "git worktree add /elsewhere/wt-x");

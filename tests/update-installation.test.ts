@@ -3,9 +3,10 @@ import { link, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { appUpdate } from "./fixtures/windows.ts";
 import { readPrivateInstallerFile } from "../apps/service/src/update-installation.ts";
 
-test("installer metadata stays readable while it is replaced, and a file with a second name is refused", async () => {
+test("installer metadata stays readable while it is replaced, and a file with a second name is refused", appUpdate, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-journal-")), path = join(directory, "journal.json");
   try {
     await writeFile(path, "0", { mode: 0o600 });

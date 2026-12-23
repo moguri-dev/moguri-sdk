@@ -3,13 +3,14 @@ import test from "node:test";
 import { Check } from "typebox/value";
 import { desktopSession, hostExecutablePath, hostSessionEnvironment } from "../packages/client/src/host-environment.ts";
 import { UpdateInstallRequestSchema } from "../packages/protocol/src/application-updates.ts";
+import { posixPaths } from "./fixtures/windows.ts";
 
-test("macOS executable discovery preserves the inherited path, including explicit empty segments and repeated directories", () => {
+test("macOS executable discovery preserves the inherited path, including explicit empty segments and repeated directories", posixPaths, () => {
   const inherited = "/generated/preferred-bin::/usr/bin:/generated/preferred-bin:";
   assert.equal(hostExecutablePath(inherited, "darwin"), `${inherited}:/usr/local/bin:/opt/homebrew/bin`);
 });
 
-test("macOS discovery appends only missing standard locations and remains stable across service and program boundaries", () => {
+test("macOS discovery appends only missing standard locations and remains stable across service and program boundaries", posixPaths, () => {
   const inherited = "/generated/preferred-bin:/opt/homebrew/bin:/usr/bin";
   const selected = hostExecutablePath(inherited, "darwin");
   assert.equal(selected, `${inherited}:/usr/local/bin`);
@@ -17,7 +18,7 @@ test("macOS discovery appends only missing standard locations and remains stable
   assert.equal(hostExecutablePath("/usr/local/bin:/opt/homebrew/bin:/usr/bin", "darwin"), "/usr/local/bin:/opt/homebrew/bin:/usr/bin");
 });
 
-test("an absent macOS PATH gets system defaults but an explicitly empty PATH stays empty", () => {
+test("an absent macOS PATH gets system defaults but an explicitly empty PATH stays empty", posixPaths, () => {
   assert.equal(hostExecutablePath(undefined, "darwin"), "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin");
   assert.equal(hostExecutablePath("", "darwin"), "");
 });
@@ -35,7 +36,8 @@ test("a Linux service inherits only what it needs to reach the keyring and its s
     APPIMAGE: "/generated/Moguri.AppImage", APPDIR: "/generated/mount", HOMEBREW_PREFIX: "/generated/homebrew" });
   assert.deepEqual(hostSessionEnvironment({ XDG_RUNTIME_DIR: "/generated/runtime", DBUS_SESSION_BUS_ADDRESS: "" }, "linux"), { XDG_RUNTIME_DIR: "/generated/runtime" });
   assert.deepEqual(hostSessionEnvironment({}, "linux"), {});
-  for (const platform of ["darwin", "win32", "freebsd"] as const) assert.deepEqual(hostSessionEnvironment(ambient, platform), {});
+  for (const platform of ["darwin", "freebsd"] as const) assert.deepEqual(hostSessionEnvironment(ambient, platform), {});
+  assert.deepEqual(hostSessionEnvironment(ambient, "win32"), { NoDefaultCurrentDirectoryInExePath: "1" });
 });
 
 test("an AppImage update carries the display and state folder of the app's session, and no other variable", () => {

@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { MoguriError } from "./core.ts";
+import { isHostPath, MoguriError } from "./core.ts";
 import { GithubCiObservationSchema, GithubInspectionSchema, GithubItemSchema, GithubScopeSchema, GithubSourceBindingSchema, githubItemIdentity,
   type GithubCiObservation, type GithubScope, type GithubWorkSource } from "./github-workflows.ts";
 import type { StoredEvent } from "./index.ts";
@@ -164,7 +164,7 @@ export function projectMyWorkSource(previous: MyWorkSource | undefined, value: u
   if (!Value.Check(MyWorkSourceSchema, value)) return corrupt();
   const next = value;
   if (next.profileId !== next.binding.profileId || next.account.toLowerCase() !== next.accountId.split(":")[0] ||
-    !next.binding.root.root.startsWith("/") || next.binding.root.root.includes("\0") ||
+    !isHostPath(next.binding.root.root) || next.binding.root.root.includes("\0") ||
     !validTime(next.createdAt) || !validTime(next.updatedAt)) return corrupt();
   if (!previous) {
     if (next.revision !== 0 || !next.enabled || next.createdAt !== next.updatedAt) return corrupt();

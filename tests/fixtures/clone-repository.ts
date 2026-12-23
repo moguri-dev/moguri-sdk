@@ -1,8 +1,9 @@
 import { createServer, type ServerResponse } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
+import { removeGenerated } from "./access.ts";
 
 export async function cloneRepositoryFixture(paths: string[] = ["/generated.git"]) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-clone-")), source = join(directory, "source"), bare = join(directory, "generated.git");
@@ -37,5 +38,5 @@ export async function cloneRepositoryFixture(paths: string[] = ["/generated.git"
   return { directory, repository: url(paths[0]!), repositories: paths.map(url), url,
     unavailable: (path: string) => unavailable.add(path), redirect: (from: string, to: string) => redirects.set(from, to),
     hold: (path?: string) => { hold = true; heldPath = path; }, held: () => held, requests: () => requests, requestsFor: (path: string) => counts.get(path) ?? 0,
-    close: async () => { for (const response of pending) response.destroy(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await rm(directory, { recursive: true, force: true }); } };
+    close: async () => { for (const response of pending) response.destroy(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await removeGenerated(directory); } };
 }

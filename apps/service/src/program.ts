@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { hostVariables } from "../../../packages/client/src/host-environment.ts";
+import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
+import { hostProgram } from "./windows-programs.ts";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
 
 export class ProgramFailure extends MoguriError {
@@ -12,10 +15,10 @@ export async function runProgram(executable: string, args: string[], options: {
   tail?: { truncated?: () => void };
 }): Promise<string> {
   options.signal.throwIfAborted();
-  const child = spawn(executable, args, {
-    cwd: options.cwd, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1", ...options.env },
-  });
+  const env = { ...hostVariables(), PATH: process.env.PATH, HOME: process.env.HOME, NO_COLOR: "1", ...options.env }, program = hostProgram(executable, args, env);
+  const child = ownChild(spawn(program.command, program.args, {
+    cwd: options.cwd, ...OWNED_SPAWN, stdio: ["ignore", "pipe", "pipe"], env, windowsVerbatimArguments: program.windowsVerbatimArguments,
+  }));
   const chunks: Buffer[] = [];
   let diagnostic = "";
   let bytes = 0;
@@ -25,13 +28,8 @@ export async function runProgram(executable: string, args: string[], options: {
   child.once("exit", () => { exited = true; });
   const kill = (signal: NodeJS.Signals) => {
     if (!child.pid) return;
-    try { if (process.platform === "win32") child.kill(signal); else process.kill(-child.pid, signal); }
-    catch (error) {
-      const code = error instanceof Error && "code" in error ? String(error.code) : "unknown";
-      // macOS answers EPERM for a group whose leader already exited and whose members are only zombies awaiting reaping.
-      if (code === "ESRCH" || code === "EPERM" && exited) return;
-      console.error(`${options.label}: process cleanup unconfirmed (${code}).`);
-    }
+    // macOS answers EPERM for a group whose leader already exited and whose members are only zombies awaiting reaping.
+    if (signalTree(child.pid, signal) === "unconfirmed" && !exited) console.error(`${options.label}: process cleanup unconfirmed.`);
   };
   const stop = (reason: string) => {
     if (stopped) return;

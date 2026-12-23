@@ -216,7 +216,7 @@ test("candidate admission cannot enter a root while a reviewed instruction publi
     const original = fs.promises.open;
     t.mock.method(fs.promises, "open", async (...args: Parameters<typeof original>) => {
       const file = await original(...args);
-      if (!held && String(args[0]).startsWith(`${root}/.moguri-write-`)) { held = true; await gate; }
+      if (!held && String(args[0]).startsWith(join(root, ".moguri-write-"))) { held = true; await gate; }
       return file;
     });
     syncBuiltinESMExports();

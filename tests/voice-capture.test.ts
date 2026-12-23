@@ -9,6 +9,7 @@ import { encodeSpeechWav } from "../packages/protocol/src/audio.ts";
 import { NEMOTRON_MODEL } from "../apps/service/src/voice.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { speechRuntime } from "./fixtures/windows.ts";
 
 async function captureFixture(args: string[] = []) {
   const weights = Buffer.from("generated client-capture recognizer weights");
@@ -22,7 +23,7 @@ async function captureFixture(args: string[] = []) {
   return { fixture, sdk };
 }
 
-test("an exact original client capture accepts bounded PCM once, uses file ASR and retains no audio or upload credential", async () => {
+test("an exact original client capture accepts bounded PCM once, uses file ASR and retains no audio or upload credential", speechRuntime, async () => {
   const { fixture, sdk } = await captureFixture();
   try {
     const settings = sdk.settings.get()!;
@@ -136,7 +137,7 @@ test("every sample sent and finished before a slow model is ready reaches the re
   } finally { sdk.disconnect(); await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("paged and JSON-escaped transcripts are reviewed and inserted completely, without submitting a model request", async () => {
+test("paged and JSON-escaped transcripts are reviewed and inserted completely, without submitting a model request", speechRuntime, async () => {
   for (const [flag, text] of [
     ["--long-transcript", "Generated paged local dictation. ".repeat(2000).trim()],
     ["--escaped-transcript", '"'.repeat(80_000)],

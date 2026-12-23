@@ -14,7 +14,7 @@ process.stdin.once("end", stop);
 process.stdin.once("error", stop);
 process.once("SIGTERM", stop);
 process.once("SIGINT", stop);
-const child = spawn(executable, args, { stdio: ["ignore", "inherit", "inherit"] });
+const child = spawn(executable, args, { stdio: ["ignore", "inherit", "inherit"], windowsHide: true });
 child.once("error", () => { console.error("The exact pinned speech runtime could not start. No alternate executable or recognizer was used."); });
 child.once("close", (code, signal) => {
   clearTimeout(escalation);

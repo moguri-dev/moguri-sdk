@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoguriSdk } from "../../packages/sdk/src/index.ts";
@@ -6,6 +6,7 @@ import { startService } from "../../apps/service/src/server.ts";
 import type { PlatformOptions } from "../../apps/service/src/platform.ts";
 import { fixtureProvider } from "../fixture.ts";
 import { legacySessionControlsJournal } from "./legacy-session-controls-journal.ts";
+import { removeGenerated } from "./access.ts";
 
 export async function profileFixture(extra?: (profileId: string, directory: string) => PlatformOptions, workerPath?: string, holdAfterTool = false, legacySessionControls = false, globalFiles = false) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-profiles-")), stateDir = join(directory, "state"), key = Buffer.alloc(32, 0x6a);
@@ -49,6 +50,6 @@ export async function profileFixture(extra?: (profileId: string, directory: stri
       for (const client of clients) client.disconnect(); await service.close(); restoreJournal();
       for (const provider of providers) await provider.close();
       if (retain) console.error("Generated profile qualification diagnostics retained:", directory);
-      else await rm(directory, { recursive: true, force: true });
+      else await removeGenerated(directory);
     } };
 }

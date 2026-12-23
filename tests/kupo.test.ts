@@ -7,6 +7,7 @@ import { automaticPool, kupoAvailability } from "../apps/service/src/routing.ts"
 import { fixtureProvider, reviewNativeTools, setupFixture, waitFor } from "./fixture.ts";
 import { routedFixture } from "./fixtures/single-routing.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 test("Kupo stays in the shared catalogue without configured models or usable budget", () => {
   for (const hardBudget of [false, true]) {
@@ -376,7 +377,7 @@ test("Guided recommendations from a selected Kupo draft keep its actual model ac
   } finally { await fixture.close(); }
 });
 
-test("Remote automatic Cascade keeps selected tools and model calls on the pinned SSH root without Local writes", { timeout: ciTime(30_000) }, async () => {
+test("Remote automatic Cascade keeps selected tools and model calls on the pinned SSH root without Local writes", { ...remoteHost, timeout: ciTime(30_000) }, async () => {
   const fixture = await routedFixture({ env: "Remote", configured: false });
   try {
     fixture.options.respond = (_request, index) => ({ text: JSON.stringify(index === 1 ?

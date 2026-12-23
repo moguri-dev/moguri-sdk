@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdtemp, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MoguriError, type RepositoryRemoteReview } from "../../../packages/protocol/src/index.ts";
 import { readGitBinding } from "./project-git.ts";
@@ -8,6 +8,8 @@ import { repositoryIdentity, repositoryUrl } from "./project-clone.ts";
 import { sourceRoot, sourceRootSync } from "./repository-source.ts";
 import { digest } from "./store.ts";
 import { runProgram } from "./program.ts";
+import { openNoFollow, removeTree, replaceFile, syncDirectory } from "../../../packages/client/src/private-files.ts";
+import { gitPath, isolatedGitConfig } from "./git-isolation.ts";
 
 type Git = (root: string, args: string[], signal: AbortSignal) => Promise<string>;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -17,7 +19,7 @@ const entries = (text: string) => text.split("\0").filter(Boolean).map((entry) =
   return { key: split < 0 ? entry : entry.slice(0, split), value: split < 0 ? "" : entry.slice(split + 1) };
 });
 async function configFile(path: string) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openNoFollow(path);
   try {
     const metadata = await file.stat({ bigint: true });
     if (!metadata.isFile() || metadata.size > 1024n * 1024n) throw new MoguriError("remote_config", "The shared Git config must be a bounded regular file, never a symlink or alternate write target.", 409);
@@ -36,7 +38,7 @@ export async function inspectRemoteChange(root: string, name: string, input: str
   if (fetch.length !== 1 || push.length > 1) throw new MoguriError("remote_config", "Remote changes require one shared fetch URL and at most one explicit push URL. Included, missing or multi-destination remotes need a separate explicit Git review.", 409);
   const fetchUrl = validateOldUrl(fetch[0]!.value), pushUrls = push.map((entry) => validateOldUrl(entry.value));
   if (fetchUrl === url && pushUrls.every((entry) => entry === url)) throw new MoguriError("remote_unchanged", "This remote already has the requested URL. No config was changed.", 409);
-  const inventory = (await git(root, ["worktree", "list", "--porcelain", "-z"], signal)).split("\0").filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9));
+  const inventory = (await git(root, ["worktree", "list", "--porcelain", "-z"], signal)).split("\0").filter((line) => line.startsWith("worktree ")).map((line) => gitPath(line.slice(9)));
   if (!inventory.length || inventory.length > 1000 || new Set(inventory).size !== inventory.length) throw new MoguriError("remote_worktrees", "Git did not return one complete bounded linked-worktree boundary. No root was guessed.", 409);
   const worktrees: RepositoryRemoteReview["worktrees"] = [];
   for (const path of inventory.sort()) {
@@ -72,14 +74,14 @@ export async function inspectRemoteChange(root: string, name: string, input: str
     if (fresh.digest !== config.digest || fresh.device !== config.device || fresh.inode !== config.inode || !same(sourceRootSync(common.root), common)) throw new MoguriError("remote_stale", "The shared config changed during review. Preview again.", 409);
     return { version: 1, name, url, common, config: { path: config.path, device: config.device, inode: config.inode, mode: config.mode,
       digest: config.digest, replacementDigest: hash(prepared.bytes), unrelatedDigest }, fetchUrl, pushUrls, worktrees };
-  } finally { await rm(temporary, { recursive: true, force: true }); }
+  } finally { await removeTree(temporary); }
 }
 async function prepareConfig(bytes: Buffer, name: string, url: string, push: boolean, directory: string, signal: AbortSignal, run: typeof runProgram) {
   const path = join(directory, "config");
   await writeFile(path, bytes, { mode: 0o600, signal });
   const git = (args: string[]) => run("git", ["--no-pager", "config", "--file", path, "--no-includes", ...args], {
     cwd: directory, signal, label: "Prepare exact remote URL", timeoutMs: 10_000, maxBytes: 512 * 1024,
-    env: { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    env: { GIT_CONFIG_GLOBAL: isolatedGitConfig(), GIT_CONFIG_NOSYSTEM: "1" },
   });
   await git(["--replace-all", `remote.${name}.url`, url]);
   if (push) await git(["--replace-all", `remote.${name}.pushurl`, url]);
@@ -97,7 +99,7 @@ export async function applyRemoteChange(review: RepositoryRemoteReview, director
       before.mode !== review.config.mode || !same(sourceRootSync(review.common.root), review.common)) throw new MoguriError("remote_stale", "The exact shared Git config/root changed. No URL was written.", 409);
     const prepared = await prepareConfig(before.bytes, review.name, review.url, review.pushUrls.length > 0, temporary, signal, run);
     if (hash(prepared.bytes) !== review.config.replacementDigest || prepared.unrelatedDigest !== review.config.unrelatedDigest) throw new MoguriError("remote_stale", "The exact reviewed replacement no longer matches. No URL was written.", 409);
-    const lock = await open(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, review.config.mode).catch((error: unknown) => {
+    const lock = await openNoFollow(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, review.config.mode).catch((error: unknown) => {
       if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new MoguriError("remote_lock", "The shared Git config already has a lock. Its original owner was not adopted and the lock was not deleted; inspect it before a new review.", 409);
       throw error;
     });
@@ -117,9 +119,8 @@ export async function applyRemoteChange(review: RepositoryRemoteReview, director
       ownedLock = undefined;
       throw new MoguriError("remote_lock_changed", "The prepared config lock changed ownership or bytes. It was preserved for inspection, not published or deleted.", 409);
     }
-    await rename(lockPath, review.config.path); published = true; acknowledged();
-    const parent = await open(review.common.root, constants.O_RDONLY);
-    try { await parent.sync(); } finally { await parent.close(); }
+    await replaceFile(lockPath, review.config.path); published = true; acknowledged();
+    await syncDirectory(review.common.root);
     signal.throwIfAborted(); guard();
     if ((await configFile(review.config.path)).digest !== review.config.replacementDigest) throw new MoguriError("remote_partial", "The published config no longer matches the original reviewed bytes. Inspect it; no retry or rollback.", 409);
   } finally {
@@ -133,6 +134,6 @@ export async function applyRemoteChange(review: RepositoryRemoteReview, director
           await rm(lockPath);
         }
       }
-    } finally { await rm(temporary, { recursive: true, force: true }); }
+    } finally { await removeTree(temporary); }
   }
 }

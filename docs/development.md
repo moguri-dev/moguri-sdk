@@ -10,7 +10,10 @@ architecture rules.
   checks for macOS-only features (Sandbox, virtual disks, Stainless, updates)
   and needs what [platform support](platform-support.md) lists; the Linux host
   qualification additionally needs a D-Bus session with an unlocked Secret
-  Service keyring (below).
+  Service keyring (below). Windows x64 runs the suite too and needs Git for
+  Windows. The suite asserts exact bytes, so set
+  `git config --global core.autocrlf false` there, and it creates symbolic
+  links, which needs Developer Mode or an elevated shell.
 - Node.js 26, pinned in [`.node-version`](../.node-version). `package.json`
   enforces it with `engine-strict`.
 - npm (bundled with Node). Dependencies are pinned exactly (`save-exact`).
@@ -79,7 +82,7 @@ workers next to themselves in `dist/`, so new runtime bundles belong there.
 | --- | --- |
 | `npm run typecheck` | TypeScript for the service, SDK and tests |
 | `npm run build` | Bundles, SDK types and `dist/THIRD_PARTY_NOTICES.md` |
-| `npm test` | Full Node suite. Run `npm run build` first: some tests execute `dist` bundles. `MOGURI_TEST_SHARD=1/3` runs one shard |
+| `npm test` | Full Node suite. Run `npm run build` first: some tests execute `dist` bundles. `MOGURI_TEST_SHARD=1/3` runs one shard, `npm test -- tests/<name>.test.ts` one file |
 | `node --import tsx --test tests/<name>.test.ts` | One or more focused suites |
 | `npm run test:latency` | Only the suites that carry product latency budgets |
 | `npm run verify:sdk` | Packs the package and checks every entrypoint in an external consumer |
@@ -101,9 +104,10 @@ up-to-date pull request, found through the commit's associated pull requests)
 skips the suite: its first job links the verified branch run and the others
 show as skipped. Any other `main` commit, such as a merge of a branch behind
 `main`, runs everything. Audit
-and typecheck run once on Ubuntu. `npm test` runs on macOS and Ubuntu, split
-into three shards per OS, because one shared macOS runner needs about 100
-minutes for the whole suite. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
+and typecheck run once on Ubuntu. `npm test` runs on macOS, Ubuntu and Windows,
+split into three shards per OS (six on Windows), because one shared macOS
+runner needs about 100 minutes for the whole suite and a Windows runner about
+150. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
 to Node, which assigns test files round-robin in glob order, so the shards
 partition the suite exactly; leave it unset to run everything. `verify:sdk`
 runs in its own macOS job, the reference host for the full packed-consumer
@@ -136,6 +140,20 @@ dbus-run-session -- sh -c '
 
 The logind check in `tests/keep-awake.test.ts` needs a running
 systemd-logind, which a plain container does not have; it says so and skips.
+
+The Windows shards work the same way: a test that cannot apply there says why
+with `notOnWindows()` from `tests/fixtures/windows.ts`. A test that only fails
+there is a defect, not a reason to skip. Use `generatedProgram()` from
+`tests/fixtures/generated-program.ts` for a fake executable, because Windows
+runs neither `#!` files nor `.cmd` files as programs. The `Windows Local
+runtime` job is the Windows qualification: `verify:starter`, the checks of real
+Windows calls and the packed SDK in a separate consumer. A skip fails it. To
+run it on a Windows computer after `npm ci` and `npm run build`, in Git Bash:
+
+```sh
+MOGURI_WINDOWS_QUALIFICATION=1 node --import tsx --test --test-concurrency=1 --test-force-exit \
+  tests/windows-support.test.ts tests/windows-host.test.ts tests/windows-local-runtime.test.ts
+```
 
 Shared runners run the suite several times slower than a developer Mac, so CI
 separates two kinds of timing ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)):

@@ -9,7 +9,7 @@ import { GLOBAL_PROFILE_ID, PROTOCOL_VERSION, SDK_BUILD, type Snapshot } from ".
 import { MoguriSdk, phoneSlash } from "../packages/sdk/src/index.ts";
 import { EventStore, harnessTitlesSchemaMarker, otlpGenAiSchemaMarker, harnessLimitsSchemaMarker, workspacePreferencesSchemaMarker, groupRepositoriesSchemaMarker, settingsFileSchemaMarker, groupWorkSchemaMarker, tokenlessUpdatesSchemaMarker, phoneGatewaySchemaMarker } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { setupFixture, waitFor } from "./fixture.ts";
+import { globalEvents, setupFixture, waitFor } from "./fixture.ts";
 import { call, command, enable, errorCode, owner, pair } from "./fixtures/phone.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
@@ -120,7 +120,7 @@ test("a paired phone reads and steers within its scope only, with device provena
     assert.equal((await command(origin, device.token, { type: "queue.remove", sessionId: fixture.sessionId, messageId: queued.id,
       expectedRevision: fixture.session().queueRevision })).status, 200);
     assert.equal(fixture.session().queue.some((item) => item.id === queued.id), false);
-    const admitted = fixture.service.store.view(GLOBAL_PROFILE_ID).events().filter((event) => event.event_type === "application.phone_command_admitted");
+    const admitted = globalEvents(fixture.service.store).filter((event) => event.event_type === "application.phone_command_admitted");
     assert.deepEqual(admitted.map((event) => event.event_type === "application.phone_command_admitted" && [event.payload.deviceId, event.payload.commandType]),
       [[device.deviceId, "session.create"], [device.deviceId, "draft.save"], [device.deviceId, "message.send"], [device.deviceId, "session.stop"],
         [device.deviceId, "queue.add"], [device.deviceId, "queue.remove"]]);

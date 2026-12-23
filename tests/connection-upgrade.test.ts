@@ -52,17 +52,19 @@ test("a registry whose unlink is still in progress is disappeared, not changed",
 test("discovery rereads a writer lock that changed while it was being inspected instead of failing", async (t) => {
   const fixture = await setupFixture(), directory = join(fixture.directory, "state"), lockPath = join(directory, "service.lock");
   const lstat = fsPromises.lstat.bind(fsPromises);
-  let rewrites = 0;
+  // Windows also looks at the path before and after opening it, so only every third look is the final check of a read.
+  const looks = process.platform === "win32" ? 3 : 1;
+  let rewrites = 0, seen = 0;
   try {
     const lock = await readFile(lockPath, "utf8"), canonical = await fsPromises.realpath(lockPath);
     // Rewrite the same bytes during the first two reads, as an owner finishing its write would.
     t.mock.method(fsPromises, "lstat", async (...args: Parameters<typeof lstat>) => {
-      if ((args[0] === lockPath || args[0] === canonical) && rewrites < 2) { rewrites++; await new Promise((resolve) => setTimeout(resolve, 5)); await writeFile(lockPath, lock); }
+      if ((args[0] === lockPath || args[0] === canonical) && ++seen % looks === 0 && rewrites < 2) { rewrites++; await new Promise((resolve) => setTimeout(resolve, 5)); await writeFile(lockPath, lock); }
       return lstat(...args);
     });
     syncBuiltinESMExports();
     await assert.rejects(() => readPrivateServiceFile(lockPath), ServiceFileChanged);
-    rewrites = 0;
+    rewrites = seen = 0;
     assert.deepEqual(await ensureConnection({ stateDir: directory, servicePath: resolve("tests/fixtures/startup-failure.mjs") }), fixture.service.connection);
     assert.equal(rewrites, 2);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await fixture.close(); }

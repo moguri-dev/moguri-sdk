@@ -11,6 +11,7 @@ import { nativeRepositoryDirectory, validateNativePrivateEntries, type NativePri
 import { retainedModelRequest } from "../apps/service/src/model-recovery.ts";
 import { resolveSandboxNetwork } from "../apps/service/src/sandbox-network.ts";
 import { privateSource, sandboxFixtureGit as git, sandboxRewindFixture, sandboxSignedFixture } from "./fixtures/sandbox-rewind.ts";
+import { sandboxStage } from "./fixtures/windows.ts";
 
 const signal = () => AbortSignal.timeout(30_000);
 const file = (workspace: CheckpointWorkspace, path: string) => workspace.roots.flatMap((root) => root.files).find((file) => file.path === path);
@@ -18,7 +19,7 @@ const text = (workspace: CheckpointWorkspace, path: string) => Buffer.from(file(
 const decisions = (target: CheckpointWorkspace, paths: string[], choice: RewindFileDecision["choice"] = "restore-checkpoint"): RewindFileDecision[] =>
   paths.map((path) => ({ root: target.roots.find((root) => root.files.some((file) => file.path === path))?.binding.root ?? target.roots[0]!.binding.root, path, choice }));
 
-for (const changed of [false, true]) test(`signed terminal capture ${changed ? "rejects a changed" : "accepts the exact reviewed"} selected-provider network specialization`, async () => {
+for (const changed of [false, true]) test(`signed terminal capture ${changed ? "rejects a changed" : "accepts the exact reviewed"} selected-provider network specialization`, sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const config = f.configuration(); config.qualification!.allowCopilot = true; f.configure(config);
@@ -37,7 +38,7 @@ for (const changed of [false, true]) test(`signed terminal capture ${changed ? "
   } finally { await f.close(); }
 });
 
-test("Sandbox BEFORE retains actual idle queue ownership and exact stage before turn/model admission, then reuses that stage", async () => {
+test("Sandbox BEFORE retains actual idle queue ownership and exact stage before turn/model admission, then reuses that stage", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const identity = f.identity(), savedDraft = structuredClone(f.session.draft), originalQueue = structuredClone(f.session.queue);
@@ -62,7 +63,7 @@ test("Sandbox BEFORE retains actual idle queue ownership and exact stage before 
   } finally { await f.close(); }
 });
 
-for (const kind of ["empty", "group"] as const) test(`Sandbox BEFORE captures the complete ${kind} scope without a Local/first-root fallback`, async () => {
+for (const kind of ["empty", "group"] as const) test(`Sandbox BEFORE captures the complete ${kind} scope without a Local/first-root fallback`, sandboxStage, async () => {
   const f = await sandboxRewindFixture(kind);
   try {
     const before = await f.before();
@@ -78,7 +79,7 @@ for (const kind of ["empty", "group"] as const) test(`Sandbox BEFORE captures th
   } finally { await f.close(); }
 });
 
-test("private control capture retains its genuine owner without consuming held ordinary input or pretending a turn already started", async () => {
+test("private control capture retains its genuine owner without consuming held ordinary input or pretending a turn already started", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     f.session.queue[0]!.held = true;
@@ -107,7 +108,7 @@ test("private control capture retains its genuine owner without consuming held o
 });
 
 for (const mutation of ["none", "bytes", "file-set", "Git", "stage-inode", "policy", "root", "held", "abort"] as const) {
-  test(`captured Sandbox admission validation is read-only and ${mutation === "none" ? "rechecks the exact original selection" : `rejects changed ${mutation}`}`, async () => {
+  test(`captured Sandbox admission validation is read-only and ${mutation === "none" ? "rechecks the exact original selection" : `rejects changed ${mutation}`}`, sandboxStage, async () => {
     const f = await sandboxRewindFixture();
     try {
       const before = await f.before(), canonical = f.state.checkpointCaptures.find((capture) => capture.id === before.capture.id)!;
@@ -150,7 +151,7 @@ test("canonical capture, exact complete unheld queue, cancellation and parent po
   }
 });
 
-test("legacy Sandbox constructors still work, but new methods require canonical capture and actual-user rewind lookups", async () => {
+test("legacy Sandbox constructors still work, but new methods require canonical capture and actual-user rewind lookups", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const adapter = new SandboxWorkspaces(f.store, f.root, { assertReady: f.configuration }, { ...f.host, capture: undefined, rewind: undefined });
@@ -165,7 +166,7 @@ test("legacy Sandbox constructors still work, but new methods require canonical 
   } finally { await f.close(); }
 });
 
-for (const kind of ["empty", "group"] as const) test(`reviewed ${kind} Sandbox restore uses a fresh exact private stage and retains unrelated current files`, async () => {
+for (const kind of ["empty", "group"] as const) test(`reviewed ${kind} Sandbox restore uses a fresh exact private stage and retains unrelated current files`, sandboxStage, async () => {
   const f = await sandboxRewindFixture(kind);
   try {
     const before = await f.before(), original = f.state.sandboxWorkspaces![0]!.stage!, paths = kind === "empty" ? ["generated.txt"] :
@@ -183,7 +184,7 @@ for (const kind of ["empty", "group"] as const) test(`reviewed ${kind} Sandbox r
   } finally { await f.close(); }
 });
 
-test("Sandbox restore is binary/mode exact, preserves inert private Git pointers and linked/ignored data, and never executes configuration", async () => {
+test("Sandbox restore is binary/mode exact, preserves inert private Git pointers and linked/ignored data, and never executes configuration", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     await f.before(); const original = f.state.sandboxWorkspaces![0]!.stage!, root = original.workspace;
@@ -211,7 +212,7 @@ test("Sandbox restore is binary/mode exact, preserves inert private Git pointers
   } finally { await f.close(); }
 });
 
-test("nested Git data and fixed native /workspace pointers remain private and byte-exact through fresh-stage restoration", async () => {
+test("nested Git data and fixed native /workspace pointers remain private and byte-exact through fresh-stage restoration", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), root = f.state.sandboxWorkspaces![0]!.stage!.workspace, nested = join(root, "nested");
@@ -235,7 +236,7 @@ test("nested Git data and fixed native /workspace pointers remain private and by
   } finally { await f.close(); }
 });
 
-test("complete Sandbox capture refuses resource overflow and treats excluded paths as unknown, never as absent restore content", async () => {
+test("complete Sandbox capture refuses resource overflow and treats excluded paths as unknown, never as absent restore content", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), root = f.state.sandboxWorkspaces![0]!.stage!.workspace;
@@ -261,7 +262,7 @@ test("private metadata/path sets have an aggregate bound independent of zero-byt
   assert.throws(() => validateNativePrivateEntries(entries), /metadata exceeds 16 MiB.*No paths/i);
 });
 
-test("private rewind preserves external/untracked/staged Git state and binary/mode bytes, never touches the original checkout, and publishes binding only through returned events", async () => {
+test("private rewind preserves external/untracked/staged Git state and binary/mode bytes, never touches the original checkout, and publishes binding only through returned events", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), originalId = f.session.sandboxWorkspaceId!, original = f.state.sandboxWorkspaces!.find((workspace) => workspace.id === originalId)!.stage!;
@@ -322,7 +323,7 @@ test("private rewind preserves external/untracked/staged Git state and binary/mo
   } finally { await f.close(); }
 });
 
-test("CURRENT retains signed rollback work and external private edits, and next BEFORE restages that exact tree without paid/tool replay", async () => {
+test("CURRENT retains signed rollback work and external private edits, and next BEFORE restages that exact tree without paid/tool replay", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), workspace = f.state.sandboxWorkspaces!.find((workspace) => workspace.id === f.session.sandboxWorkspaceId)!;
@@ -358,7 +359,7 @@ test("CURRENT retains signed rollback work and external private edits, and next 
   } finally { await f.close(); }
 });
 
-test("reviewed private restore maps stable logical roots across legitimate stage replacement, not historical directory/inode aliases", async () => {
+test("reviewed private restore maps stable logical roots across legitimate stage replacement, not historical directory/inode aliases", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), initial = f.state.sandboxWorkspaces![0]!, original = await privateSource(initial.stage!);
@@ -385,7 +386,7 @@ test("reviewed private restore maps stable logical roots across legitimate stage
   } finally { await f.close(); }
 });
 
-test("retry BEFORE keeps the actual failure/signed snapshot owner and exact Git/mode bytes, then transfers only the unchanged stage to the real retry attempt", async () => {
+test("retry BEFORE keeps the actual failure/signed snapshot owner and exact Git/mode bytes, then transfers only the unchanged stage to the real retry attempt", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     f.state.settings.values.interactions.nativeRetryRestaging = true; f.session.controls.modelId = "generated-model";
@@ -434,7 +435,7 @@ test("retry BEFORE keeps the actual failure/signed snapshot owner and exact Git/
 });
 
 for (const mutation of ["unknown-cleanup", "missing-result", "wrong-input", "wrong-signer", "wrong-build", "missing-signed-after"] as const) {
-  test(`AFTER/current refuses ${mutation} without capturing today's files or launching a replacement`, async () => {
+  test(`AFTER/current refuses ${mutation} without capturing today's files or launching a replacement`, sandboxStage, async () => {
     const f = await sandboxRewindFixture();
     try {
       const before = await f.before(), workspace = f.state.sandboxWorkspaces!.find((workspace) => workspace.id === f.session.sandboxWorkspaceId)!;
@@ -455,7 +456,7 @@ for (const mutation of ["unknown-cleanup", "missing-result", "wrong-input", "wro
 }
 
 for (const mutation of ["source-root", "native-build", "folder-policy", "external-file", "unconfirmed-guest", "not-user", "forged-decisions", "missing-target"] as const) {
-  test(`reviewed Sandbox restore rejects ${mutation} before private publication and preserves original state`, async () => {
+  test(`reviewed Sandbox restore rejects ${mutation} before private publication and preserves original state`, sandboxStage, async () => {
     const f = await sandboxRewindFixture();
     try {
       const before = await f.before(), workspace = f.state.sandboxWorkspaces![0]!, originalId = f.session.sandboxWorkspaceId;
@@ -481,7 +482,7 @@ for (const mutation of ["source-root", "native-build", "folder-policy", "externa
   });
 }
 
-test("a native rewind rejected before private preparation remains inspectable after restart without fabricating effects or success", async () => {
+test("a native rewind rejected before private preparation remains inspectable after restart without fabricating effects or success", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), originalId = f.session.sandboxWorkspaceId!;
@@ -516,7 +517,7 @@ test("a native rewind rejected before private preparation remains inspectable af
   } finally { await f.close(); }
 });
 
-for (const failure of ["cancel", "concurrent-file", "copy", "persist"] as const) test(`Sandbox ${failure} failure retains original and partial new stages; restart inspects but never copies/binds/replays`, async () => {
+for (const failure of ["cancel", "concurrent-file", "copy", "persist"] as const) test(`Sandbox ${failure} failure retains original and partial new stages; restart inspects but never copies/binds/replays`, sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), originalId = f.session.sandboxWorkspaceId!, original = f.state.sandboxWorkspaces![0]!.stage!;
@@ -565,7 +566,7 @@ for (const failure of ["cancel", "concurrent-file", "copy", "persist"] as const)
   } finally { await f.close(); }
 });
 
-test("signed actual AFTER differs from rolled-back host bytes, supports binary regular files, and remains forensic after allowed-env hardening", async () => {
+test("signed actual AFTER differs from rolled-back host bytes, supports binary regular files, and remains forensic after allowed-env hardening", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     const before = await f.before(), workspace = f.state.sandboxWorkspaces!.find((workspace) => workspace.id === f.session.sandboxWorkspaceId)!;

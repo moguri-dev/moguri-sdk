@@ -3,7 +3,7 @@ import test from "node:test";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import * as protocol from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
-import { configureGeneratedReadiness, generatedReadinessCollector } from "./fixtures/model-readiness.ts";
+import { configureGeneratedReadiness, generatedReadinessCollector, generatedPath } from "./fixtures/model-readiness.ts";
 
 test("the shared inspection inventory includes an unavailable configured model without selecting it or another machine", async () => {
   const fixture = await setupFixture({ exposeModels: false, responseMode: "text", platform: { modelReadiness: { collect: generatedReadinessCollector } } });
@@ -43,7 +43,7 @@ test("the real SDK returns only generated scoped readiness and preserves the uns
   const fixture = await setupFixture({ exposeModels: true, responseMode: "text", platform: { modelReadiness: { collect: generatedReadinessCollector } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: "/generated/readiness/llama-cli" } });
+    const model = await configureGeneratedReadiness(sdk, fixture, { runtime: { kind: "llama-cpp", executablePath: generatedPath("readiness/llama-cli") } });
     await sdk.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: 0, text: "Generated unsent readiness draft.", attachments: [] });
     const { readiness } = await sdk.models.readiness(fixture.sessionId, model.id);
     assert.equal(readiness.target.profileId, sdk.profileId);
@@ -107,7 +107,7 @@ for (const outcome of ["cancel", "endpoint-change"] as const) test(`an in-flight
     } else {
       const settings = sdk.settings.get()!;
       await sdk.settings.update({ ...settings.values, localModels: settings.values.localModels.map((endpoint) => ({
-        ...endpoint, runtime: { kind: "llama-cpp", executablePath: "/generated/changed/llama-cli" },
+        ...endpoint, runtime: { kind: "llama-cpp", executablePath: generatedPath("changed/llama-cli") },
       })) }, settings.revision);
     }
     finish.resolve(); await rejected;

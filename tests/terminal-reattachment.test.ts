@@ -13,6 +13,7 @@ import { launchRuntimeChild } from "./fixtures/runtime-process.ts";
 import { GeneratedFileVault } from "./fixtures/generated-vault.ts";
 import { TerminalChannel } from "../apps/service/src/terminal-channel.ts";
 import { assertTerminalEndpoint, preparedTerminalOwner } from "../apps/service/src/terminal-identity.ts";
+import { shellTerminal } from "./fixtures/generated-program.ts";
 
 const native = { timeout: ciTime(30_000) };
 async function output(sdk: MoguriSdk, id: string, marker: string) {
@@ -24,7 +25,7 @@ async function output(sdk: MoguriSdk, id: string, marker: string) {
   throw new Error("Actual owned terminal did not produce the generated marker.");
 }
 test("an explicitly preserved service restart reattaches the same user PTY and volatile output with no input or process replay", native, async () => {
-  const fixture = await setupFixture({ platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_TERMINAL_READY\\n'; exec cat"] } } });
+  const fixture = await setupFixture({ platform: { terminal: shellTerminal("printf 'GENERATED_TERMINAL_READY\\n'; exec cat") } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
@@ -36,7 +37,7 @@ test("an explicitly preserved service restart reattaches the same user PTY and v
     assert.equal(JSON.stringify(fixture.service.controller.events(0)).includes("GENERATED_BEFORE_RESTART"), false);
     sdk.disconnect(); await fixture.service.close({ preserveTerminals: true });
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
-      platform: { terminal: { vault: fixture.terminalVault, executable: "/bin/sh", args: ["-c", "printf 'GENERATED_REPLACEMENT_FORBIDDEN\\n'; exec cat"] } } });
+      platform: { terminal: { vault: fixture.terminalVault, ...shellTerminal("printf 'GENERATED_REPLACEMENT_FORBIDDEN\\n'; exec cat") } } });
     const peer = await new MoguriSdk(restarted.connection).ready();
     try {
       const after = await peer.terminal.read(opened.id!);
@@ -54,7 +55,7 @@ test("an explicitly preserved service restart reattaches the same user PTY and v
 });
 
 test("failed replacement startup preserves the original authenticated PTY and closes its unpublished HTTP owner without deleting foreign staging", native, async () => {
-  const fixture = await setupFixture({ platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_FAILED_START_READY\\n'; exec cat"] } } });
+  const fixture = await setupFixture({ platform: { terminal: shellTerminal("printf 'GENERATED_FAILED_START_READY\\n'; exec cat") } });
   let sdk: MoguriSdk | undefined = await new MoguriSdk(fixture.service.connection).ready(), restarted: Awaited<ReturnType<typeof startService>> | undefined;
   const stateDir = join(fixture.directory, "state"), staged = join(stateDir, `connection-${process.pid}.tmp`);
   const options = { stateDir, provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { terminal: { vault: fixture.terminalVault } } };
@@ -88,7 +89,7 @@ test("failed replacement startup preserves the original authenticated PTY and cl
 });
 
 test("ordinary disposal stops owned user terminals while a stale root/policy cannot receive new input", native, async () => {
-  const fixture = await setupFixture({ platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_STOP_READY\\n'; exec cat"] } } });
+  const fixture = await setupFixture({ platform: { terminal: shellTerminal("printf 'GENERATED_STOP_READY\\n'; exec cat") } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const opened = await sdk.terminal.open(fixture.sessionId);
@@ -102,7 +103,7 @@ test("ordinary disposal stops owned user terminals while a stale root/policy can
 });
 
 test("one authenticated profile owner holds independent PTYs and a lost command receipt cannot launch the original intent twice", native, async (t) => {
-  const fixture = await setupFixture({ platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_MULTI_READY\\n'; exec cat"] } } });
+  const fixture = await setupFixture({ platform: { terminal: shellTerminal("printf 'GENERATED_MULTI_READY\\n'; exec cat") } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const id = randomUUID(), command = { type: "terminal.open" as const, sessionId: fixture.sessionId, cols: 80, rows: 24 };
@@ -127,7 +128,7 @@ test("one authenticated profile owner holds independent PTYs and a lost command 
 });
 
 test("the authenticated lifecycle endpoint preserves only an explicit restart and ordinary stop remains an owned shutdown", native, async () => {
-  const fixture = await setupFixture({ platform: { terminal: { executable: "/bin/sh", args: ["-c", "printf 'GENERATED_LIFECYCLE_READY\\n'; exec cat"] } } });
+  const fixture = await setupFixture({ platform: { terminal: shellTerminal("printf 'GENERATED_LIFECYCLE_READY\\n'; exec cat") } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {

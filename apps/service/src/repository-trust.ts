@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { Value } from "typebox/value";
 import {
   MoguriError, REPOSITORY_TRUST_WARNING, RepositoryTrustBaselineSchema,
@@ -16,6 +16,8 @@ import { runProgram } from "./program.ts";
 import { digest, type EventStore } from "./store.ts";
 import type { ScriptReviewScope } from "./script-reviews.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
+import { isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
+import { relative } from "../../../packages/client/src/host-paths.ts";
 
 interface Host {
   snapshot(): Snapshot;
@@ -49,9 +51,9 @@ export class RepositoryTrust {
     if (!this.host.snapshot().policy.allowedEnvs.includes("Local")) throw new MoguriError("repository_trust_env", "Repository trust inspects only the explicit Local project. Local is excluded by policy; no Remote or native root was substituted.", 403);
   }
   private git(root: string, args: string[], signal: AbortSignal) {
-    return runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+    return runProgram("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c", NO_HOOKS,
       "-c", "submodule.recurse=false", "--literal-pathspecs", ...args], { cwd: root, signal, timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024,
-      label: "Repository trust metadata", env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } });
+      label: "Repository trust metadata", env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } });
   }
   private async identity(root: string, signal: AbortSignal) {
     const binding = await sourceRoot(root);

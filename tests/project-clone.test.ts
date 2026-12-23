@@ -3,6 +3,7 @@ import test from "node:test";
 import { access, mkdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
+import { projectEvents } from "../packages/protocol/src/index.ts";
 import { envelope } from "../apps/service/src/controller.ts";
 import { cloneRepositoryFixture } from "./fixtures/clone-repository.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -21,6 +22,11 @@ test("explicit clone uses generated Git data and registers the real project atom
     assert.equal(fixture.requests.length, 0);
     const events = fixture.service.controller.events(0), added = events.findIndex((event) => event.event_type === "project.added" && event.project_id === project.id);
     assert.equal(events[added + 1]?.event_type, "job.finished");
+    // A retained clone belongs inside its parent folder, never in the folder itself.
+    const history = structuredClone(events.slice(0, events.findIndex((event) => event.event_type === "job.started") + 1));
+    assert.doesNotThrow(() => projectEvents(history, sdk.profileId));
+    for (const event of history) if (event.event_type === "job.started") event.payload.job.projectClone!.parent = event.payload.job.projectClone!.path;
+    assert.throws(() => projectEvents(history, sdk.profileId), { code: "clone_corrupt" });
     await assert.rejects(() => sdk.projects.clone(source.repository, path, true), /already exists/);
   } finally { sdk.disconnect(); await fixture.close(); await source.close(); }
 });

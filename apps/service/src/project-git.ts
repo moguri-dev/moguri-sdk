@@ -3,13 +3,14 @@ import { realpath } from "node:fs/promises";
 import { isProtectedProjectPath } from "./files.ts";
 import { assertFolderName, validateProjectPath } from "./project-policy.ts";
 import { runProgram } from "./program.ts";
+import { isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
 
 const git = (root: string, args: string[], signal: AbortSignal, filters: string[] = []) => runProgram("git", [
-  "--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false",
+  "--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", NO_HOOKS, "-c", "submodule.recurse=false",
   ...filters, "--literal-pathspecs", ...args,
 ], {
   cwd: root, signal, label: "Read workspace Git state", timeoutMs: 30_000, maxBytes: 512 * 1024,
-  env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_LFS_SKIP_SMUDGE: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+  env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: isolatedGitConfig(), GIT_LFS_SKIP_SMUDGE: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
 });
 
 export async function gitReadFilters(root: string, signal: AbortSignal): Promise<string[]> {

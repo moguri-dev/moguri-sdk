@@ -1,10 +1,11 @@
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { Value } from "typebox/value";
 import { DOCUMENT_LIMITS as L, DocumentDataSchema, type DocumentData, type DocumentFormat } from "../../../packages/protocol/src/documents.ts";
 import { MoguriError, isRecord } from "../../../packages/protocol/src/core.ts";
-import { peakMemoryGrant } from "./peak-memory.ts";
+import { modulesFolder } from "./module-folder.ts";
+import { peakMemoryGrant, readResidentKiB } from "./peak-memory.ts";
 
 let activeWorkers = 0;
 const cancelledCapture = () => new MoguriError("document_cancelled", "Document capture was cancelled. The complete draft was preserved.", 409);
@@ -48,13 +49,13 @@ export class DocumentParsers {
   private run(bytes: Buffer, format: DocumentFormat, signal: AbortSignal): Promise<{ document: DocumentData; maxRssKiB: number }> {
     const path = this.options.workerPath ?? fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "../../../dist/document-worker.mjs" : "./document-worker.mjs", import.meta.url));
     const dependency = createRequire(import.meta.url).resolve("pdfjs-dist/package.json");
-    if (!dependency.includes("/node_modules/")) throw new MoguriError("document_worker", "The parser dependencies have no qualified installed module boundary. No broader filesystem access was granted.");
-    const modules = dependency.slice(0, dependency.indexOf("/node_modules/") + "/node_modules".length);
+    const modules = modulesFolder(dependency);
+    if (!modules) throw new MoguriError("document_worker", "The parser dependencies have no qualified installed module boundary. No broader filesystem access was granted.");
     const timeoutMs = Math.min(this.options.timeoutMs ?? L.timeoutMs, L.timeoutMs), rssMiB = Math.min(this.options.rssMiB ?? L.rssMiB, L.rssMiB);
     return new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [`--max-old-space-size=${L.heapMiB}`, "--disallow-code-generation-from-strings", "--permission", "--allow-worker",
         `--allow-fs-read=${modules}`, `--allow-fs-read=${path}`, ...peakMemoryGrant(), path, format], {
-        stdio: ["pipe", "pipe", "pipe"], env: { NODE_NO_WARNINGS: "1" },
+        stdio: ["pipe", "pipe", "pipe"], env: { NODE_NO_WARNINGS: "1" }, windowsHide: true,
       });
       const chunks: Buffer[] = []; let outputBytes = 0, stderr = "", failure: MoguriError | undefined, sampling = false;
       const stop = (error: MoguriError) => { failure ??= error; child.kill("SIGKILL"); };
@@ -65,11 +66,10 @@ export class DocumentParsers {
       const memory = setInterval(() => {
         if (sampling || !child.pid || failure) return;
         sampling = true;
-        execFile("/bin/ps", ["-o", "rss=", "-p", String(child.pid)], { timeout: 1000, maxBuffer: 1024, env: {} }, (error, stdout) => {
+        readResidentKiB(child.pid, (rss) => {
           sampling = false;
           if (child.exitCode !== null || child.signalCode || failure) return;
-          if (error) { stop(new MoguriError("document_memory", "The parser's memory bound could not be observed. Capture stopped; the draft was preserved.", 409)); return; }
-          const rss = Number(stdout.trim());
+          if (rss === null) { stop(new MoguriError("document_memory", "The parser's memory bound could not be observed. Capture stopped; the draft was preserved.", 409)); return; }
           if (!Number.isFinite(rss) || rss > rssMiB * 1024) stop(new MoguriError("document_memory", "The parser exceeded its observed memory ceiling. Capture stopped; the draft was preserved.", 409));
         });
       }, 50);

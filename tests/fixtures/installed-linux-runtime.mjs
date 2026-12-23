@@ -9,8 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { fixtureProvider } from "../fixture.ts";
-// CI stretches harness deadlines on slower shared runners (#1); product latency budgets are never scaled.
-const ciTime = (milliseconds) => milliseconds * Math.max(1, Number(process.env.MOGURI_TEST_TIME_SCALE) || 1);
+import { eventually, sessionDriver } from "./local-runtime-driver.mjs";
 
 const [installed, mode] = process.argv.slice(2);
 if (!installed || !["session", "no-keyring"].includes(mode)) throw new Error("Provide the independently installed package root and a mode: session or no-keyring.");
@@ -20,12 +19,6 @@ const { ensureConnection, restartMoguriService, stopMoguriService } = await impo
 const run = promisify(execFile), owner = "owner@generated.invalid";
 const root = await mkdtemp(join(tmpdir(), `moguri-generated-linux-${mode}-`)), stateDir = join(root, "state");
 
-async function eventually(check, timeout, what) {
-  for (const deadline = Date.now() + ciTime(timeout); !(await check());) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}.`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 async function freePort() {
   const server = createServer();
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
@@ -66,27 +59,7 @@ async function session() {
   } });
   process.env.MOGURI_PHONE_CLIENT_DIR = client;
   let sdk, started = false;
-  const approvals = [], asked = [];
-  const approve = async (id) => {
-    const approval = current(id).pendingApproval;
-    if (!approval || approvals.includes(approval.id)) return;
-    approvals.push(approval.id); asked.push(approval.call.name);
-    await sdk.command({ type: "approval.respond", sessionId: id, approvalId: approval.id, allow: true });
-  };
-  const current = (id) => sdk.sessions.get(id);
-  const settled = async (id) => {
-    await eventually(async () => {
-      await approve(id);
-      const value = current(id);
-      return !value.turnId && ["completed", "stopped", "partial", "failed"].includes(value.status);
-    }, 60_000, "the turn to settle");
-    return current(id);
-  };
-  const send = async (id, text) => {
-    await sdk.command({ type: "draft.save", sessionId: id, expectedRevision: current(id).draft.revision, text, attachments: [] });
-    await eventually(async () => current(id).draft.text === text, 10_000, "the saved draft");
-    await sdk.command({ type: "message.send", sessionId: id, expectedRevision: current(id).draft.revision, delivery: "queue" });
-  };
+  const { asked, approve, current, settled, send } = sessionDriver(() => sdk);
   try {
     let connection = await ensureConnection({ stateDir });
     started = true;

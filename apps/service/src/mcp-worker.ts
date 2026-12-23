@@ -15,6 +15,7 @@ import { readProjectFile } from "./files.ts";
 import { fetchPage } from "./web-page.ts";
 import { isBrowserTool, McpServerSchema, parse, type McpServerConfig } from "../../../packages/protocol/src/index.ts";
 import { WebAccessSchema, type WebAccess } from "../../../packages/protocol/src/web-policy.ts";
+import { hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 
 export interface McpOperation {
   action: "tools" | "call";
@@ -86,7 +87,7 @@ async function run(operation: McpOperation): Promise<unknown> {
       }
       const script = operation.scripts?.find((script) => `script.${script.id}` === request.params.name);
       if (!script) throw new Error("Unknown approved internal tool.");
-      const child = spawn(process.execPath, [script.path], { cwd: operation.root, stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+      const child = spawn(process.execPath, [script.path], { cwd: operation.root, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...hostSessionVariables(), PATH: process.env.PATH, HOME: process.env.HOME } });
       const cancel = () => child.kill("SIGTERM");
       abort.signal.addEventListener("abort", cancel, { once: true });
       let output = "";
@@ -115,7 +116,7 @@ async function run(operation: McpOperation): Promise<unknown> {
   } else if (operation.server.transport.type === "stdio") {
     const transport = new StdioClientTransport({
       command: operation.server.transport.command, args: operation.server.transport.args, cwd: operation.root,
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? operation.root },
+      env: { ...hostSessionVariables(), PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? operation.root },
       stderr: "pipe", maxBufferSize: 2 * 1024 * 1024,
     });
     if (transport.stderr instanceof Readable) transport.stderr.resume();
