@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
-import { assignToJob, closeNative, createdAt, createKillOnCloseJob, jobActiveProcesses, listProcesses, openOwnedProcess, terminateJob } from "../../../packages/client/src/windows-native.ts";
+import { assignToJob, closeNative, createdAt, createKillOnCloseJob, jobActiveProcesses, listProcesses, openOwnedProcess, startedAt, terminateJob } from "../../../packages/client/src/windows-native.ts";
 
 const windows = process.platform === "win32";
 /**
@@ -16,8 +16,8 @@ export const OWNED_SPAWN = windows ? { windowsHide: true } : { detached: true };
 const jobs = new Map<number, number>();
 const release = (pid: number, job: number) => { if (jobs.get(pid) === job) jobs.delete(pid); closeNative(job); };
 /** Adds the children the process started before it was in the job, and theirs. Later descendants join by themselves. */
-function adoptDescendants(job: number, root: number, handle: number): void {
-  const owned = new Set([root]), started = createdAt(handle);
+function adoptDescendants(job: number, root: number, started: bigint): void {
+  const owned = new Set([root]);
   for (let grown = true; grown;) {
     grown = false;
     for (const { pid, parent } of listProcesses()) {
@@ -40,7 +40,10 @@ export function ownTree(pid: number | undefined): void {
   const job = createKillOnCloseJob();
   try {
     const handle = openOwnedProcess(pid);
-    try { if (handle !== null) { assignToJob(job, handle); adoptDescendants(job, pid, handle); } } finally { if (handle !== null) closeNative(handle); }
+    try { if (handle !== null) assignToJob(job, handle); } finally { if (handle !== null) closeNative(handle); }
+    // Also when the process already ended: what it started may still run.
+    const root = startedAt(pid);
+    if (root) adoptDescendants(job, pid, root.created);
     jobs.set(pid, job);
   } catch (error) {
     terminateJob(job); closeNative(job);

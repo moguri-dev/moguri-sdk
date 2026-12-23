@@ -179,8 +179,23 @@ export function openOwnedProcess(pid: number): number | null {
   const api = win32(), handle = api.OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED, 0, pid);
   if (handle) return handle;
   const status = api.GetLastError();
-  if (status === 87) return null;
+  // Windows answers "access denied" for a process that ended while something still holds it open.
+  if (status === 87 || status === 5 && endsNow(pid)) return null;
   throw failure("OpenProcess", status);
+}
+/** Whether a process that is being torn down finishes that, which takes a few milliseconds. */
+function endsNow(pid: number): boolean {
+  for (let i = 0; i < 20; i++) {
+    const state = startedAt(pid);
+    if (!state || state.exited) return true;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  return false;
+}
+/** When a process started and whether it ended since. An ended process stays readable while its parent still holds it open. */
+export function startedAt(pid: number): { created: bigint; exited: boolean } | null {
+  const handle = win32().OpenProcess(PROCESS_QUERY_LIMITED, 0, pid);
+  return handle ? withHandle(handle, () => ({ created: createdAt(handle), exited: exitedAt(handle) !== null })) : null;
 }
 /** False when the process exited before it could be assigned. */
 export function assignToJob(job: number, process: number): boolean {
