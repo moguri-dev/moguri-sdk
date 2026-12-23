@@ -35,7 +35,7 @@ interface Host {
  * untrusted issue text) never do; neither do subagent, side or metachat sessions.
  */
 const sourceItem = (item: QueueItem) => !item.origin && !item.lifecycle && !item.command && !item.spawnPromptOrigin && !item.sidePromptOrigin &&
-  !item.workflow && item.delivery === "queue" && !isProjectWorkItem(item.id);
+  !item.workflow && !item.singleChat && item.delivery === "queue" && !isProjectWorkItem(item.id);
 const safeDiagnostic = (error: unknown) => (error instanceof MoguriError ? error.message :
   "The persona's chat could not be created. Nothing ran; inspect the tagging chat and try again.").slice(0, 3900);
 
@@ -147,7 +147,7 @@ export class PersonaRuntime {
         const child = owning((run) => run.childSessionId === event.session_id && run.childTurnId === null && run.childItemId === event.payload.item.id);
         if (child) { save(this.update(child, { childTurnId: event.turn_id })); continue; }
         const item = event.payload.item, session = next.sessions.find((value) => value.id === event.session_id);
-        if (!session || session.kind !== "agent" || !sourceItem(item) || !next.personas.some((persona) => persona.status === "enabled")) continue;
+        if (!session || session.kind !== "agent" || session.singleChat?.role === "feed" || !sourceItem(item) || !next.personas.some((persona) => persona.status === "enabled")) continue;
         // An automation counts only for its saved prompt steps; a script step's tool turn is service text.
         if (item.automation && next.automationRuns.find((value) => value.id === item.automation!.runId)?.steps[item.automation.step]?.kind !== "prompt") continue;
         const actor = item.automation ? "automation" as const : "user" as const;

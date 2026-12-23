@@ -76,6 +76,7 @@ import { projectMyWorkSource, projectMyWorkRefresh, type MyWorkSource, type MyWo
 import { projectLinearOperation, type LinearEventPayloads, type LinearOperation } from "./linear-workflows.ts";
 import type { DependencyRegistry, WorkspaceEventPayloads } from "./workspace.ts";
 import type { TaskPlan, TaskProgressReport } from "./progress.ts";
+import { SingleChatCommandSchema, singleChatEventTypes, singleChatSession, type SingleChatEventPayloads } from "./single-chat.ts";
 import { GroupWorkCommandSchema, sessionProjectFolder } from "./group-work.ts";
 import { SessionPrObservationSchema, SessionPrAssociationSchema, SessionPrDetectionSchema, SessionPrDetachedSchema, SESSION_PR_DETACHED_LIMIT, sessionPullRequestUrls, sameSessionPrScope, sessionPrScope, type SessionPrObservation, type SessionPrDetached, type SessionPrAssociation, type SessionPrDetection } from "./session-status.ts";
 import { CoordinationLinkSchema, CoordinationMessageSchema, type CoordinationLink, type CoordinationMessage, type CoordinationTaskOrigin } from "./coordination.ts";
@@ -85,6 +86,7 @@ import { GithubBoardSourceSchema, isContinueWork, projectWorkRecord, type Kanban
 import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSchema, AgentUsageSchema, agentEventTypes, type AgentContext, agentHarnessOf, validChatTitle, type AgentEventPayloads, type AgentHarness, type AgentSessionBinding } from "./agent-harness.ts";
 export * from "./group-readiness.ts";
 export * from "./group-work.ts";
+export * from "./single-chat.ts";
 export * from "./agent-harness.ts";
 export * from "./claude-agent.ts";
 export * from "./codex-agent.ts";
@@ -149,7 +151,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 137 (D113): a paired phone chooses a session's model, effort, Env and budget, starts Ask Moguri and attaches content; `attachment.upload.add`. */
 /** D114: `create_repository`, `repository.creation_recorded`, `Session.repositoryCreation`, `session.repository.creation`, and a `session.project_bound` that moves a chat out of another project (`previousProjectId`). */
 /** D115: Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
-export const PROTOCOL_VERSION = 137;
+/** Protocol 138: the experimental single chat, its routed tasks and its setting. */
+export const PROTOCOL_VERSION = 138;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -200,7 +203,7 @@ export const CommandSchema = object({
     ScheduledPromptCommandSchema,
     AutomationCommandSchema,
     WatchCommandSchema,
-    GroupWorkCommandSchema,
+    GroupWorkCommandSchema, SingleChatCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
     RepositoryCreationCommandSchema,
@@ -344,6 +347,8 @@ export interface QueueItem {
   scheduledPromptId?: string;
   /** Protocol 115: one step of an automation run, queued by the service in the run's own chat. */
   automation?: AutomationItem;
+  /** Protocol 138: the single chat queued this. `userText` is the part the user typed; null when Moguri wrote all of it. */
+  singleChat?: { userText: string | null };
   /** Moguri-queued wrap-up or follow-up turn; shown as a notice, never as user text. */
   lifecycle?: import("./session-lifecycle.ts").LifecycleFacts;
   /** Protocol 134 (D103): the local clock the model reads with this prompt. Absent on older prompts, whose context stays unchanged. */
@@ -407,6 +412,8 @@ export interface Session {
   pendingRepositories?: SessionPendingRepository[];
   /** Protocol 135 (D111): the user made this chat the orchestrator of its project group. */
   orchestrator?: import("./group-work.ts").SessionOrchestrator;
+  /** Protocol 138: this chat is the profile's single chat, or a task it started. */
+  singleChat?: import("./single-chat.ts").SingleChatRole;
   homeRoot?: SessionHomeRoot;
   repositoryProposal?: SessionRepositoryProposal;
   /** Protocol 137 (D114): this chat's latest request for a new repository, until and after the chat moved under its project. */
@@ -490,7 +497,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
+export interface EventPayloads extends SingleChatEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -741,7 +748,7 @@ export const eventTypes: readonly EventType[] = [
   "project.work_recorded",
   "pricing.catalog_recorded",
   ...automationEventTypes,
-  ...sessionWatchEventTypes,
+  ...sessionWatchEventTypes, ...singleChatEventTypes,
   "session.interruption_recorded",
   ...roundupEventTypes,
   ...personaEventTypes,
@@ -2202,6 +2209,24 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       session.revision++;
       continue;
     }
+    if (event.event_type === "single_chat.opened" || event.event_type === "single_chat.routed" || event.event_type === "single_chat.overlap_found") {
+      const corrupt = () => new MoguriError("single_chat_corrupt", "A single chat record lost its exact user, chat or task. State was preserved.", 409);
+      if (event.event_type === "single_chat.opened") {
+        if (event.payload.actor !== "user" || session.projectId || session.kind !== "agent" || session.singleChat || singleChatSession([...sessions.values()])) throw corrupt();
+        session.singleChat = { role: "feed", routes: [] };
+      } else if (event.event_type === "single_chat.overlap_found") {
+        const { taskIds, files } = event.payload;
+        if (session.singleChat?.role !== "feed" || taskIds[0] === taskIds[1] || !files.length || taskIds.some((id) => { const role = sessions.get(id)?.singleChat; return role?.role !== "task" || role.feedId !== session.id; })) throw corrupt();
+        (session.singleChat.overlaps ??= []).push({ taskIds: [...taskIds], files: [...files], at: event.timestamp });
+      } else {
+        const { taskId, turnId, action, reply } = event.payload, task = sessions.get(taskId), known = task?.singleChat;
+        if (session.singleChat?.role !== "feed" || !task || task.id === session.id || known && (known.role !== "task" || known.feedId !== session.id) || (action === "continue") !== Boolean(known)) throw corrupt();
+        task.singleChat = { role: "task", feedId: session.id };
+        session.singleChat.routes.push({ taskId, turnId, action, at: event.timestamp, ...(reply !== undefined ? { reply } : {}) });
+      }
+      session.revision++;
+      continue;
+    }
     if (event.event_type === "session.orchestrator_set") {
       const folder = event.payload.projectFolderId, current = { projectConfigurations: [...projectConfigurations.values()] };
       if (event.payload.actor !== "user" || event.project_id !== session.projectId || session.kind !== "agent" ||
@@ -2278,7 +2303,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     }
     session.updatedAt = event.timestamp;
     const addUser = (item: QueueItem) => session.messages.push({
-      id: item.id, turnId: event.turn_id ?? "", role: item.origin || item.lifecycle ? "notice" : "user", text: (item.origin ? `Delegated by session ${item.origin.fromSessionId} (${item.origin.origin.actor}): ` : "") + item.text +
+      id: item.id, turnId: event.turn_id ?? "", role: item.origin || item.lifecycle || item.singleChat?.userText === null ? "notice" : "user", text: (item.origin ? `Delegated by session ${item.origin.fromSessionId} (${item.origin.origin.actor}): ` : "") + item.text +
         attachedSuffix(item.attachments),
       timestamp: event.timestamp, attachments: item.attachments.length ? structuredClone(item.attachments) : undefined,
     });

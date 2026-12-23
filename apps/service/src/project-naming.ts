@@ -14,6 +14,7 @@ export function namesProject(text: string, name: string): boolean {
 }
 /** The text of a queued item when the user typed it; work Moguri, an automation or another session queued is not the user's word. */
 export function userItemText(item: QueueItem): string {
+  if (item.singleChat) return item.singleChat.userText ?? "";
   return item.origin || item.automation || item.lifecycle || item.scheduledPromptId || item.mode ? "" : item.text;
 }
 /** What the user typed for this turn, including steers. */

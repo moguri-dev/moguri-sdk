@@ -448,6 +448,10 @@ export class MoguriSdk extends TransportClient {
     progress: (sessionId: string) => this.query({ type: "session.progress", sessionId }),
     create: (projectId: string | null = null, title?: string, overrides?: ControlDefaults, workspaceId?: string, workspaceMode?: ProjectSettings["repo"]["workspaceMode"]) =>
       this.command({ type: "session.create", projectId, ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}), ...(workspaceId ? { workspaceId } : {}), ...(workspaceMode ? { workspaceMode } : {}) }),
+    /** D117, experimental. The profile's single chat, created the first time. `experiments.singleChat` must be on. Show it with `singleChatFeed(snapshot)`. */
+    openSingleChat: () => this.command({ type: "single_chat.open" }),
+    /** Sends the user's reply on a task's card straight to that task, without routing. */
+    replyToTask: (taskId: string, text: string) => this.command({ type: "single_chat.reply", taskId, text }),
     /** D89. A project-free chat that works in the Moguri docs and code the app bundles, for questions about Moguri itself. */
     askMoguri: (title?: string, overrides?: ControlDefaults) =>
       this.command({ type: "session.create", projectId: null, reference: "moguri", ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}) }),

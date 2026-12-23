@@ -31,6 +31,8 @@ export interface PermissionContext {
   projectNamedByUser?: boolean;
   /** Protocol 137 (D114): the user's own text for this turn says public, so create_repository may ask for a public repository. */
   publicRepositoryAsked?: boolean;
+  /** Protocol 138 (D117): this chat is the single chat and the user turned that mode on. */
+  singleChatRouting?: boolean;
   /** D99: the session's own temporary folder; file tools may use paths inside it as well as the workspace. */
   scratch?: string;
 }
@@ -199,6 +201,13 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     const ask = matched.find((rule) => rule.decision === "ask");
     if (context?.projectNamedByUser && !ask && defaultDecision !== "deny") return { decision: "allow", actor: "policy", ruleId: "native:named-project", reason: "Your prompt names this project." };
     return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}), reason: "Starting a session in a project your prompt doesn't name needs your approval." };
+  }
+  // D117: turning the single chat on is the user's standing permission to start work in any imported project. Deny rules above still win.
+  if (call.name === "route_work") {
+    if (!context?.singleChatRouting) return { decision: "deny", actor: "policy", reason: "Only the single chat can hand over work." };
+    if (defaultDecision === "deny") return unspecified;
+    const ask = matched.find((rule) => rule.decision === "ask");
+    return ask ? { decision: "ask", ruleId: ask.id, reason: "Your rules ask before the single chat hands over work." } : { decision: "allow", actor: "policy", ruleId: "native:single-chat", reason: "You turned on the single chat." };
   }
   // D114: creating a repository is outward-facing. It always asks, whatever the autonomy level, remembered approvals or allow rules, and
   // the approval shows the call's owner, name and visibility. Public is only ever asked for when the user's own prompt says public.

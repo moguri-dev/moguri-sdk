@@ -98,6 +98,16 @@ async function turn(full) {
     text(`msg_done_${Date.now()}`, allowed ? `Generated repository result: ${output?.text}` : "Generated repository request refused.");
     await tools.close();
     result();
+  } else if (prompt.includes("generated claude route ")) {
+    // "generated claude route PROJECT": what a router turn does, after trying a command it must not get.
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), project = prompt.split("claude route ")[1].split("\n")[0].trim();
+    const command = await tool("Bash", { command: "ls" }, `toolu_${randomUUID()}`, async () => ({ text: "", isError: false }));
+    const input = { routes: [{ action: "start", project, title: "Generated harness task", task: "Generated harness work." }] };
+    let output;
+    await tool("mcp__moguri_session__route_work", input, `toolu_${randomUUID()}`, async () => { output = await tools.call("route_work", input); return output; });
+    text(`msg_done_${Date.now()}`, `Generated routing: ${(await tools.names()).join(",")} command=${Boolean(command)} ${output?.text}`);
+    await tools.close();
+    result();
   } else if (prompt.includes("generated claude ask-moguri")) {
     const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { sections: ["versions"] };
     let output;

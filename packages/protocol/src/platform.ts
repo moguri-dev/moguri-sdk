@@ -333,6 +333,8 @@ export const SettingsSchema = object({
   /** Protocol 114. Local recurring automations, such as the repeated-task tool check. Absent means all off. */
   automations: Type.Optional(AutomationSettingsSchema),
   /** Protocol 117 (D54). Set when the user finishes or skips Getting started; Settings can run it again. Absent means not yet onboarded. */
+  /** Protocol 138. Early features the service itself takes part in. Absent means off. */
+  experiments: Type.Optional(object({ singleChat: Type.Optional(Type.Boolean()) })),
   onboarding: Type.Optional(object({ completedAt: Type.String({ minLength: 1, maxLength: 64 }) })),
   /**
    * Protocol 117 (D54). How Moguri addresses the user. Optional and per profile; when set, the name is added to each chat's system prompt
@@ -421,7 +423,7 @@ const section = Type.Union([
   Type.Literal("decisions"),
   Type.Literal("guidance"), Type.Literal("shortcuts"), Type.Literal("lifecycle"), Type.Literal("integrations"),
   Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("prTour"), Type.Literal("scriptReview"),
-  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("video"),
+  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("video"), Type.Literal("experiments"),
 ]);
 export const PlatformCommandSchema = Type.Union([
   OtlpCommandSchema,

@@ -97,6 +97,8 @@ export const lazyGroupSchemaMarker = "lazy_group_schema";
  * on request with the chats moved into them (D114), and the model a user chose for Kupo's routing decision with each decision's record (D115).
  */
 export const protocol137SchemaMarkers = ["phone_session_schema", "repository_creation_schema", "kupo_decision_schema"] as const;
+/** Protocol 138 marker: the experimental single chat, its routed tasks and its setting. */
+export const singleChatSchemaMarker = "single_chat_schema";
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -974,6 +976,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=137; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 138 only adds two event types and an optional setting; no stored row changes.
+      if (version < 138) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1')").run(singleChatSchemaMarker);
+          this.db.exec("PRAGMA user_version=138; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1352,6 +1362,13 @@ export class EventStore {
         .some((event) => event.event_type === "session.created" && event.payload.pendingRepositories !== undefined ||
           event.event_type === "session.repositories_changed" && event.payload.reason === "prepared")) {
         throw new Error("Actual lazy group chats cannot become a pre-136 lineage. Original state was preserved.");
+      }
+      if (version < 138 && marker(singleChatSchemaMarker) !== undefined) throw new Error("Premature single chat schema marker. Original state was preserved.");
+      if (version >= 138) require(singleChatSchemaMarker, "single chat");
+      if (version >= 4 && version < 138 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('single_chat.opened','single_chat.routed','single_chat.overlap_found') LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='settings.updated' ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "settings.updated" && event.payload.settings.experiments !== undefined))) {
+        throw new Error("An actual single chat or experiment setting cannot become a pre-138 lineage. Original state was preserved.");
       }
       for (const id of protocol137SchemaMarkers) {
         const label = id.replace(/_schema$/, "").replaceAll("_", " ");

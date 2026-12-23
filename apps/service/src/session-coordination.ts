@@ -54,6 +54,12 @@ export class SessionCoordination {
     const link: CoordinationLink = { parentId: parent.id, childId: child.id, parentScope: this.host.scope(parent), childScope: this.host.scope(child), enabled: true, revision: 0, origin: { actor: "user" } };
     return [{ event_type: "coordination.linked", profile_id: this.host.profileId, project_id: child.projectId, session_id: child.id, payload: { link } }];
   }
+  /** The single chat's standing permission (D117): two of its overlapping tasks may read and message each other. An existing decision wins. */
+  peerLink(first: Session, second: Session): EventInput[] {
+    if (this.host.snapshot().coordinationLinks.some((link) => link.kind === "peer" && [link.parentId, link.childId].includes(first.id) && [link.parentId, link.childId].includes(second.id))) return [];
+    const link: CoordinationLink = { parentId: first.id, childId: second.id, parentScope: this.host.scope(first), childScope: this.host.scope(second), enabled: true, revision: 0, origin: { actor: "user" }, kind: "peer" };
+    return [{ event_type: "coordination.linked", profile_id: this.host.profileId, project_id: second.projectId, session_id: second.id, payload: { link } }];
+  }
   creationTask(parent: Session, childId: string, link: CoordinationLink, item: QueueItem, intentId: string): EventInput[] {
     const scope = this.host.scope(parent);
     if (link.parentId !== parent.id || link.childId !== childId || !link.enabled || link.origin.actor !== "user" ||

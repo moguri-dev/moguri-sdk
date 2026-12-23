@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { startService } from "../../apps/service/src/server.ts";
 import { hasChatTitleHistory, hasLiveDeliveryHistory, hasCombinedWorkspaceHistory, hasSessionControlsHistory, hasVoiceShortcutHistory, PHONE_PANE_COMMAND_TYPES, PHONE_SESSION_COMMAND_TYPES, PROTOCOL_VERSION, resolveControls, type StoredEvent } from "../../packages/protocol/src/index.ts";
 import { randomUUID } from "node:crypto";
-import { protocol137SchemaMarkers } from "../../apps/service/src/store.ts";
+import { protocol137SchemaMarkers, singleChatSchemaMarker } from "../../apps/service/src/store.ts";
 import type { ControlPlane } from "../../apps/service/src/controller.ts";
 import type { MoguriSdk } from "../../packages/sdk/src/index.ts";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../packages/protocol/src/milestone-models.ts";
@@ -413,6 +413,13 @@ export function removeGroupWorkFixtureMarker(db: DatabaseSync, events: readonly 
   removeLazyGroupFixtureMarker(db, events);
   db.exec("DELETE FROM retention_metadata WHERE id='group_work_schema'");
 }
+/** Genuine 138 history (the single chat, its setting) cannot be relabelled. */
+export function removeSingleChatFixtureMarker(db: DatabaseSync, events: readonly StoredEvent[] = []): void {
+  if (events.some((event) => event.event_type.startsWith("single_chat.") || event.event_type === "settings.updated" && event.payload.settings.experiments !== undefined)) {
+    throw new Error("Generate genuine pre-138 history; an actual single chat or experiment setting cannot be relabelled.");
+  }
+  db.prepare("DELETE FROM retention_metadata WHERE id=?").run(singleChatSchemaMarker);
+}
 /**
  * Genuine 137 history (a phone's session option or attachment commands, a repository request, a chat moved out of a project, a chosen
  * Kupo decision model, a recorded decision) cannot be relabelled.
@@ -424,10 +431,12 @@ export function removeProtocol137FixtureMarkers(db: DatabaseSync, events: readon
     (event.event_type === "routing.planned" || event.event_type === "routing.finished") && event.payload.decision !== undefined)) {
     throw new Error("Generate genuine pre-137 history; a phone's session commands, repository requests and Kupo decisions cannot be relabelled.");
   }
+  removeSingleChatFixtureMarker(db, events);
   db.exec(`DELETE FROM retention_metadata WHERE id IN ('${protocol137SchemaMarkers.join("','")}')`);
 }
 /** Damages the protocol 137 markers of generated state: `id` alone in older state, `id` alone missing, or real 137 history relabelled as older. */
 export function damageProtocol137Markers(db: DatabaseSync, id: (typeof protocol137SchemaMarkers)[number], variant: "premature" | "missing" | "history"): void {
+  if (variant !== "missing") removeSingleChatFixtureMarker(db);
   for (const value of protocol137SchemaMarkers) {
     if (variant === "history" || (value === id) === (variant === "missing")) db.prepare("DELETE FROM retention_metadata WHERE id=?").run(value);
   }

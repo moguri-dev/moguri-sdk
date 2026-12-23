@@ -96,9 +96,10 @@ function repositoryParameters(parameters: Tool["parameters"]): Tool["parameters"
   return { ...parameters, properties: { ...parameters.properties, repository: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })) } };
 }
 export const tools: Tool[] = toolDefinitions.map((tool) => repositoryTools.has(tool.name) ? { ...tool, parameters: repositoryParameters(tool.parameters) } : tool);
-export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: SessionMode = "agent", folders?: FolderPolicy, scope: { project: boolean; workspace?: boolean; multiRepository?: boolean; restrictedRepositories?: boolean; metachat?: boolean; env?: Controls["env"]; pasteFiles?: boolean; documents?: boolean; coordinator?: boolean; askMoguri?: boolean } = { project: true }): Tool[] {
+export function effectiveTools(settings: UserSettings, readOnly: boolean, mode: SessionMode = "agent", folders?: FolderPolicy, scope: { project: boolean; workspace?: boolean; multiRepository?: boolean; restrictedRepositories?: boolean; metachat?: boolean; env?: Controls["env"]; pasteFiles?: boolean; documents?: boolean; coordinator?: boolean; askMoguri?: boolean; singleChat?: boolean } = { project: true }): Tool[] {
   if (readOnly) return [];
-  return tools.filter((tool) => tool.name !== "memory_search" || settings.memory.enabled)
+  if (scope.singleChat) return tools.filter((tool) => tool.name === "route_work");
+  return tools.filter((tool) => tool.name !== "route_work").filter((tool) => tool.name !== "memory_search" || settings.memory.enabled)
     .filter((tool) => !scope.multiRepository || (!workspaceTools.has(tool.name) || repositoryTools.has(tool.name)) && !["mcp_gateway", "run_subagent"].includes(tool.name))
     .filter((tool) => tool.name !== "open_pull_requests" || scope.multiRepository && scope.env === "Local" && !scope.restrictedRepositories)
     .filter((tool) => !scope.restrictedRepositories || !["run_command", "run_script"].includes(tool.name))

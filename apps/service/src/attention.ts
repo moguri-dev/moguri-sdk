@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { terminalAutomationRun, type Attention, type AttentionAutomation, type EventInput, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { singleChatEnabled, terminalAutomationRun, watchActive, type Attention, type AttentionAutomation, type EventInput, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 import { scriptReviewNeedsApproval } from "../../../packages/protocol/src/script-reviews.ts";
 
 /**
@@ -123,6 +123,10 @@ export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], autom
     if (event.event_type === "turn.finished") {
       if (event.payload.outcome === "completed") {
         if (session.queue.some((item) => !item.held && item.delivery !== "steer")) { clear(); continue; }
+        // D117: the single chat reports a task once it is really finished, not when it handed the task over or while the task waits for CI.
+        const { singleChat } = session;
+        if (singleChat?.role === "feed" && singleChat.routes.some((route) => route.turnId === event.turn_id) ||
+          singleChat?.role === "task" && singleChatEnabled(snapshot.settings.values) && snapshot.watches?.some((watch) => watch.sessionId === session.id && watchActive(watch))) { clear(); continue; }
         const message = session.messages.findLast((message) => message.role === "assistant");
         const question = likelyQuestion(message?.text ?? "");
         kind = question ? "question" : "done"; reason = question ? "question" : "completed"; source = question ? "heuristic" : "state"; messageId = message?.id ?? null;
