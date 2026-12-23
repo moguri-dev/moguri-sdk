@@ -9,8 +9,9 @@ import { unreviewedScriptCommand } from "../apps/service/src/script-command-guar
 import { isRecord, MoguriSdk } from "../packages/sdk/src/index.ts";
 import { waitFor, type GeneratedProviderOptions } from "./fixture.ts";
 import { remoteFixture } from "./fixtures/remote-service.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-const native = { skip: process.platform !== "darwin" && process.platform !== "linux" };
+const native = remoteHost;
 const script = "#!/bin/sh\nprintf 'GENERATED_REMOTE_SKILL_SCRIPT\\n'\n";
 
 async function remoteSkill(f: Awaited<ReturnType<typeof remoteFixture>>, sdk: MoguriSdk, body: string, name: string) {

@@ -35,7 +35,7 @@ test("owned programs retain an explicitly supplied PATH, including deliberate to
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("owned programs use the first exact PATH executable and never replace a missing absolute executable", { skip: process.platform === "win32" }, async () => {
+test("owned programs use the first exact PATH executable and never replace a missing absolute executable", async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-tool-selection-"));
   try {
     const paths = [join(directory, "preferred"), join(directory, "other")];

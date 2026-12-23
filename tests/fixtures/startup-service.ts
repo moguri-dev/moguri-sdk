@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { startService } from "../../apps/service/src/server.ts";
@@ -12,7 +12,7 @@ try {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 15000) throw new Error("Generated startup delay must be a whole number from zero to 15000 milliseconds.");
   delayMs = value;
 } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
-const paths = process.env.PATH?.split(":") ?? [];
+const paths = process.env.PATH?.split(delimiter) ?? [];
 await writeFile(join(stateDir, "generated-startup-environment.json"), JSON.stringify({
   preferredPathFirst: paths[0] === "/generated/preferred-bin",
   homebrewAvailable: paths.includes("/opt/homebrew/bin"),

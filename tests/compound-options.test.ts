@@ -7,6 +7,7 @@ import { compoundModelBinding } from "../apps/service/src/compound-policy.ts";
 import { digest } from "../apps/service/src/store.ts";
 import type { CompoundResponse } from "../packages/sdk/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 type ValidationReview = Extract<CompoundResponse, { type: "compound.read" }>["pendingValidation"];
 
@@ -95,7 +96,7 @@ for (const pattern of ["cascade", "critique"] as const) test(`actual public ${pa
   } finally { await f.close(); }
 });
 
-for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${pattern} preserves exact pooled windows through failed draft tests and the later ${pattern === "cascade" ? "escalation" : "critic/revision"}`, {
+for (const pattern of ["cascade", "critique"] as const) test(`actual SSH ${pattern} preserves exact pooled windows through failed draft tests and the later ${pattern === "cascade" ? "escalation" : "critic/revision"}`, { ...remoteHost,
   timeout: ciTime(360_000),
 }, async () => {
   const f = await remoteCompoundFixture(pattern);

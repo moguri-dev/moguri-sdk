@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { ClaudeTurnInput } from "../apps/service/src/claude-turn-input.ts";
@@ -86,7 +86,7 @@ test("Claude Agent's own output folders are exact to the native session and surv
     const session = "11111111-2222-4333-8444-555555555555", root = "/generated/root.repo";
     const dirs = claudeOwnOutputDirectories(session, root, { HOME: home }, 501);
     const results = join(home, ".claude", "projects", "-generated-root-repo", session, "tool-results");
-    assert.ok(dirs.includes(results)); assert.ok(dirs.includes(join("/tmp", "claude-501", "-generated-root-repo", session, "tasks")));
+    assert.ok(dirs.includes(results)); assert.ok(dirs.includes(resolve("/tmp", "claude-501", "-generated-root-repo", session, "tasks")));
     assert.deepEqual(claudeOwnOutputDirectories("../escape", root, { HOME: home }, 501), []);
     assert.deepEqual(claudeOwnOutputDirectories(session, root, { HOME: home, CLAUDE_CONFIG_DIR: join(home, "config") }, 501).filter((dir) => dir.includes("tool-results")), [join(home, "config", "projects", "-generated-root-repo", session, "tool-results")]);
     const read = (name: string, input: Record<string, unknown>) => claudeOwnOutputRead({ id: "r", name, arguments: input }, dirs);
@@ -113,7 +113,7 @@ test("Claude Agent maps tools onto Moguri policy subjects, curates its environme
   const environment = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", ANTHROPIC_API_KEY: "generated", MOGURI_TOKEN: "secret", GITHUB_TOKEN: "secret", AWS_PROFILE: "generated" }, "/generated/bin/claude");
   assert.equal(environment.ANTHROPIC_API_KEY, "generated"); assert.equal(environment.AWS_PROFILE, "generated");
   assert.equal(environment.MOGURI_TOKEN, undefined); assert.equal(environment.GITHUB_TOKEN, undefined);
-  assert.ok(environment.PATH!.split(":").includes("/generated/bin"));
+  assert.ok(environment.PATH!.split(delimiter).includes("/generated/bin"));
   assert.equal(environment.USER, userInfo().username); assert.equal(environment.LOGNAME, userInfo().username);
   const named = claudeAgentEnvironment({ PATH: "/usr/bin", HOME: "/generated/home", USER: "generated-user" }, "/generated/bin/claude");
   assert.equal(named.USER, "generated-user"); assert.equal(named.LOGNAME, "generated-user");

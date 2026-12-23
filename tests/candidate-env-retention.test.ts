@@ -8,9 +8,9 @@ import { remoteRootLease } from "../apps/service/src/remote.ts";
 import { remoteFixture } from "./fixtures/remote-service.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("v2 candidate transport receipts stay exported and quarantined through every artifact-deletion surface", {
-  timeout: ciTime(45_000),
+test("v2 candidate transport receipts stay exported and quarantined through every artifact-deletion surface", { ...remoteHost, timeout: ciTime(45_000),
 }, async (t) => {
   const f = await remoteFixture(), sdk = new MoguriSdk(f.service.connection);
   t.after(() => f.close()); t.after(() => sdk.disconnect());

@@ -196,7 +196,10 @@ jobs:
       - name: Install ripgrep and find the native Cargo
         shell: bash
         run: |
-          printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          temporary=$(cygpath --windows --long-name "$TEMP")
+          printf 'TEMP=%s\nTMP=%s\n' "$temporary" "$temporary" >> "$GITHUB_ENV"
+          # The suite asserts exact bytes. The tests about line endings turn the conversion on themselves.
+          git config --system core.autocrlf false
           choco install ripgrep --no-progress --yes
           cygpath -w "$(dirname "$(cygpath "$(rustup which cargo)")")" >> "$GITHUB_PATH"
           rg --version
@@ -237,7 +240,8 @@ jobs:
       - name: Install ripgrep
         shell: bash
         run: |
-          printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          temporary=$(cygpath --windows --long-name "$TEMP")
+          printf 'TEMP=%s\nTMP=%s\n' "$temporary" "$temporary" >> "$GITHUB_ENV"
           choco install ripgrep --no-progress --yes
           rg --version
       - run: npm ci --no-fund --no-progress

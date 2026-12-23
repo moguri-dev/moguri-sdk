@@ -7,8 +7,9 @@ import { remoteFixture } from "./fixtures/remote-service.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { setupFixture } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("SDK creates/reviews real SSH stages, separately applies to the actual peer source, and preserves Local/source index and unrelated bytes", { timeout: ciTime(180_000) }, async () => {
+test("SDK creates/reviews real SSH stages, separately applies to the actual peer source, and preserves Local/source index and unrelated bytes", { ...remoteHost, timeout: ciTime(180_000) }, async () => {
   const f = await remoteFixture(), sdk = await new MoguriSdk(f.service.connection).ready();
   try {
     const git = initializeGeneratedRepository(f.workspace);
