@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
-import { chmod, lstat, mkdir, mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { dirname, delimiter, join } from "node:path";
+import { dirname, delimiter, isAbsolute, join, resolve } from "node:path";
 import * as cacache from "cacache";
 import { valid } from "semver";
 import { parseDocument } from "yaml";
@@ -23,6 +23,20 @@ export interface DependencyCacheOptions extends NativeDependencyCacheOptions {
   registries?: () => DependencyRegistry[]; allowLoopback?: boolean;
 }
 const require = createRequire(import.meta.url);
+/**
+ * Package managers link folders on Windows with junctions, which always hold an absolute path. A tree that is about to move from
+ * `from` to `to` gets its own junctions rewritten first, or they would point into the removed staging folder.
+ */
+async function moveJunctions(directory: string, from: string, to: string): Promise<void> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) { await moveJunctions(path, from, to); continue; }
+    if (!entry.isSymbolicLink()) continue;
+    const target = relative(from, resolve(directory, await readlink(path)));
+    if (target === ".." || target.startsWith("../") || isAbsolute(target)) continue;
+    await rm(path); await symlink(join(to, target), path, "junction");
+  }
+}
 const integrityPattern = /^sha512-[A-Za-z0-9+/]{86}==$/;
 export class DependencyCache {
   readonly npmCache: string;
@@ -286,6 +300,7 @@ export class DependencyCache {
         } finally { mirror.closeAllConnections(); await new Promise<void>((resolve) => mirror.close(() => resolve())); }
       }
       await this.checked(project, manager, expected); await guard?.(); signal.throwIfAborted();
+      if (process.platform === "win32") await moveJunctions(staging, staging, project.path);
       const publications = tree.manifests.map((manifest, index) => ({ directory: manifest.directory, backup: join(owned, `backup-${index}`), replaced: false, installed: false }));
       const journal = async (status: string) => {
         const file = await open(join(owned, "publication.json"), "w", 0o600);
