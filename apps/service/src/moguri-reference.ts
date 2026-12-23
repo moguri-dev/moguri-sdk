@@ -1,9 +1,9 @@
-import { cp, lstat, readFile, rm } from "node:fs/promises";
+import { cp, lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { MoguriError, type SessionHomeRoot } from "../../../packages/protocol/src/index.ts";
 import { captureChatHome } from "./chat-workspace.ts";
-import { makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
+import { makePrivateDirectory, removeTree, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 const missing = (error: unknown) => error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code));
 /**
@@ -29,7 +29,7 @@ export async function moguriReferenceRoot(source: string | undefined, stateDir: 
       await cp(source, staging, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
       await replaceFile(staging, target);
     } catch (copy) {
-      await rm(staging, { recursive: true, force: true });
+      await removeTree(staging);
       if (!(copy instanceof Error && "code" in copy && ["EEXIST", "ENOTEMPTY"].includes(String(copy.code)))) throw copy;
     }
   }

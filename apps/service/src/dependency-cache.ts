@@ -15,7 +15,7 @@ import { McpKeychain, type SecretVault } from "./gateway.ts";
 import { cacheUrl, DependencyRegistries, inRegistry, npmPackageName } from "./dependency-registries.ts";
 import { dependencyRoot, inspectNodeDependencyTree, safeManifestPath, sanitizedManifest, type NodeDependencyTree } from "./dependency-manifests.ts";
 import { NativeDependencyCache, type NativeDependencyCacheOptions } from "./dependency-native-cache.ts";
-import { isUserOwned, makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
+import { isUserOwned, makePrivateDirectory, removeTree, replaceFile } from "../../../packages/client/src/private-files.ts";
 import { relative } from "../../../packages/client/src/host-paths.ts";
 
 export interface DependencyCacheOptions extends NativeDependencyCacheOptions {
@@ -337,7 +337,7 @@ export class DependencyCache {
       if (!retain) signal.throwIfAborted();
       throw new MoguriError("install_partial", `The managed install did not complete. Existing trees were preserved or protected backups retained; inspect before retrying. ${error instanceof MoguriError ? error.message : "Native manager or filesystem failure."}`, 409);
     } finally {
-      const cleanup = await Promise.allSettled([...(retain ? [] : [rm(owned, { recursive: true, force: true })]), rm(configuration, { recursive: true, force: true })]);
+      const cleanup = await Promise.allSettled([...(retain ? [] : [removeTree(owned)]), removeTree(configuration)]);
       if (cleanup.some((result) => result.status === "rejected")) throw new MoguriError("install_partial", `Private dependency staging cleanup is unconfirmed. Protected staging/backups may remain at ${owned}; inspect before retrying. No cleanup or publication was replayed.`, 409);
     }
   }

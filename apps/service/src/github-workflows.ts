@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { stripMarkdownComments } from "../../../packages/protocol/src/markdown.ts";
 import { isUtf8 } from "node:buffer";
-import { lstat, mkdtemp, open, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdtemp, open, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MoguriError, gitPushMethod, type GitPushMethod, observedPrReadiness, isRecord, parse, kanbanIssueSignature, readOnlySource, type CommandResult, type EventInput } from "../../../packages/protocol/src/index.ts";
@@ -28,7 +28,7 @@ import { applyRemoteChange, inspectRemoteChange } from "./project-remote.ts";
 import { repositoryUrl } from "./project-clone.ts";
 import { MyWorkObservationSchema, MyWorkRequestSchema, MyWorkThreadSchema, type MyWorkObservation, type MyWorkPull,
   type MyWorkSource } from "../../../packages/protocol/src/my-work.ts";
-import { openNoFollow } from "../../../packages/client/src/private-files.ts";
+import { openNoFollow, removeTree } from "../../../packages/client/src/private-files.ts";
 import { gitCheckinBytes, gitFileModes } from "./git-checkin.ts";
 import { gitPath } from "./git-isolation.ts";
 export { githubRootQuarantined };
@@ -1836,7 +1836,7 @@ export class GitHubWorkflows {
               stable(await this.gitState(root, signal)) !== stable(document.git)) throw new MoguriError("git_commit_changed", "The captured original HEAD/index/worktree changed during selected-path commit preparation. No commit was attempted.", 409);
             this.effectScope(document, signal);
             await this.git(root, ["commit", "--no-gpg-sign", "--message", action.message], signal, true, environment);
-          } finally { await rm(directory, { recursive: true, force: true }); }
+          } finally { await removeTree(directory); }
         } else await this.git(root, ["revert", "--no-edit", "--no-gpg-sign", "--", document.git.head], signal, true);
       } catch (error) {
         if (!signal.aborted && action.kind === "git.revert" && (await readGit(root, ["ls-files", "--unmerged", "-z"], signal)).length) return this.localResult(id, document, signal, "conflicts");

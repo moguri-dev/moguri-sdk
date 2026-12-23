@@ -1,7 +1,7 @@
 import { requireWindowsPython } from "./windows-programs.ts";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, delimiter, join, parse } from "node:path";
 import * as cacache from "cacache";
 import { isRecord, MoguriError, type CacheReceipt, type DependencyPackage, type DependencyPlan, type Project } from "../../../packages/protocol/src/index.ts";
@@ -11,7 +11,7 @@ import { runProgram } from "./program.ts";
 import { digest } from "./store.ts";
 import { cacheUrl } from "./dependency-registries.ts";
 import { dependencyRoot, safeManifestPath } from "./dependency-manifests.ts";
-import { makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
+import { makePrivateDirectory, removeTree, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 type Manager = "python" | "cargo" | "go";
 export interface NativeDependencyCacheOptions {
@@ -85,7 +85,7 @@ export class NativeDependencyCache {
       try { await runProgram(this.tool("go"), ["clean", "-modcache"], { cwd: root, env: { ...this.environment(root), GOMODCACHE: moduleCache }, signal: AbortSignal.timeout(10_000), label: "Owned Go cache cleanup" }); }
       catch { throw new MoguriError("cache_cleanup_partial", "The owned native cache could not be cleaned. It remains in private staging; no automatic execution or cleanup fallback was attempted.", 409); }
     }
-    await rm(root, { recursive: true, force: true });
+    await removeTree(root);
   }
   private async file(project: Project, path: string): Promise<{ path: string; text: string; digest: string }> {
     await safeManifestPath(project.path, path); return { ...await readProjectFile(project.path, path, 4 * 1024 * 1024), path };
@@ -392,7 +392,7 @@ export class NativeDependencyCache {
         if (existing) await replaceFile(destination, backup);
         try { await replaceFile(nativeCache, destination); }
         catch (error) { if (existing) await replaceFile(backup, destination).catch(() => { throw new MoguriError("cache_partial", "The previous native cache remains protected at its .previous path; restoration is unconfirmed.", 409); }); throw error; }
-        if (existing) await rm(backup, { recursive: true, force: true });
+        if (existing) await removeTree(backup);
       });
       return { projectId: project.id, manager, digest: expected, lockDigest: plan.lockDigest, checkedAt: new Date().toISOString(), packages: plan.packages.length, reused, downloadedBytes, scripts: "blocked" };
     } finally { await this.cleanup(root); }

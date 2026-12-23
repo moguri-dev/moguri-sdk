@@ -2,7 +2,7 @@ import { fork } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { extname } from "node:path";
-import { lstat, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MoguriError, isRecord, defaultProjectSettings, type ToolCall } from "../../../packages/protocol/src/index.ts";
@@ -11,7 +11,7 @@ import { peakMemoryGrant } from "./peak-memory.ts";
 import { OWNED_SPAWN, ownChild, stopGroup } from "./process-tree.ts";
 import { modulesFolder } from "./module-folder.ts";
 import { repositoryInstructionLayers, type FolderPolicy } from "./project-policy.ts";
-import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
 
 export async function runDataTask(request: { kind: string; arguments: Record<string, unknown>; path?: string; source?: string; seed?: unknown; root?: string; webAccess?: import("../../../packages/protocol/src/web-policy.ts").WebAccess; stainlessExecutable?: string; stainlessDefault?: boolean }, signal: AbortSignal,
   started: (pid: number) => void = () => {}, writesDatabase = false): Promise<unknown> {
@@ -61,7 +61,7 @@ export async function runDataTask(request: { kind: string; arguments: Record<str
       if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== temporaryOwner.dev || current.ino !== temporaryOwner.ino || current.uid !== temporaryOwner.uid) {
         throw new MoguriError("tool_partial", "The original private app profile changed ownership. No replacement directory was deleted; inspect the retained app operation.", 409);
       }
-      await rm(temporary, { recursive: true, force: true });
+      await removeTree(temporary);
     }
     else if (temporary) console.error("Owned app temporary profile retained for unconfirmed cleanup:", temporary);
   }

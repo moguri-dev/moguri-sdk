@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
 import { SKILL_INSPECTION_BYTES } from "../../../packages/protocol/src/skill-admission.ts";
-import { isUserPrivate, makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
+import { isUserPrivate, makePrivateDirectory, removeTree, replaceFile } from "../../../packages/client/src/private-files.ts";
 
 const hash = Type.String({ pattern: "^[a-f0-9]{64}$" }), path = Type.String({ minLength: 1, maxLength: 4096 });
 /**
@@ -83,11 +83,11 @@ export async function materializeSkillPackage(stateDir: string, input: unknown, 
     await writeFile(join(incoming, MANIFEST), JSON.stringify({ digest: request.digest, manifest: request.manifest }), { flag: "wx", mode: 0o600 });
     signal.throwIfAborted();
     const stale = await readdir(root).then((entries) => entries.includes(request.digest));
-    if (stale) await rm(target, { recursive: true, force: true });
+    if (stale) await removeTree(target);
     await replaceFile(incoming, target);
     return { path: target, files: paths, reused: false };
   } catch (error) {
-    await rm(incoming, { recursive: true, force: true });
+    await removeTree(incoming);
     if (["ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "") && await matches(target, request, paths)) return { path: target, files: paths, reused: true };
     throw error;
   }

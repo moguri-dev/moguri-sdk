@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import {  } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -8,7 +8,7 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { harnessEnvironment, resolveHarnessExecutable } from "./claude-agent.ts";
 import { CodexAppServer, CodexRpcError, isJson } from "./codex-app-server.ts";
-import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
 import { signalTree } from "./process-tree.ts";
 import { relative } from "../../../packages/client/src/host-paths.ts";
 
@@ -106,7 +106,7 @@ async function withAcp<T>(harness: AcpHarness, executable: string, environment: 
   } finally {
     clearTimeout(timer); signal.removeEventListener("abort", abort);
     await stopServer(server, spec.product);
-    await rm(cwd, { recursive: true, force: true }).catch(() => console.error(`${spec.product} probe directory cleanup failed.`));
+    await removeTree(cwd).catch(() => console.error(`${spec.product} probe directory cleanup failed.`));
   }
 }
 /** Initialize, then session/new to learn the sign-in state and offered models. It sends no prompt and calls no `authenticate`. */

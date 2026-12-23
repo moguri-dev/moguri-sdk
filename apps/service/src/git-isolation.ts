@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
-import { makePrivateTemporarySync } from "../../../packages/client/src/private-files.ts";
+import { makePrivateTemporarySync, removeTreeSync } from "../../../packages/client/src/private-files.ts";
 import { findWindowsProgram } from "./windows-programs.ts";
 
 const windows = process.platform === "win32";
@@ -42,7 +42,7 @@ export function isolatedGitConfig(): string {
   }
   if (!config) {
     const directory = makePrivateTemporarySync(join(tmpdir(), "moguri-git-"));
-    process.once("exit", () => { rmSync(directory, { recursive: true, force: true }); });
+    process.once("exit", () => { removeTreeSync(directory); });
     config = { path: join(directory, "config"), text: "", readAt: 0 };
   }
   const text = `${lines.join("\n")}\n`;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer, connect } from "node:net";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import { RemoteRuntime } from "../apps/service/src/remote.ts";
 import { executeReviewedScript } from "../apps/service/src/script-execution.ts";
 import { runCommand } from "../apps/service/src/supervisor.ts";
 import { bashFromInput, findGitBash, findWindowsProgram, hostProgram, requireGitBash } from "../apps/service/src/windows-programs.ts";
-import { isUserPrivate, makePrivateDirectorySync, openNoFollow, openNoFollowSync, replaceFile } from "../packages/client/src/private-files.ts";
+import { isUserPrivate, makePrivateDirectorySync, openNoFollow, openNoFollowSync, removeTree, replaceFile } from "../packages/client/src/private-files.ts";
 import { readFileSecurity } from "../packages/client/src/windows-native.ts";
 import type { ScriptExecution } from "../packages/protocol/src/script-reviews.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -116,6 +116,15 @@ test("a process that dies takes the trees it owns with it", { ...windowsOnly, ti
   assert.equal((await processesWith(`,1000) ${mark}-child`)).length, 1);
   owner.kill("SIGKILL");
   await eventually(async () => (await processesWith(`,1000) ${mark}-child`)).length === 0, 20_000, "the generated processes");
+});
+
+test("a folder a program is just leaving is removed after a short wait", windowsOnly, async (t) => {
+  const used = join(await folder(t), "used"); await mkdir(used);
+  const child = spawn(process.execPath, ["-e", "console.log('ready');setTimeout(()=>{},500)"], { cwd: used, windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((resolve) => child.stdout.once("data", resolve));
+  await assert.rejects(rm(used, { recursive: true }), { code: "EBUSY" });
+  await removeTree(used);
+  await assert.rejects(stat(used), { code: "ENOENT" });
 });
 
 test("a process ID this service did not start is never signalled", windowsOnly, async () => {

@@ -8,7 +8,7 @@ import { repositoryIdentity, repositoryUrl } from "./project-clone.ts";
 import { sourceRoot, sourceRootSync } from "./repository-source.ts";
 import { digest } from "./store.ts";
 import { runProgram } from "./program.ts";
-import { openNoFollow, replaceFile, syncDirectory } from "../../../packages/client/src/private-files.ts";
+import { openNoFollow, removeTree, replaceFile, syncDirectory } from "../../../packages/client/src/private-files.ts";
 import { gitPath, isolatedGitConfig } from "./git-isolation.ts";
 
 type Git = (root: string, args: string[], signal: AbortSignal) => Promise<string>;
@@ -74,7 +74,7 @@ export async function inspectRemoteChange(root: string, name: string, input: str
     if (fresh.digest !== config.digest || fresh.device !== config.device || fresh.inode !== config.inode || !same(sourceRootSync(common.root), common)) throw new MoguriError("remote_stale", "The shared config changed during review. Preview again.", 409);
     return { version: 1, name, url, common, config: { path: config.path, device: config.device, inode: config.inode, mode: config.mode,
       digest: config.digest, replacementDigest: hash(prepared.bytes), unrelatedDigest }, fetchUrl, pushUrls, worktrees };
-  } finally { await rm(temporary, { recursive: true, force: true }); }
+  } finally { await removeTree(temporary); }
 }
 async function prepareConfig(bytes: Buffer, name: string, url: string, push: boolean, directory: string, signal: AbortSignal, run: typeof runProgram) {
   const path = join(directory, "config");
@@ -134,6 +134,6 @@ export async function applyRemoteChange(review: RepositoryRemoteReview, director
           await rm(lockPath);
         }
       }
-    } finally { await rm(temporary, { recursive: true, force: true }); }
+    } finally { await removeTree(temporary); }
   }
 }

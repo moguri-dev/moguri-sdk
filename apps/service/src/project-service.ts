@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import {
   defaultProjectConfiguration, defaultProjectSettings, defaultSettings, gitPushMethod, isRecord, McpServerSchema, MoguriError, parse,
@@ -16,6 +16,7 @@ import { prepareProjectDirectory } from "./project-directory.ts";
 import { repositoryLayout } from "./repository-layout.ts";
 import { NO_HOOKS } from "./git-isolation.ts";
 import { gitCheckinBytes } from "./git-checkin.ts";
+import { removeTree } from "../../../packages/client/src/private-files.ts";
 
 export interface ReviewedGitFile { path: string; text: string; mode?: "100644" | "100755" }
 export interface ReviewedGitCommit { branch: string; base: string; commit: string }
@@ -187,7 +188,7 @@ export class ProjectService {
       signal.throwIfAborted();
       const tree = (await this.git(project, ["write-tree"], signal, env)).trim();
       return (await this.git(project, ["commit-tree", tree, "-p", base, "--no-gpg-sign", "-m", message], signal, env)).trim();
-    } finally { await rm(temporary, { recursive: true, force: true }); }
+    } finally { await removeTree(temporary); }
   }
   async defaults(project: Project, branch: string, signal: AbortSignal): Promise<{ branch: string; commit: string; created: string[] }> {
     const settings = this.configuration(project.id).values;

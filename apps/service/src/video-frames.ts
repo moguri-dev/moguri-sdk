@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, readdir, rm, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
 import { findWindowsProgram } from "./windows-programs.ts";
-import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
 
 const run = promisify(execFile);
 export const VIDEO_EXTENSIONS = /\.(mp4|m4v|mov|webm|mkv|avi)$/i;
@@ -62,7 +62,7 @@ export async function sampleVideo(path: string, options: VideoOptions): Promise<
     }
     if (!sheets.length) throw new MoguriError("attachment_video", "ffmpeg produced no frames for this video. Nothing was attached.");
     return { sheets, frames, durationSeconds, fps, hasAudio: streams.some((stream) => stream.codec_type === "audio") };
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTree(directory); }
 }
 /** The video's audio as 16 kHz mono signed 16-bit PCM for the local recognizer, at most the first 20 minutes. */
 export async function videoAudioPcm(path: string, signal: AbortSignal, env?: NodeJS.ProcessEnv): Promise<Buffer> {

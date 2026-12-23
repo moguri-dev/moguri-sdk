@@ -1,5 +1,5 @@
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, type BigIntStats, type Stats } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, rename, type FileHandle } from "node:fs/promises";
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, type BigIntStats, type Stats } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, rename, rm, type FileHandle } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -113,6 +113,11 @@ export async function replaceFile(source: string, target: string): Promise<void>
     }
   }
 }
+
+/** Removes a folder. On Windows a file that a scanner or a program that is just exiting still holds is tried again for at most about 2 seconds. */
+const REMOVE_TREE = { recursive: true, force: true, maxRetries: windows ? 12 : 0, retryDelay: 25 } as const;
+export const removeTree = (path: string): Promise<void> => rm(path, REMOVE_TREE);
+export const removeTreeSync = (path: string): void => rmSync(path, REMOVE_TREE);
 
 /** The one spelling of an existing path. On Windows only the native form resolves letter case and 8.3 short names. */
 export const canonicalPathSync = (path: string): string => windows ? realpathSync.native(path) : realpathSync(path);

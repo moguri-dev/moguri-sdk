@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import {  } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,7 +8,7 @@ import { globalFile, readGlobalFile, textDigest, writeGlobalFile } from "./globa
 import { runProgram } from "./program.ts";
 import { repositoryUrl } from "./project-clone.ts";
 import type { EventStore } from "./store.ts";
-import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
+import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
 import { NO_HOOKS, NO_PROMPT } from "./git-isolation.ts";
 
 const CHECK_INTERVAL_MS = 30 * 60_000;
@@ -108,7 +108,7 @@ export class InstructionsSync {
       }
       if (previous?.commit !== next.commit || previous.digest !== next.digest) this.global.commit([{ event_type: "application.instructions_synced", profile_id: GLOBAL_PROFILE_ID, payload: next }]);
       this.last = next;
-    } finally { await rm(directory, { recursive: true, force: true }); }
+    } finally { await removeTree(directory); }
   }
   async close(): Promise<void> {
     this.closed = true; clearInterval(this.timer);
