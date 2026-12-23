@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { MoguriError } from "../../../packages/protocol/src/index.ts";
+import { findWindowsProgram } from "./windows-programs.ts";
 import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
 
 const run = promisify(execFile);
@@ -16,6 +17,7 @@ const MAX_AUDIO_SECONDS = 20 * 60;
 
 /** ffmpeg and ffprobe from PATH or the usual Homebrew folders; null when not installed. */
 export function mediaTool(name: "ffmpeg" | "ffprobe", env: NodeJS.ProcessEnv = process.env): string | null {
+  if (process.platform === "win32") return findWindowsProgram(name, env);
   for (const folder of [...(env.PATH ?? "").split(delimiter), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]) if (folder && existsSync(join(folder, name))) return join(folder, name);
   return null;
 }
@@ -25,7 +27,7 @@ export interface VideoOptions { fps: number; maxFrames: number; signal: AbortSig
 
 function tools(env?: NodeJS.ProcessEnv): { ffmpeg: string; ffprobe: string } {
   const ffmpeg = mediaTool("ffmpeg", env), ffprobe = mediaTool("ffprobe", env);
-  if (!ffmpeg || !ffprobe) throw new MoguriError("video_tools", "Video attachments need ffmpeg on this computer (for example `brew install ffmpeg`). Nothing was attached.", 409);
+  if (!ffmpeg || !ffprobe) throw new MoguriError("video_tools", `Video attachments need ffmpeg on this computer (for example \`${process.platform === "win32" ? "winget install Gyan.FFmpeg" : "brew install ffmpeg"}\`). Nothing was attached.`, 409);
   return { ffmpeg, ffprobe };
 }
 /** The frame rate actually used: the requested one, lowered so the whole video fits the frame budget. */

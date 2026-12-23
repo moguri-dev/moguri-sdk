@@ -1,3 +1,4 @@
+import { requireWindowsPython } from "./windows-programs.ts";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -57,7 +58,7 @@ export class NativeDependencyCache {
       goProxy: cacheUrl(this.options.nativeSources?.goProxy ?? "https://proxy.golang.org/", this.options.allowLoopback, true),
     };
   }
-  private tool(manager: Manager): string { return this.options.nativeTools?.[manager] ?? (manager === "python" ? "python3" : manager); }
+  private tool(manager: Manager): string { return this.options.nativeTools?.[manager] ?? (manager !== "python" ? manager : process.platform === "win32" ? requireWindowsPython() : "python3"); }
   private async cargoWorkingDirectory(root: string): Promise<string> {
     const directory = parse(root).root;
     for (const name of ["config", "config.toml"]) if (await lstat(join(directory, ".cargo", name)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; })) throw new MoguriError("cache_runtime", "A filesystem-root Cargo configuration prevents an isolated native cache command. Remove that ambiguity or use a qualified execution boundary; project and personal Cargo configuration is never evaluated.", 409);
@@ -71,8 +72,9 @@ export class NativeDependencyCache {
   }
   private environment(root: string): NodeJS.ProcessEnv {
     return { PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: join(root, "home"), TMPDIR: join(root, "scratch"),
+      ...(process.platform === "win32" ? { USERPROFILE: join(root, "home"), TEMP: join(root, "scratch"), TMP: join(root, "scratch"), APPDATA: join(root, "config"), LOCALAPPDATA: join(root, "cache") } : {}),
       XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"), XDG_DATA_HOME: join(root, "data"), NO_COLOR: "1",
-      PIP_CONFIG_FILE: "/dev/null", PIP_DISABLE_PIP_VERSION_CHECK: "1", PIP_NO_INPUT: "1",
+      PIP_CONFIG_FILE: process.platform === "win32" ? "nul" : "/dev/null", PIP_DISABLE_PIP_VERSION_CHECK: "1", PIP_NO_INPUT: "1",
       GOENV: "off", GOWORK: "off", GOTOOLCHAIN: "local", GOTELEMETRY: "off", GOFLAGS: "", GOPATH: join(root, "gopath"), GOCACHE: join(root, "go-build-cache"),
       GOSUMDB: "off", GOPRIVATE: "", GONOPROXY: "", GONOSUMDB: "", GOVCS: "*:off",
       CARGO_HOME: join(root, "cargo-home"), CARGO_NET_GIT_FETCH_WITH_CLI: "false", CARGO_NET_OFFLINE: "true" };
