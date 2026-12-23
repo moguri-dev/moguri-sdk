@@ -97,7 +97,7 @@ function packageRequest(files: Record<string, string>, base = "generated-skill")
   return { digest: digest(JSON.stringify(manifest)), base, manifest, files: entries };
 }
 
-test("the SSH-side package writer verifies the admitted digest, refuses unsafe paths and restores a tampered cache atomically", async () => {
+test("the SSH-side package writer verifies the admitted digest, refuses unsafe paths and restores a tampered cache atomically", remoteHost, async () => {
   const state = await mkdtemp(join(tmpdir(), "moguri-generated-skill-package-"));
   await chmod(state, 0o700);
   try {

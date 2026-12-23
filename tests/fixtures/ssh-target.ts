@@ -3,18 +3,15 @@ import { execFile, spawn } from "node:child_process";
 import { createServer, connect } from "node:net";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { requireGitBash } from "../../apps/service/src/windows-programs.ts";
 import type { RemoteTarget } from "../../packages/protocol/src/index.ts";
 
 const execute = promisify(execFile), windows = process.platform === "win32";
-// Git for Windows brings a server that an ordinary account can run. It reads its own spelling of paths and cannot see Windows access lists.
-const sshPath = (path: string) => windows ? path.replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`).replaceAll("\\", "/") : path;
-/** `transportOnly` is for a test that answers the connection itself: the target's own worker does not run on Windows. */
-export async function createSshTarget(directory: string, transportOnly = false): Promise<{ target: RemoteTarget; incorrectHostKey: string; readonly diagnostic: string; close(): Promise<void> }> {
-  if (windows && !transportOnly) throw new Error("This computer is no Remote host. Skip the test on Windows with remoteHost from tests/fixtures/windows.ts.");
+/** Windows runs its own OpenSSH server as this account. The target's own worker does not run there, so such a test answers with `windowsPeer`. */
+export async function createSshTarget(directory: string, windowsPeer?: string): Promise<{ target: RemoteTarget; incorrectHostKey: string; readonly diagnostic: string; close(): Promise<void> }> {
+  if (windows && !windowsPeer) throw new Error("This computer is no Remote host. Skip the test on Windows with remoteHost from tests/fixtures/windows.ts.");
   const root = await realpath(directory);
   for (const name of ["host", "client", "incorrect-host"]) await execute("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(root, name)], { timeout: ciTime(5000) });
   const authorizations = resolve(".test-output", "ssh-authorizations");
@@ -31,13 +28,13 @@ export async function createSshTarget(directory: string, transportOnly = false):
     await new Promise<void>((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
     const config = join(root, "sshd.conf");
     await writeFile(config, [
-      `Port ${address.port}`, "ListenAddress 127.0.0.1", `HostKey "${sshPath(join(root, "host"))}"`,
-      `PidFile "${sshPath(join(root, "sshd.pid"))}"`, `AuthorizedKeysFile "${sshPath(join(authorizationRoot, "authorized_keys"))}"`,
-      "PasswordAuthentication no", "KbdInteractiveAuthentication no", ...(windows ? ["StrictModes no"] : ["UsePAM no"]),
+      `Port ${address.port}`, "ListenAddress 127.0.0.1", `HostKey "${join(root, "host")}"`,
+      `PidFile "${join(root, "sshd.pid")}"`, `AuthorizedKeysFile "${join(authorizationRoot, "authorized_keys")}"`,
+      "PasswordAuthentication no", "KbdInteractiveAuthentication no", ...(windows ? ["StrictModes no", `ForceCommand "${process.execPath}" "${windowsPeer}"`] : ["UsePAM no"]),
       "AuthenticationMethods publickey", "PermitRootLogin no", "AllowAgentForwarding no",
       "AllowTcpForwarding no", "PermitTunnel no", "X11Forwarding no", "PermitUserRC no", "PrintMotd no", "LogLevel ERROR",
     ].join("\n"), { mode: 0o600 });
-    const daemon = spawn(windows ? join(dirname(requireGitBash().bash), "sshd.exe") : "/usr/sbin/sshd", ["-D", "-e", "-f", sshPath(config)], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const daemon = spawn(windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "OpenSSH", "sshd.exe") : "/usr/sbin/sshd", ["-D", "-e", "-f", config], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     let ended = false, failure = "";
     const done = new Promise<void>((resolve) => { daemon.once("error", (error) => { failure = error.message; ended = true; resolve(); }); daemon.once("exit", () => { ended = true; resolve(); }); });
     daemon.stderr.on("data", (data: Buffer) => { failure = (failure + data.toString()).slice(-4096); });

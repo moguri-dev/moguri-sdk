@@ -12,6 +12,7 @@ import { kupoThinkingMinimumOutput, qualifiedKupoThinking, validateKupoThinking 
 import type { Model } from "@earendil-works/pi-ai";
 import { GeneratedIntakeClock } from "./fixtures/intake-clock.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
 test("mode effort follows task complexity with genuine supported levels and never exceeds xhigh", () => {
   const model: ModelInfo = { id: "generated-mode-model", name: "Generated mode", contextWindow: 32768, maxTokens: 512, imageInput: false, thinkingLevels: ["low", "medium", "high"], kupoThinkingLevels: ["low", "medium", "high"] };
@@ -247,7 +248,7 @@ test("modern Critique repeats same-model revisions with independent same-cost-cl
   } finally { await fixture.close(); }
 });
 
-test("Savings and original-request recovery execute through the pinned owned SSH worker, never a Local model or controller checkout", { timeout: ciTime(30_000) }, async () => {
+test("Savings and original-request recovery execute through the pinned owned SSH worker, never a Local model or controller checkout", { ...remoteHost, timeout: ciTime(30_000) }, async () => {
   const clock = new GeneratedIntakeClock(), fixture = await routedFixture({ env: "Remote", configured: false, legacy: false, platform: { intakeClock: clock } });
   try {
     const local = await generatedKupoProfile(fixture.sdk, fixture.solverId, { category: "economy", score: 0.4, price: 0 });

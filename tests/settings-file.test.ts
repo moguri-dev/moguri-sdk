@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chmod, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -10,6 +10,7 @@ import { parseSettingsFile, restoredSettings } from "../apps/service/src/setting
 import { profileFixture } from "./fixtures/profiles.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { assertPrivate } from "./fixtures/private-mode.ts";
+import { allowWriting, denyWriting } from "./fixtures/access.ts";
 
 async function eventually<T>(read: () => Promise<T>, accept: (value: T) => boolean): Promise<T> {
   let value = await read();
@@ -127,14 +128,14 @@ test("an unusable file never blocks a clean start and is kept; a folder that can
     const { settings } = await sdk.application.settingsFile.status();
     assert.equal(settings.restoration, null); assert.equal(await readFile(settings.previousPath!, "utf8"), future);
     await assert.rejects(() => sdk!.application.settingsFile.preview(settings.previousPath!), /different Moguri version/);
-    await chmod(folder, 0o500);
+    denyWriting(folder);
     await change(sdk, (value) => { value.instructions = "Generated unsaved guidance."; });
     if (process.getuid?.() !== 0) await eventually(async () => (await sdk!.application.settingsFile.status()).settings.diagnostic, (value) => /could not save/.test(value ?? ""));
-    await chmod(folder, 0o700);
+    allowWriting(folder);
     await change(sdk, (value) => { value.instructions = "Generated saved guidance."; });
     await eventually(async () => (await sdk!.application.settingsFile.status()).settings.diagnostic, (value) => value === null);
     await eventually(() => readFile(path, "utf8"), (value) => value.includes("Generated saved guidance."));
-  } finally { await chmod(folder, 0o700); sdk?.disconnect(); await service?.close(); await fixture.close(); }
+  } finally { allowWriting(folder); sdk?.disconnect(); await service?.close(); await fixture.close(); }
 });
 
 test("a restored file can't add trust, accounts, a speech model or an unqualified sandbox", () => {

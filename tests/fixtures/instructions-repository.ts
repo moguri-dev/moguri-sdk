@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { removeGenerated } from "./access.ts";
 
 /** A generated repository served over Git's own smart HTTP protocol, which shallow and filtered fetches need. */
 export async function instructionsRepositoryFixture() {
@@ -36,5 +37,5 @@ export async function instructionsRepositoryFixture() {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); if (!address || typeof address === "string") throw new Error("Generated Git server did not bind.");
   return { repository: `http://127.0.0.1:${address.port}/generated.git`, publish, online: (value: boolean) => { online = value; }, requests: () => requests,
-    close: async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await rm(directory, { recursive: true, force: true }); } };
+    close: async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await removeGenerated(directory); } };
 }

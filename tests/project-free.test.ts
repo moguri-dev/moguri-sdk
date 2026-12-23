@@ -45,7 +45,7 @@ test("a project-free Local chat shares its captured Home directory with its priv
     for (const name of ["memory_search", "github_write", "create_issue", "project_work"]) {
       assert.equal((await sdk.tools.catalog(session.id, name)).tools.some((tool) => tool.name === name), false);
     }
-    assert.ok(JSON.stringify(request.messages).includes(session.homeRoot!.root));
+    assert.ok(JSON.stringify(request.messages).includes(JSON.stringify(session.homeRoot!.root).slice(1, -1)));
     assert.equal(fixture.service.controller.snapshot().sessions.find((value) => value.id === session.id)?.usage.length, 1);
     await assert.rejects(() => sdk.sessions.organize(session.id, { parentSessionId: fixture.sessionId }), /scope|project/i);
   } finally { sdk.disconnect(); await fixture.close(); }

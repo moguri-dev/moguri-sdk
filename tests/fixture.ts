@@ -1,6 +1,6 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { PhoneGatewayOptions } from "../apps/service/src/phone-gateway.ts";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
@@ -19,6 +19,7 @@ import { legacySessionControlsJournal } from "./fixtures/legacy-session-controls
 import { legacyCheckpointJournal } from "./fixtures/legacy-checkpoint-journal.ts";
 import type { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { removeGenerated } from "./fixtures/access.ts";
 export const GENERATED_RETENTION_KEY = Buffer.alloc(32, 0x67);
 export async function admitGeneratedSkill(sdk: MoguriSdk, sessionId: string, skillId: string, expectedDigest: string) {
   const { inspection } = await sdk.skills.inspect(sessionId, skillId, expectedDigest);
@@ -280,7 +281,7 @@ export async function setupFixture(options: GeneratedProviderOptions & { workerP
       try { await release(); } catch (error) { failures.push(error); }
     }
     if (failures.length) throw new AggregateError(failures, `Generated fixture cleanup is unconfirmed; retained ${directory}.`);
-    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeGenerated(directory);
   })();
   try {
     await Promise.all([mkdir(project), mkdir(home)]);

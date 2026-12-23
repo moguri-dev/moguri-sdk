@@ -5,12 +5,12 @@ import { stopGroup } from "../apps/service/src/process-tree.ts";
 import * as pty from "node-pty";
 import { runProgram } from "../apps/service/src/program.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { posixSignals } from "./fixtures/windows.ts";
 
 const generatedPid = 987654;
 const signalError = (code: string) => Object.assign(new Error(`Generated ${code}`), { code });
 
-test("completed PTYs release their owned allocator descriptors across more than the default host capacity", {
-  timeout: ciTime(60000),
+test("completed PTYs release their owned allocator descriptors across more than the default host capacity", { ...posixSignals, timeout: ciTime(60000),
 }, async () => {
   const completed = async () => {
     const terminal = pty.spawn("/usr/bin/true", [], { cwd: process.cwd(),
@@ -40,7 +40,7 @@ test("completed PTYs release their owned allocator descriptors across more than 
   }
 });
 
-test("an inaccessible exiting PTY group is polled until absence is actually confirmed", async (t) => {
+test("an inaccessible exiting PTY group is polled until absence is actually confirmed", posixSignals, async (t) => {
   let probes = 0;
   const signals: (string | number | undefined)[] = [];
   t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
@@ -53,7 +53,7 @@ test("an inaccessible exiting PTY group is polled until absence is actually conf
   assert.equal(signals.includes("SIGKILL"), false);
 });
 
-test("persistent signal denial never becomes confirmed process cleanup", async (t) => {
+test("persistent signal denial never becomes confirmed process cleanup", posixSignals, async (t) => {
   t.mock.method(process, "kill", (pid: number) => {
     assert.equal(pid, -generatedPid);
     throw signalError("EPERM");

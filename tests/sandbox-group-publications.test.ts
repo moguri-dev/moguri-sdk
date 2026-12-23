@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { nativeGroupPublicationFixture } from "./fixtures/native-publication.ts";
 import { waitFor } from "./fixture.ts";
+import { posixModes } from "./fixtures/windows.ts";
 
 test("group publication requires one original member and separately publishes same-named files without changing Git intent", async () => {
   const fixture = await nativeGroupPublicationFixture(), { sdk, execution, roots, repositories, result, git } = fixture;
@@ -49,7 +50,7 @@ for (const drift of ["root", "bytes", "policy"] as const) test(`group publicatio
   } finally { await fixture.close(); }
 });
 
-test("exact native publication preserves a shared source mode even when the process creation mask differs", async () => {
+test("exact native publication preserves a shared source mode even when the process creation mask differs", posixModes, async () => {
   const fixture = await nativeGroupPublicationFixture(0o664), { sdk, execution, repositories } = fixture, repository = repositories[0]!;
   try {
     const preview = (await sdk.sandbox.publicationPreview(execution.id, ["fixture.txt"], repository.projectId)).preview;

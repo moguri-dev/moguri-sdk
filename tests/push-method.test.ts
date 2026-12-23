@@ -77,8 +77,10 @@ test("a command says what SSH is missing and never tries HTTPS", { timeout: ciTi
   const f = await repository(), bin = join(f.directory, "bin"), log = join(f.directory, "ssh.log"), path = process.env.PATH;
   try {
     await mkdir(bin);
-    generatedProgram(join(bin, "ssh"), { shell: `echo "$@" >> '${log.replaceAll("\\", "/")}'\necho "git@github.com: Permission denied (publickey)." >&2\nexit 255` });
+    const ssh = generatedProgram(join(bin, "ssh"), { shell: `echo "$@" >> '${log.replaceAll("\\", "/")}'\necho "git@github.com: Permission denied (publickey)." >&2\nexit 255` });
     process.env.PATH = `${bin}${delimiter}${path}`;
+    // Git for Windows prefers its own ssh over the one on PATH.
+    if (process.platform === "win32") f.git(["config", "core.sshCommand", `'${ssh.replaceAll("\\", "/")}'`]);
     f.git(["-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "commit", "--allow-empty", "--no-gpg-sign", "-m", "Generated"]); f.git(["remote", "add", "origin", HTTPS]);
     const run = (pushMethod?: "ssh") => executeTool(f.root, { id: "generated", name: "run_command", arguments: { command: "git push origin main", timeoutMs: 10_000 } }, AbortSignal.timeout(ciTime(20_000)), () => {}, () => {}, undefined,
       { mode: "agent", folders: { denied: [], readOnly: [] }, env: "Local", ...(pushMethod ? { pushMethod } : {}) });

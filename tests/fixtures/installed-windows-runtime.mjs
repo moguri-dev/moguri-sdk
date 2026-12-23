@@ -66,7 +66,12 @@ try {
 
   // Stopping a running turn leaves no descendant, including the ones that detached.
   await send(id, "Please run the generated long command.");
-  await eventually(async () => { await approve(id); return (await processesWith(seconds)).length >= 5; }, 60_000, "the generated command tree");
+  await eventually(async () => {
+    await approve(id);
+    const running = (await processesWith(seconds)).length;
+    if (running < 5 && !current(id).turnId) throw new Error(`The generated command tree ended early: ${JSON.stringify(model.requests.at(-1)?.messages.at(-1))}`);
+    return running >= 5;
+  }, 60_000, "the generated command tree");
   await sdk.command({ type: "session.stop", sessionId: id });
   assert.notEqual((await settled(id)).status, "completed");
   assert.deepEqual(await processesWith(seconds), [], "no descendant of the stopped command survives");

@@ -13,6 +13,7 @@ import { captureNativeSource, materializeNativeStage } from "../apps/service/src
 import { EventStore, digest } from "../apps/service/src/store.ts";
 import { candidateTransportHistory } from "../apps/service/src/candidate-transports.ts";
 import { removeNativeCandidateIdentityFixtureMarker } from "./fixtures/legacy-state.ts";
+import { sandboxStage } from "./fixtures/windows.ts";
 
 const hash = "1".repeat(64), sourceText = "Generated native identity source.\n";
 function scope(root: string): CandidateWorkerScope {
@@ -24,7 +25,7 @@ const original: CandidateRoot = { version: 2, env: "Sandbox", projectId: "genera
   root: "/workspace", device: "27", inode: "3", snapshotDigest: hash,
   boundary: { env: "Sandbox", workspaceId: "generated-private-workspace", inputDigest: hash, configurationDigest: hash, workerDigest: hash, sourceRoot: "/workspace" } };
 
-test("native grants keep stable host-private identity across differing guest inodes but reject a replaced or foreign actual host root", async () => {
+test("native grants keep stable host-private identity across differing guest inodes but reject a replaced or foreign actual host root", sandboxStage, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-native-identity-")));
   try {
     const source = join(directory, "source"), state = join(directory, "state");

@@ -57,7 +57,7 @@ test("session ordering is atomic, optimistic, sibling-scoped and shared with eve
 test("project names are unique safe identifiers and project shortcuts keep exact local source policy", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const first = join(fixture.directory, "Generated project !"), second = join(fixture.directory, "Generated project ?");
+    const first = join(fixture.directory, "Generated project !"), second = join(fixture.directory, "Generated project #");
     await mkdir(first); await mkdir(second);
     const a = (await sdk.projects.add(first)).id!, b = (await sdk.projects.add(second)).id!;
     assert.equal(sdk.getState().snapshot!.projects.find((project) => project.id === a)?.name, "Generated-project");

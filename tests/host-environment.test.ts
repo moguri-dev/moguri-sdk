@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hostExecutablePath, hostSessionEnvironment } from "../packages/client/src/host-environment.ts";
+import { posixPaths } from "./fixtures/windows.ts";
 
-test("macOS executable discovery preserves the inherited path, including explicit empty segments and repeated directories", () => {
+test("macOS executable discovery preserves the inherited path, including explicit empty segments and repeated directories", posixPaths, () => {
   const inherited = "/generated/preferred-bin::/usr/bin:/generated/preferred-bin:";
   assert.equal(hostExecutablePath(inherited, "darwin"), `${inherited}:/usr/local/bin:/opt/homebrew/bin`);
 });
 
-test("macOS discovery appends only missing standard locations and remains stable across service and program boundaries", () => {
+test("macOS discovery appends only missing standard locations and remains stable across service and program boundaries", posixPaths, () => {
   const inherited = "/generated/preferred-bin:/opt/homebrew/bin:/usr/bin";
   const selected = hostExecutablePath(inherited, "darwin");
   assert.equal(selected, `${inherited}:/usr/local/bin`);
@@ -15,7 +16,7 @@ test("macOS discovery appends only missing standard locations and remains stable
   assert.equal(hostExecutablePath("/usr/local/bin:/opt/homebrew/bin:/usr/bin", "darwin"), "/usr/local/bin:/opt/homebrew/bin:/usr/bin");
 });
 
-test("an absent macOS PATH gets system defaults but an explicitly empty PATH stays empty", () => {
+test("an absent macOS PATH gets system defaults but an explicitly empty PATH stays empty", posixPaths, () => {
   assert.equal(hostExecutablePath(undefined, "darwin"), "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin");
   assert.equal(hostExecutablePath("", "darwin"), "");
 });

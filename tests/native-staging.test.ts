@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureNativeSource, assertNativeSource, inspectNativeStage, materializeNativeStage } from "../apps/service/src/native-staging.ts";
 import { assertPrivate } from "./fixtures/private-mode.ts";
+import { sandboxStage } from "./fixtures/windows.ts";
 
 const policy = { denied: [], readOnly: [] }, signal = () => new AbortController().signal;
 async function stagingFixture() {
@@ -18,7 +19,7 @@ async function stagingFixture() {
     close: () => rm(directory, { recursive: true, force: true }) };
 }
 
-test("native staging copies only an exact captured text set into a private owned root without touching its source", async () => {
+test("native staging copies only an exact captured text set into a private owned root without touching its source", sandboxStage, async () => {
   const fixture = await stagingFixture();
   try {
     await writeFile(join(fixture.source, "unselected.txt"), "Generated excluded user work.");
@@ -133,7 +134,7 @@ test("native stage parents cannot overlap the source or follow an unvalidated pa
   } finally { await fixture.close(); }
 });
 
-test("private stage inspection refuses changed permissions or a replaced workspace without rebinding source ownership", async () => {
+test("private stage inspection refuses changed permissions or a replaced workspace without rebinding source ownership", sandboxStage, async () => {
   const fixture = await stagingFixture();
   try {
     const source = await fixture.capture(), stage = await materializeNativeStage(fixture.state, fixture.owner, source, signal());

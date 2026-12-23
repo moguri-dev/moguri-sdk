@@ -8,6 +8,7 @@ import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { cloneRepositoryFixture } from "./fixtures/clone-repository.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
+import { insideHostPath } from "../packages/protocol/src/core.ts";
 
 test("a reviewed generated 38-item pasted list imports every real checkout and retains per-repository results without inference", async () => {
   const paths = Array.from({ length: 38 }, (_, index) => `/generated-owner-${index}/project.git`);
@@ -18,7 +19,7 @@ test("a reviewed generated 38-item pasted list imports every real checkout and r
     const { preview } = await sdk.projects.imports.preview({ text, parent });
     assert.equal(preview.document.entries.length, 38);
     assert.equal(new Set(preview.document.entries.map((entry) => entry.path)).size, 38);
-    assert.ok(preview.document.entries.every((entry) => entry.disposition === "clone" && entry.path?.startsWith(`${parent}/`)));
+    assert.ok(preview.document.entries.every((entry) => entry.disposition === "clone" && entry.path && insideHostPath(entry.path, parent)));
     const started = await sdk.projects.imports.start(preview, true), result = await sdk.projects.imports.wait(started.id!, { timeoutMs: 120_000 });
     assert.equal(result.batch.status, "completed");
     assert.ok(result.batch.items.every((item) => item.status === "imported"));

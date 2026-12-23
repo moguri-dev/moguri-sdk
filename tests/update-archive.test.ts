@@ -9,6 +9,7 @@ import { stageUpdateArchive } from "../apps/service/src/update-archive.ts";
 import { generatedZip } from "./fixtures/documents.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
 import { macOnly } from "./fixtures/mac-only.ts";
+import { appUpdate } from "./fixtures/windows.ts";
 
 test("update extraction rejects traversal, collisions, links to outside bytes and symlink parents before writing application code", async () => {
   for (const entries of [
@@ -60,7 +61,7 @@ test("bundle identity accepts the embedded and installed-SDK service layouts and
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a translocated app resolves to its original location from the nullfs mount table", async () => {
+test("a translocated app resolves to its original location from the nullfs mount table", appUpdate, async () => {
   const mount = "/private/var/folders/ab/generated/T/AppTranslocation/A23EB23D-C0AB-4A2E-80CB-FDE8F813D91D", running = `${mount}/d/Moguri.app`;
   const table = (origin: string) => async () => `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n${origin} on ${mount} (nullfs, local, nodev, nosuid, read-only, nobrowse, mounted by generated)\n`;
   assert.equal(await translocationOrigin("/Applications/Moguri.app", table("/Applications/Moguri.app")), undefined);

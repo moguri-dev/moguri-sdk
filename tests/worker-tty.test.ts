@@ -9,8 +9,9 @@ import { JsonLineChannel } from "../apps/service/src/worker-wire.ts";
 import { BridgeEnvelopeSchema, type BridgeInfo } from "../apps/service/src/remote-protocol.ts";
 import { parse, PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { remoteHost } from "./fixtures/windows.ts";
 
-test("the real Moguri frontend negotiates its private raw-PTY channel before accepting bounded control input", { timeout: ciTime(15_000) }, async () => {
+test("the real Moguri frontend negotiates its private raw-PTY channel before accepting bounded control input", { ...remoteHost, timeout: ciTime(15_000) }, async () => {
   const input = new PassThrough(), output = new PassThrough(), channel = new JsonLineChannel(input, output, true);
   const workerDigest = createHash("sha256").update(await readFile(resolve("apps/service/src/worker.ts"))).digest("hex");
   const terminal = pty.spawn(process.execPath, ["--import", "tsx", resolve("apps/service/src/remote-bridge.ts")], { cwd: process.cwd(), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME, TERM: "xterm-256color" }, cols: 80, rows: 24 });

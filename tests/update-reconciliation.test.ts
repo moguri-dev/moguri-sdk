@@ -13,6 +13,7 @@ import { setupFixture } from "./fixture.ts";
 import { writeInstallJournal } from "../apps/service/src/update-installation.ts";
 import { generatedApplication } from "./fixtures/updates.ts";
 import { macOnly } from "./fixtures/mac-only.ts";
+import { appUpdate } from "./fixtures/windows.ts";
 
 const deadPid = 2 ** 22 + 17;
 async function scenario(run: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
@@ -33,7 +34,7 @@ async function setup(directory: string) {
   return { directory, old, update, value, write, sibling, helperDirectory };
 }
 
-test("an installer that never replaced the app no longer blocks later checks", async () => {
+test("an installer that never replaced the app no longer blocks later checks", appUpdate, async () => {
   await scenario(async ({ old, value, write }) => {
     await write("partial", "Original service ownership ended before the exact shutdown/arm acknowledgement. No installation was replayed.");
     const outcome = await reconcileInstallation(value(), { root: old.root, version: old.manifest.version });
@@ -41,14 +42,14 @@ test("an installer that never replaced the app no longer blocks later checks", a
   });
 });
 
-test("a preparation that left no trusted journal is settled by the untouched running app", async () => {
+test("a preparation that left no trusted journal is settled by the untouched running app", appUpdate, async () => {
   await scenario(async ({ old, value }) => {
     const outcome = await reconcileInstallation(value(deadPid, undefined), { root: old.root, version: old.manifest.version });
     assert.equal(outcome.status, "failed"); assert.match(outcome.diagnostic!, /journal: missing/);
   });
 });
 
-test("the exact installed bytes running from the reviewed location complete the update", async () => {
+test("the exact installed bytes running from the reviewed location complete the update", appUpdate, async () => {
   await scenario(async ({ old, update, value, write, sibling }) => {
     await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
     await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
@@ -58,7 +59,7 @@ test("the exact installed bytes running from the reviewed location complete the 
   });
 });
 
-test("a newer app installed by other means settles an older unconfirmed update", async () => {
+test("a newer app installed by other means settles an older unconfirmed update", appUpdate, async () => {
   await scenario(async ({ old, value, write, sibling }) => {
     await mkdir(join(sibling, "previous.app"));
     await write("installed", "Moguri update was installed and is reopening.");
@@ -67,7 +68,7 @@ test("a newer app installed by other means settles an older unconfirmed update",
   });
 });
 
-test("an installed update running from another copy, such as a translocated one, asks to reopen from the reviewed location", async () => {
+test("an installed update running from another copy, such as a translocated one, asks to reopen from the reviewed location", appUpdate, async () => {
   await scenario(async ({ old, update, value, write }) => {
     await write("installed", "Moguri update was installed and is reopening.");
     const outcome = await reconcileInstallation(value(), { root: "/private/var/folders/generated/T/AppTranslocation/00000000-0000-0000-0000-000000000000/d/Moguri.app", version: update.manifest.version });
@@ -76,7 +77,7 @@ test("an installed update running from another copy, such as a translocated one,
   });
 });
 
-test("a replacement interrupted with changed destination bytes and a retained backup stays unconfirmed", async () => {
+test("a replacement interrupted with changed destination bytes and a retained backup stays unconfirmed", appUpdate, async () => {
   await scenario(async ({ old, update, value, write, sibling }) => {
     await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
     await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });
@@ -86,7 +87,7 @@ test("a replacement interrupted with changed destination bytes and a retained ba
   });
 });
 
-test("a live helper or an unverifiable running location keeps the installation unconfirmed", async () => {
+test("a live helper or an unverifiable running location keeps the installation unconfirmed", appUpdate, async () => {
   await scenario(async ({ old, value, write }) => {
     await write("armed");
     assert.equal((await reconcileInstallation(value(process.pid), { root: old.root, version: old.manifest.version })).status, "partial");
@@ -95,7 +96,7 @@ test("a live helper or an unverifiable running location keeps the installation u
   });
 });
 
-test("an install whose reply was lost is recorded as failed so later checks are not blocked", async () => {
+test("an install whose reply was lost is recorded as failed so later checks are not blocked", appUpdate, async () => {
   await scenario(async ({ value }) => {
     const fixture = await setupFixture(), global = fixture.service.store.view("_global");
     try {
@@ -140,7 +141,7 @@ test("once the new version runs, its download, installer and previous app are re
   });
 });
 
-test("an unconfirmed installation keeps its previous app and receipts", async () => {
+test("an unconfirmed installation keeps its previous app and receipts", appUpdate, async () => {
   await scenario(async ({ directory, old, update, value, write, sibling, helperDirectory }) => {
     await cp(old.root, join(sibling, "previous.app"), { recursive: true, verbatimSymlinks: true });
     await rm(old.root, { recursive: true }); await cp(update.root, old.root, { recursive: true, verbatimSymlinks: true });

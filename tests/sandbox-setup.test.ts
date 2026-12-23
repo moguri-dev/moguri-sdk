@@ -13,6 +13,7 @@ import { readSandboxDistribution, distributionConfiguration } from "../apps/serv
 import { sandboxInstallerScript } from "../apps/service/src/sandbox-installer.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
 import { macOnly } from "./fixtures/mac-only.ts";
+import { sandboxStage } from "./fixtures/windows.ts";
 
 const native = { timeout: ciTime(20_000) };
 /** Generated stand-in for GitHub's public SendBox repository at sendbox-dev/sendbox and its immutable repository ID. */
@@ -27,7 +28,7 @@ const movedRepository = (input: unknown): Response | null => {
   return null;
 };
 
-test("the bundled distribution binds exact image/package bytes and refuses corruption before execution", async () => {
+test("the bundled distribution binds exact image/package bytes and refuses corruption before execution", sandboxStage, async () => {
   const generated = await generatedSandboxDistribution();
   try {
     const definition = await readSandboxDistribution(generated.directory, AbortSignal.timeout(5000));

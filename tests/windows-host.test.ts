@@ -222,8 +222,7 @@ test("line endings Git converts do not make edits, diffs or commits look differe
 test("Remote reaches a pinned host through the OpenSSH client of Windows and refuses another key", { ...windowsOnly, timeout: ciTime(60_000) }, async (t) => {
   const root = join(await folder(t), "private");
   makePrivateDirectorySync(root);
-  const ssh = await createSshTarget(root, true), worker = join(root, "worker.mjs"), peer = join(root, "peer.mjs");
-  t.after(() => ssh.close());
+  const worker = join(root, "worker.mjs"), peer = join(root, "peer.mjs");
   await writeFile(worker, "generated worker");
   // A Remote host is a Mac or Linux computer, so this peer only answers the probe. The connection, its framing and its checks are the real ones.
   await writeFile(peer, `import { createInterface } from "node:readline";
@@ -231,10 +230,11 @@ createInterface({ input: process.stdin }).once("line", (line) => {
   const { protocol, workerDigest, root } = JSON.parse(line);
   process.stdout.write(JSON.stringify({ kind: "probe", info: { protocol, workerDigest, root, nodeVersion: process.version, platform: "generated" } }) + "\\n");
 });`);
-  const target = { ...ssh.target, command: [process.execPath, peer] };
-  const remote = new RemoteRuntime(root, () => target, worker), wrong = new RemoteRuntime(root, () => ({ ...target, hostKey: ssh.incorrectHostKey }), worker);
+  const ssh = await createSshTarget(root, peer);
+  t.after(() => ssh.close());
+  const remote = new RemoteRuntime(root, () => ssh.target, worker), wrong = new RemoteRuntime(root, () => ({ ...ssh.target, hostKey: ssh.incorrectHostKey }), worker);
   t.after(() => Promise.all([remote.close(), wrong.close()]));
   const readiness = await remote.probe();
-  assert.equal(readiness.ready, true, readiness.diagnostic); assert.equal(readiness.platform, "generated");
+  assert.equal(readiness.ready, true, `${readiness.diagnostic} ${ssh.diagnostic}`); assert.equal(readiness.platform, "generated");
   await assert.rejects(wrong.probe(), /host-key verification failed/);
 });

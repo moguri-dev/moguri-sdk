@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { defaultStateHome, stateLocationDirectory } from "../packages/client/src/state-location.ts";
 import { stateDirectory } from "../packages/client/src/node.ts";
+import { posixPaths } from "./fixtures/windows.ts";
 
-test("default state lives in Application Support on macOS and under XDG_STATE_HOME on Linux", () => {
+test("default state lives in Application Support on macOS and under XDG_STATE_HOME on Linux", posixPaths, () => {
   const home = homedir();
   assert.equal(defaultStateHome({ mac: "Moguri", xdg: "moguri" }, "darwin", { XDG_STATE_HOME: "/generated/xdg-state" }), join(home, "Library", "Application Support", "Moguri"));
   assert.equal(defaultStateHome({ mac: "Moguri", xdg: "moguri" }, "linux", {}), join(home, ".local", "state", "moguri"));

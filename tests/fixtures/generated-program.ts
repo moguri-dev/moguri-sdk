@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { environmentValue } from "../../packages/client/src/host-environment.ts";
@@ -34,7 +34,9 @@ export function generatedProgram(path: string, command: GeneratedCommand): strin
     return path;
   }
   const executable = /\.exe$/i.test(path) ? path : `${path}.exe`;
-  linkSync(launcher(), executable);
+  // A hard link saves 90 MiB per program but cannot cross to another drive.
+  try { linkSync(launcher(), executable); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error; copyFileSync(launcher(), executable); }
   const bash = "shell" in command ? requireGitBash() : null;
   writeFileSync(`${executable}.json`, JSON.stringify("node" in command ? { command: process.execPath, args: [command.node], env: command.env } :
     { command: bash!.bash, args: ["-c", `eval "$MOGURI_GENERATED_SHELL"`, basename(path)], env: { ...command.env, MOGURI_GENERATED_SHELL: command.shell, PATH: gitBashEnvironment(bash!, { PATH: environmentValue(process.env, "PATH") }).PATH } }));
@@ -44,3 +46,6 @@ export function generatedProgram(path: string, command: GeneratedCommand): strin
 export function shellTerminal(source: string): { executable: string; args: string[] } {
   return { executable: windows ? join(dirname(requireGitBash().bash), "sh.exe") : "/bin/sh", args: ["-c", source] };
 }
+
+/** Prints the working folder. Git Bash's own `pwd` shows a mounted spelling such as `/tmp/...`, so Windows asks for the drive path. */
+export const printFolder = process.platform === "win32" ? "pwd -W" : "pwd";

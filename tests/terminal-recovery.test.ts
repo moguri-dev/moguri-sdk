@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -15,6 +15,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { writeLegacyState, removePost44FixtureMarkers } from "./fixtures/legacy-state.ts";
 import { profileFixture } from "./fixtures/profiles.ts";
 import { shellTerminal } from "./fixtures/generated-program.ts";
+import { keepOthersOut, letOthersIn } from "./fixtures/access.ts";
 
 const program = shellTerminal("printf 'GENERATED_RECOVERY_READY\\n'; exec cat");
 
@@ -58,18 +59,18 @@ test("a missing explicit key or non-private endpoint cannot replace an owner; re
     assert.equal(peer.getState().snapshot!.terminals[0]?.status, "unconfirmed");
     await assert.rejects(() => peer!.terminal.open(fixture.sessionId), { code: "terminal_owner_unconfirmed" });
     assert.equal(peer.getState().snapshot!.terminalOwners.length, 1);
-    await fixture.terminalVault.write(slot, key); await chmod(owner.directory, 0o755);
+    await fixture.terminalVault.write(slot, key); letOthersIn(owner.directory, 0o755);
     await peer.terminal.reconcile(opened.id!);
     assert.equal(peer.getState().snapshot!.terminals[0]?.status, "unconfirmed");
     assert.match(peer.getState().snapshot!.terminalOwners[0]!.diagnostic!, /private|canonical|user-owned/);
-    await chmod(owner.directory, 0o700); await peer.terminal.reconcile(opened.id!);
+    keepOthersOut(owner.directory, 0o700); await peer.terminal.reconcile(opened.id!);
     const after = await peer.terminal.read(opened.id!);
     assert.equal(after.terminal.pid, before.terminal.pid); assert.equal(after.terminal.status, "running");
     assert.notEqual(after.terminal.attachmentId, before.terminal.attachmentId);
     await peer.terminal.input(opened.id!, "GENERATED_AFTER_KEY_RESTORATION\n"); await peer.terminal.close(opened.id!);
     assert.equal(fixture.requests.length, 0);
   } finally {
-    if (restore) { await fixture.terminalVault.write(restore.id, restore.value); await chmod(restore.directory, 0o700); }
+    if (restore) { await fixture.terminalVault.write(restore.id, restore.value); keepOthersOut(restore.directory, 0o700); }
     sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close();
   }
 });

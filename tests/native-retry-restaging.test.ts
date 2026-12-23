@@ -15,6 +15,7 @@ import { waitFor } from "./fixture.ts";
 import { retainedModelRequest } from "../apps/service/src/model-recovery.ts";
 import { privateSource, sandboxRewindFixture, sandboxSignedFixture } from "./fixtures/sandbox-rewind.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
+import { sandboxStage } from "./fixtures/windows.ts";
 
 const native = await nativeConfiguration();
 const git = (root: string, args: string[]): string => {
@@ -47,7 +48,7 @@ function retryPreparation(f: Awaited<ReturnType<typeof nativeApiFixture>>, state
   assert.deepEqual(capture.source, owner.source); assert.equal(workspace.commandId, capture.id);
   return { workspace, owner, capture };
 }
-test("generated retry source validation remains read-only during capture and uses only the exact consumed v4 attempt for execution", async () => {
+test("generated retry source validation remains read-only during capture and uses only the exact consumed v4 attempt for execution", sandboxStage, async () => {
   const f = await sandboxRewindFixture();
   try {
     f.state.settings.values.interactions.nativeRetryRestaging = true;
