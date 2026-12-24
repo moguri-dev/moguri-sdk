@@ -31,7 +31,7 @@ test("schema-26 marker rollback preserves exact schema-25 ciphertext, keys, old 
       repository: observedRepository("https://github.com/generated/example", generatedRepositoryMetadata()), createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     };
     store.commit([{ event_type: "repository.recorded", profile_id: "default", payload: { observation } }], { id: randomUUID(), digest: "d".repeat(64), result: { id: observation.id, revision: 1 } });
-    const before = store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), keys = store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all();
+    const before = store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), keys = store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all();
     const receipts = store.db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY id").all();
     removePost44FixtureMarkers(store.db, store.events());
     store.db.exec(`BEGIN IMMEDIATE; DROP TABLE memory_scopes; DELETE FROM retention_metadata WHERE id IN ('remote_memory_schema','remote_repository_schema','candidate_workflow_schema','candidate_execution_schema','budget_planning_schema','candidate_generation_schema','role_sequence_schema','candidate_role_schema','model_evidence_schema','owned_role_contract_schema','paste_file_schema','native_execution_schema','compound_workflow_schema','budget_winddown_schema','owned_decision_schema','task_progress_schema','document_attachment_schema'); PRAGMA user_version=25;
@@ -42,12 +42,12 @@ test("schema-26 marker rollback preserves exact schema-25 ciphertext, keys, old 
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 25);
-      assert.deepEqual(raw.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before);
       assert.deepEqual(raw.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), keys);
       raw.exec("DROP TRIGGER generated_remote_repository_marker");
     } finally { raw.close(); }
     store = new EventStore(path, key); assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before);
     assert.deepEqual(store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), keys);
     assert.deepEqual(store.db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY id").all(), receipts);
     assert.deepEqual(projectEvents(store.events()).repositoryObservations, [observation]);

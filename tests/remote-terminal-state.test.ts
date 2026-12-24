@@ -89,7 +89,7 @@ test("schema-24 Local console state migrates without replacing the original owne
     const opened = await sdk.terminal.open(f.sessionId), before = await sdk.terminal.read(opened.id!), owner = sdk.getState().snapshot!.terminalOwners[0]!;
     sdk.disconnect(); await f.service.close({ preserveTerminals: true }); await writeLegacyState(f.service, 24);
     const raw = new DatabaseSync(f.service.store.path);
-    const events = raw.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), keys = raw.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all();
+    const events = raw.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), keys = raw.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all();
     raw.close();
     restarted = await startService({ stateDir: join(f.directory, "state"), provider: f.provider, retentionKey: f.retentionKey, platform: { terminal: { ...program, vault: f.terminalVault } } });
     const current = await new MoguriSdk(restarted.connection).ready();
@@ -98,7 +98,7 @@ test("schema-24 Local console state migrates without replacing the original owne
       const after = await current.terminal.read(opened.id!);
       assert.equal(after.terminal.pid, before.terminal.pid); assert.equal(after.terminal.ownerId, owner.id);
       assert.equal(current.getState().snapshot!.terminalOwners[0]?.pid, owner.pid); assert.equal(after.terminal.env, "Local");
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
       assert.deepEqual(restarted.store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), keys);
       assert.equal(frameDigest(after.terminal.binding), frameDigest(before.terminal.binding));
       await current.terminal.close(opened.id!); assert.equal(f.requests.length, 0);
@@ -111,7 +111,7 @@ test("schema-25 marker failure leaves exact schema-24 metadata/ciphertext usable
   let store: EventStore | undefined = new EventStore(path, key);
   try {
     store.commit([{ event_type: "job.progress", profile_id: "default", payload: { jobId: "generated-schema24", progress: "Generated exact encrypted source." } }]);
-    const before = store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all();
+    const before = store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all();
     removePost44FixtureMarkers(store.db, store.events());
     store.db.exec(`BEGIN IMMEDIATE; DROP TABLE memory_scopes; DELETE FROM retention_metadata WHERE id IN ('remote_memory_schema','remote_terminal_schema','remote_repository_schema','candidate_workflow_schema','candidate_execution_schema','budget_planning_schema','candidate_generation_schema','role_sequence_schema','candidate_role_schema','model_evidence_schema','owned_role_contract_schema','paste_file_schema','native_execution_schema','compound_workflow_schema','budget_winddown_schema','owned_decision_schema','task_progress_schema','document_attachment_schema'); PRAGMA user_version=24;
       CREATE TRIGGER generated_remote_terminal_marker BEFORE INSERT ON retention_metadata WHEN NEW.id='remote_terminal_schema'
@@ -121,10 +121,10 @@ test("schema-25 marker failure leaves exact schema-24 metadata/ciphertext usable
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 24);
-      assert.deepEqual(raw.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before);
       raw.exec("DROP TRIGGER generated_remote_terminal_marker");
     } finally { raw.close(); }
     store = new EventStore(path, key); assertCurrentSchema(store);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before);
   } finally { store?.close(); await rm(directory, { recursive: true, force: true }); }
 });

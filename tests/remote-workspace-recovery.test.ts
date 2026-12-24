@@ -24,7 +24,7 @@ test("schema 16 upgrades workspace reads without rewriting scoped ciphertexts, r
     for (const client of fixture.clients) client.disconnect();
     await writeLegacyState(fixture.service, 16);
     const previous = new DatabaseSync(fixture.service.store.path);
-    const events = previous.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = previous.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const events = previous.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = previous.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     const blobs = previous.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), keys = previous.prepare("SELECT * FROM retention_keys ORDER BY scope").all();
     previous.close();
     restarted = await startService(fixture.options);
@@ -32,7 +32,7 @@ test("schema 16 upgrades workspace reads without rewriting scoped ciphertexts, r
     try {
       const db = restarted.store.db;
       assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-      assert.deepEqual(db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
+      assert.deepEqual(db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
       assert.deepEqual(db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.deepEqual(db.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), blobs);
       assert.deepEqual(db.prepare("SELECT * FROM retention_keys ORDER BY scope").all(), keys);
@@ -48,7 +48,7 @@ test("a failed schema-17 marker transaction leaves schema-16 state usable withou
   try {
     await writeLegacyState(fixture.service, 16);
     const old = new DatabaseSync(fixture.service.store.path);
-    const rows = old.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = old.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     old.exec(`CREATE TRIGGER generated_remote_read_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='remote_workspace_read_schema' BEGIN SELECT RAISE(ABORT,'Generated remote-view migration interruption'); END;`);
     old.close();
@@ -57,7 +57,7 @@ test("a failed schema-17 marker transaction leaves schema-16 state usable withou
     const preserved = new DatabaseSync(fixture.service.store.path);
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 16);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), rows);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.equal(preserved.prepare("SELECT id FROM retention_metadata WHERE id='remote_workspace_read_schema'").get(), undefined);
       preserved.exec("DROP TRIGGER generated_remote_read_migration_failure");

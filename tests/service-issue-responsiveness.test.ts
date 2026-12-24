@@ -21,7 +21,7 @@ test("SDK operations satisfy every per-operation budget with retained issue revi
     sdk = await new MoguriSdk(fixture.service.connection).ready();
     const issueBytes = () => {
       const hash = createHash("sha256");
-      for (const row of fixture.service.store.db.prepare("SELECT id,payload FROM events WHERE json_extract(data,'$.event_type')='issue.saved' ORDER BY seq").iterate()) {
+      for (const row of fixture.service.store.db.prepare("SELECT id,json_extract(data,'$.payload') AS payload FROM events WHERE json_extract(data,'$.event_type')='issue.saved' ORDER BY seq").iterate()) {
         hash.update(String(row.id)); hash.update(String(row.payload));
       }
       return hash.digest("hex");

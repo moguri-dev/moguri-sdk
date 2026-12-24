@@ -4175,3 +4175,20 @@ chats.
   for its own chat, as before.
 - **Protocol.** `workspace.inspect` may add `switched` and `ignored`. Both are
   optional, so the protocol stays at 137.
+
+## D121. Retained events keep their sealed payload once
+
+**Decision, 2026-12-24.** Owner request, first written on 2026-12-14.
+
+- **Problem.** Every `events` row stored its sealed payload twice: inside `data`,
+  the only copy a read decrypts, and in a `payload` column that only storage
+  accounting read. That doubled the file and what a cold start reads.
+- **Now.** The upgrade drops the column in one transaction with the
+  `single_event_payload_schema` marker, then compacts the file once. Sequences,
+  ids and `data` bytes don't change, and the append-only triggers stay. If the
+  disk is too full to compact, the profile still opens and the reason is logged.
+- **Protocol 138.** No SDK method, event or snapshot changes, but a durable schema
+  change bumps the protocol. The TUI and phone apps need a release with the same
+  protocol, and an older Moguri refuses the upgraded store and asks for an upgrade.
+- **Fail closed.** A protocol-138 store without the marker, or still holding the
+  column, doesn't open and isn't changed.

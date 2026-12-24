@@ -18,14 +18,14 @@ test("schema 18 upgrades without rewriting ciphertext, scoped receipts, grants o
     await f.configure(); await f.send("Generated preserved pre-compaction ledger."); await f.terminal();
     await writeLegacyState(f.service, 18);
     const old = new DatabaseSync(f.service.store.path);
-    const rows = old.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = old.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     const blobs = old.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), keys = old.prepare("SELECT * FROM retention_keys ORDER BY scope").all();
     old.close();
     restarted = await startService({ stateDir: join(f.directory, "state"), provider: f.provider, retentionKey: f.retentionKey });
     const sdk = await new MoguriSdk(restarted.connection).ready();
     try {
       assertCurrentSchema(restarted.store);
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), blobs);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM retention_keys ORDER BY scope").all(), keys);
@@ -42,7 +42,7 @@ test("a failed schema-19 marker keeps schema-18 state intact and reopenable", as
   try {
     await writeLegacyState(f.service, 18);
     const old = new DatabaseSync(f.service.store.path);
-    const rows = old.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = old.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     old.exec(`CREATE TRIGGER generated_compaction_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='context_compaction_schema' BEGIN SELECT RAISE(ABORT,'Generated compaction migration interruption'); END;`); old.close();
     const options = { stateDir: join(f.directory, "state"), provider: f.provider, retentionKey: f.retentionKey };
@@ -50,7 +50,7 @@ test("a failed schema-19 marker keeps schema-18 state intact and reopenable", as
     const preserved = new DatabaseSync(f.service.store.path);
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 18);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), rows);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.equal(preserved.prepare("SELECT id FROM retention_metadata WHERE id='context_compaction_schema'").get(), undefined);
       preserved.exec("DROP TRIGGER generated_compaction_migration_failure");

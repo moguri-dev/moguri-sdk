@@ -150,7 +150,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 137 (D113): a paired phone chooses a session's model, effort, Env and budget, starts Ask Moguri and attaches content; `attachment.upload.add`. */
 /** D114: `create_repository`, `repository.creation_recorded`, `Session.repositoryCreation`, `session.repository.creation`, and a `session.project_bound` that moves a chat out of another project (`previousProjectId`). */
 /** D115: Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
-export const PROTOCOL_VERSION = 137;
+/** Protocol 138 (D121): the event store keeps each sealed payload once. No message or snapshot changes. */
+export const PROTOCOL_VERSION = 138;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */

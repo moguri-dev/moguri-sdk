@@ -118,7 +118,7 @@ test("genuine101 migration rollback and reopen preserve historical native VM roo
     store.commit([{ event_type: "candidate.transport_recorded", profile_id: "default", session_id: sessionId, project_id: original.projectId,
       payload: { transport: { ...running, status: "completed", resultDigest, revision: 1, terminalAcknowledged: true, cleanupConfirmed: true } } }],
     { id: "generated-original-native-read", digest: hash, result: { id } });
-    const before = store.db.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all(), keys = store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all();
+    const before = store.db.prepare("SELECT seq,data FROM events ORDER BY seq").all(), keys = store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all();
     const receipts = store.db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY id").all();
     removeNativeCandidateIdentityFixtureMarker(store.db, store.events());
     store.db.exec("PRAGMA user_version=101; CREATE TRIGGER generated_identity_migration BEFORE INSERT ON retention_metadata WHEN NEW.id='native_candidate_identity_schema' BEGIN SELECT RAISE(ABORT,'Generated native identity migration failure'); END;");
@@ -127,13 +127,13 @@ test("genuine101 migration rollback and reopen preserve historical native VM roo
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 101);
-      assert.deepEqual(raw.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,data FROM events ORDER BY seq").all(), before);
       assert.deepEqual(raw.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), keys);
       raw.exec("DROP TRIGGER generated_identity_migration");
     } finally { raw.close(); }
     store = new EventStore(path, key);
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,data FROM events ORDER BY seq").all(), before);
     assert.deepEqual(store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), keys);
     assert.deepEqual(store.db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY id").all(), receipts);
     assert.equal(store.blob(resultDigest), result);
@@ -157,13 +157,13 @@ test("a forged101 downgrade cannot erase actual new native identity intent or mi
     store.commit([{ event_type: "candidate.transport_recorded", profile_id: "default", session_id: sessionId, project_id: original.projectId, payload: { transport } }]);
     const current = store;
     assert.throws(() => removeNativeCandidateIdentityFixtureMarker(current.db, current.events()), /genuine pre-102/i);
-    const before = store.db.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all();
+    const before = store.db.prepare("SELECT seq,data FROM events ORDER BY seq").all();
     store.db.exec("DELETE FROM retention_metadata WHERE id='native_candidate_identity_schema'; PRAGMA user_version=101;"); store.close(); store = undefined;
     assert.throws(() => new EventStore(path, key), /versioned native identity.*pre-102/i);
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 101);
-      assert.deepEqual(raw.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,data FROM events ORDER BY seq").all(), before);
       assert.equal(raw.prepare("SELECT value FROM retention_metadata WHERE id='native_candidate_identity_schema'").get(), undefined);
     } finally { raw.close(); }
   } finally { store?.close(); await rm(directory, { recursive: true, force: true }); }

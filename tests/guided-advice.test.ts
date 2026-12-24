@@ -132,13 +132,13 @@ test("schema 14 upgrades both profiles without changing encrypted grants, receip
     for (const client of fixture.clients) client.disconnect();
     await writeLegacyState(fixture.service, 14);
     const legacy = new DatabaseSync(fixture.service.store.path);
-    const rows = legacy.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = legacy.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     legacy.close();
     restarted = await startService(fixture.options);
     const current = await new MoguriSdk(restarted.connection).ready(), scoped = await current.profiles.open(profile.id);
     try {
       assertCurrentSchema(restarted.store);
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.equal(current.getState().snapshot!.sessions[0]?.id, first.id);
       assert.equal(current.getState().snapshot!.questions.length, 0);
@@ -156,7 +156,7 @@ test("a failed Guided-advice migration preserves schema-14 metadata and reopens 
   try {
     await writeLegacyState(fixture.service, 14);
     const legacy = new DatabaseSync(fixture.service.store.path);
-    const rows = legacy.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = legacy.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     legacy.exec(`CREATE TRIGGER generated_guidance_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='guided_advice_schema' BEGIN SELECT RAISE(ABORT,'Generated guidance migration failure'); END;`);
     legacy.close();
@@ -165,7 +165,7 @@ test("a failed Guided-advice migration preserves schema-14 metadata and reopens 
     const preserved = new DatabaseSync(fixture.service.store.path);
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 14);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), rows);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       preserved.exec("DROP TRIGGER generated_guidance_migration_failure");
     } finally { preserved.close(); }

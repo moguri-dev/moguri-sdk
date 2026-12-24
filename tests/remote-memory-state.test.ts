@@ -53,7 +53,7 @@ test("schema-27 scope migration rolls back exactly and preserves schema-26 ciphe
     const memory = new RepositoryMemory(store);
     await memory.index({ id: "generated-old-index", path: project }, 10, AbortSignal.timeout(5000), () => {});
     const before = {
-      events: store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(),
+      events: store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(),
       keys: store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(),
       receipts: store.db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY profile_id,id").all(),
       files: store.db.prepare("SELECT project_id,path,digest,mtime,size FROM memory_files ORDER BY project_id,path").all(),
@@ -69,13 +69,13 @@ test("schema-27 scope migration rolls back exactly and preserves schema-26 ciphe
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 26);
       assert.equal(raw.prepare("SELECT name FROM sqlite_master WHERE name='memory_scopes'").get(), undefined);
-      assert.deepEqual(raw.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before.events);
+      assert.deepEqual(raw.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before.events);
       assert.deepEqual(raw.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), before.keys);
       raw.exec("DROP TRIGGER generated_remote_memory_marker");
     } finally { raw.close(); }
     store = new EventStore(path, key); assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT count(*) AS count FROM memory_scopes").get()?.count, 0);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before.events);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before.events);
     assert.deepEqual(store.db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(), before.keys);
     assert.deepEqual(store.db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY profile_id,id").all(), before.receipts);
     assert.deepEqual(store.db.prepare("SELECT project_id,path,digest,mtime,size FROM memory_files ORDER BY project_id,path").all(), before.files);

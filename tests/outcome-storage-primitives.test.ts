@@ -139,7 +139,7 @@ test("an invalid event ciphertext scope cannot silently reduce another profile's
   const store = new EventStore(":memory:");
   try {
     store.commit([{ event_type: "session.created", profile_id: "default", session_id: "generated-invalid-scope", payload: { title: "Generated invalid scope", controls } }]);
-    store.db.exec("DROP TRIGGER events_no_update; UPDATE events SET payload=json_set(payload,'$.scope','profile/generated-foreign')");
+    store.db.exec("DROP TRIGGER events_no_update; UPDATE events SET data=json_set(data,'$.payload.scope','profile/generated-foreign')");
     assert.throws(() => profileCipherStorage(store), /outside its owning profile/);
   } finally { store.close(); }
 });
@@ -154,7 +154,7 @@ test("duplicate content grants are real retained ciphertext copies rather than d
     const size = profileCipherStorage(store);
     assert.equal(size.counts.blobContents, 1); assert.equal(size.counts.blobGrants, 2);
     assert.equal(size.bytes.blobGrants, store.db.prepare("SELECT payload FROM blob_payloads").all().reduce((sum, row) => sum + Buffer.byteLength(String(row.payload)), 0));
-    assert.equal(size.bytes.events, store.db.prepare("SELECT payload FROM events").all().reduce((sum, row) => sum + Buffer.byteLength(String(row.payload)), 0));
+    assert.equal(size.bytes.events, store.db.prepare("SELECT json_extract(data,'$.payload') AS payload FROM events").all().reduce((sum, row) => sum + Buffer.byteLength(String(row.payload)), 0));
     store.commit([{ event_type: "session.deleted", profile_id: "default", payload: { deletedSessionId: "generated-storage-a", usage: [] } }], undefined, { sessions: ["generated-storage-a"] });
     const after = profileCipherStorage(store);
     assert.equal(after.counts.blobContents, 1); assert.equal(after.counts.blobGrants, 1); assert.equal(store.blob(hash).startsWith("Generated"), true);

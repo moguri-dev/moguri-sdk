@@ -76,7 +76,7 @@ test("schema-21 marker failure preserves exact schema-20 ciphertext and can be r
   try {
     store.commit(inputs);
     removePost44FixtureMarkers(store.db, store.events());
-    const before = store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all();
+    const before = store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all();
     store.db.exec(`BEGIN IMMEDIATE; DROP TABLE memory_scopes; DELETE FROM retention_metadata WHERE id IN ('remote_memory_schema','operation_metrics_schema','repository_attribution_schema','terminal_ownership_schema','remote_mcp_schema','remote_terminal_schema','remote_repository_schema','candidate_workflow_schema','candidate_execution_schema','budget_planning_schema','candidate_generation_schema','role_sequence_schema','candidate_role_schema','model_evidence_schema','owned_role_contract_schema','paste_file_schema','native_execution_schema','compound_workflow_schema','budget_winddown_schema','owned_decision_schema','task_progress_schema','document_attachment_schema','desktop_interaction_schema'); PRAGMA user_version=20;
       CREATE TRIGGER generated_marker_failure BEFORE INSERT ON retention_metadata WHEN NEW.id='operation_metrics_schema'
       BEGIN SELECT RAISE(ABORT,'Generated operation marker failure'); END; COMMIT;`);
@@ -85,12 +85,12 @@ test("schema-21 marker failure preserves exact schema-20 ciphertext and can be r
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 20);
-      assert.deepEqual(raw.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
       raw.exec("DROP TRIGGER generated_marker_failure");
     } finally { raw.close(); }
     store = new EventStore(path, key, "generated-retention-key");
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
   } finally { store?.close(); await rm(root, { recursive: true, force: true }); }
 });
 

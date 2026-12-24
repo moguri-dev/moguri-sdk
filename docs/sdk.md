@@ -371,6 +371,14 @@ cannot borrow a Local scope. Browser and React exports contain these typed APIs,
 not Node filesystem/process code. Protocol91's paired import/remote markers
 preserve original 88/89/90 ciphertext, receipts, grants and unknown holds.
 
+## Retained event storage (protocol 138)
+
+Protocol 138 (D121) keeps each event's sealed payload once, inside `data`.
+Opening an older store drops the duplicate `events.payload` column and compacts
+the file once. No SDK method, event or snapshot changes; clients only need the
+matching protocol. Tools that read `state.sqlite` directly should use
+`json_extract(data,'$.payload')`.
+
 ## Recovery, scheduled input and Kupo
 
 These methods use the same authenticated immutable-profile SDK and existing

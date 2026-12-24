@@ -11,7 +11,7 @@ import { removeBackgroundServiceFixtureMarker } from "./fixtures/legacy-state.ts
 import { ciTime } from "./fixtures/time-scale.ts";
 
 const retained = (db: DatabaseSync) => ({
-  events: db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(),
+  events: db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(),
   keys: db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(),
   blobs: db.prepare("SELECT scope,digest,payload FROM blob_payloads ORDER BY scope,digest").all(),
   receipts: db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY profile_id,id").all(),

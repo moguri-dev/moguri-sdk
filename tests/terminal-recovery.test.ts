@@ -26,7 +26,7 @@ test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts
   let store: EventStore | undefined = new EventStore(path, key, "generated-terminal-key");
   try {
     store.commit([{ event_type: "job.progress", profile_id: "default", payload: { jobId: "generated-source", progress: "Generated encrypted terminal migration source." } }]);
-    const before = store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all();
+    const before = store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all();
     removePost44FixtureMarkers(store.db, store.events());
     store.db.exec(`BEGIN IMMEDIATE; DROP TABLE memory_scopes; DELETE FROM retention_metadata WHERE id IN ('remote_memory_schema','terminal_ownership_schema','remote_mcp_schema','remote_terminal_schema','remote_repository_schema','candidate_workflow_schema','candidate_execution_schema','budget_planning_schema','candidate_generation_schema','role_sequence_schema','candidate_role_schema','model_evidence_schema','owned_role_contract_schema','paste_file_schema','native_execution_schema','compound_workflow_schema','budget_winddown_schema','owned_decision_schema','task_progress_schema','document_attachment_schema'); PRAGMA user_version=22;
       CREATE TRIGGER generated_terminal_marker BEFORE INSERT ON retention_metadata WHEN NEW.id='terminal_ownership_schema'
@@ -36,12 +36,12 @@ test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 22);
-      assert.deepEqual(raw.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
       raw.exec("DROP TRIGGER generated_terminal_marker");
     } finally { raw.close(); }
     store = new EventStore(path, key, "generated-terminal-key");
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
   } finally { store?.close(); await rm(root, { recursive: true, force: true }); }
 });
 
