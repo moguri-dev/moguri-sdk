@@ -323,9 +323,16 @@ Linux's libuv descriptor is a socket, which a shell cannot reopen through
 anonymous pipe to supply that same exact descriptor, with non-interactive
 stdin still closed. No source file, code argument, alternate interpreter,
 download or permission is introduced. Positional arguments, original `$0`
-and Bash mode remain intact, including a script named `sh`. macOS retains its
-original descriptor path. This portability correction does not qualify public
+and Bash mode remain intact, including a script named `sh`. This
+portability correction does not qualify public
 Local execution on Linux; its production guard remains macOS-only.
+
+macOS ships Bash 3.2, whose `.` reads a pipe only once. A script over 64 KiB
+ran only its first part, and one whose text arrived late did not run at all;
+both still reported success. The macOS shell now reads the whole source with
+`/bin/cat`, checks its byte count, and only then runs it. Incomplete text runs
+nothing and fails. As in a script file, a top-level `return` is an error and
+`BASH_SOURCE` is empty.
 
 An owned sentinel keeps untrusted code off its control event loop and stops
 the known process group if its actual parent/control pipe disappears. Stop,
