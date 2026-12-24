@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { access, chmod, link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { fileSha512 } from "../apps/service/src/bundle-tree.ts";
-import { homebrewOwnsAppImage, pinnedLinuxApplication, shellArgument } from "../apps/service/src/linux-application.ts";
+import { pinnedLinuxApplication, shellArgument } from "../apps/service/src/linux-application.ts";
 import { launchAndConfirm, performAppImageReplacement, type LaunchOutcome } from "../apps/service/src/update-installer.ts";
 import { readInstallJournal, writeInstallJournal } from "../apps/service/src/update-installation.ts";
 import { reconcileInstallation } from "../apps/service/src/updates.ts";
@@ -105,8 +105,9 @@ test("the packaged Linux app is recognized by where its own runtime lives, not b
   assert.equal((await pinnedLinuxApplication({ execPath, env: {}, dpkgList }))?.kind, "directory");
   await writeFile(dpkgList, ""); assert.equal((await pinnedLinuxApplication({ execPath, env: {}, dpkgList }))?.kind, "deb");
   assert.equal(await pinnedLinuxApplication({ env: { APPIMAGE: appImage, APPDIR: mount } }), undefined);
-  const caskroom = join(directory, "Caskroom/moguri"); await mkdir(join(caskroom, "1.0.0"), { recursive: true });
-  assert.equal(await homebrewOwnsAppImage(caskroom, appImage), true, "an unknown layout belongs to Homebrew");
+  // Homebrew's `moguri` command starts the AppImage through its Caskroom link; an update must replace the file, not that link.
+  const brewLink = join(directory, "Caskroom.AppImage"); await symlink(appImage, brewLink);
+  assert.equal((await pinnedLinuxApplication({ execPath, env: { APPIMAGE: brewLink, APPDIR: mount } }))?.appImage, appImage);
 });
 
 test("a pasted command keeps every path one argument, and a path that could end the line gives no command", () => {

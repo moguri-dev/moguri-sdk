@@ -118,7 +118,7 @@ async function startedUpdates(directory: string, root: string, version: string, 
   const fixture = await setupFixture(), global = fixture.service.store.view("_global");
   try {
     for (const update of records) global.commit([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update } }]);
-    const updates = new ApplicationUpdates(global, directory, { version, arch: "arm64", installationRoot: root, homebrewPrefixes: [],
+    const updates = new ApplicationUpdates(global, directory, { version, arch: "arm64", installationRoot: root,
       vault: { read: async () => null, write: async () => {}, remove: async () => {} } }, () => false, () => {});
     await updates.initialize(); await updates["cleaning"]; await updates.close();
     await run(updates);

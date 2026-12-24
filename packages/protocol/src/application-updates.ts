@@ -7,8 +7,6 @@ export type MoguriReleaseRepository = typeof MOGURI_RELEASE_REPOSITORIES[number]
 export const LEGACY_UPDATE_TOKEN_SLOT = "private-github-release";
 /** The install request copies and verifies a full app bundle before it replies, so it gets minutes, not the default request deadline. */
 export const UPDATE_INSTALL_REQUEST_TIMEOUT_MS = 10 * 60_000;
-/** Homebrew refreshes its taps at most once a day by itself, so the explicit update lets the upgrade see a new release. */
-export const HOMEBREW_UPGRADE_COMMAND = "brew update && brew upgrade --cask moguri";
 /** GitHub's permanent ID of the release repository. Unlike its name, it cannot be taken over by another repository. */
 export const MOGURI_RELEASE_REPOSITORY_ID = 1306091501;
 export const releaseNotesUrl = (version: string): string => `https://github.com/${MOGURI_RELEASE_REPOSITORIES[0]}/releases/tag/v${version}`;
@@ -46,7 +44,7 @@ export interface ApplicationUpdate {
 /** Protocol 137. A newer version Moguri cannot install itself, and what the user does instead. Moguri never runs the command. */
 export interface ManualUpdate {
   version: string;
-  method: "homebrew" | "apt" | "replace" | "download";
+  method: "apt" | "replace" | "download";
   /** Exact shell command, already quoted, or null when there is only something to download. */
   command: string | null;
   reason: string; releaseNotesUrl: string;
@@ -63,8 +61,6 @@ export interface UpdateStatus {
   /** Present while a check, download or patch is running. */
   progress?: UpdateProgress;
   enabled: boolean; currentVersion: string; installable: boolean;
-  /** A package manager that owns this installation; the app then never replaces itself and points to that manager instead. */
-  manager: "homebrew" | null;
   /** Protocol 137. How the running app was installed; absent for a source or development runtime. */
   package?: "macos" | "appimage" | "deb" | "directory";
   /** Protocol 137. Present while a newer version waits for the user to install it. */

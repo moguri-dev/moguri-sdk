@@ -2502,7 +2502,8 @@ No protocol or schema change.
   symlink chain. A Homebrew-managed app (a `Caskroom/moguri` directory under
   `HOMEBREW_PREFIX`, `/opt/homebrew` or `/usr/local`) reports newer releases
   without downloading, never replaces itself and points to
-  `brew upgrade --cask moguri`. The cask and a TUI formula go to
+  `brew upgrade --cask moguri` (replaced by
+  [D117](#d117-an-app-homebrew-installed-updates-itself)). The cask and a TUI formula go to
   `mbianchidev/homebrew-tap` after public releases.
 
 **Accepted gap.** Installs older than the first release containing protocol
@@ -4067,7 +4068,6 @@ already under a project.
 - **Found by its runtime, not by a variable.** The service looks at where its
   own Node runs from. `APPIMAGE` counts only when `APPDIR` contains that
   runtime, because a terminal inside another AppImage passes its own value on.
-  A cask owns an AppImage only when the Caskroom links to that file.
 - **Keyless signature.** The release workflow already made GitHub artifact
   attestations. The updater now requires one. It pins the workflow and also the
   source repository's numeric ID, because any repository can call a public
@@ -4094,3 +4094,27 @@ already under a project.
 
 **Not done.** macOS updates have no attestation check, there is no apt
 repository, and Linux updates are whole files, not patches.
+
+## D117. An app Homebrew installed updates itself
+
+**Decision, 2026-12-24.** Owner request. Replaces the Homebrew rule of
+[D75](#d75-sdk-and-tui-split-repository-moves-and-homebrew-prerequisites).
+
+- **Why.** The app announced a release and told the user to run `brew upgrade`,
+  but the tap gets a release up to an hour later and Homebrew's own copy of the
+  tap can be a day old. The command then answered that the old version was the
+  latest one.
+- **One rule.** The updater no longer looks for a `Caskroom/moguri` directory. An
+  app from the cask checks, downloads, verifies and installs like one from the
+  DMG, and an AppImage from the cask like any AppImage in a folder the user can
+  write. `UpdateStatus.manager`, the `homebrew` method of `ManualUpdate` and
+  `HOMEBREW_UPGRADE_COMMAND` are gone. No client read `manager`, so the protocol
+  stays at 137.
+- **Homebrew stays consistent.** The cask leaves links in the Caskroom that point
+  to the installed app or AppImage. An update replaces what they point to, so the
+  `moguri` command and `brew uninstall` keep working. The cask declares
+  `auto_updates true`: `brew upgrade` compares the installed Mac app's own
+  version with the tap and skips it unless it is older. On Linux Homebrew cannot
+  read an AppImage's version, so it leaves the updates to Moguri.
+- **Order.** The cask may declare `auto_updates true` only once it installs a
+  version with this change.

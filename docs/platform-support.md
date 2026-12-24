@@ -118,8 +118,7 @@ data key next time.
 
 Clients start the service with a minimal environment. On Linux it also gets
 `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` from the
-client, plus `APPIMAGE`, `APPDIR` and `HOMEBREW_PREFIX`, which tell it how the
-app was installed. It gets nothing else from the session, and it removes the
+client, plus `APPIMAGE` and `APPDIR`, which tell it how the app was installed. It gets nothing else from the session, and it removes the
 two AppImage values before it runs any command.
 
 ### State and configuration
@@ -159,10 +158,11 @@ which `UpdateStatus.package` reports:
 | AppImage whose file and folder the user can write | Downloads and verifies the new AppImage, then replaces the file and restarts after the user confirms |
 | AppImage the user cannot write | Downloads and verifies it, then shows the `sudo install` command that replaces it |
 | `.deb` | Downloads and verifies it, then shows the `sudo apt install` command for that file |
-| Homebrew cask | Downloads nothing and shows the Homebrew command |
 | Anything else, such as an unpacked folder | Downloads nothing and links to the release |
 
-Moguri never runs `sudo`, `pkexec` or `brew` for the user. The command is in
+An AppImage that Homebrew installed is updated like any other.
+
+Moguri never runs `sudo` or `pkexec` for the user. The command is in
 `UpdateStatus.manual`, already quoted for a shell.
 
 A download counts as verified only when all of this holds:
@@ -237,8 +237,8 @@ logins work the same on both hosts.
 ## Known gaps on Linux
 
 - No Sandbox env, virtual disks or Stainless.
-- Only an AppImage updates itself. A `.deb`, a Homebrew install and a
-  read-only AppImage need the user to run a command
+- Only an AppImage updates itself. A `.deb` and a read-only
+  AppImage need the user to run a command
   ([above](#app-updates-on-linux)), and there is no apt repository.
 - The desktop app ships as a `.deb` and an AppImage. An npm install of the
   SDK or TUI has no bundled phone client or reference (see above).

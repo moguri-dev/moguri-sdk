@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, lstat, mkdtemp, open, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { access, lstat, mkdtemp, open, readFile, realpath, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import semver from "semver";
 
@@ -61,27 +60,6 @@ export async function appImageBlocked(path: string): Promise<string | null> {
     throw error;
   }
 }
-
-/**
- * Whether a Homebrew cask owns the running AppImage. The `app_image` stanza moves the file to ~/Applications and leaves a link to it in
- * the Caskroom, so a separately downloaded AppImage beside an installed cask stays Moguri's own to update.
- */
-export async function homebrewOwnsAppImage(caskroom: string, appImage: string): Promise<boolean> {
-  if (appImage.startsWith(caskroom + sep)) return true;
-  let linked = false;
-  for (const version of await readdir(caskroom, { withFileTypes: true })) {
-    if (!version.isDirectory() || version.name.startsWith(".")) continue;
-    for (const name of await readdir(join(caskroom, version.name))) {
-      if (!name.endsWith(".AppImage")) continue;
-      linked = true;
-      try { if (await realpath(join(caskroom, version.name, name)) === appImage) return true; }
-      catch (error) { if (!missing(error)) throw error; }
-    }
-  }
-  // An unfamiliar Caskroom layout is left to Homebrew rather than overwritten.
-  return !linked;
-}
-export const linuxHomebrewPrefixes = (env: NodeJS.ProcessEnv = process.env): string[] => [env.HOMEBREW_PREFIX ?? "", "/home/linuxbrew/.linuxbrew", join(homedir(), ".linuxbrew")];
 
 async function appImageHeader(path: string, arch: LinuxArch): Promise<void> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
