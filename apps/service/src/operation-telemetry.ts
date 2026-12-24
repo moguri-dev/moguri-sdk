@@ -125,18 +125,18 @@ export function profileCipherStorage(store: EventStore, measuredAt = new Date().
   try {
   const exact = `profile/${store.profileId}`, prefix = `${exact}/*`;
   const foreignScope = store.db.prepare(`SELECT count(*) AS count FROM events WHERE json_extract(data,'$.profile_id')=?
-    AND (json_type(payload,'$.scope') IS NOT 'text' OR NOT(json_extract(payload,'$.scope')=? OR json_extract(payload,'$.scope') GLOB ?))`).get(store.profileId, exact, prefix)!;
+    AND (json_type(data,'$.payload.scope') IS NOT 'text' OR NOT(json_extract(data,'$.payload.scope')=? OR json_extract(data,'$.payload.scope') GLOB ?))`).get(store.profileId, exact, prefix)!;
   if (foreignScope.count !== 0) throw new MoguriError("storage_scope", "A retained event scope is outside its owning profile. Storage totals are unavailable; state was preserved.", 409);
   const missing = store.db.prepare(`SELECT count(*) AS count FROM events e
-    LEFT JOIN retention_keys k ON k.scope=json_extract(e.payload,'$.scope')
-    LEFT JOIN retention_forgotten f ON f.scope=json_extract(e.payload,'$.scope')
+    LEFT JOIN retention_keys k ON k.scope=json_extract(e.data,'$.payload.scope')
+    LEFT JOIN retention_forgotten f ON f.scope=json_extract(e.data,'$.payload.scope')
     WHERE json_extract(e.data,'$.profile_id')=? AND k.scope IS NULL AND f.scope IS NULL`).get(store.profileId)!;
   if (missing.count !== 0) throw new MoguriError("storage_key", "A retained event key is missing without a deletion record. Storage totals are unavailable; state was preserved.", 409);
   const missingGrant = store.db.prepare(`SELECT count(*) AS count FROM blob_payloads b LEFT JOIN retention_keys k ON k.scope=b.scope
     LEFT JOIN retention_forgotten f ON f.scope=b.scope WHERE (b.scope=? OR b.scope GLOB ?) AND k.scope IS NULL AND f.scope IS NULL`).get(exact, prefix)!;
   if (missingGrant.count !== 0) throw new MoguriError("storage_key", "A retained blob grant key is missing without a deletion record. Storage totals are unavailable; state was preserved.", 409);
-  const events = store.db.prepare(`SELECT count(*) AS count,coalesce(sum(length(CAST(e.payload AS BLOB))),0) AS bytes
-    FROM events e JOIN retention_keys k ON k.scope=json_extract(e.payload,'$.scope')
+  const events = store.db.prepare(`SELECT count(*) AS count,coalesce(sum(length(CAST(json_extract(e.data,'$.payload') AS BLOB))),0) AS bytes
+    FROM events e JOIN retention_keys k ON k.scope=json_extract(e.data,'$.payload.scope')
     WHERE json_extract(e.data,'$.profile_id')=? AND (k.scope=? OR k.scope GLOB ?)`).get(store.profileId, exact, prefix)!;
   const grants = store.db.prepare(`SELECT count(*) AS count,count(DISTINCT b.digest) AS contents,coalesce(sum(length(CAST(b.payload AS BLOB))),0) AS bytes
     FROM blob_payloads b JOIN retention_keys k ON k.scope=b.scope WHERE k.scope=? OR k.scope GLOB ?`).get(exact, prefix)!;

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, chmod, copyFile, cp, lstat, mkdir, open, realpath, rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import semver from "semver";
 import { Type, type Static } from "typebox";
 import {
-  GLOBAL_PROFILE_ID, HOMEBREW_UPGRADE_COMMAND, LEGACY_UPDATE_TOKEN_SLOT, LinuxUpdateManifestSchema, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, releaseNotesUrl, UpdateManifestSchema, type ApplicationUpdate, type LinuxUpdateManifest, type ManualUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
+  GLOBAL_PROFILE_ID, LEGACY_UPDATE_TOKEN_SLOT, LinuxUpdateManifestSchema, MOGURI_RELEASE_REPOSITORIES, MoguriError, parse, releaseNotesUrl, UpdateManifestSchema, type ApplicationUpdate, type LinuxUpdateManifest, type ManualUpdate, type CommandResult, type UpdateCommand, type UpdateRelease, type UpdateStatus,
   type UpdateInstallRequest, type UpdateInstallReview, type UpdateInstallerIntent, type UpdateInstallJournal,
 } from "../../../packages/protocol/src/index.ts";
 import { McpKeychain, type SecretVault } from "./gateway.ts";
@@ -20,7 +20,7 @@ import { stageUpdatePatch, type RangeRead } from "./update-patch.ts";
 import type { UpdateProgress } from "../../../packages/protocol/src/application-updates.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { bundleTreeSha512, fileDigest, fileSha512, verifyBundleIdentity, verifyStandaloneInstallerRuntime } from "./bundle-tree.ts";
-import { appImageBlocked, homebrewOwnsAppImage, inspectLinuxPackage, linuxHomebrewPrefixes, shellArgument, type LinuxApplication, type PackageReaders } from "./linux-application.ts";
+import { appImageBlocked, inspectLinuxPackage, shellArgument, type LinuxApplication, type PackageReaders } from "./linux-application.ts";
 import { sigstoreRoot, verifyPackageAttestation, type SigstoreRoot } from "./update-attestation.ts";
 import { readInstallJournal, writeInstallJournal } from "./update-installation.ts";
 import { processMayExist } from "../../../packages/client/src/state-location.ts";
@@ -86,25 +86,12 @@ export interface UpdateOptions {
   stallMs?: number;
   installationRoot?: string; quarantine?: (path: string, id: string) => Promise<void>;
   installerSource?: string; installerRuntime?: string;
-  /** Homebrew prefixes whose Caskroom may own the packaged app. Defaults to HOMEBREW_PREFIX and the platform's standard prefixes. */
-  homebrewPrefixes?: string[];
   /** The packaged Linux app this service runs from. Selects the Linux packages and how they are installed. */
   linux?: LinuxApplication;
   packageReaders?: PackageReaders;
   /** Sigstore's trusted keys. Defaults to its public instance, verified through TUF. */
   trustRoot?: () => Promise<SigstoreRoot>;
 }
-/** Homebrew records each installed cask under <prefix>/Caskroom/<token>; replacing such an app in place would desynchronize brew. */
-export async function homebrewCaskroom(prefixes: readonly string[]): Promise<string | null> {
-  for (const prefix of prefixes) {
-    if (!isAbsolute(prefix)) continue;
-    const path = join(prefix, "Caskroom", "moguri");
-    try { if ((await lstat(path)).isDirectory()) return path; }
-    catch (error) { if (!(error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code)))) throw error; }
-  }
-  return null;
-}
-const homebrewDiagnostic = `Homebrew manages this Moguri installation. Run \`${HOMEBREW_UPGRADE_COMMAND}\` to update; Moguri won't replace a Homebrew-managed app itself.`;
 const SETTLED: readonly ApplicationUpdate["status"][] = ["completed", "failed", "cancelled"];
 const pendingInstallation = (record: ApplicationUpdate) => Boolean(record.installation) && !SETTLED.includes(record.status);
 /** Removes one private directory the updater created. A missing one is fine; anything substituted for it is left alone. */
@@ -157,7 +144,6 @@ export class ApplicationUpdates {
   private readonly root: string;
   private closed = false;
   private cleaning?: Promise<void>;
-  private manager: UpdateStatus["manager"] = null;
   /** Why this user cannot replace the running AppImage; null when Moguri can. */
   private blocked: string | null = null;
   private readonly keyId: string;
@@ -182,12 +168,11 @@ export class ApplicationUpdates {
     const linux = this.options?.linux, enabled = Boolean(this.options && semver.valid(this.options.version) && (linux || process.platform === "darwin"));
     const kind = linux?.kind ?? (this.options?.installationRoot ? "macos" as const : undefined), manual = enabled ? this.manualUpdate() : undefined;
     return { enabled, currentVersion: this.options?.version ?? runtimeBuildVersion(),
-      installable: Boolean(enabled && this.installedAt() && !this.manager && !this.blocked), manager: this.manager,
+      installable: Boolean(enabled && this.installedAt() && !this.blocked),
       ...(kind ? { package: kind } : {}), ...(manual ? { manual } : {}),
       operation: structuredClone([...this.records.values()].at(-1) ?? null),
       ...(this.progress ? { progress: { ...this.progress } } : {}),
-      diagnostic: !enabled ? updatesHostUnsupported() ?? `Updates are available only in the packaged ${process.platform === "darwin" ? "macOS" : "Linux"} app. This development build can't check for or install them.`
-        : this.manager ? homebrewDiagnostic : null };
+      diagnostic: !enabled ? updatesHostUnsupported() ?? `Updates are available only in the packaged ${process.platform === "darwin" ? "macOS" : "Linux"} app. This development build can't check for or install them.` : null };
   }
   /** What an update replaces: Moguri.app, or the AppImage file. Undefined when Moguri never replaces this installation. */
   private installedAt(): string | undefined {
@@ -203,7 +188,6 @@ export class ApplicationUpdates {
     }).sort((a, b) => semver.compare(a.version, b.version)).at(-1);
     if (!offered) return undefined;
     const base = { version: offered.version, releaseNotesUrl: releaseNotesUrl(offered.version) };
-    if (this.manager === "homebrew") return { ...base, method: "homebrew", command: HOMEBREW_UPGRADE_COMMAND, reason: "Homebrew installed Moguri, so Homebrew updates it. A new version can reach Homebrew a little later than GitHub." };
     if (!linux || linux.kind === "appimage" && !this.blocked) return undefined;
     if (linux.kind === "directory") return { ...base, method: "download", command: null, reason: "Moguri runs from a folder that no package installed, so it can't tell how to update it. Download the new version from the release page." };
     if (!offered.staged) return undefined;
@@ -219,22 +203,15 @@ export class ApplicationUpdates {
   }
   history(): ApplicationUpdate[] { return structuredClone([...this.records.values()].slice(-100).reverse()); }
   hasPendingInstallation(): boolean { return [...this.records.values()].some(pendingInstallation); }
-  /**
-   * Rechecks whether Homebrew owns the packaged app, and whether this user may replace it. A source runtime is never package-managed, and
-   * a .deb never comes from Homebrew.
-   */
-  private async detectManager(): Promise<UpdateStatus["manager"]> {
-    const at = this.installedAt(), linux = this.options?.linux;
-    const caskroom = at ? await homebrewCaskroom(this.options?.homebrewPrefixes ?? (linux ? linuxHomebrewPrefixes() : [process.env.HOMEBREW_PREFIX ?? "", "/opt/homebrew", "/usr/local"])) : null;
-    const manager = caskroom && (!linux || await homebrewOwnsAppImage(await realpath(caskroom), at!)) ? "homebrew" : null;
-    const blocked = linux && at && !manager ? await appImageBlocked(at) : null;
-    if (manager !== this.manager || blocked !== this.blocked) { this.manager = manager; this.blocked = blocked; this.changed(); }
-    return manager;
+  /** Rechecks whether this user may replace the running AppImage. */
+  private async checkBlocked(): Promise<void> {
+    const linux = this.options?.linux, at = this.installedAt(), blocked = linux && at ? await appImageBlocked(at) : null;
+    if (blocked !== this.blocked) { this.blocked = blocked; this.changed(); }
   }
   async initialize(): Promise<void> {
     await this.removeLegacyToken();
-    try { await this.detectManager(); }
-    catch (error) { console.error("Moguri update: Homebrew ownership could not be checked; it will be rechecked before any install.", error instanceof Error ? error.message : error); }
+    try { await this.checkBlocked(); }
+    catch (error) { console.error("Moguri update: access to the installed app could not be checked; it will be rechecked before any install.", error instanceof Error ? error.message : error); }
     for (const value of this.records.values()) {
       if (!value.installation || !pendingInstallation(value)) continue;
       try {
@@ -414,7 +391,7 @@ export class ApplicationUpdates {
       this.record({ ...value, status: "completed", diagnostic: `Moguri ${semver.valid(eligible[0].tag_name)} is released, but its Linux packages for ${arch} aren't available yet. Nothing was downloaded; Moguri will look again.` }); return;
     }
     if (highest && semver.gt(highest, value.currentVersion) && (!release || semver.lt(release.tag_name, highest))) throw new MoguriError("update_rollback", "The feed omitted a newer already observed release. No older bundle or account fallback was accepted.");
-    if (release && await this.detectManager()) { this.record({ ...value, status: "completed", available: semver.valid(release.tag_name)!, diagnostic: `Moguri ${semver.valid(release.tag_name)} is available. ${homebrewDiagnostic} Nothing was downloaded.` }); return; }
+    if (release) await this.checkBlocked();
     if (!release) { this.record({ ...value, status: "completed", diagnostic: `No newer eligible release was observed. No application was downloaded or replaced.` }); return; }
     if (!release.published_at || !Number.isFinite(Date.parse(release.published_at)) || Date.parse(release.published_at) > Date.now() + 5 * 60_000) throw new MoguriError("update_release", "The actual release publication time is missing or invalid.");
     const version = semver.valid(release.tag_name)!;
@@ -542,7 +519,7 @@ export class ApplicationUpdates {
   }
   async installPreview(id: string): Promise<UpdateInstallReview> {
     const value = this.read(id), linux = this.options?.linux, destination = this.installedAt();
-    if (await this.detectManager()) throw new MoguriError("update_homebrew_managed", homebrewDiagnostic, 409);
+    await this.checkBlocked();
     if (this.blocked || linux && !destination) throw new MoguriError("update_install_manual", `${this.status().manual?.reason ?? this.blocked ?? "Moguri can't replace this installation itself."} Nothing was replaced.`, 409);
     if (!destination || !linux && process.platform !== "darwin") throw new MoguriError("update_install_unqualified", "An unpackaged/source runtime cannot replace the checkout. Installation needs the actual owned packaged application.", 409);
     if (value.status !== "ready" || !value.release || !value.stagedBundle || this.installer) throw new MoguriError("update_install_state", "Review one actual verified ready bundle; original partial/consumed installations cannot replay.", 409);

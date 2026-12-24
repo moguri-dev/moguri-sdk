@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, readFile, readdir, realpath, rename, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -20,7 +20,7 @@ async function settled<T>(read: () => Promise<T | null>, timeout = 20_000): Prom
   throw new Error("The generated update did not settle before the deadline.");
 }
 const vault = { read: async () => null, write: async () => {}, remove: async () => {} };
-interface Setup { kind?: LinuxApplication["kind"]; version?: string; arch?: "arm64" | "x64"; prefixes?: (directory: string) => string[]; folder?: string }
+interface Setup { kind?: LinuxApplication["kind"]; version?: string; arch?: "arm64" | "x64"; folder?: string }
 async function linuxHost(t: TestContext, build: (attest: Awaited<ReturnType<typeof generatedSigstore>>["attest"]) => Promise<GeneratedLinuxRelease[]>, setup: Setup = {}) {
   const cleanup: (() => unknown)[] = [];
   t.after(async () => { for (const step of cleanup.reverse()) await step(); });
@@ -31,7 +31,7 @@ async function linuxHost(t: TestContext, build: (attest: Awaited<ReturnType<type
   let trusted = 0;
   const start = async (running = version) => {
     const service = await startService({ stateDir: join(directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
-      updates: { version: running, arch: setup.arch ?? "x64", vault, fetch: feed.fetcher, homebrewPrefixes: setup.prefixes?.(directory) ?? [], packageReaders: generatedReaders,
+      updates: { version: running, arch: setup.arch ?? "x64", vault, fetch: feed.fetcher, packageReaders: generatedReaders,
         trustRoot: async () => { trusted++; return sigstore.root; }, linux: { kind, root: join(directory, "mount/opt/Moguri"), version: running, ...(kind === "appimage" ? { appImage } : {}) } } });
     const sdk = await new MoguriSdk(service.connection).ready(); let open = true;
     const close = async () => { if (!open) return; open = false; sdk.disconnect(); await service.close(); };
@@ -118,19 +118,6 @@ test("an AppImage in a folder its user can't write is offered with the command t
   assert.deepEqual(await readFile(host.appImage), generatedAppImage("1.0.0"));
 });
 
-test("Homebrew updates an AppImage its cask installed, and only that one", appUpdate, async (t) => {
-  const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")], { prefixes: (directory) => [join(directory, "homebrew")] });
-  const caskroom = join(host.directory, "homebrew/Caskroom/moguri/1.0.0"), other = join(host.directory, "Other.AppImage"); await mkdir(caskroom, { recursive: true });
-  await writeFile(other, "generated"); await symlink(other, join(caskroom, "Moguri.AppImage"));
-  assert.equal((await host.check()).status, "ready"); assert.equal((await host.status()).manager, null);
-  await rename(join(caskroom, "Moguri.AppImage"), join(caskroom, "Old.txt")); await symlink(host.appImage, join(caskroom, "Moguri.AppImage"));
-  const before = host.feed.requests.length, update = await host.check();
-  assert.equal(update.status, "completed"); assert.equal(update.available, "1.1.0"); assert.match(update.diagnostic!, /Nothing was downloaded/);
-  assert.equal(host.feed.requests.slice(before).some((url) => url.startsWith("/download/")), false);
-  const status = await host.status(); assert.equal(status.manager, "homebrew"); assert.equal(status.installable, false);
-  assert.equal(status.manual?.method, "homebrew"); assert.equal(status.manual?.command, "brew update && brew upgrade --cask moguri");
-});
-
 test("a copy no package installed only says where the new version is", appUpdate, async (t) => {
   const host = await linuxHost(t, async (attest) => [await generatedLinuxRelease(attest, "1.1.0")], { kind: "directory" }), update = await host.check();
   assert.equal(update.available, "1.1.0"); assert.equal(host.feed.requests.some((url) => url.startsWith("/download/")), false);
@@ -177,7 +164,7 @@ test("the built installer waits for the app and service to quit, swaps the AppIm
   await settled(async () => { const journal = await readInstallJournal(accepted.journal); if (journal.state === "partial") throw new Error(`${journal.diagnostic} ${logs}`); return /suppressed/.test(journal.diagnostic ?? "") || null; });
   assert.deepEqual(await readFile(review.destination), generatedAppImage("1.1.0")); assert.deepEqual(await readFile(review.backup), generatedAppImage("1.0.0"));
   const next = await startService({ stateDir: join(directory, "linux/state"), provider: fixture.provider, retentionKey: Buffer.alloc(32, 0x6b),
-    updates: { version: "1.1.0", arch: "x64", vault, homebrewPrefixes: [], linux: { kind: "appimage", root: join(directory, "mount/opt/Moguri"), version: "1.1.0", appImage: review.destination } } });
+    updates: { version: "1.1.0", arch: "x64", vault, linux: { kind: "appimage", root: join(directory, "mount/opt/Moguri"), version: "1.1.0", appImage: review.destination } } });
   try { assert.equal(next.application.updates.read(id!).status, "completed"); } finally { await next.close(); }
   for (const path of [dirname(review.backup), dirname(accepted.journal), dirname(review.stagedBundle)]) assert.equal(await exists(path), false, path);
 });

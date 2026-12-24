@@ -39,13 +39,13 @@ test("schema-17 accounting gains only provable category metadata without rewriti
     assert.equal(fixture.service.controller.snapshot().budgetEntries[0]?.outputTokens, undefined);
     sdk.disconnect(); await writeLegacyState(fixture.service, 17);
     const previous = new DatabaseSync(fixture.service.store.path);
-    const events = previous.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = previous.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const events = previous.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = previous.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     const grants = previous.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), keys = previous.prepare("SELECT * FROM retention_keys ORDER BY scope").all(); previous.close();
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
     const current = await new MoguriSdk(restarted.connection).ready();
     try {
       assertCurrentSchema(restarted.store);
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), grants);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM retention_keys ORDER BY scope").all(), keys);
@@ -66,7 +66,7 @@ test("a failed schema-18 marker leaves schema-17 data unchanged and reopenable w
   try {
     await writeLegacyState(fixture.service, 17);
     const old = new DatabaseSync(fixture.service.store.path);
-    const rows = old.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = old.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     old.exec(`CREATE TRIGGER generated_stream_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='stream_telemetry_schema' BEGIN SELECT RAISE(ABORT,'Generated stream migration interruption'); END;`); old.close();
     const options = { stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey };
@@ -74,7 +74,7 @@ test("a failed schema-18 marker leaves schema-17 data unchanged and reopenable w
     const preserved = new DatabaseSync(fixture.service.store.path);
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 17);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), rows);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.equal(preserved.prepare("SELECT id FROM retention_metadata WHERE id='stream_telemetry_schema'").get(), undefined);
       preserved.exec("DROP TRIGGER generated_stream_migration_failure");

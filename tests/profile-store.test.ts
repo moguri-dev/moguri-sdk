@@ -21,7 +21,7 @@ test("schema 13 upgrades Default in place without changing encrypted history, re
     const artifact = await sdk.artifacts.create(fixture.sessionId, { kind: "decision", name: "Generated legacy retained decision", text: "Generated schema-13 independent retained bytes." });
     sdk.disconnect(); await writeLegacyState(fixture.service, 13);
     const legacy = new DatabaseSync(fixture.service.store.path);
-    const rows = legacy.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all();
+    const rows = legacy.prepare("SELECT seq,id,data FROM events ORDER BY seq").all();
     const keys = legacy.prepare("SELECT * FROM retention_keys ORDER BY scope").all();
     const identity = legacy.prepare("SELECT value FROM retention_metadata WHERE id='key_id'").get()?.value;
     const receipt = legacy.prepare("SELECT digest,result FROM receipts WHERE id=?").get("generated-profile-migration-command");
@@ -31,7 +31,7 @@ test("schema 13 upgrades Default in place without changing encrypted history, re
     try {
       assertCurrentSchema(upgraded.store);
       assert.equal(upgraded.store.db.prepare("SELECT value FROM retention_metadata WHERE id='key_id'").get()?.value, identity);
-      assert.deepEqual(upgraded.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
+      assert.deepEqual(upgraded.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
       assert.deepEqual(upgraded.store.db.prepare("SELECT * FROM retention_keys WHERE scope NOT GLOB 'profile/_global*' ORDER BY scope").all(), keys);
       assert.deepEqual(upgraded.store.db.prepare("SELECT digest,result FROM receipts WHERE profile_id='default' AND id=?").get("generated-profile-migration-command"), receipt);
       assert.deepEqual(await peer.command(draft, "generated-profile-migration-command"), result);
@@ -49,7 +49,7 @@ test("an interrupted schema-14 receipt migration rolls back and reopens the unch
   try {
     await writeLegacyState(fixture.service, 13);
     const path = fixture.service.store.path, legacy = new DatabaseSync(path);
-    const rows = legacy.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY id").all();
+    const rows = legacy.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY id").all();
     legacy.exec(`CREATE TRIGGER generated_profile_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='profile_scope_schema' BEGIN SELECT RAISE(ABORT,'Generated profile migration interruption'); END;`);
     legacy.close();
@@ -59,7 +59,7 @@ test("an interrupted schema-14 receipt migration rolls back and reopens the unch
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 13);
       assert.deepEqual(preserved.prepare("PRAGMA table_info(receipts)").all().map((column) => column.name), ["id", "digest", "result"]);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), rows);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY id").all(), receipts);
       assert.equal(preserved.prepare("SELECT name FROM sqlite_master WHERE name='receipts_v14'").get(), undefined);
       preserved.exec("DROP TRIGGER generated_profile_migration_failure");

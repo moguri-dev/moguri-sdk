@@ -25,7 +25,7 @@ async function fixture() {
   return { path, key, events, close: () => rm(directory, { recursive: true, force: true }) };
 }
 const retained = (db: DatabaseSync) => ({
-  events: db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(),
+  events: db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(),
   keys: db.prepare("SELECT * FROM retention_keys ORDER BY scope").all(),
   receipts: db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(),
   blobs: db.prepare("SELECT * FROM blob_payloads ORDER BY scope,digest").all(),

@@ -32,7 +32,7 @@ test("migration 44 rolls back its marker atomically and preserves exact encrypte
   let store: EventStore | undefined = new EventStore(path, key, "generated-entry-key");
   try {
     store.commit([{ event_type: "job.progress", profile_id: "default", payload: { jobId: "generated-old-job", progress: "Generated encrypted pre-entry state." } }]);
-    const before = store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all();
+    const before = store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all();
     removePost44FixtureMarkers(store.db, store.events());
     store.db.exec(`BEGIN IMMEDIATE; DELETE FROM retention_metadata WHERE id='workspace_entry_schema'; PRAGMA user_version=43;
       CREATE TRIGGER generated_entry_marker BEFORE INSERT ON retention_metadata WHEN NEW.id='workspace_entry_schema'
@@ -42,13 +42,13 @@ test("migration 44 rolls back its marker atomically and preserves exact encrypte
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 43);
-      assert.deepEqual(raw.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
       assert.equal(raw.prepare("SELECT value FROM retention_metadata WHERE id='workspace_entry_schema'").get(), undefined);
       raw.exec("DROP TRIGGER generated_entry_marker");
     } finally { raw.close(); }
     store = new EventStore(path, key, "generated-entry-key");
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
   } finally { store?.close(); await rm(directory, { recursive: true, force: true }); }
 });
 

@@ -48,7 +48,7 @@ function append(history: StoredEvent[], records: CandidateRecord[]): StoredEvent
 
 function retainedRows(db: DatabaseSync) {
   return {
-    events: db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(),
+    events: db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(),
     keys: db.prepare("SELECT scope,payload FROM retention_keys ORDER BY scope").all(),
     receipts: db.prepare("SELECT profile_id,id,digest,result FROM receipts ORDER BY profile_id,id").all(),
     blobs: db.prepare("SELECT digest,scope,payload FROM blob_payloads ORDER BY digest,scope").all(),

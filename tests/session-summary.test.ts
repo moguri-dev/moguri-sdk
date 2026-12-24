@@ -39,6 +39,14 @@ test("navigation filters distinguish completion, failures, attention, active, st
     for (const status of ["idle", "queued", "stopped"] as const) {
       session.status = status; assert.equal(sessionNavigationStatus(session, snapshot), status);
     }
+    session.status = "idle";
+    const prompt = (id: string, held: boolean) => ({ id, text: "Generated queued prompt.", held }) as unknown as Session["queue"][number];
+    const waiting = { ...session, queue: [prompt("generated-queued", false)] };
+    assert.equal(sessionNavigationStatus(waiting, snapshot), "queued", "a non-empty queue is queued");
+    assert.equal(sessionNavigationStatus({ ...waiting, status: "archived" }, snapshot), null, "an archived session with queued prompts stays in its tab");
+    assert.equal(sessionNavigationStatus({ ...session, queue: [prompt("generated-held-1", true), prompt("generated-held-2", true)] }, snapshot), "queued", "all-held prompts are queued");
+    assert.equal(sessionNavigationStatus({ ...waiting, messages: [] }, snapshot), "queued", "a chat with only queued prompts is not new");
+    assert.equal(sessionNavigationStatus({ ...session, messages: [], status: "stopped" }, snapshot), "new", "an empty chat is new before its indicator");
     session.status = "completed"; assert.equal(sessionNavigationStatus(session, snapshot), "finished");
     for (const status of ["failed", "partial"] as const) { session.status = status; assert.equal(sessionNavigationStatus(session, snapshot), "error"); }
     session.status = "running"; session.turnId = "generated-current-turn";

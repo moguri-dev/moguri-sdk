@@ -96,6 +96,44 @@ test("worktree creation suppresses checkout hooks and arbitrary filters; removal
   } finally { await fixture.close(); }
 });
 
+test("a worktree cleanup removes only worktrees that lose nothing, keeps every branch, and Kanban chats never have one", native, async () => {
+  const fixture = await gitFixture(), projectId = fixture.session().projectId!;
+  try {
+    const [clean, switched, missing, changed, secret, used] = [await fixture.create("moguri/generated-clean"), await fixture.create("moguri/generated-switched"),
+      await fixture.create("moguri/generated-missing"), await fixture.create("moguri/generated-changed"), await fixture.create("moguri/generated-secret"), await fixture.create("moguri/generated-used")];
+    const at = (path: string, args: string[]) => fixture.git(["-C", path, ...args]);
+    at(switched.path, ["switch", "-c", "generated/other"]);
+    fixture.git(["worktree", "remove", "--force", "--force", missing.path]);
+    await writeFile(join(changed.path, "fixture.txt"), "Generated uncommitted work.");
+    await writeFile(join(fixture.project, ".git/info/exclude"), ".env\nnode_modules/\n");
+    await writeFile(join(secret.path, ".env"), "GENERATED=1\n");
+    await mkdir(join(clean.path, "node_modules")); await writeFile(join(clean.path, "node_modules/generated.js"), "");
+    const chat = await fixture.sdk.sessions.create(projectId, "Generated chat", undefined, used.id);
+    const kanban = await fixture.sdk.kanban.open(projectId);
+    assert.equal(fixture.sdk.sessions.get(kanban.id!)!.workspaceId ?? null, null);
+    assert.equal(fixture.sdk.getState().snapshot!.managedWorkspaces.length, 6, "opening Kanban creates no worktree");
+
+    const review = async () => new Map((await fixture.sdk.workspaces.reviewCleanup(projectId)).map((entry) => [entry.workspace.id, entry]));
+    const entries = await review();
+    assert.deepEqual([clean, switched, missing, changed, secret, used].map((workspace) => entries.get(workspace.id)!.state), ["ready", "ready", "ready", "kept", "review", "kept"]);
+    assert.match(entries.get(changed.id)!.reason, /1 uncommitted file\./);
+    assert.match(entries.get(secret.id)!.reason, /\.env/);
+    assert.match(entries.get(used.id)!.reason, /Generated chat/);
+
+    await writeFile(join(clean.path, "late.txt"), "Generated work after the review.");
+    await assert.rejects(() => fixture.sdk.workspaces.cleanUp(entries.get(clean.id)!), /changed since the review/);
+    assert.ok(existsSync(join(clean.path, "late.txt")));
+    at(clean.path, ["clean", "-f", "late.txt"]);
+    for (const workspace of [clean, switched, missing, secret]) await fixture.sdk.workspaces.cleanUp(entries.get(workspace.id)!);
+    for (const workspace of [changed, used]) await assert.rejects(() => fixture.sdk.workspaces.cleanUp(entries.get(workspace.id)!));
+    assert.deepEqual([...(await review()).keys()], [changed.id, used.id]);
+    assert.deepEqual([clean, switched, secret, changed, used].map((workspace) => existsSync(workspace.path)), [false, false, false, true, true]);
+    for (const branch of [clean.branch, switched.branch, "generated/other", missing.branch, secret.branch]) assert.ok(fixture.git(["rev-parse", "--verify", `refs/heads/${branch}`]));
+    await fixture.sdk.sessions.delete(chat.id!, true);
+    assert.equal((await review()).get(used.id)!.state, "ready");
+  } finally { await fixture.close(); }
+});
+
 test("repository memory indexes and writer leases follow the actual worktree rather than the logical project's base", native, async () => {
   const fixture = await gitFixture();
   try {

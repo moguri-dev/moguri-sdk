@@ -1208,6 +1208,10 @@ limits instead of a single one-second allowance for every action:
 | Initial opening window | 1,500 ms |
 | Authenticated cold startup/reopen, including issue-heavy state | 3,000 ms |
 
+A separate component budget keeps a later projection over 20,000 retained
+operation revisions under 100 ms
+([D119](decisions.md#d119-retained-operation-records-are-checked-once)).
+
 These are regression budgets for the generated qualified workloads, not a
 universal real-time guarantee under arbitrary machine load. Deletion retains
 its separate ceiling because it must authenticate retained encrypted history;

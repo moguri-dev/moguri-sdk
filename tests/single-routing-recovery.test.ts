@@ -28,14 +28,14 @@ test("schema 15 preserves both profiles' ciphertexts, receipts and grants while 
     for (const client of fixture.clients) client.disconnect();
     await writeLegacyState(fixture.service, 15);
     const legacy = new DatabaseSync(fixture.service.store.path);
-    const rows = legacy.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = legacy.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     const blobs = legacy.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), keys = legacy.prepare("SELECT * FROM retention_keys ORDER BY scope").all();
     legacy.close();
     restarted = await startService(fixture.options);
     const current = await new MoguriSdk(restarted.connection).ready(), scoped = await current.profiles.open(profile.id);
     try {
       assertCurrentSchema(restarted.store);
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(rows.at(-1)!.seq)), rows);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), blobs);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM retention_keys ORDER BY scope").all(), keys);
@@ -56,7 +56,7 @@ test("failed schema-16 routing migration reopens unchanged schema-15 history and
   try {
     await writeLegacyState(fixture.service, 15);
     const legacy = new DatabaseSync(fixture.service.store.path);
-    const rows = legacy.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const rows = legacy.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = legacy.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     legacy.exec(`CREATE TRIGGER generated_routing_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='single_routing_schema' BEGIN SELECT RAISE(ABORT,'Generated routing migration interruption'); END;`);
     legacy.close();
@@ -65,7 +65,7 @@ test("failed schema-16 routing migration reopens unchanged schema-15 history and
     const preserved = new DatabaseSync(fixture.service.store.path);
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 15);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), rows);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.equal(preserved.prepare("SELECT id FROM retention_metadata WHERE id='single_routing_schema'").get(), undefined);
       preserved.exec("DROP TRIGGER generated_routing_migration_failure");

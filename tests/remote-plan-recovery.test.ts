@@ -21,13 +21,13 @@ test("schema 19 upgrades Remote plan authority without rewriting old ciphertext,
     const document = await sdk.artifacts.create(f.sessionId, { kind: "plan", name: "Generated legacy plan", text: "Generated schema-19 retained text." });
     sdk.disconnect(); await writeLegacyState(f.service, 19);
     const old = new DatabaseSync(f.service.store.path);
-    const events = old.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const events = old.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     const grants = old.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), keys = old.prepare("SELECT * FROM retention_keys ORDER BY scope").all(); old.close();
     restarted = await startService({ stateDir: join(f.directory, "state"), provider: f.provider, retentionKey: f.retentionKey });
     const current = await new MoguriSdk(restarted.connection).ready();
     try {
       assertCurrentSchema(restarted.store);
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data,payload FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,id,data FROM events WHERE seq<=? ORDER BY seq").all(Number(events.at(-1)!.seq)), events);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM blob_payloads ORDER BY digest,scope").all(), grants);
       assert.deepEqual(restarted.store.db.prepare("SELECT * FROM retention_keys ORDER BY scope").all(), keys);
@@ -43,7 +43,7 @@ test("failed schema-20 plan marker leaves schema-19 data unchanged and usable", 
   try {
     await writeLegacyState(f.service, 19);
     const old = new DatabaseSync(f.service.store.path);
-    const events = old.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
+    const events = old.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), receipts = old.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all();
     old.exec(`CREATE TRIGGER generated_plan_migration_failure BEFORE INSERT ON retention_metadata
       WHEN NEW.id='remote_plan_save_schema' BEGIN SELECT RAISE(ABORT,'Generated Remote plan migration interruption'); END;`); old.close();
     const options = { stateDir: join(f.directory, "state"), provider: f.provider, retentionKey: f.retentionKey };
@@ -51,7 +51,7 @@ test("failed schema-20 plan marker leaves schema-19 data unchanged and usable", 
     const preserved = new DatabaseSync(f.service.store.path);
     try {
       assert.equal(preserved.prepare("PRAGMA user_version").get()?.user_version, 19);
-      assert.deepEqual(preserved.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), events);
+      assert.deepEqual(preserved.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), events);
       assert.deepEqual(preserved.prepare("SELECT * FROM receipts ORDER BY profile_id,id").all(), receipts);
       assert.equal(preserved.prepare("SELECT id FROM retention_metadata WHERE id='remote_plan_save_schema'").get(), undefined);
       preserved.exec("DROP TRIGGER generated_plan_migration_failure");

@@ -99,6 +99,10 @@ export const lazyGroupSchemaMarker = "lazy_group_schema";
 export const protocol137SchemaMarkers = ["phone_session_schema", "repository_creation_schema", "kupo_decision_schema"] as const;
 /** Protocol 134 (D108): the last event before the update that made SSH the default push method, plus `:<profile>` rows for projects still to check. */
 const pushMethodUpgrade = "push_method_upgrade";
+/** Protocol 138 marker (D121): retained events keep their sealed payload once, inside `data`. */
+export const singleEventPayloadSchemaMarker = "single_event_payload_schema";
+// Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
+const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
 const claudeAgentEvents = ["agent.session_bound", "agent.step_started", "agent.message", "agent.usage"];
 const eventReadIndexes = [
@@ -974,6 +978,24 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=137; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 138 (D121) drops events.payload, a byte-for-byte copy of data.payload that doubled every retained row and every startup read.
+      if (version < 138) {
+        const copied = this.db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name='payload'").get() !== undefined;
+        // Rows are encrypted and VACUUM rewrites the file, so zero-filling the freed copies would only add writes.
+        this.db.exec("PRAGMA secure_delete=OFF; BEGIN IMMEDIATE");
+        try {
+          // Decryption has only ever read data.payload; the copy was only a storage-accounting shortcut.
+          if (copied) this.db.exec("ALTER TABLE events DROP COLUMN payload");
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(singleEventPayloadSchemaMarker);
+          this.db.exec("PRAGMA user_version=138; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+        finally { this.db.exec("PRAGMA secure_delete=ON"); }
+        if (copied) {
+          // The upgrade is already complete here. A full disk only delays returning the space, so it must not keep the profile closed.
+          try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"); }
+          catch (error) { console.error("The event store was upgraded, but its freed space wasn't returned to the disk:", error instanceof Error ? error.message : "unknown error"); }
+        }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1382,6 +1404,10 @@ export class EventStore {
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
       }
+      if (version >= 138) {
+        require(singleEventPayloadSchemaMarker, "single event payload");
+        if (this.db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name='payload'").get()) throw new Error("A protocol-138 store still has the duplicated events.payload column. Original state was preserved.");
+      }
       if (version >= 4 && version < 132 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('settings.updated','workspace.saved') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "workspace.saved" && event.payload.workspace.placement !== undefined || event.event_type === "settings.updated" && (event.payload.settings.workspace !== undefined || event.payload.settings.savedFilters !== undefined || event.payload.settings.video !== undefined))) {
         throw new Error("Actual placed worktrees or workspace, saved-filter or video settings cannot become a pre-132 lineage. Original state was preserved.");
@@ -1553,7 +1579,7 @@ export class EventStore {
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
   }
   private migrateCandidateRetention(convergeTooling57 = false): void {
-    const rows = this.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all();
+    const rows = this.db.prepare(`SELECT seq,id,data,${legacyPayload} AS payload FROM events ORDER BY seq`).all();
     const live = new Map<string, StoredEvent>(), generations = new Map<string, CandidateGenerationRecord>(), artifacts = new Set<string>();
     for (const row of rows) {
       const data = this.validEvent(JSON.parse(String(row.data)), Number(row.seq)), scope = scopeFor(data, data.artifact_id ?? null), key = this.key(scope, false);
@@ -1660,7 +1686,7 @@ export class EventStore {
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); this.keys.clear(); throw error; }
   }
   private migrateArtifacts(): void {
-    const rows = this.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all();
+    const rows = this.db.prepare(`SELECT seq,id,data,${legacyPayload} AS payload FROM events ORDER BY seq`).all();
     const live: Array<{ event: StoredEvent; scope: Scope }> = [];
     for (const row of rows) {
       const event = this.validEvent(JSON.parse(String(row.data)), Number(row.seq));
@@ -1725,7 +1751,7 @@ export class EventStore {
         const scope = scopeFor(input, data.artifact_id);
         for (const hash of references(input)) this.bind(hash, scope);
         const payload = seal(JSON.stringify(input.payload), this.key(scope, true)!, scope.scope, `event:${data.id}`);
-        const row = this.db.prepare("INSERT INTO events (id,data,payload) VALUES (?,?,?)").run(data.id, JSON.stringify({ ...data, payload }), JSON.stringify(payload));
+        const row = this.db.prepare("INSERT INTO events (id,data) VALUES (?,?)").run(data.id, JSON.stringify({ ...data, payload }));
         events.push({ ...data, seq: Number(row.lastInsertRowid) } as StoredEvent);
       };
       for (const input of inputs) append(input);

@@ -13,13 +13,13 @@ test("a failed schema-45 marker rolls back without rewriting retained events or 
   try {
     await writeLegacyState(fixture.service, 44);
     const path = fixture.service.store.path, before = new DatabaseSync(path);
-    const rows = before.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all();
+    const rows = before.prepare("SELECT seq,data FROM events ORDER BY seq").all();
     before.exec("CREATE TRIGGER generated_preferences_failure BEFORE INSERT ON retention_metadata WHEN NEW.id='settings_preferences_schema' BEGIN SELECT RAISE(ABORT,'generated migration failure'); END");
     before.close();
     assert.throws(() => new EventStore(path, fixture.retentionKey), /generated migration failure/);
     const inspect = new DatabaseSync(path);
     assert.equal(inspect.prepare("PRAGMA user_version").get()?.user_version, 44);
-    assert.deepEqual(inspect.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all(), rows);
+    assert.deepEqual(inspect.prepare("SELECT seq,data FROM events ORDER BY seq").all(), rows);
     assert.equal(inspect.prepare("SELECT id FROM retention_metadata WHERE id='settings_preferences_schema'").get(), undefined);
     inspect.exec("DROP TRIGGER generated_preferences_failure"); inspect.close();
     const restored = new EventStore(path, fixture.retentionKey);
@@ -43,13 +43,13 @@ test("schema-44 upgrade preserves original ciphertext, grants, receipts, prefere
     await sdk.budgets.policy({ basis: "estimate", tokens: 500 }, 0, true);
     const artifact = await sdk.artifacts.create(fixture.sessionId, { kind: "decision", name: "Generated migration document", text: "Generated independent encrypted document." });
     await sdk.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision, text: "Generated migration draft.", attachments: [] }, "generated-preferences-receipt");
-    const rows = fixture.service.store.db.prepare("SELECT seq,data,payload FROM events ORDER BY seq").all();
+    const rows = fixture.service.store.db.prepare("SELECT seq,data FROM events ORDER BY seq").all();
     sdk.disconnect(); await writeLegacyState(fixture.service, 44);
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
     const client = await new MoguriSdk(restarted.connection).ready();
     try {
       assert.equal(restarted.store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-      assert.deepEqual(restarted.store.db.prepare("SELECT seq,data,payload FROM events ORDER BY seq LIMIT ?").all(rows.length), rows);
+      assert.deepEqual(restarted.store.db.prepare("SELECT seq,data FROM events ORDER BY seq LIMIT ?").all(rows.length), rows);
       const state = client.getState().snapshot!;
       assert.equal(state.settings.values.appearance.theme, "light");
       assert.equal(state.settings.values.appearance.palette, "moguri");

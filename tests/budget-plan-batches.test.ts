@@ -99,14 +99,14 @@ test("batch planning includes foreign-profile capacity without exposing or reusi
 test("failure appending the last planned hold rolls back the complete batch with no phantom call, prefix or receipt", async () => {
   const f = await budgetPlanFixture();
   try {
-    const planned = f.budget.planBatch(f.session(), inputs(f)), before = f.service.store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all();
+    const planned = f.budget.planBatch(f.session(), inputs(f)), before = f.service.store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all();
     f.service.store.db.exec(`CREATE TRIGGER generated_batch_failure BEFORE INSERT ON events
       WHEN json_extract(NEW.data,'$.event_type')='budget.plan_recorded' AND (SELECT count(*) FROM events WHERE json_extract(data,'$.event_type')='budget.plan_recorded')=1
       BEGIN SELECT RAISE(ABORT,'Generated last-plan failure'); END;`);
     const commandId = randomUUID(), commandDigest = "a".repeat(64);
     assert.throws(() => f.service.store.commit(planned.events, { id: commandId, digest: commandDigest, result: { id: planned.plans[0]!.id } }), /last-plan failure/);
     assert.equal(f.service.store.receipt(commandId, commandDigest), undefined);
-    assert.deepEqual(f.service.store.db.prepare("SELECT seq,id,data,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(f.service.store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), before);
     assert.equal(f.control.snapshot().budgetPlans.length, 0); assert.equal(f.control.snapshot().budgetEntries.length, 0); assert.equal(f.requests.length, 0);
   } finally { await f.close(); }
 });

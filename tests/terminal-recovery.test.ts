@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { MoguriSdk, PROTOCOL_VERSION, parse, LocalTerminalOwnerSchema } from "../packages/sdk/src/index.ts";
 import { stopMoguriService } from "../packages/sdk/src/node.ts";
 import { executeSlash } from "../packages/sdk/src/slash.ts";
+import { processMayExist } from "../packages/client/src/process-exists.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { EventStore } from "../apps/service/src/store.ts";
 import { TerminalChannel } from "../apps/service/src/terminal-channel.ts";
@@ -25,7 +26,7 @@ test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts
   let store: EventStore | undefined = new EventStore(path, key, "generated-terminal-key");
   try {
     store.commit([{ event_type: "job.progress", profile_id: "default", payload: { jobId: "generated-source", progress: "Generated encrypted terminal migration source." } }]);
-    const before = store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all();
+    const before = store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all();
     removePost44FixtureMarkers(store.db, store.events());
     store.db.exec(`BEGIN IMMEDIATE; DROP TABLE memory_scopes; DELETE FROM retention_metadata WHERE id IN ('remote_memory_schema','terminal_ownership_schema','remote_mcp_schema','remote_terminal_schema','remote_repository_schema','candidate_workflow_schema','candidate_execution_schema','budget_planning_schema','candidate_generation_schema','role_sequence_schema','candidate_role_schema','model_evidence_schema','owned_role_contract_schema','paste_file_schema','native_execution_schema','compound_workflow_schema','budget_winddown_schema','owned_decision_schema','task_progress_schema','document_attachment_schema'); PRAGMA user_version=22;
       CREATE TRIGGER generated_terminal_marker BEFORE INSERT ON retention_metadata WHEN NEW.id='terminal_ownership_schema'
@@ -35,12 +36,12 @@ test("schema-23 marker failure preserves exact schema-22 ciphertext and restarts
     const raw = new DatabaseSync(path);
     try {
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 22);
-      assert.deepEqual(raw.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+      assert.deepEqual(raw.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
       raw.exec("DROP TRIGGER generated_terminal_marker");
     } finally { raw.close(); }
     store = new EventStore(path, key, "generated-terminal-key");
     assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
-    assert.deepEqual(store.db.prepare("SELECT seq,id,payload FROM events ORDER BY seq").all(), before);
+    assert.deepEqual(store.db.prepare("SELECT seq,id,json_extract(data,'$.payload') AS payload FROM events ORDER BY seq").all(), before);
   } finally { store?.close(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -187,6 +188,26 @@ test("failed private-key cleanup keeps the registry/writer lock and an explicit 
     assert.equal(fixture.service.controller.snapshot().terminalOwners[0]?.cleanup, "removed"); assert.equal(secrets.size, 0);
     await assert.rejects(() => lstat(stopped.directory), { code: "ENOENT" });
   } finally { rejectRemove = false; sdk.disconnect(); await fixture.close(); }
+});
+
+test("ordinary stop finishes when a retained console's broker is gone, and still refuses while that broker runs", usedFolder, async () => {
+  const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready(), stateDir = join(fixture.directory, "state");
+  let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
+  try {
+    await sdk.terminal.open(fixture.sessionId);
+    const owner = parse(LocalTerminalOwnerSchema, sdk.getState().snapshot!.terminalOwners[0]!), slot = `terminal-owner-${owner.id}`, key = await fixture.terminalVault.read(slot);
+    await fixture.terminalVault.remove(slot); sdk.disconnect(); await fixture.service.close({ preserveTerminals: true });
+    restarted = await startService({ stateDir, provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { terminal: { vault: fixture.terminalVault } } });
+    peer = await new MoguriSdk(restarted.connection).ready(); assert.equal(peer.getState().snapshot!.terminalOwners[0]?.status, "unconfirmed"); peer.disconnect();
+    await assert.rejects(restarted.close(), { code: "terminal_unconfirmed" }); await lstat(join(stateDir, "service.lock"));
+    process.kill(owner.pid!, "SIGKILL"); await waitFor(() => !processMayExist(owner.pid!) || null);
+    await restarted.close();
+    await assert.rejects(lstat(join(stateDir, "service.lock")), { code: "ENOENT" });
+    await fixture.terminalVault.write(slot, key!);
+    restarted = await startService({ stateDir, provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { terminal: { vault: fixture.terminalVault } } });
+    peer = await new MoguriSdk(restarted.connection).ready();
+    assert.equal(peer.getState().snapshot!.terminalOwners[0]?.status, "unconfirmed", "the record stays for the user to inspect");
+  } finally { sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
 test("runtime cleanup never recursively removes an unrelated file and can retry after explicit inspection", async () => {

@@ -1,10 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { fork, type ChildProcess } from "node:child_process";
+import { execFile, fork, type ChildProcess } from "node:child_process";
 import { readFile, realpath, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { terminalEnvironment, terminalShell } from "./terminal-shell.ts";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   MoguriError, parse, PreparedRemoteTerminalOwnerSchema, RemoteTerminalOwnerSchema, type Snapshot, type TerminalBinding, type TerminalInput, type TerminalOwner, type LocalTerminalOwner, type TerminalState, type RuntimeCloseOptions,
 } from "../../../packages/protocol/src/index.ts";
@@ -22,6 +23,7 @@ import { frameDigest } from "./worker-wire.ts";
 import type { RemoteConsoles, RemoteConsoleAdmission } from "./remote-terminals.ts";
 import { sourceLoader } from "./source-loader.ts";
 import { makePrivateTemporary } from "../../../packages/client/src/private-files.ts";
+import { processMayExist } from "../../../packages/client/src/process-exists.ts";
 
 export interface TerminalOptions extends TerminalLaunchOptions {
   vault?: SecretVault; brokerPath?: string; defaultRoot?: string;
@@ -34,6 +36,22 @@ interface Host {
   remote?: RemoteConsoles;
 }
 interface Attached { channel: TerminalControlChannel; info: TerminalOwnerInfo; attachmentId: string }
+/**
+ * True only when a Local owner's broker has certainly exited, so nothing can ever answer for it. The system may have given its process ID to
+ * another program, which the owner ID in the broker's own arguments tells apart.
+ */
+async function brokerGone(owner: TerminalOwner): Promise<boolean> {
+  if (owner.remote || owner.pid === null) return false;
+  try {
+    if (!processMayExist(owner.pid)) return true;
+    if (process.platform === "win32") return false;
+    const { stdout } = await promisify(execFile)("/bin/ps", ["-ww", "-o", "command=", "-p", String(owner.pid)], { timeout: 5000, maxBuffer: 1024 * 1024, env: {} });
+    return !stdout.includes(owner.id);
+  } catch (error) {
+    console.error("Terminal owner process could not be inspected:", error instanceof Error ? error.message : error);
+    return false;
+  }
+}
 export class TerminalManager {
   private readonly clientId = randomUUID();
   private readonly vault: SecretVault;
@@ -471,6 +489,10 @@ export class TerminalManager {
         } else await this.reconcileOwner(owner.id);
       }
       const attached = this.attached.get(owner.id);
+      if (!attached && await brokerGone(owner)) {
+        console.error(`Terminal owner ${owner.id} has no process left, so it does not hold up shutdown. Its record stays for inspection.`);
+        continue;
+      }
       if (!attached) throw new MoguriError("terminal_unconfirmed", "Terminal owner shutdown is unconfirmed; retained identity/key were not discarded.", 409);
       const stopped = parse(TerminalOwnerInfoSchema, await attached.channel.request({ action: "close-all" }));
       for (const terminal of this.snapshot().terminals.filter((terminal) => terminal.ownerId === owner.id)) {

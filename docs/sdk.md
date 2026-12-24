@@ -40,7 +40,9 @@ Protocol **122** adds the merged PR `headBranch` state, the live `disk` event fr
 (`ClientState.disk`, `sdk.application.disk.current()`) and reviewed profile
 imports (`sdk.profiles.imports`, [D76](architecture/decisions.md#d76-reviewed-profile-imports-and-live-disk-usage)).
 Protocol **121** accepts update manifests from either release
-repository and reports a Homebrew update manager in `UpdateStatus.manager`.
+repository. It also added `UpdateStatus.manager` for Homebrew, which
+[D117](architecture/decisions.md#d117-an-app-homebrew-installed-updates-itself)
+removed.
 
 Current source uses protocol **103** for
 [owned reviewed-script Sandbox execution](architecture/content-review.md#reviewed-sandbox-script-change-contract),
@@ -112,6 +114,11 @@ folder. A session may run `git worktree add` only to those same locations;
 any other target is denied. `settings.workspace.staleWorktreeDays` (default
 14) removes clean agent-made worktrees nothing touched for that long.
 `settings.savedFilters` stores named session searches.
+
+`workspaces.reviewCleanup(projectId?)` lists the managed worktrees of one project
+or of all with a `state`: `ready`, `review` (its `reason` names ignored files that
+would be deleted) or `kept`. Pass one entry to `workspaces.cleanUp(entry)` to
+remove it. The branch stays, and uncommitted changes are never discarded (D120).
 
 `turn.recovery_entered` binds one original unconfirmed partial result to its
 actual turn/step/call. The service restricts subsequent model tools and dispatch
@@ -363,6 +370,14 @@ excluded from model-facing `GitActionSchema`/`git_write`. Remote/Sandbox session
 cannot borrow a Local scope. Browser and React exports contain these typed APIs,
 not Node filesystem/process code. Protocol91's paired import/remote markers
 preserve original 88/89/90 ciphertext, receipts, grants and unknown holds.
+
+## Retained event storage (protocol 138)
+
+Protocol 138 (D121) keeps each event's sealed payload once, inside `data`.
+Opening an older store drops the duplicate `events.payload` column and compacts
+the file once. No SDK method, event or snapshot changes; clients only need the
+matching protocol. Tools that read `state.sqlite` directly should use
+`json_extract(data,'$.payload')`.
 
 ## Recovery, scheduled input and Kupo
 
@@ -2657,7 +2672,9 @@ capability. Owner acknowledgement cannot hide unconfirmed terminals.
 authenticated **service-wide** restart detach; ordinary stop/default embedded
 `runtime.close()` closes known groups across its loaded/recovered profiles.
 An explicit embedded `runtime.close({ preserveTerminals: true })` also preserves
-them. Failed private cleanup keeps the registry and writer lock, blocks new
+them. Ordinary stop does not wait for a Local owner whose broker process has
+exited: its record stays unconfirmed for inspection and the service closes.
+Failed private cleanup keeps the registry and writer lock, blocks new
 work and permits an explicit cleanup retry. No saved PID is blindly signalled.
 See [Local ownership, secret backend and cancellation](architecture/terminal-reattachment.md).
 
@@ -3387,15 +3404,14 @@ All of it is optional in the response:
   already, so do not change it.
 - `installable` is true only when Moguri can replace the app itself, so use
   `installPreview` and `install` only then.
-- A verified `.deb` or read-only AppImage has a `ready` operation too. A
-  Homebrew or folder install downloads nothing: its operation is `completed`
-  with `available` set to the version.
+- A verified `.deb` or read-only AppImage has a `ready` operation too. An
+  unpacked folder downloads nothing: its operation is `completed` with
+  `available` set to the version.
+- An app that Homebrew installed updates itself like any other
+  ([D117](architecture/decisions.md#d117-an-app-homebrew-installed-updates-itself)).
 - `UpdateRelease.manifest` is a `LinuxUpdateManifest` for a Linux package.
   `version` and `arch` are on both kinds.
 - An update whose new version did not start has `rolledBack: true`.
-
-`HOMEBREW_UPGRADE_COMMAND` is `brew update && brew upgrade --cask moguri`,
-because Homebrew refreshes a tap by itself at most once a day.
 
 After actual human review, `application.updates.installPreview(id)` binds fresh
 old/new tree digests and the canonical owned packaged destination/backup.

@@ -24,7 +24,7 @@ test("schema-1 state migrates to the current schema with the same sessions, draf
     assert.equal(restarted.controller.snapshot().settings.values.appearance.theme, "dark");
     assert.ok(restarted.controller.events(0).length >= count);
     assert.ok(restarted.store.db.prepare("SELECT id FROM receipts WHERE id=?").get("generated-migration-command"));
-    assert.throws(() => restarted!.store.db.exec("UPDATE events SET payload='{}'"), /append-only/);
+    assert.throws(() => restarted!.store.db.exec("UPDATE events SET data='{}'"), /append-only/);
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 test("schema-7 runtime/default/input state upgrades without changing identity, attachment grants or saved controls", async () => {

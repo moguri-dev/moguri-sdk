@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -118,34 +118,23 @@ test("release repository resolution rejects foreign redirects and unknown names"
   assert.deepEqual(moved, { id: 42, fullName: "MBianchiDev/Moguri", base: "https://api.github.com/repositories/42" });
 });
 
-test("a Homebrew-managed app reports newer releases without downloading and never replaces itself", macOnly("updates replace a packaged macOS app"), async () => {
+test("an app Homebrew installed downloads and offers its own updates", macOnly("updates replace a packaged macOS app"), async (t) => {
   const fixture = await setupFixture(); await fixture.service.close();
   const generated = await generatedApplication(join(fixture.directory, "release")), feed = generatedUpdateFeed(generated, "public");
-  const installed = await generatedApplication(join(fixture.directory, "Applications"), "0.30.0-alpha.1"), prefix = join(fixture.directory, "homebrew");
+  const installed = await generatedApplication(join(fixture.directory, "Applications"), "0.30.0-alpha.1"), prefix = join(fixture.directory, "homebrew"), caskroom = join(prefix, "Caskroom/moguri/0.30.0-alpha.1");
+  await mkdir(caskroom, { recursive: true }); await symlink(installed.root, join(caskroom, "Moguri.app"));
+  const inherited = process.env.HOMEBREW_PREFIX; process.env.HOMEBREW_PREFIX = prefix;
+  t.after(() => { if (inherited === undefined) delete process.env.HOMEBREW_PREFIX; else process.env.HOMEBREW_PREFIX = inherited; });
   const service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
-    updates: { version: "0.30.0-alpha.1", arch: "arm64", installationRoot: await realpath(installed.root), homebrewPrefixes: [prefix],
+    updates: { version: "0.30.0-alpha.1", arch: "arm64", installationRoot: await realpath(installed.root),
       vault: { read: async () => null, write: async () => {}, remove: async () => {} }, fetch: feed.fetcher, quarantine: async () => {} } });
   const sdk = await new MoguriSdk(service.connection).ready();
-  const settled = (id: string, status: string) => waitFor(() => {
-    const value = service.application.updates.read(id);
-    if (["failed", "partial", "cancelled"].includes(value.status)) throw new Error(value.diagnostic!);
-    return value.status === status ? value : null;
-  });
   try {
-    const before = await sdk.application.updates.check(false, "generated-before-homebrew");
-    await settled(before.id!, "ready");
-    assert.deepEqual([(await sdk.application.updates.status()).update.manager, (await sdk.application.updates.status()).update.installable], [null, true]);
-    await mkdir(join(prefix, "Caskroom", "moguri"), { recursive: true });
-    await assert.rejects(() => sdk.application.updates.installPreview(before.id!), /brew upgrade --cask moguri/);
+    const { id } = await sdk.application.updates.check(true);
+    const update = await waitFor(() => { const value = service.application.updates.read(id!); return ["checking", "downloading"].includes(value.status) ? null : value; });
+    assert.equal(update.status, "ready", update.diagnostic!); assert.equal(update.release?.manifest.version, generated.manifest.version);
     const status = (await sdk.application.updates.status()).update;
-    assert.equal(status.manager, "homebrew"); assert.equal(status.installable, false); assert.match(status.diagnostic!, /brew upgrade --cask moguri/); assert.equal(status.package, "macos");
-    assert.deepEqual({ ...status.manual, reason: "" }, { version: generated.manifest.version, method: "homebrew", command: "brew update && brew upgrade --cask moguri", reason: "",
-      releaseNotesUrl: `https://github.com/moguri-dev/moguri/releases/tag/v${generated.manifest.version}` });
-    const requests = feed.requests.length, after = await sdk.application.updates.check(false, "generated-homebrew-check");
-    const reported = await settled(after.id!, "completed");
-    assert.match(reported.diagnostic!, new RegExp(`Moguri ${generated.manifest.version} is available.*brew upgrade --cask moguri.*Nothing was downloaded`));
-    assert.equal(reported.stagedBundle, null); assert.equal(reported.available, generated.manifest.version);
-    assert.deepEqual(feed.requests.slice(requests).map((request) => request.url), [feed.original, `${feed.base}/releases?per_page=10`]);
+    assert.deepEqual([status.installable, status.manual, status.diagnostic, status.package], [true, undefined, null, "macos"]);
   } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
 });
 

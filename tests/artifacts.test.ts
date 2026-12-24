@@ -155,7 +155,7 @@ test("schema-9 artifact rekeying rolls back atomically, preserves identity/share
       assert.throws(() => restarted!.store.blob(uniqueDigest), /Missing or deleted/);
       assert.equal((await sdk.artifacts.read(other)).text, "Generated legacy shared plan.");
       assert.equal(restarted.store.blob(contentDigest), "Generated legacy shared plan.");
-      assert.throws(() => restarted!.store.db.exec("UPDATE events SET payload='{}'"), /append-only/);
+      assert.throws(() => restarted!.store.db.exec("UPDATE events SET data='{}'"), /append-only/);
     } finally { sdk.disconnect(); }
   } finally { await restarted?.close(); await fixture.close(); }
 });

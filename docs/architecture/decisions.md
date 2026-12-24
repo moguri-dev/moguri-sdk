@@ -2502,7 +2502,8 @@ No protocol or schema change.
   symlink chain. A Homebrew-managed app (a `Caskroom/moguri` directory under
   `HOMEBREW_PREFIX`, `/opt/homebrew` or `/usr/local`) reports newer releases
   without downloading, never replaces itself and points to
-  `brew upgrade --cask moguri`. The cask and a TUI formula go to
+  `brew upgrade --cask moguri` (replaced by
+  [D117](#d117-an-app-homebrew-installed-updates-itself)). The cask and a TUI formula go to
   `mbianchidev/homebrew-tap` after public releases.
 
 **Accepted gap.** Installs older than the first release containing protocol
@@ -4067,7 +4068,6 @@ already under a project.
 - **Found by its runtime, not by a variable.** The service looks at where its
   own Node runs from. `APPIMAGE` counts only when `APPDIR` contains that
   runtime, because a terminal inside another AppImage passes its own value on.
-  A cask owns an AppImage only when the Caskroom links to that file.
 - **Keyless signature.** The release workflow already made GitHub artifact
   attestations. The updater now requires one. It pins the workflow and also the
   source repository's numeric ID, because any repository can call a public
@@ -4094,3 +4094,101 @@ already under a project.
 
 **Not done.** macOS updates have no attestation check, there is no apt
 repository, and Linux updates are whole files, not patches.
+
+## D117. An app Homebrew installed updates itself
+
+**Decision, 2026-12-24.** Owner request. Replaces the Homebrew rule of
+[D75](#d75-sdk-and-tui-split-repository-moves-and-homebrew-prerequisites).
+
+- **Why.** The app announced a release and told the user to run `brew upgrade`,
+  but the tap gets a release up to an hour later and Homebrew's own copy of the
+  tap can be a day old. The command then answered that the old version was the
+  latest one.
+- **One rule.** The updater no longer looks for a `Caskroom/moguri` directory. An
+  app from the cask checks, downloads, verifies and installs like one from the
+  DMG, and an AppImage from the cask like any AppImage in a folder the user can
+  write. `UpdateStatus.manager`, the `homebrew` method of `ManualUpdate` and
+  `HOMEBREW_UPGRADE_COMMAND` are gone. No client read `manager`, so the protocol
+  stays at 137.
+- **Homebrew stays consistent.** The cask leaves links in the Caskroom that point
+  to the installed app or AppImage. An update replaces what they point to, so the
+  `moguri` command and `brew uninstall` keep working. The cask declares
+  `auto_updates true`: `brew upgrade` compares the installed Mac app's own
+  version with the tap and skips it unless it is older. On Linux Homebrew cannot
+  read an AppImage's version, so it leaves the updates to Moguri.
+- **Order.** The cask may declare `auto_updates true` only once it installs a
+  version with this change.
+
+## D118. A dead terminal broker does not block quitting
+
+**Decision, 2026-12-24.** Found after a `brew upgrade` with Moguri open.
+
+- **Problem.** An ordinary stop needs every retained terminal owner to confirm
+  that it stopped. An owner whose broker had died could never do that, so Quit
+  failed on every try. The failed stop had already closed the profiles, so the
+  app could not reconnect either (close 1008). An in-app update restarts with
+  `preserveTerminals`, which skips the check, so the dead owner stayed hidden
+  until the first real quit.
+- **Now.** A Local owner that can't be attached and whose broker process has
+  exited no longer holds up the stop. Its record stays `unconfirmed`, because its
+  shells may have outlived it, and the user can still inspect and acknowledge it.
+- **Unchanged.** A broker that still runs but can't be authenticated, a Remote
+  owner and an unfinished private cleanup still block the stop and keep the writer
+  lock.
+
+## D119. Retained operation records are checked once
+
+**Decision, 2026-12-24.** Found on a profile with 62,500 events that took 8 to 26
+seconds to open.
+
+- **Problem.** Every commit projected the whole history twice, and each time every
+  `operation.recorded` event went through the full schema check again. With 11,000
+  of them one commit took over a second. A start makes several commits, so the
+  service was not ready for many seconds, and every later change was slow too.
+- **Now.** An operation record that still equals its private checked copy passes
+  without another schema walk, the rule budget plans already had (`checkedOnce`).
+  A changed record gets the full check. Only the latest revision of each operation
+  is copied into the view.
+- **One projection per ordinary commit.** When a commit derives no further events
+  and forgets nothing, the projection made inside its transaction becomes the new
+  state.
+- **Unchanged.** Every record is still checked when it is first read, and a
+  corrupt or foreign one still stops the profile from opening.
+
+## D120. Worktrees are cleaned up after a review
+
+**Decision, 2026-12-24.** Found on a profile with 105 leftover worktrees and three
+chats.
+
+- **Problem.** Deleting a chat keeps its worktree, and removing one took a
+  separate choice per worktree in its project's settings. Removal also deleted
+  ignored files such as `.env` without a word.
+- **Now.** `workspaces.reviewCleanup(projectId?)` inspects the managed worktrees
+  of one project or of all, and sorts each into `ready` (nothing is lost),
+  `review` (it names the ignored files that would go) or `kept` (uncommitted
+  changes, a chat, or something to inspect first). It changes nothing.
+  `workspaces.cleanUp(entry)` inspects again, then removes one. It first adopts a
+  branch switched inside the worktree and clears the record of a missing folder.
+- **Never forced.** Uncommitted changes and worktrees with a chat stay, and every
+  branch is kept.
+- **Kanban.** A Kanban chat has no worktree. A task started from a card gets one
+  for its own chat, as before.
+- **Protocol.** `workspace.inspect` may add `switched` and `ignored`. Both are
+  optional, so the protocol stays at 137.
+
+## D121. Retained events keep their sealed payload once
+
+**Decision, 2026-12-24.** Owner request, first written on 2026-12-14.
+
+- **Problem.** Every `events` row stored its sealed payload twice: inside `data`,
+  the only copy a read decrypts, and in a `payload` column that only storage
+  accounting read. That doubled the file and what a cold start reads.
+- **Now.** The upgrade drops the column in one transaction with the
+  `single_event_payload_schema` marker, then compacts the file once. Sequences,
+  ids and `data` bytes don't change, and the append-only triggers stay. If the
+  disk is too full to compact, the profile still opens and the reason is logged.
+- **Protocol 138.** No SDK method, event or snapshot changes, but a durable schema
+  change bumps the protocol. The TUI and phone apps need a release with the same
+  protocol, and an older Moguri refuses the upgraded store and asks for an upgrade.
+- **Fail closed.** A protocol-138 store without the marker, or still holding the
+  column, doesn't open and isn't changed.

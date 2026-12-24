@@ -12,7 +12,7 @@ const provider = { state: { status: "disconnected", models: [], login: null, dia
   login: () => { throw new Error("Personal login is forbidden in generated updater tests."); }, prepare: async () => { throw new Error("No model request is allowed in generated updater tests."); } };
 const service = await startService({
   stateDir: join(directory, "state"), provider, retentionKey: Buffer.alloc(32, 0x6b), platform: { vault },
-  updates: { version: "0.30.0-alpha.1", arch: "arm64", vault, installationRoot: await realpath(join(directory, "Applications", "Moguri.app")), homebrewPrefixes: [],
+  updates: { version: "0.30.0-alpha.1", arch: "arm64", vault, installationRoot: await realpath(join(directory, "Applications", "Moguri.app")),
     installerSource: resolve("dist/update-installer.mjs"), installerRuntime: process.execPath, quarantine: async () => {},
     fetch: async (input) => {
       const url = String(input);

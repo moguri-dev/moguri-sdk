@@ -21,7 +21,8 @@ test("events and command receipts commit together, replay, and cannot be mutated
     assert.equal(store.events().length, 1);
     assert.deepEqual(store.receipt("generated-command", "generated-digest"), { id: project.id });
     assert.throws(() => store.receipt("generated-command", "different"), /reused/);
-    assert.throws(() => store.db.exec("UPDATE events SET payload = '{}'"), /append.only/);
+    assert.throws(() => store.db.exec("UPDATE events SET data = '{}'"), /append.only/);
+    assert.equal(store.db.prepare("SELECT count(*) AS count FROM pragma_table_info('events') WHERE name='payload'").get()?.count, 0, "the sealed payload is retained once");
     assert.throws(() => store.db.exec("DELETE FROM events"), /append.only/);
     store.close();
     store = new EventStore(path, GENERATED_RETENTION_KEY);

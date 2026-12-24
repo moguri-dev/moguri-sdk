@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
-import { Value } from "typebox/value";
 import { BudgetRateSchema, ModelRoleSchema, sameBudgetRate, type BudgetEntry } from "./budgets.ts";
+import { checkedOnce } from "./checked-once.ts";
 import { MoguriError } from "./core.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
@@ -27,16 +27,7 @@ export const BudgetPlanSchema = object({
 export type BudgetPlan = Static<typeof BudgetPlanSchema>;
 const validTime = (value: string) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 function corrupt(message: string): never { throw new MoguriError("budget_plan_corrupt", `${message} State was preserved; no capacity, dispatch or refund was adopted.`, 409); }
-let checkedPlans: WeakMap<object, BudgetPlan> | undefined;
-function validPlan(value: unknown): value is BudgetPlan {
-  if (typeof value !== "object" || value === null) return false;
-  const checked = checkedPlans?.get(value);
-  if (checked && Value.Equal(checked, value)) return true;
-  if (!Value.Check(BudgetPlanSchema, value)) return false;
-  const copy = structuredClone(value);
-  if (Value.Check(BudgetPlanSchema, copy) && Value.Equal(copy, value)) (checkedPlans ??= new WeakMap()).set(value, copy);
-  return true;
-}
+const validPlan = checkedOnce(BudgetPlanSchema);
 
 export function projectBudgetPlan(previous: BudgetPlan | undefined, value: unknown): BudgetPlan {
   // Only the exact shape is memoized; ownership and transition checks remain fresh.

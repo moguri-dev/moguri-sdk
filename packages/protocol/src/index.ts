@@ -1,5 +1,6 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
+import { checkedOnce } from "./checked-once.ts";
 import { insideHostPath, isHostChild, isHostPath, MAX_TEXT, MoguriError, parse, isRecord } from "./core.ts";
 // All of it: the packed testing entry takes this module from the root bundle.
 export * from "./core.ts";
@@ -149,7 +150,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 137 (D113): a paired phone chooses a session's model, effort, Env and budget, starts Ask Moguri and attaches content; `attachment.upload.add`. */
 /** D114: `create_repository`, `repository.creation_recorded`, `Session.repositoryCreation`, `session.repository.creation`, and a `session.project_bound` that moves a chat out of another project (`previousProjectId`). */
 /** D115: Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
-export const PROTOCOL_VERSION = 137;
+/** Protocol 138 (D121): the event store keeps each sealed payload once. No message or snapshot changes. */
+export const PROTOCOL_VERSION = 138;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -753,6 +755,7 @@ export const eventTypes: readonly EventType[] = [
   ...phoneGatewayEventTypes,
 ];
 
+const validOperationEntry = checkedOnce(OperationEntrySchema);
 const issueLinkChecks = new WeakMap<GithubIssueLink, GithubIssueLink>();
 function validIssueSourceIdentity(link: GithubIssueLink): boolean {
   return link.url === `https://github.com/${link.repo}/issues/${link.number}` &&
@@ -1150,8 +1153,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       repositoryObservations.set(event.payload.observation.scopeKey, structuredClone(event.payload.observation));
     }
     if (event.event_type === "operation.recorded") {
-      if (event.project_id || event.session_id || event.turn_id || event.step_id || !Value.Check(OperationEntrySchema, event.payload.entry) || event.payload.entry.profileId !== profileId) throw new MoguriError("telemetry_corrupt", "A retained operation entry is invalid, not profile-root retained or outside its owning profile. State was preserved.", 409);
-      operationEntries.set(event.payload.entry.id, structuredClone(event.payload.entry));
+      if (event.project_id || event.session_id || event.turn_id || event.step_id || !validOperationEntry(event.payload.entry) || event.payload.entry.profileId !== profileId) throw new MoguriError("telemetry_corrupt", "A retained operation entry is invalid, not profile-root retained or outside its owning profile. State was preserved.", 409);
+      operationEntries.set(event.payload.entry.id, event.payload.entry);
     }
     if (event.event_type === "telemetry.export_configured") {
       const { configuration, actor, reviewDigest } = event.payload;
@@ -2889,5 +2892,5 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     winddowns: [...winddowns.values()].filter((record) => artifacts.has(record.id)),
     decisions: [...decisions.values()].filter((record) => artifacts.has(record.id)),
     candidateOwners: projectCandidateOwners(events, profileId).filter((owner) => artifacts.has(owner.id)), candidateCleanups: [...candidateCleanups.values()],
-    artifacts: [...artifacts.values()], candidates: [...candidates.values()].filter((candidate) => artifacts.has(candidate.id)), candidateGenerations: [...candidateGenerations.values()].filter((generation) => artifacts.has(generation.id)), roleSequences: [...roleSequences.values()].filter((sequence) => artifacts.has(sequence.id)), questions: [...questions.values()], routings: [...routings.values()], budgetEntries: [...budgetEntries.values()], budgetPlans: [...budgetPlans.values()], budgetPolicy, operationEntries: [...operationEntries.values()], operationCoverage, telemetryExport, repositoryObservations: [...repositoryObservations.values()], terminals: [...terminals.values()], terminalOwners: [...terminalOwners.values()], remoteMcpCalls: [...remoteMcpCalls.values()], executions: [...executions.values()], sandboxWorkspaces: [...sandboxWorkspaces.values()], sandboxExecutions: [...sandboxExecutions.values()].filter((execution) => artifacts.has(execution.id)), managedWorkspaces: [...managedWorkspaces.values()], changeSets: [...changeSets.values()] };
+    artifacts: [...artifacts.values()], candidates: [...candidates.values()].filter((candidate) => artifacts.has(candidate.id)), candidateGenerations: [...candidateGenerations.values()].filter((generation) => artifacts.has(generation.id)), roleSequences: [...roleSequences.values()].filter((sequence) => artifacts.has(sequence.id)), questions: [...questions.values()], routings: [...routings.values()], budgetEntries: [...budgetEntries.values()], budgetPlans: [...budgetPlans.values()], budgetPolicy, operationEntries: structuredClone([...operationEntries.values()]), operationCoverage, telemetryExport, repositoryObservations: [...repositoryObservations.values()], terminals: [...terminals.values()], terminalOwners: [...terminalOwners.values()], remoteMcpCalls: [...remoteMcpCalls.values()], executions: [...executions.values()], sandboxWorkspaces: [...sandboxWorkspaces.values()], sandboxExecutions: [...sandboxExecutions.values()].filter((execution) => artifacts.has(execution.id)), managedWorkspaces: [...managedWorkspaces.values()], changeSets: [...changeSets.values()] };
 }
