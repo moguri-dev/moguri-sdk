@@ -29,6 +29,14 @@ sys.argv=[data["filename"],*data["args"]]
 sys.path.insert(0,os.path.dirname(data["filename"]))
 exec(compile(data["text"],data["filename"],"exec"),{"__name__":"__main__","__file__":data["filename"],"__package__":None})
 `;
+/**
+ * macOS ships Bash 3.2, whose `.` reads a pipe only once: text that arrives late or exceeds the pipe's buffer was silently skipped, yet the
+ * script exited 0. So the shell first reads everything, checks the byte count (the service sets LC_ALL=C) and only then runs it.
+ */
+export function macShellInput(bytes: number): string {
+  return `moguri_source=$(/bin/cat <&3 && printf x) && exec 3<&- && [ "\${#moguri_source}" -eq ${bytes + 1} ] || ` +
+    `{ echo "The reviewed script did not arrive completely. Nothing was run." >&2; exit 1; }; moguri_source=\${moguri_source%x}; eval "unset moguri_source; $moguri_source"`;
+}
 const sentinelRunner = `
 import {accessSync,constants,readFileSync,lstatSync,realpathSync} from "node:fs";
 import {createHash} from "node:crypto";
@@ -46,9 +54,9 @@ process.stdin.once("end",stop);process.stdin.once("error",stop);process.stdin.re
 const shell=input.interpreter==="sh"||input.interpreter==="bash";
 // Linux cannot reopen libuv's socket as /dev/fd; the shell supplies a real anonymous pipe.
 const linuxShell=shell&&process.platform==="linux";
-if(linuxShell)accessSync("/bin/cat",constants.X_OK);
+if(shell&&!windows)accessSync("/bin/cat",constants.X_OK);
 const executable=input.windows?input.windows.command:shell?"/bin/"+input.interpreter:input.interpreter==="python3"?"python3":process.execPath;
-const args=input.windows?.args??(shell?["-c",linuxShell?"/bin/cat <&3 | . /dev/fd/3 3<&0 </dev/null":". /dev/fd/3",input.filename,...input.args]:input.interpreter==="python3"?["-I","-c",${JSON.stringify(pythonRunner)}]:["--input-type=module","-e",${JSON.stringify(nodeRunner)}]);
+const args=input.windows?.args??(shell?["-c",linuxShell?"/bin/cat <&3 | . /dev/fd/3 3<&0 </dev/null":input.macShell,input.filename,...input.args]:input.interpreter==="python3"?["-I","-c",${JSON.stringify(pythonRunner)}]:["--input-type=module","-e",${JSON.stringify(nodeRunner)}]);
 // Bash from Git for Windows has no /dev/fd for an inherited pipe, so there the source arrives on standard input, which is closed before it runs.
 const channel=windows&&shell?0:3;
 const child=spawn(executable,args,{stdio:[channel===0?"pipe":"ignore","inherit","inherit",...(channel===3?["pipe"]:[])],windowsHide:true});
@@ -73,7 +81,8 @@ export async function executeReviewedScript(root: string, execution: ScriptExecu
     throw new MoguriError("script_execution_binding", "The complete script source or exact root digest changed before execution. No script was started.", 409);
   }
   const filename = resolve(root, execution.path), windows = windowsInterpreter(execution, filename);
-  const inputFd3 = JSON.stringify({ ...execution, filename, parentPid: process.pid, executionRootDigest, ...(windows ? { windows } : {}) });
+  const inputFd3 = JSON.stringify({ ...execution, filename, parentPid: process.pid, executionRootDigest, ...(windows ? { windows } : {}),
+    ...(process.platform === "darwin" ? { macShell: macShellInput(Buffer.byteLength(execution.text)) } : {}) });
   let dispatched = false;
   try {
     const result = await boundedProgram(root, process.execPath, ["--input-type=module", "-e", sentinelRunner], signal, { inputFd3, keepInputOpen: true, home: root, ...(windows?.path ? { path: windows.path } : {}), nativeProxy: Boolean(execution.native), rejectBackground: true,

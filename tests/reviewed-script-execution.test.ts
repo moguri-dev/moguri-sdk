@@ -5,10 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bytesDigest } from "../apps/service/src/files.ts";
 import { sourceRoot } from "../apps/service/src/repository-source.ts";
-import { executeReviewedScript } from "../apps/service/src/script-execution.ts";
+import { executeReviewedScript, macShellInput } from "../apps/service/src/script-execution.ts";
 import { executeTool } from "../apps/service/src/tools.ts";
-import type { ScriptExecution } from "../packages/protocol/src/script-reviews.ts";
+import { SCRIPT_REVIEW_MAX_BYTES, type ScriptExecution } from "../packages/protocol/src/script-reviews.ts";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import type { Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { groupExists, stopGroup } from "../apps/service/src/process-tree.ts";
 import { waitFor } from "./fixture.ts";
@@ -91,6 +94,35 @@ test("reviewed shell input preserves exact positional arguments, filename and th
       assert.equal(JSON.parse(result.text).stdout, `${join(root, path)}\n--generated-argument\nGenerated argument with spaces\n`);
     }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a reviewed shell script runs to its last line at every admitted size", { timeout: ciTime(60_000) }, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-reviewed-size-")));
+  try {
+    const rootDigest = bytesDigest(Buffer.from(JSON.stringify(await sourceRoot(root))));
+    for (const interpreter of ["sh", "bash"] as const) for (const bytes of [60 * 1024, 70 * 1024, SCRIPT_REVIEW_MAX_BYTES]) {
+      const start = "#!/bin/sh\nprintf 'GENERATED_FIRST '\n", end = "\nprintf 'GENERATED_LAST é'\n", line = `# ${"x".repeat(61)}\n`;
+      const fill = bytes - Buffer.byteLength(start + end), text = start + line.repeat(Math.floor(fill / line.length)) + "#".repeat(fill % line.length) + end;
+      assert.equal(Buffer.byteLength(text), bytes);
+      const execution: ScriptExecution = { reviewId: "generated-long-review", path: "generated.sh", rootDigest, interpreter, args: [], text, digest: bytesDigest(Buffer.from(text)) };
+      const result = await executeReviewedScript(root, execution, new AbortController().signal, () => {});
+      assert.equal(result.outcome, "completed", result.text);
+      assert.equal(JSON.parse(result.text).stdout, "GENERATED_FIRST GENERATED_LAST é", `${interpreter} with ${bytes} bytes`);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a macOS shell waits for late script text and refuses incomplete text", { skip: process.platform !== "darwin" && "Only macOS's shell uses this input." }, async () => {
+  const text = "#!/bin/sh\nprintf 'GENERATED_RAN:%s:%s' \"$1\" \"${moguri_source-unset}\"\n";
+  const run = async (sent: string) => {
+    const child = spawn("/bin/sh", ["-c", macShellInput(Buffer.byteLength(text)), "generated.sh", "one"], { stdio: ["ignore", "pipe", "pipe", "pipe"], env: { LC_ALL: "C" } });
+    const closed = once(child, "close"), output = child.stdout!.setEncoding("utf8").toArray(), errors = child.stderr!.setEncoding("utf8").toArray();
+    await sleep(200); (child.stdio[3] as Writable).end(sent);
+    return { exitCode: (await closed)[0], output: (await output).join(""), errors: (await errors).join("") };
+  };
+  assert.deepEqual(await run(text), { exitCode: 0, output: "GENERATED_RAN:one:unset", errors: "" });
+  const cut = await run(text.slice(0, -2));
+  assert.equal(cut.exitCode, 1); assert.equal(cut.output, ""); assert.match(cut.errors, /did not arrive completely/);
 });
 
 test("cancellation stops a busy untrusted script outside the sentinel event loop and remains partial", { timeout: ciTime(10_000) }, async () => {
