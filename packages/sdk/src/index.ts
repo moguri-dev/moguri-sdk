@@ -13,6 +13,7 @@ import { responseText, type ActivityCursor } from "../../protocol/src/activity.t
 import type { KnowledgeInput, KnowledgePromotion, KnowledgeQuery } from "../../protocol/src/knowledge.ts";
 import type { HookDefinition, MarketplaceInput, MarketplaceSource } from "../../protocol/src/extensions.ts";
 import { createCacheApi } from "./cache.ts";
+import { cleanupEntry, cleanupWorktrees, needsReconcile, worktreeInUse, type WorktreeCleanupEntry } from "./worktree-cleanup.ts";
 import { createGithubApi } from "./github.ts";
 import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
@@ -34,6 +35,7 @@ export * from "../../protocol/src/index.ts";
 export * from "./brand.ts";
 export * from "./conversation.ts";
 export * from "./session-summary.ts";
+export { cleanupWorktrees, type WorktreeCleanupEntry } from "./worktree-cleanup.ts";
 export * from "./session-ids.ts";
 export * from "./slash.ts";
 export { parseShellCommand } from "./terminal-run.ts";
@@ -1005,6 +1007,42 @@ export class MoguriSdk extends TransportClient {
     bind: (sessionId: string, workspaceId: string | null, expectedRevision = this.sessionRevision(sessionId)) => this.command({ type: "session.workspace", sessionId, workspaceId, expectedRevision }),
     remove: (workspaceId: string, expectedRevision: number, confirm: true) => this.command({ type: "workspace.remove", workspaceId, expectedRevision, confirm }),
     reconcile: (workspaceId: string, expectedRevision: number) => this.command({ type: "workspace.reconcile", workspaceId, expectedRevision }),
+    /** D120: inspects the managed worktrees of one project, or of all, and says which can go. Changes nothing. */
+    reviewCleanup: async (projectId?: string, signal?: AbortSignal): Promise<WorktreeCleanupEntry[]> => {
+      const snapshot = this.getState().snapshot;
+      if (!snapshot) throw new ClientError("workspace_missing", "Connect before reviewing worktrees.");
+      const pending = cleanupWorktrees(snapshot, projectId), entries = new Map<string, WorktreeCleanupEntry>();
+      const next = pending.values();
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (const workspace of next) {
+          signal?.throwIfAborted();
+          const project = snapshot.projects.find((project) => project.id === workspace.projectId), used = worktreeInUse(snapshot, workspace);
+          const kept = (reason: string): WorktreeCleanupEntry => ({ workspace, projectName: project?.name ?? "Unknown project", state: "kept", reason });
+          if (used) { entries.set(workspace.id, kept(used)); continue; }
+          try { entries.set(workspace.id, cleanupEntry(workspace, project, (await this.query({ type: "workspace.inspect", workspaceId: workspace.id }, signal)).inspection)); }
+          catch (error) {
+            signal?.throwIfAborted();
+            entries.set(workspace.id, kept(`It couldn't be inspected: ${error instanceof Error ? error.message : "unknown error"}`));
+          }
+        }
+      }));
+      return pending.flatMap((workspace) => entries.get(workspace.id) ?? []);
+    },
+    /** D120: removes one reviewed worktree and keeps its branch. The service checks again and refuses uncommitted changes, chats and running work. */
+    cleanUp: async (entry: WorktreeCleanupEntry): Promise<void> => {
+      const id = entry.workspace.id;
+      const { inspection } = await this.query({ type: "workspace.inspect", workspaceId: id });
+      const current = cleanupEntry(inspection.workspace, { name: entry.projectName }, inspection);
+      if (current.state === "kept" || current.state === "review" && current.reason !== entry.reason) throw new ClientError("workspace_changed", `It changed since the review, so it was kept. ${current.reason}`);
+      let revision = inspection.workspace.revision;
+      if (needsReconcile(inspection)) {
+        revision = (await this.command({ type: "workspace.reconcile", workspaceId: id, expectedRevision: revision })).revision ?? revision + 1;
+        if (!inspection.exists) return;
+      }
+      await this.command({ type: "workspace.remove", workspaceId: id, expectedRevision: revision, confirm: true });
+      const workspace = await this.workspaces.wait(id);
+      if (workspace.status !== "removed") throw new ClientError("workspace_partial", workspace.diagnostic ?? "The worktree wasn't removed.");
+    },
     git: (sessionId: string, diff = true, repository?: string) => this.query({ type: "session.git", sessionId, diff, ...(repository ? { repository } : {}) }),
     files: async (sessionId: string, path = ".", repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.files", sessionId, path, ...(repository ? { repository } : {}) }); },
     file: async (sessionId: string, path: string, repository?: string) => { await this.prepareHome(sessionId); return this.query({ type: "session.file", sessionId, path, ...(repository ? { repository } : {}) }); },

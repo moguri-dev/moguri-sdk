@@ -503,8 +503,15 @@ export class ManagedWorkspaces {
     const common = await realpath((await this.git(current, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal, disabledFilters)).trim());
     const branch = (await this.git(current, ["branch", "--show-current"], signal, disabledFilters)).trim(), head = (await this.git(current, ["rev-parse", "--verify", "HEAD"], signal, disabledFilters)).trim();
     const status = (await this.git(current, ["status", "--porcelain=v1", "--untracked-files=normal"], signal, disabledFilters)).trim();
-    const changed = workspace.identity && workspace.identity.inode !== String(metadata.ino);
-    return { workspace, registered, locked, exists: true, canonical, branch, head, status, diagnostic: workspaceDiagnostic({ registered, repository: common !== workspace.gitCommonDir, branch: branch !== workspace.branch ? { from: workspace.branch, to: branch || null } : null, directory: Boolean(changed) }) };
+    const changes = { registered, repository: common !== workspace.gitCommonDir, branch: branch !== workspace.branch ? { from: workspace.branch, to: branch || null } : null,
+      directory: Boolean(workspace.identity && workspace.identity.inode !== String(metadata.ino)) };
+    const switched = registered && !changes.repository && !changes.directory && Boolean(changes.branch?.to);
+    return { workspace, registered, locked, exists: true, canonical, branch, head, status, diagnostic: workspaceDiagnostic(changes), ...(switched ? { switched } : {}) };
+  }
+  /** Ignored files here that are not known build, cache or dependency output, so deleting the worktree could lose them. */
+  private async ignoredFiles(target: Project, signal: AbortSignal, filters: string[]): Promise<string[]> {
+    return (await this.git(target, ["status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal"], signal, filters))
+      .split("\0").filter((entry) => entry.startsWith("!! ")).map((entry) => entry.slice(3)).filter((path) => !regenerable(path));
   }
   recover(): void {
     for (const workspace of this.host.snapshot().managedWorkspaces.filter((value) => value.status === "creating" || value.status === "removing")) this.saved(workspace.id, { status: "partial", diagnostic: "Service restarted during Git creation/removal. Existing state was not retried; inspect and reconcile the exact owned root." });
@@ -513,7 +520,13 @@ export class ManagedWorkspaces {
     if (query.type === "workspace.discover") {
       return { type: query.type, registrations: await this.registrations(this.host.project(query.projectId), AbortSignal.timeout(15_000)) };
     }
-    if (query.type === "workspace.inspect") return { type: query.type, inspection: await this.inspect(query.workspaceId) };
+    if (query.type === "workspace.inspect") {
+      const inspection = await this.inspect(query.workspaceId);
+      if (!inspection.canonical || !inspection.registered) return { type: query.type, inspection };
+      const project = this.host.project(inspection.workspace.projectId), signal = AbortSignal.timeout(15_000);
+      const ignored = await this.ignoredFiles({ ...project, path: inspection.workspace.path }, signal, await this.filters(project, signal));
+      return { type: query.type, inspection: { ...inspection, ignored: ignored.slice(0, 100) } };
+    }
     const session = this.session(query.sessionId);
     if (query.type === "session.media") {
       if (session.controls.env !== "Local") throw new MoguriError("workspace_env", "Inline media is read only from a Local workspace.", 409);
@@ -731,8 +744,7 @@ export class ManagedWorkspaces {
       if (inspection.diagnostic || !inspection.registered || !inspection.canonical || !inspection.head) return kept(inspection.diagnostic ?? "The worktree's Git registration needs inspection.");
       if (inspection.status) return kept("It has uncommitted or untracked changes, so the worktree and branch were kept.");
       filters = await this.filters(project, signal);
-      const ignored = (await this.git({ ...project, path: initial.path }, ["status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal"], signal, filters))
-        .split("\0").filter((entry) => entry.startsWith("!! ")).map((entry) => entry.slice(3)).filter((path) => !regenerable(path));
+      const ignored = await this.ignoredFiles({ ...project, path: initial.path }, signal, filters);
       if (ignored.length) return kept(`It has ignored files that may not be rebuildable (${ignored.slice(0, 3).join(", ")}${ignored.length > 3 ? ", ..." : ""}), so the worktree and branch were kept.`);
       const local = (await this.git(project, ["for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`], signal, filters)).trim();
       if (local !== inspection.head) return kept(`The local branch ${branch} no longer matches the worktree, so both were kept.`);

@@ -39,6 +39,10 @@ export interface ChangeSet {
 export interface WorkspaceInspection {
   workspace: ManagedWorkspace; registered: boolean; locked: boolean; exists: boolean; canonical: boolean;
   branch: string | null; head: string | null; status: string | null; diagnostic: string | null;
+  /** D120: only the branch changed, so reconciling adopts it. */
+  switched?: boolean;
+  /** D120: ignored files that may not be rebuildable, like `.env`. Removing the worktree deletes them. Only `workspace.inspect` reads them. */
+  ignored?: string[];
 }
 export interface GitWorkspaceRegistration { path: string; branch: string | null; head: string | null; locked: boolean; managedId: string | null }
 export const ManagedWorkspaceCommandSchema = Type.Union([

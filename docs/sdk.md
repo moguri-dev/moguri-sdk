@@ -115,6 +115,11 @@ any other target is denied. `settings.workspace.staleWorktreeDays` (default
 14) removes clean agent-made worktrees nothing touched for that long.
 `settings.savedFilters` stores named session searches.
 
+`workspaces.reviewCleanup(projectId?)` lists the managed worktrees of one project
+or of all with a `state`: `ready`, `review` (its `reason` names ignored files that
+would be deleted) or `kept`. Pass one entry to `workspaces.cleanUp(entry)` to
+remove it. The branch stays, and uncommitted changes are never discarded (D120).
+
 `turn.recovery_entered` binds one original unconfirmed partial result to its
 actual turn/step/call. The service restricts subsequent model tools and dispatch
 to read-only inspection; uncertainty and root quarantine remain retained.

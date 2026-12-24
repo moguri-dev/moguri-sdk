@@ -4154,3 +4154,24 @@ seconds to open.
   state.
 - **Unchanged.** Every record is still checked when it is first read, and a
   corrupt or foreign one still stops the profile from opening.
+
+## D120. Worktrees are cleaned up after a review
+
+**Decision, 2026-12-24.** Found on a profile with 105 leftover worktrees and three
+chats.
+
+- **Problem.** Deleting a chat keeps its worktree, and removing one took a
+  separate choice per worktree in its project's settings. Removal also deleted
+  ignored files such as `.env` without a word.
+- **Now.** `workspaces.reviewCleanup(projectId?)` inspects the managed worktrees
+  of one project or of all, and sorts each into `ready` (nothing is lost),
+  `review` (it names the ignored files that would go) or `kept` (uncommitted
+  changes, a chat, or something to inspect first). It changes nothing.
+  `workspaces.cleanUp(entry)` inspects again, then removes one. It first adopts a
+  branch switched inside the worktree and clears the record of a missing folder.
+- **Never forced.** Uncommitted changes and worktrees with a chat stay, and every
+  branch is kept.
+- **Kanban.** A Kanban chat has no worktree. A task started from a card gets one
+  for its own chat, as before.
+- **Protocol.** `workspace.inspect` may add `switched` and `ignored`. Both are
+  optional, so the protocol stays at 137.
