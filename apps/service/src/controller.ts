@@ -1288,8 +1288,10 @@ export class ControlPlane extends EventEmitter {
     events = this.profileHooks?.extendCommit(this.profileId, events) ?? events;
     const previousModelPreferences = JSON.stringify(this.projection.settings.values.modelPreferences);
     const before = this.store.revision(), knownHistory = this.sameHistoryRevision(before);
+    let projected: { projection: ReturnType<typeof projectEvents>; events: number } | undefined;
     const appended = this.store.commit(events, receipt, forget, (primary) => {
-      const next = { ...this.snapshot(), ...projectEvents([...this.history, ...primary], this.profileId) };
+      const projection = projectEvents([...this.history, ...primary], this.profileId), next = { ...this.snapshot(), ...projection };
+      projected = { projection, events: primary.length };
       const answers = primary.some((event) => event.event_type === "question.answered") ? this.platform.artifacts.answerEvents(next, primary) : [];
       const accounting = this.platform.budgets.derived(next, primary);
       const titles = this.titleDerived(next, primary, accounting);
@@ -1320,7 +1322,8 @@ export class ControlPlane extends EventEmitter {
       const after = this.store.revision();
       this.historyRevision = knownHistory && before.external === after.external ? after : undefined;
     }
-    this.projection = projectEvents(this.history, this.profileId);
+    // When nothing was derived, the projection made inside the transaction already covers exactly this history.
+    this.projection = !forget && projected?.events === appended.length ? projected.projection : projectEvents(this.history, this.profileId);
     this.platform?.sessions.power.update();
     this.platform?.telemetryExport.observe(appended, this.projection.telemetryExport, this.projection);
     this.platform?.analytics.observe(appended);

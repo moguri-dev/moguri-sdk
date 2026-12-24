@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { removePost44FixtureMarkers } from "./fixtures/legacy-state.ts";
 import { EventStore, digest } from "../apps/service/src/store.ts";
 import { OperationTelemetry, operationProjection, operationTotals } from "../apps/service/src/operation-telemetry.ts";
+import { assertLatencyBudget } from "./fixtures/latency-budgets.ts";
 import { PROTOCOL_VERSION, parse, projectEvents, TelemetryQuerySchema, type EventInput, type OperationEntry, type Snapshot, type StoredEvent } from "../packages/protocol/src/index.ts";
 
 const meta = { profile_id: "default", session_id: "generated-session", project_id: "generated-project", turn_id: "generated-turn", step_id: "generated-step" };
@@ -122,4 +123,48 @@ test("pre-upgrade forgotten tool history stays unavailable rather than being rec
     }
     assert.equal(store.events().some((event) => event.event_type === "tool.completed"), false);
   } finally { store.close(); }
+});
+
+const recordedOperations = (operations: number, revisions = 2): StoredEvent[] => {
+  const store = new EventStore(":memory:");
+  try {
+    const base = operationProjection(store.commit(inputs))[0]!;
+    return Array.from({ length: operations * revisions }, (_, index): StoredEvent => {
+      const revision = index % revisions + 1, finished = revision === revisions;
+      return { project_id: null, session_id: null, turn_id: null, step_id: null, correlation_id: null, work_item_id: null, parent_event_id: null, artifact_id: null,
+        seq: index + 1, id: `generated-operation-event-${index}`, schema_version: 1, timestamp: "2026-01-01T00:00:00.000Z",
+        event_type: "operation.recorded", profile_id: "default", payload: { entry: { ...structuredClone(base), id: digest(`generated-operation-${Math.floor(index / revisions)}`), revision,
+          outcome: finished ? "completed" : "running", finishedAt: finished ? "2026-01-01T00:00:00.000Z" : null } } };
+    });
+  } finally { store.close(); }
+};
+
+test("retained operations keep an ordinary commit's projections fast", () => {
+  const history = recordedOperations(10_000);
+  const measure = () => { const began = performance.now(), projected = projectEvents(history); return { projected, ms: performance.now() - began }; };
+  const cold = measure(), warm = measure();
+  assert.equal(cold.projected.operationEntries.length, 10_000);
+  assert.ok(warm.projected.operationEntries.every((entry) => entry.revision === 2 && entry.outcome === "completed"));
+  assert.deepEqual(warm.projected.operationEntries, cold.projected.operationEntries);
+  console.log(JSON.stringify({ primitive: "generated-operation-projection", events: history.length, coldMs: cold.ms, warmMs: warm.ms }));
+  assertLatencyBudget("Projection over 20,000 retained operation revisions (later commit)", warm.ms, 100);
+});
+
+test("retained operations are still checked after a cached validation, and views stay independent copies", () => {
+  const changes: Record<string, (entry: Record<string, unknown>) => void> = {
+    "invalid outcome": (entry) => { entry.outcome = "generated-unknown"; }, "extra field": (entry) => { entry.generated = undefined; },
+    "invalid time": (entry) => { entry.finishedAt = 7; }, "missing field": (entry) => { delete entry.callHash; },
+    "invalid repository": (entry) => { entry.repository = { generated: true }; }, "foreign profile": (entry) => { entry.profileId = "generated-foreign"; },
+  };
+  for (const [name, change] of Object.entries(changes)) for (const index of [0, 1]) for (const warm of [true, false]) {
+    const history = recordedOperations(1), event = history[index]!;
+    if (warm) projectEvents(history);
+    if (event.event_type !== "operation.recorded") throw new Error("Generated operation expected.");
+    change(event.payload.entry as unknown as Record<string, unknown>);
+    assert.throws(() => projectEvents(history), /outside its owning profile/, `${name}, revision ${index + 1}, ${warm ? "warm" : "cold"}`);
+  }
+  const history = recordedOperations(2), original = structuredClone(history), first = projectEvents(history);
+  first.operationEntries[0]!.name = "generated_changed_view";
+  assert.notEqual(projectEvents(history).operationEntries[0]!.name, "generated_changed_view");
+  assert.deepEqual(history, original);
 });

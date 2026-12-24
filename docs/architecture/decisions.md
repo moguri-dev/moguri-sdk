@@ -4135,3 +4135,22 @@ repository, and Linux updates are whole files, not patches.
 - **Unchanged.** A broker that still runs but can't be authenticated, a Remote
   owner and an unfinished private cleanup still block the stop and keep the writer
   lock.
+
+## D119. Retained operation records are checked once
+
+**Decision, 2026-12-24.** Found on a profile with 62,500 events that took 8 to 26
+seconds to open.
+
+- **Problem.** Every commit projected the whole history twice, and each time every
+  `operation.recorded` event went through the full schema check again. With 11,000
+  of them one commit took over a second. A start makes several commits, so the
+  service was not ready for many seconds, and every later change was slow too.
+- **Now.** An operation record that still equals its private checked copy passes
+  without another schema walk, the rule budget plans already had (`checkedOnce`).
+  A changed record gets the full check. Only the latest revision of each operation
+  is copied into the view.
+- **One projection per ordinary commit.** When a commit derives no further events
+  and forgets nothing, the projection made inside its transaction becomes the new
+  state.
+- **Unchanged.** Every record is still checked when it is first read, and a
+  corrupt or foreign one still stops the profile from opening.
