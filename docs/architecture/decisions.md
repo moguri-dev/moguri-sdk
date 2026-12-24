@@ -4118,3 +4118,20 @@ repository, and Linux updates are whole files, not patches.
   read an AppImage's version, so it leaves the updates to Moguri.
 - **Order.** The cask may declare `auto_updates true` only once it installs a
   version with this change.
+
+## D118. A dead terminal broker does not block quitting
+
+**Decision, 2026-12-24.** Found after a `brew upgrade` with Moguri open.
+
+- **Problem.** An ordinary stop needs every retained terminal owner to confirm
+  that it stopped. An owner whose broker had died could never do that, so Quit
+  failed on every try. The failed stop had already closed the profiles, so the
+  app could not reconnect either (close 1008). An in-app update restarts with
+  `preserveTerminals`, which skips the check, so the dead owner stayed hidden
+  until the first real quit.
+- **Now.** A Local owner that can't be attached and whose broker process has
+  exited no longer holds up the stop. Its record stays `unconfirmed`, because its
+  shells may have outlived it, and the user can still inspect and acknowledge it.
+- **Unchanged.** A broker that still runs but can't be authenticated, a Remote
+  owner and an unfinished private cleanup still block the stop and keep the writer
+  lock.

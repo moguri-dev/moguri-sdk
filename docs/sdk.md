@@ -2659,7 +2659,9 @@ capability. Owner acknowledgement cannot hide unconfirmed terminals.
 authenticated **service-wide** restart detach; ordinary stop/default embedded
 `runtime.close()` closes known groups across its loaded/recovered profiles.
 An explicit embedded `runtime.close({ preserveTerminals: true })` also preserves
-them. Failed private cleanup keeps the registry and writer lock, blocks new
+them. Ordinary stop does not wait for a Local owner whose broker process has
+exited: its record stays unconfirmed for inspection and the service closes.
+Failed private cleanup keeps the registry and writer lock, blocks new
 work and permits an explicit cleanup retry. No saved PID is blindly signalled.
 See [Local ownership, secret backend and cancellation](architecture/terminal-reattachment.md).
 

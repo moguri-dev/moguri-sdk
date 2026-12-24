@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { MoguriSdk, PROTOCOL_VERSION, parse, LocalTerminalOwnerSchema } from "../packages/sdk/src/index.ts";
 import { stopMoguriService } from "../packages/sdk/src/node.ts";
 import { executeSlash } from "../packages/sdk/src/slash.ts";
+import { processMayExist } from "../packages/client/src/process-exists.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { EventStore } from "../apps/service/src/store.ts";
 import { TerminalChannel } from "../apps/service/src/terminal-channel.ts";
@@ -187,6 +188,26 @@ test("failed private-key cleanup keeps the registry/writer lock and an explicit 
     assert.equal(fixture.service.controller.snapshot().terminalOwners[0]?.cleanup, "removed"); assert.equal(secrets.size, 0);
     await assert.rejects(() => lstat(stopped.directory), { code: "ENOENT" });
   } finally { rejectRemove = false; sdk.disconnect(); await fixture.close(); }
+});
+
+test("ordinary stop finishes when a retained console's broker is gone, and still refuses while that broker runs", usedFolder, async () => {
+  const fixture = await setupFixture({ platform: { terminal: program } }), sdk = await new MoguriSdk(fixture.service.connection).ready(), stateDir = join(fixture.directory, "state");
+  let restarted: Awaited<ReturnType<typeof startService>> | undefined, peer: MoguriSdk | undefined;
+  try {
+    await sdk.terminal.open(fixture.sessionId);
+    const owner = parse(LocalTerminalOwnerSchema, sdk.getState().snapshot!.terminalOwners[0]!), slot = `terminal-owner-${owner.id}`, key = await fixture.terminalVault.read(slot);
+    await fixture.terminalVault.remove(slot); sdk.disconnect(); await fixture.service.close({ preserveTerminals: true });
+    restarted = await startService({ stateDir, provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { terminal: { vault: fixture.terminalVault } } });
+    peer = await new MoguriSdk(restarted.connection).ready(); assert.equal(peer.getState().snapshot!.terminalOwners[0]?.status, "unconfirmed"); peer.disconnect();
+    await assert.rejects(restarted.close(), { code: "terminal_unconfirmed" }); await lstat(join(stateDir, "service.lock"));
+    process.kill(owner.pid!, "SIGKILL"); await waitFor(() => !processMayExist(owner.pid!) || null);
+    await restarted.close();
+    await assert.rejects(lstat(join(stateDir, "service.lock")), { code: "ENOENT" });
+    await fixture.terminalVault.write(slot, key!);
+    restarted = await startService({ stateDir, provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { terminal: { vault: fixture.terminalVault } } });
+    peer = await new MoguriSdk(restarted.connection).ready();
+    assert.equal(peer.getState().snapshot!.terminalOwners[0]?.status, "unconfirmed", "the record stays for the user to inspect");
+  } finally { sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
 test("runtime cleanup never recursively removes an unrelated file and can retry after explicit inspection", async () => {
