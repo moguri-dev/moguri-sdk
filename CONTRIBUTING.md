@@ -61,7 +61,8 @@ process, which only maintainers run.
 4. Update the relevant documentation under `docs/` in the same change. Keep
    the README short.
 5. Run the checks locally before pushing. CI also runs on every pushed
-   branch, so a pull request's head is verified before merging:
+   branch, so a pull request's head is verified before merging. A push that
+   only changes Markdown runs no CI:
 
    ```sh
    npm run typecheck

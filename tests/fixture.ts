@@ -226,7 +226,12 @@ export async function fixtureProvider(options: GeneratedProviderOptions = {}) {
       } else if (prompt.includes("generated failing command") && toolMessages.length === 0) {
         finish({ name: "run_command", args: { command: "printf 'Generated command failure\\n' >&2; exit 7", timeoutMs: 2000 } });
       } else if (prompt.includes("generated command") && toolMessages.length === 0) {
-        finish({ name: "run_command", args: { command: "sleep 30 & printf 'GENERATED_CHILD=%s\\n' \"$!\"; wait", timeoutMs: 30_000 } });
+        // Git Bash numbers processes itself, so $! may be the ID of an unrelated Windows process. The child reports its Windows ID instead,
+        // and the trailing ":" keeps Bash from replacing that process with sleep.
+        const command = process.platform === "win32"
+          ? "(read -r pid < /proc/$BASHPID/winpid; printf 'GENERATED_CHILD=%s\\n' \"$pid\"; sleep 30; :) & wait"
+          : "sleep 30 & printf 'GENERATED_CHILD=%s\\n' \"$!\"; wait";
+        finish({ name: "run_command", args: { command, timeoutMs: 30_000 } });
       } else if (prompt.includes("generated forbidden write") && toolMessages.length === 0) {
         finish({ name: "write_file", args: { path: "forbidden.txt", text: "generated forbidden mutation", expectedDigest: "absent" } });
       } else if (prompt.includes("generated write") && toolMessages.length === 1) {

@@ -1,5 +1,5 @@
-// CI side of releases (.github/workflows/auto-release.yml), run on every push to main. A merge that changed the
-// version is tagged as it is; any other merge gets a "release: X.Y.Z" patch bump PR that this script opens and
+// CI side of releases (.github/workflows/auto-release.yml), run on every push to main except Markdown-only ones. A merge that
+// changed the version is tagged as it is; any other merge gets a "release: X.Y.Z" patch bump PR that this script opens and
 // squash-merges, and the bump commit is tagged. The tag then dispatches release.yml, because tags and merges made
 // with the workflow token never trigger other workflows. Requires GH_TOKEN with contents, pull-requests and actions
 // write. See docs/releasing.md.
