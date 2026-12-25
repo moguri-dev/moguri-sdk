@@ -30,6 +30,7 @@ export class ProfileRuntime {
   private readonly pending = new Map<string, { digest: string; result: Promise<CommandResult> }>();
   private closed = false;
   private closedBudget?: GlobalBudgetCapacity;
+  private catalogCache?: { revision: ReturnType<EventStore["revision"]>; value: ProfileCatalog };
   private budgetCache?: { catalogSequence: number; accountingSequence: number; value: GlobalBudgetCapacity };
   private closeTask?: Promise<void>;
   readonly hooks: ProfileHooks;
@@ -48,14 +49,24 @@ export class ProfileRuntime {
       },
     };
   }
+  /** Read on every snapshot. The global history also keeps update and phone records, so only the catalog's own events are read, once per store revision. */
   catalog(): ProfileCatalog {
+    // A rolled-back write can reuse its sequence numbers, so an open transaction neither reads nor fills the cache.
+    if (this.global.db.isTransaction) return this.readCatalog();
+    const revision = this.global.revision(), cached = this.catalogCache;
+    if (cached?.revision.external === revision.external && cached.revision.local === revision.local) return structuredClone(cached.value);
+    const value = this.readCatalog();
+    this.catalogCache = { revision, value };
+    return structuredClone(value);
+  }
+  private readCatalog(): ProfileCatalog {
     const profiles = new Map<string, Profile>();
     const catalog: ProfileCatalog = { profiles: [], globalDefaults: { revision: 0, values: {} }, globalBudget: { revision: 0, limit: null }, environmentPolicy: { revision: 0, allowedEnvs: ["Local", "Sandbox", "Remote"] } };
-    for (const event of this.global.events()) {
-      if (event.event_type === "profile.saved") profiles.set(event.payload.profile.id, structuredClone(event.payload.profile));
-      if (event.event_type === "global.controls_changed") catalog.globalDefaults = structuredClone(event.payload);
-      if (event.event_type === "global.policy_changed") catalog.environmentPolicy = structuredClone(event.payload.policy);
-      if (event.event_type === "global.budget_changed") catalog.globalBudget = structuredClone(event.payload);
+    for (const event of this.global.eventsOfTypes(["profile.saved", "global.controls_changed", "global.policy_changed", "global.budget_changed"])) {
+      if (event.event_type === "profile.saved") profiles.set(event.payload.profile.id, event.payload.profile);
+      if (event.event_type === "global.controls_changed") catalog.globalDefaults = event.payload;
+      if (event.event_type === "global.policy_changed") catalog.environmentPolicy = event.payload.policy;
+      if (event.event_type === "global.budget_changed") catalog.globalBudget = event.payload;
     }
     return { ...catalog, profiles: [...profiles.values()] };
   }
@@ -97,7 +108,7 @@ export class ProfileRuntime {
   }
   async snapshot(id: string) {
     const control = await this.control(id);
-    return { ...control.snapshot(), profile: this.profile(id), profileCatalogRevision: this.global.events().at(-1)?.seq ?? 0, globalBudgetPolicy: this.catalog().globalBudget, globalBudgetSequence: this.initial.globalBudgetSequence() };
+    return { ...control.snapshot(), profile: this.profile(id), profileCatalogRevision: this.global.lastSequence(), globalBudgetPolicy: this.catalog().globalBudget, globalBudgetSequence: this.initial.globalBudgetSequence() };
   }
   async initialize(): Promise<ControlPlane> {
     if (!this.catalog().profiles.length) {
@@ -211,7 +222,7 @@ export class ProfileRuntime {
     if (this.closedBudget) return structuredClone(this.closedBudget);
     const catalog = this.catalog(), limit = catalog.globalBudget.limit;
     if (!limit) return { limit: null, chargedTokens: 0, chargedUsdMicros: 0 };
-    const catalogSequence = this.global.events().at(-1)?.seq ?? 0, accountingSequence = this.initial.globalBudgetSequence();
+    const catalogSequence = this.global.lastSequence(), accountingSequence = this.initial.globalBudgetSequence();
     const writers = [this.global, ...this.stores.values()].filter((store) => store.db.isTransaction);
     const speculative = writers.some((store) => store.globalBudgetSequence() !== accountingSequence);
     if (!speculative && this.budgetCache?.catalogSequence === catalogSequence && this.budgetCache.accountingSequence === accountingSequence) {

@@ -11,6 +11,7 @@ import type { WorkspaceFinish } from "./session-workspace.ts";
 
 // Matches the Remote SSH query deadline: a Remote binding check includes an SSH and worker cold start, not only local Git.
 const BINDING_INSPECTION_MS = 15_000;
+const ATTRIBUTION_READ_MS = 5000;
 interface Host {
   snapshot(): Snapshot;
   scope(session: Session): RepositoryScope;
@@ -113,7 +114,8 @@ export class RepositoryTelemetry {
     const proof = { scopeKey: scope.scopeKey, scopeDigest: scope.scopeDigest, observationId: observation?.id ?? null };
     if (!observation?.repository || observation.status !== "active" || observation.scopeDigest !== scope.scopeDigest) return { repository: null, repositoryDiagnostic: "scope-changed", proof };
     let repository: string | null;
-    try { repository = await this.host.git(session, signal); }
+    // Attribution is best effort, so an unreachable host cannot hold a model call for a whole binding inspection.
+    try { repository = await this.host.git(session, AbortSignal.any([signal, AbortSignal.timeout(ATTRIBUTION_READ_MS)])); }
     catch (error) {
       signal.throwIfAborted();
       if (this.host.scope(this.session(session.id)).scopeDigest !== scope.scopeDigest) throw new MoguriError("repository_scope_changed", "The active repository/root changed during attribution. No stale model dispatch was admitted.", 409);

@@ -4220,3 +4220,23 @@ that need guidance, and put the rest aside.
 - **Protocol 139.** Three events, one optional entry field and the
   `inbox_triage_schema` marker. No stored row changes. The TUI and phone apps need
   a release with the same protocol.
+
+## D123. The profile catalog reads only its own events
+
+**Decision, 2026-12-25.** Found on a profile that took 13 seconds to open, both
+after a restart and on every later start.
+
+- **Problem.** Each snapshot asks for the global budget, which reads the profile
+  catalog. That read decrypted the whole global history, which also keeps one
+  record per phone command and several per update check, and it was never reused.
+  A start takes thousands of snapshots, so 1,060 such records added about 23
+  seconds to a generated 63,000-event start, and every new record made it worse.
+- **Now.** The catalog reads its own four event types through the type index and
+  reuses the result until the store revision changes. A write by any connection
+  changes that revision. An open transaction bypasses the cache, because a
+  rollback can reuse its sequence numbers. Readers get a copy.
+- **Exited terminal brokers.** Automatic reconcile stops when a Local owner's
+  broker process has exited, since nothing can answer for it, and a result equal
+  to the saved one isn't saved again. An explicit reconcile still looks.
+- **Unchanged.** The complete global history is still authenticated when the
+  service starts. No protocol or stored data change.

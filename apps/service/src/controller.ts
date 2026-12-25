@@ -513,12 +513,13 @@ export class ControlPlane extends EventEmitter {
         return result;
       },
       repositoryGit: async (session, signal) => {
-        const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+        // A Remote read includes an SSH and worker cold start, so only the caller's deadline applies to it.
         if (session.controls.env === "Remote") {
-          const result = await this.remoteRead(session, { type: "session.git", diff: false }, bounded);
+          const result = await this.remoteRead(session, { type: "session.git", diff: false }, signal);
           if (result.type !== "session.git") throw new MoguriError("repository_response", "Remote Git response did not match its exact request.", 409);
           return result.repository;
         }
+        const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
         await this.platform.managed.assert(session, bounded);
         return (await this.platform.sessions.projects.gitView(this.platform.managed.project(session), false, bounded)).repository;
       },
