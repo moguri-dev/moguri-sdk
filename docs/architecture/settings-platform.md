@@ -452,7 +452,7 @@ download an image, start a VM, run lifecycle scripts or fall back to Local.
 Missing prerequisites and partial native cleanup stay visible.
 
 The sql-not-so-lite integration connects to an explicitly configured existing
-`mbianchidev/sql-not-so-lite` daemon. It does not start a daemon, trigger its
+`synctune-open/sql-not-so-lite` daemon. It does not start a daemon, trigger its
 default Home scan, expose Moguri's private store, or replace Moguri's event
 storage. Its upstream default listener has no authentication/TLS; prefer
 execution-host loopback and never transmit credentials over plain network HTTP.
