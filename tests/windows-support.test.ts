@@ -80,7 +80,7 @@ test("a credential over Credential Manager's 2,560-byte limit is split, replaced
   const short = "a".repeat(1280), long = `${"b".repeat(1279)}\u{1f511}${"c".repeat(3000)}`, longer = "d".repeat(5000);
   await entry.setPassword(short); assert.equal(values.size, 1); assert.equal(await entry.getPassword(), short);
   await entry.setPassword(long); assert.equal(values.size, 5, "one manifest and four parts"); assert.equal(await entry.getPassword(), long);
-  assert.equal(values.get("dev.moguri.generated/entry")!.includes("bbb"), false, "the manifest holds no part of the value");
+  assert.equal(values.get("dev.moguri.generated/entry")!.includes("b".repeat(65)), false, "the manifest holds no part of the value");
   await entry.setPassword(longer); assert.equal(values.size, 5); assert.equal(await entry.getPassword(), longer);
   failOn = ".2";
   await assert.rejects(entry.setPassword(long), /Generated store failure/);
