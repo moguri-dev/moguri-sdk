@@ -106,16 +106,21 @@ up-to-date pull request, found through the commit's associated pull requests)
 skips the suite: its first job links the verified branch run and the others
 show as skipped. Any other `main` commit, such as a merge of a branch behind
 `main`, runs everything. Audit
-and typecheck run once on Ubuntu. `npm test` runs on macOS, Ubuntu and Windows,
-split into three shards per OS (six on Windows), because one shared macOS
-runner needs about 100 minutes for the whole suite and a Windows runner about
-150. `MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
+and typecheck run once on Ubuntu. `npm test` runs on macOS, Ubuntu and Windows.
+Ubuntu splits it into three shards and Windows into six, because a Windows
+runner needs about 150 minutes for the whole suite.
+`MOGURI_TEST_SHARD=<n>/3` passes `--test-shard`
 to Node, which assigns test files round-robin in glob order, so the shards
-partition the suite exactly; leave it unset to run everything. `verify:sdk`
-runs in its own macOS job, the reference host for the full packed-consumer
-checks, and also reports the product latency budgets (below). CI uses four
-macOS runners at a time: three shards and that job. Run the relevant checks
-locally before opening a PR.
+partition the suite exactly; leave it unset to run everything.
+
+CI uses one macOS runner per push, because hosted macOS arm64 runners are
+scarce and every job waits for its own. That job runs `verify:sdk` on the
+reference host for the full packed-consumer checks, reports the product
+latency budgets (below), and then runs the whole suite unsplit, which takes
+about 100 minutes. A failed packed-consumer check does not stop the suite, so
+one run reports both. The `Linux Local runtime` job also runs `verify:sdk`,
+for the checks that apply on Linux. Run the relevant checks locally before
+opening a PR.
 
 The Ubuntu shards run the suite without macOS-only skips. A test that only
 makes sense on macOS (Sandbox, virtual disks, Stainless, updates, the owned
@@ -172,7 +177,7 @@ separates two kinds of timing ([#1](https://github.com/moguri-dev/moguri-sdk/iss
   enforced by default, so they stay hard gates locally, including the
   `verify:sdk` run before tagging a release. `MOGURI_LATENCY_BUDGETS=skip`
   makes the assertions no-ops in the test shards, while the rest of each test
-  still runs. The macOS `verify-sdk` job runs `verify:sdk`, `verify:starter`
+  still runs. The macOS job runs `verify:sdk`, `verify:starter`
   and `npm run test:latency`, and the tag workflow runs `verify:sdk`, all with
   `MOGURI_LATENCY_BUDGETS=report`.
   `scripts/latency-report.mjs` turns every recorded sample into the step

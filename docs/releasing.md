@@ -35,13 +35,14 @@ bumps no version; the packaged docs pick it up in the next release.
    [`release.yml`](../.github/workflows/release.yml) for the tag. Tags you
    push yourself still trigger it directly.
 3. `release.yml` checks the tag against `package.json`, reruns
-   `check:prices`, the audit, typecheck and build on macOS, verifies the packed
+   `check:prices`, the audit, typecheck and build on Ubuntu, verifies the packed
    tarball in an external consumer, publishes it to GitHub Packages with the
    matching dist-tag (`latest` for stable versions) and creates the GitHub
    release with the tarball and `SHA512SUMS`. Last, it publishes the same
-   tarball to npmjs. It does not rerun the full
-   suite: that runs on every branch push before merging, and macOS Actions
-   minutes are scarce. The shared runner only reports the product latency
+   tarball to npmjs. It runs on Ubuntu because publishing needs no Mac and
+   hosted macOS runners are scarce. It does not rerun the full suite or the
+   macOS-only packed-consumer checks: those run on every branch push before
+   merging. The shared runner only reports the product latency
    budgets ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)).
 
 Releases are serialized and never cancelled, so quick merges ship one patch
