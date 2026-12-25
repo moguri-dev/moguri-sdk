@@ -42,7 +42,7 @@ import type { ManagedWorkspace, ChangeSet } from "./worktrees.ts";
 export * from "./controls.ts";
 export * from "./providers.ts";
 import type { McpAuthorization } from "./oauth.ts";
-import { AttentionAutomationSchema, AttentionDeletedSchema, type AttentionDeleted, type ConfigurationProposal, type Attention, type SuggestionSource } from "./engagement.ts";
+import { AttentionAutomationSchema, AttentionDeletedSchema, AttentionPullRequestSchema, AttentionSnoozedSchema, type AttentionDeleted, type AttentionSnoozed, type ConfigurationProposal, type Attention, type SuggestionSource } from "./engagement.ts";
 import { AttachmentSchema, type Attachment } from "./inputs.ts";
 import { legacyArtifact, normalizeArtifact, type LegacyRetainedArtifact, type LegacyVersionedArtifact, type ProjectArtifactChoice } from "./artifacts.ts";
 import { SKIPPED_ANSWER, type UserQuestion, type QuestionAnswer, type QuestionDraft, type ModelAdviceSource } from "./questions.ts";
@@ -151,7 +151,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** D114: `create_repository`, `repository.creation_recorded`, `Session.repositoryCreation`, `session.repository.creation`, and a `session.project_bound` that moves a chat out of another project (`previousProjectId`). */
 /** D115: Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
 /** Protocol 138 (D121): the event store keeps each sealed payload once. No message or snapshot changes. */
-export const PROTOCOL_VERSION = 138;
+/** Protocol 139 (D122): Inbox entries can be snoozed and marked unread, and a session's mergeable pull request raises a `pr-ready` entry. */
+export const PROTOCOL_VERSION = 139;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -627,6 +628,9 @@ export interface EventPayloads extends RepositoryCreationEventPayloads, Knowledg
   "attention.acknowledged": { attentionIds: string[] };
   "attention.cleared": { attentionIds: string[] };
   "attention.deleted": AttentionDeleted;
+  "attention.unacknowledged": AttentionDeleted;
+  "attention.snoozed": AttentionSnoozed;
+  "attention.unsnoozed": AttentionDeleted;
   "settings.updated": { settings: UserSettings; revision: number; permissionRevision: number };
   "telemetry.export_configured": { configuration: OtlpConfiguration; actor: "user"; reviewDigest: string };
   "application.configured": ApplicationConfiguration;
@@ -729,7 +733,7 @@ export const eventTypes: readonly EventType[] = [
   "board.saved", "issue.saved", "script.review_recorded", "script.review_approved", "repository.trust_recorded", "repository.script_reserved", "cache.prepared",
   "session.organized", "chat.title_recorded", "session.title_generated", "session.mode_requested", "session.mode_changed", "session.browser_changed", "session.deleted", "project.removed",
   "project.relocated", "project.configured", "project.folder_saved", "project.folder_removed", "session.group_saved", "artifact.saved", "terminal.changed", "terminal.owner_changed", "turn.prompt_bound", "queue.released", "queue.held",
-  "configuration.proposed", "configuration.decided", "attention.raised", "attention.acknowledged", "attention.cleared", "attention.deleted",
+  "configuration.proposed", "configuration.decided", "attention.raised", "attention.acknowledged", "attention.cleared", "attention.deleted", "attention.unacknowledged", "attention.snoozed", "attention.unsnoozed",
   "model.late_usage", "execution.started", "execution.changed", "execution.frame_recorded",
   "session.sandbox_bound", "sandbox.workspace_recorded", "sandbox.execution_recorded", "sandbox.frame_recorded", "sandbox.publication_recorded", "sandbox.setup_recorded",
   "workspace.saved", "change_set.saved", "session.workspace_bound", "artifact.revised", "artifact.deleted", "question.asked", "question.answered", "question.cancelled", "question.draft_saved",
@@ -1324,6 +1328,13 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           throw new MoguriError("github_ci_attention", "CI attention lost its exact actual operation, terminal revision or session/profile source. No agent answer or completion was inferred.", 409);
         }
       } else if (entry.operationRevision !== undefined) throw new MoguriError("github_ci_attention", "CI operation attribution cannot become ordinary session attention.", 409);
+      const readyOwner = entry.reason === "pr-ready" && entry.sessionId ? sessions.get(entry.sessionId) : undefined;
+      if (entry.reason === "pr-ready" ? !Value.Check(AttentionPullRequestSchema, entry.pullRequest) || event.session_id !== entry.sessionId || entry.messageId !== null ||
+        entry.source !== "state" || entry.kind !== "bell" || ![readyOwner?.prObservation, ...(readyOwner?.prAssociations ?? [])].some((observed) =>
+          observed?.pullRequest.readyToMerge === true && observed.pullRequest.url === entry.pullRequest!.url && observed.pullRequest.headSha === entry.pullRequest!.headSha) :
+        entry.pullRequest !== undefined) {
+        throw new MoguriError("pr_ready_attention", "A ready pull request lost its exact original session or observed head. Nothing was approved or merged.", 409);
+      }
       if (entry.reason === "script-review") {
         const review = entry.messageId ? scriptReviews.get(entry.messageId) : undefined;
         if (!review || !scriptReviewNeedsApproval(review) || review.profileId !== event.profile_id ||
@@ -1339,8 +1350,19 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const owner = event.session_id ? sessions.get(event.session_id) : undefined;
       if (owner) owner.skillLoadSequence = event.seq;
     }
-    if (event.event_type === "attention.acknowledged") for (const id of event.payload.attentionIds) { const entry = attention.get(id); if (entry && !entry.deleted) entry.acknowledged = true; }
+    if (event.event_type === "attention.acknowledged") for (const id of event.payload.attentionIds) { const entry = attention.get(id); if (entry && !entry.deleted) { entry.acknowledged = true; delete entry.snooze; } }
     if (event.event_type === "attention.cleared") for (const id of event.payload.attentionIds) { const entry = attention.get(id); if (entry) entry.active = false; }
+    if (event.event_type === "attention.unacknowledged" || event.event_type === "attention.snoozed" || event.event_type === "attention.unsnoozed") {
+      const until = event.event_type === "attention.snoozed" ? parse(AttentionSnoozedSchema, event.payload).until : undefined;
+      if (until === undefined) parse(AttentionDeletedSchema, event.payload);
+      for (const id of event.payload.attentionIds) {
+        const entry = attention.get(id);
+        if (!entry || entry.deleted) continue;
+        // Unread in all three cases: a snoozed entry must be noticed again when it returns.
+        entry.acknowledged = false;
+        if (until !== undefined) entry.snooze = { until }; else if (event.event_type === "attention.unsnoozed") delete entry.snooze;
+      }
+    }
     if (event.event_type === "attention.deleted") {
       parse(AttentionDeletedSchema, event.payload);
       for (const id of event.payload.attentionIds) { const entry = attention.get(id); if (entry) { entry.active = false; entry.deleted = true; } }

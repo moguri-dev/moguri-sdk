@@ -1,6 +1,6 @@
 import { ClientError } from "../../client/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
-import { AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
+import { attentionSnoozeChoices, AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
 import { workspaceFeatureSlash } from "./workspace-features.ts";
 import { resolveSessionReference } from "./session-ids.ts";
 import { integrationSlash } from "./integration-slash.ts";
@@ -1204,9 +1204,17 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       if (command.argument === "list" || command.argument.startsWith("list ")) return { kind: "text",
         text: JSON.stringify(sdk.attention.list(command.argument === "list" ? {} : parse(AttentionFiltersSchema, JSON.parse(command.argument.slice(5)))), null, 2) };
       if (command.argument) {
-        const [action, id, extra] = command.argument.split(/\s+/);
-        if (!["read", "delete"].includes(action ?? "") || !id || extra) throw new ClientError("attention_read", 'Use /inbox, /inbox list {"query":"text","type":"question","state":"unread"}, /inbox read ID or /inbox delete ID. Filtering, reading and deleting never answer or approve.');
+        const [action, id, when, extra] = command.argument.split(/\s+/);
+        if (!["read", "unread", "snooze", "unsnooze", "delete"].includes(action ?? "") || !id || extra || (action === "snooze") !== Boolean(when)) throw new ClientError("attention_read", 'Use /inbox, /inbox list {"query":"text","type":"question","state":"unread"}, /inbox read|unread|unsnooze|delete ID or /inbox snooze ID 1h|6h|20h|next-week|indefinitely|ISO_TIME. Filtering, reading, snoozing and deleting never answer or approve.');
         if (action === "delete") { await sdk.attention.delete([id]); return { kind: "ok", message: "Notification deleted. No session, question, tool or budget was changed." }; }
+        if (action === "snooze") {
+          const choice = attentionSnoozeChoices().find((entry) => entry.id === when), time = choice ? choice.until && Date.parse(choice.until) : Date.parse(when!);
+          if (time !== null && !Number.isFinite(time)) throw new ClientError("attention_snooze", "Use 1h, 6h, 20h, next-week, indefinitely or an ISO time such as 2027-01-04T09:00.");
+          await sdk.attention.snooze([id], time === null ? null : new Date(time as number).toISOString());
+          return { kind: "ok", message: "Snoozed. It returns to Inbox unread; its session, question or tool was not changed." };
+        }
+        if (action === "unsnooze") { await sdk.attention.unsnooze([id]); return { kind: "ok", message: "Back in Inbox, unread." }; }
+        if (action === "unread") { await sdk.attention.unacknowledge([id]); return { kind: "ok", message: "Marked unread." }; }
         await sdk.attention.acknowledge([id]);
         return { kind: "ok", message: "Marked read, not resolved. No question was answered or tool approved." };
       }

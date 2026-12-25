@@ -4192,3 +4192,29 @@ chats.
   protocol, and an older Moguri refuses the upgraded store and asks for an upgrade.
 - **Fail closed.** A protocol-138 store without the marker, or still holding the
   column, doesn't open and isn't changed.
+
+## D122. Inbox is the place to triage sessions
+
+**Decision, 2026-12-25.** Owner request: skim sessions quickly, answer the agents
+that need guidance, and put the rest aside.
+
+- **Snooze and unread are shared state.** They are user events in the profile's
+  history, so the desktop, TUI and CLI show the same Inbox. A snooze holds a time
+  or null. No timer or event ends it: every client compares the time, and an
+  overdue entry is unread again, also after a restart.
+- **New work is never hidden.** A snooze belongs to one entry, not to a session.
+  The next question, failure or finished turn is a new entry.
+- **Ready pull requests.** The existing PR observation raises `pr-ready` when
+  GitHub reports an open, non-draft PR as mergeable and clean. One entry per head
+  commit; it is cleared when the PR changes, merges, closes or is detached, and
+  when its session is archived. A failed read or a merge state GitHub is still
+  computing changes nothing. Merging stays the user's own reviewed action.
+- **Possible questions.** The wording check also finds an ask followed by a
+  remark ("Want me to merge? CI is green.") or without a question mark ("Let me
+  know which one you prefer."), and skips courtesy closings. It stays a local
+  hint marked `heuristic`; only `ask_user` records a question.
+- **Phones.** Snoozing dismisses the phone's notification. A paired phone can't
+  snooze, and it isn't told about ready pull requests.
+- **Protocol 139.** Three events, one optional entry field and the
+  `inbox_triage_schema` marker. No stored row changes. The TUI and phone apps need
+  a release with the same protocol.

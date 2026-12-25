@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { terminalAutomationRun, type Attention, type AttentionAutomation, type EventInput, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { terminalAutomationRun, type Attention, type AttentionAutomation, type EventInput, type PullRequestLink, type Session, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 import { scriptReviewNeedsApproval } from "../../../packages/protocol/src/script-reviews.ts";
 
 /**
@@ -49,10 +49,37 @@ export function scriptReviewAttention(snapshot: Pick<Snapshot, "profileId" | "sc
   return events;
 }
 
+// An ask without a question mark. "Let me know if you have questions" closes many finished replies and asks nothing.
+const ASKS = /\b(?:let me know (?:which|what|how|when|where|who|whether|if (?:you(?:'d|’d| would| want| prefer| agree| approve)|i should|that works|this works|it's ok))|tell me (?:which|what|how|when|where|whether|if)|please (?:confirm|choose|pick|decide|advise|clarify|approve|specify|provide)|(?:it's |it is )?(?:your call|up to you)|waiting (?:for|on) (?:you|your)|(?:i |i'll |i will |still )?need (?:your|you to)|(?:once|when|after) you (?:confirm|approve|decide|choose|reply)|say the word)\b/i;
+/**
+ * Whether a finished reply probably waits for the user: its last line is a question, or its last paragraph asks something and then adds
+ * a remark. Only a hint for Inbox and badges; it is never recorded as a question, an answer or a permission.
+ */
 export function likelyQuestion(text: string): boolean {
   const visible = text.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "");
-  const last = visible.split(/\n+/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
-  return last.length >= 8 && last.length <= 1500 && /[?？]\s*$/.test(last) && !/^(?:>|https?:\/\/|[-*]\s*`)/.test(last);
+  const paragraph = (visible.split(/\n\s*\n/).filter((part) => part.trim()).at(-1) ?? "").split(/\n+/).map((line) => line.trim())
+    .filter((line) => line && !/^(?:>|https?:\/\/|[-*]\s*$)/.test(line));
+  const last = paragraph.at(-1) ?? "";
+  if (last.length >= 8 && last.length <= 1500 && /[?？]\s*[*_)"”]*$/.test(last)) return true;
+  const closing = paragraph.join(" ");
+  if (closing.length < 8 || closing.length > 1500) return false;
+  return ASKS.test(closing) || /(?:^|[.!:]\s+)(?:want me|should i|shall i|do you|would you|could you|can you|which|what would you|how would you|is that ok|ok to)\b[^.!?？]*[?？](?:\s|$)/i.test(closing);
+}
+const readyEntries = (snapshot: Snapshot, session: Session) =>
+  snapshot.attention.filter((entry) => entry.reason === "pr-ready" && entry.sessionId === session.id && entry.pullRequest);
+const clearReady = (snapshot: Snapshot, session: Session, entries: Attention[]): EventInput[] => entries.length ? [{ event_type: "attention.cleared",
+  profile_id: snapshot.profileId, project_id: session.projectId, session_id: session.id, payload: { attentionIds: entries.map((entry) => entry.id) } }] : [];
+/** One entry per mergeable head. It goes away when the PR moves on; a deleted one stays gone for that head. Merging stays the user's own action. */
+function readyPullRequest(snapshot: Snapshot, session: Session, link: PullRequestLink, createdAt: string): EventInput[] {
+  // A failed read or a merge state GitHub is still computing says nothing new about an open PR.
+  if (link.diagnostic || link.state === "unknown" || link.state === "open" && link.readyToMerge === undefined) return [];
+  const known = readyEntries(snapshot, session).filter((entry) => entry.pullRequest!.url === link.url);
+  const ready = link.state === "open" && link.readyToMerge === true && link.headSha ? link.headSha : null;
+  const events = clearReady(snapshot, session, known.filter((entry) => entry.active && entry.pullRequest!.headSha !== ready));
+  if (!ready || session.status === "archived" || known.some((entry) => (entry.active || entry.deleted) && entry.pullRequest!.headSha === ready)) return events;
+  const attention: Attention = { id: randomUUID(), sessionId: session.id, projectId: session.projectId, kind: "bell", reason: "pr-ready", source: "state", messageId: null,
+    acknowledged: false, active: true, createdAt, pullRequest: { url: link.url, repo: link.repo, number: link.number, headSha: ready } };
+  return [...events, { event_type: "attention.raised", profile_id: snapshot.profileId, project_id: session.projectId, session_id: session.id, payload: { attention } }];
 }
 /** `automationRuns` are run records derived in the same commit; they are not in `events` or `snapshot` yet. */
 export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], automationRuns: readonly EventInput[] = []): EventInput[] {
@@ -89,7 +116,7 @@ export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], autom
     const session = snapshot.sessions.find((session) => session.id === event.session_id);
     if (!session || session.kind === "subagent") continue;
     const clear = () => {
-      const ids = snapshot.attention.filter((entry) => entry.sessionId === session.id && entry.active && !["ci", "my-work", "script-review", "automation"].includes(entry.reason) &&
+      const ids = snapshot.attention.filter((entry) => entry.sessionId === session.id && entry.active && !["ci", "my-work", "script-review", "automation", "pr-ready"].includes(entry.reason) &&
         !(entry.reason === "failed" && session.toolRecovery?.turnId === session.turnId && session.toolRecovery.callId === entry.messageId)).map((entry) => entry.id);
       if (ids.length) derived.push({ event_type: "attention.cleared", profile_id: snapshot.profileId, project_id: session.projectId, session_id: session.id, payload: { attentionIds: ids } });
     };
@@ -102,6 +129,12 @@ export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], autom
         acknowledged: false, active: true, createdAt: event.timestamp };
       derived.push({ event_type: "attention.raised", profile_id: snapshot.profileId, project_id: operation.projectId,
         session_id: session.id, payload: { attention } });
+      continue;
+    }
+    if (event.event_type === "session.pr_observed") { derived.push(...readyPullRequest(snapshot, session, event.payload.observation.pullRequest, event.timestamp)); continue; }
+    if (event.event_type === "session.pr_detached" || event.event_type === "session.archived") {
+      const url = event.event_type === "session.pr_detached" ? event.payload.url : undefined;
+      derived.push(...clearReady(snapshot, session, readyEntries(snapshot, session).filter((entry) => entry.active && (!url || entry.pullRequest!.url === url))));
       continue;
     }
     if (event.event_type === "question.answered" || event.event_type === "question.cancelled") {

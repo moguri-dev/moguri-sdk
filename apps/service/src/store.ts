@@ -101,6 +101,8 @@ export const protocol137SchemaMarkers = ["phone_session_schema", "repository_cre
 const pushMethodUpgrade = "push_method_upgrade";
 /** Protocol 138 marker (D121): retained events keep their sealed payload once, inside `data`. */
 export const singleEventPayloadSchemaMarker = "single_event_payload_schema";
+/** Protocol 139 marker (D122): snoozed and unread Inbox entries, and mergeable pull requests in the Inbox. */
+export const inboxTriageSchemaMarker = "inbox_triage_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -996,6 +998,14 @@ export class EventStore {
           catch (error) { console.error("The event store was upgraded, but its freed space wasn't returned to the disk:", error instanceof Error ? error.message : "unknown error"); }
         }
       }
+      // Protocol 139 (D122) only adds Inbox events and an optional entry field; no stored row changes.
+      if (version < 139) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(inboxTriageSchemaMarker);
+          this.db.exec("PRAGMA user_version=139; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1403,6 +1413,12 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 139) require(inboxTriageSchemaMarker, "Inbox triage");
+      if (version >= 4 && version < 139 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('attention.unacknowledged','attention.snoozed','attention.unsnoozed') LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='attention.raised' ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "attention.raised" && event.payload.attention.reason === "pr-ready"))) {
+        throw new Error("Snoozed, unread or ready pull request Inbox entries cannot become a pre-139 lineage. Original state was preserved.");
       }
       if (version >= 138) {
         require(singleEventPayloadSchemaMarker, "single event payload");

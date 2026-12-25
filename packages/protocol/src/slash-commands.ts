@@ -128,7 +128,7 @@ export const slashCommands = [
   { name: "skills", description: "Discover, fully review, admit or revoke exact Local sources without granting tools", argument: "[list|on|off SOURCE_ID PATH|trust SOURCE_ID PATH SHA PACKAGE_SHA|find QUERY|read ID SHA|install ID SHA [global]|inspect ID SHA|admit SHA confirm-reviewed INPUT_JSON|audit|revoke ID REV confirm-revoke REASON|sources|import SKILL.md|delete ID REV confirm-delete|publishers|publisher-save confirm-trusted JSON|block key|artifact SHA confirm-block REASON]" },
   { name: "rewind", description: "Review actual per-turn checkpoints and restore conversation/qualified workspace files without deleting history or refunding budgets", argument: "[list|read ID|preview ID conversation|workspace|settle confirm-stop|apply ID MODE SHA confirm-rewind [DECISIONS_JSON]|inspect ID|stop ID confirm-stop|acknowledge ID REV SHA confirm-inspected|prune ID REV confirm-delete]" },
   { name: "meta", aliases: ["metachat"], description: "Open a settings-focused chat with reviewed proposals", argument: "[REQUEST]" },
-  { name: "attention", aliases: ["inbox"], description: "Open Inbox for questions, approvals and finished work; read or delete without answering", argument: "[read ID|delete ID]" },
+  { name: "attention", aliases: ["inbox"], description: "Open Inbox for questions, approvals and finished work; read, snooze or delete without answering", argument: "[read ID|unread ID|snooze ID TIME|unsnooze ID|delete ID]" },
   { name: "read-only", description: "Answer questions with edit and execution tools disabled" },
   { name: "agent", description: "Return to agent mode at the next safe steer boundary" },
   { name: "rename", description: "Rename this session", argument: "NAME" },
