@@ -1084,6 +1084,11 @@ export class MoguriSdk extends TransportClient {
     },
     acknowledge: (attentionIds: string[]) => this.command({ type: "attention.acknowledge", attentionIds }),
     delete: (attentionIds: string[]) => this.command({ type: "attention.delete", attentionIds }),
+    /** Protocol 139: back to unread. Nothing is reopened or asked again. */
+    unacknowledge: (attentionIds: string[]) => this.command({ type: "attention.unacknowledge", attentionIds }),
+    /** Protocol 139: hide until an ISO time, or until `unsnooze` when null. The entry returns unread; new work in its session still notifies. */
+    snooze: (attentionIds: string[], until: string | null) => this.command({ type: "attention.snooze", attentionIds, until }),
+    unsnooze: (attentionIds: string[]) => this.command({ type: "attention.unsnooze", attentionIds }),
   };
   readonly projects = {
     remotePreview: (projectId: string, remote: string, url: string, workspaceId?: string) =>

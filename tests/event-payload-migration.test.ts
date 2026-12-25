@@ -25,7 +25,6 @@ function protocol137(path: string): void {
 }
 
 test("protocol 138 drops the duplicated payload copy once, keeps every event and ciphertext, and shrinks the store", async () => {
-  assert.equal(PROTOCOL_VERSION, 138);
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-payload-migration-"))), path = join(directory, "state.sqlite"), key = randomBytes(32);
   let store = new EventStore(path, key, "generated-key-id");
   try {
@@ -41,7 +40,7 @@ test("protocol 138 drops the duplicated payload copy once, keeps every event and
 
     store = new EventStore(path, key, "generated-key-id");
     assert.equal(column(store.db), 0);
-    assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, 138);
+    assert.equal(store.db.prepare("PRAGMA user_version").get()?.user_version, PROTOCOL_VERSION);
     assert.equal(store.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(singleEventPayloadSchemaMarker)?.value, "1");
     assert.deepEqual(store.db.prepare("SELECT seq,id,data FROM events ORDER BY seq").all(), rows, "retained ciphertext and sequences are unchanged");
     assert.deepEqual(store.events(), events);

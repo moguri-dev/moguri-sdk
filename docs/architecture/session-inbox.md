@@ -39,6 +39,21 @@ partial removal or optimistic success. UI failures remain visible. Notification
 replay, sound and OS banner delivery remain governed by their original
 settings and source checks, not by opening Inbox.
 
+## Triage (protocol 139, D122)
+
+`attention.acknowledge` and `attention.unacknowledge` mark active entries read and
+unread. `attention.snooze` hides them until a time at most 366 days ahead, or
+indefinitely with `null`, and marks them unread; `attention.unsnooze` brings them
+back. The end of a snooze is no event: clients compare the time with their clock
+and use `nextAttentionWake` to redraw. None of these answers, approves or resumes.
+
+`pr-ready` is raised from a session's own pull request observation when it is ready
+to merge, once per head commit. It settles when the pull request is merged, closed,
+detached or no longer mergeable. It is not a permission to merge.
+
+`attentionTriage` separates a recorded question from a possible one, which only the
+wording of the last message suggests. `compareAttentionTriage` is the shared order.
+
 ## Explicit skill-load evidence
 
 Discovery, source inspection and mentioning a skill are not loads.

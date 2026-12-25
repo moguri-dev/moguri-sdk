@@ -1,4 +1,4 @@
-import { attentionDescription, phoneNotificationKind, type Attention, type PhoneNotification, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { attentionDescription, attentionSnoozed, phoneNotificationKind, type Attention, type PhoneNotification, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 
 const TITLE_LIMIT = 100, BODY_LIMIT = 240, REPLAY_LIMIT = 50, REPLAY_AGE_MS = 24 * 60 * 60_000;
 
@@ -37,10 +37,11 @@ export function phoneNotices(snapshot: Snapshot, events: readonly StoredEvent[])
     if (event.event_type === "attention.raised") {
       const raised = event.payload.attention, attention = snapshot.attention.find((entry) => entry.id === raised.id);
       const ci = raised.reason === "ci" ? snapshot.githubOperations.find((operation) => operation.id === raised.messageId)?.ci?.state : undefined;
-      const kind = attention?.active && !attention.acknowledged && !attention.deleted ? phoneNotificationKind(attention, ci) : null;
+      const kind = attention?.active && !attention.acknowledged && !attention.deleted && !attentionSnoozed(attention) ? phoneNotificationKind(attention, ci) : null;
       if (attention && kind) notices.push({ seq: event.seq, notification: { id: attention.id, kind, sessionId: attention.sessionId, at: attention.createdAt,
         ...content(snapshot, attention.sessionId, attentionText(attention, snapshot)) } });
-    } else if (event.event_type === "attention.cleared" || event.event_type === "attention.acknowledged" || event.event_type === "attention.deleted") {
+    } else if (event.event_type === "attention.cleared" || event.event_type === "attention.acknowledged" || event.event_type === "attention.deleted" ||
+      event.event_type === "attention.snoozed") {
       notices.push({ seq: event.seq, dismiss: event.payload.attentionIds });
     } else if (event.event_type === "turn.started" && event.session_id) {
       notices.push({ seq: event.seq, dismiss: [stoppedId(event.session_id)] });

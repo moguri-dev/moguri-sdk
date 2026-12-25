@@ -30,6 +30,7 @@ interface Host {
 }
 interface Target { before: unknown; revision: number | null }
 type ScopeSession = Pick<Session, "id" | "projectId" | "workspaceId">;
+const SNOOZE_LIMIT_MS = 366 * 24 * 3_600_000;
 export class Engagement {
   private readonly writers = new Set<string>();
   constructor(private readonly store: EventStore, private readonly projects: ProjectService, private readonly host: Host) {}
@@ -185,9 +186,19 @@ export class Engagement {
       return this.create(session?.projectId ?? null, session ?? undefined, "Suggest concrete ways to use Moguri better based on the approved usage gaps and prior prompt excerpts. Identify repeated user guidance that belongs in instructions, useful skills, or configuration changes. Use moguri_config to read non-secret settings and create exact proposals, citing relevant source message IDs when making history-based claims. Never invent productivity gains, apply or enable a change yourself.", `<untrusted-usage-gaps>\n${JSON.stringify(preview.gaps)}\n</untrusted-usage-gaps>\n<untrusted-prior-user-prompts scope="${preview.scope}" digest="${preview.digest}">\n${JSON.stringify(preview.sources)}\n</untrusted-prior-user-prompts>`, true, finish, preview.sources);
     }
     if (command.type === "configuration.propose") return this.propose(this.session(command.sessionId), command.proposal, "user", finish);
-    if (command.type === "attention.acknowledge" || command.type === "attention.delete") {
+    if (command.type === "attention.acknowledge" || command.type === "attention.delete" || command.type === "attention.unacknowledge" ||
+      command.type === "attention.snooze" || command.type === "attention.unsnooze") {
       const entries = command.attentionIds.map((id) => this.snapshot().attention.find((entry) => entry.id === id));
       if (entries.some((entry) => !entry || entry.deleted)) throw new MoguriError("attention_missing", "A notification was deleted or is outside this profile. Refresh Inbox before changing it.", 409);
+      if (command.type === "attention.unacknowledge" || command.type === "attention.snooze" || command.type === "attention.unsnooze") {
+        // Only pending entries come back: a settled one would vanish from the Inbox and still look like the user's reminder was kept.
+        if (entries.some((entry) => !entry!.active)) throw new MoguriError("attention_settled", "This was already settled, so there is nothing left to bring back. Inbox is up to date.", 409);
+        const payload = { attentionIds: command.attentionIds, actor: "user" as const }, profile_id = this.snapshot().profileId;
+        if (command.type !== "attention.snooze") return finish([{ event_type: command.type === "attention.unsnooze" ? "attention.unsnoozed" : "attention.unacknowledged", profile_id, payload }]);
+        const ahead = command.until === null ? null : Date.parse(command.until) - Date.now();
+        if (ahead !== null && !(ahead > 0 && ahead <= SNOOZE_LIMIT_MS)) throw new MoguriError("attention_snooze", "Choose a snooze time in the future, at most one year ahead, or snooze indefinitely.");
+        return finish([{ event_type: "attention.snoozed", profile_id, payload: { ...payload, until: command.until } }]);
+      }
       if (command.type === "attention.delete") return finish([{ event_type: "attention.deleted", profile_id: this.snapshot().profileId,
         payload: { attentionIds: command.attentionIds, actor: "user" } }]);
       return finish([{ event_type: "attention.acknowledged", profile_id: this.snapshot().profileId, payload: { attentionIds: command.attentionIds } }]);

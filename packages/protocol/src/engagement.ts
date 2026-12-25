@@ -39,6 +39,8 @@ export const AttentionReasonSchema = Type.Union([
   Type.Literal("tool-suggestion"),
   /** Protocol 117: an automation run started or ended (D58). messageId is the run ID; sessionId is its chat, or null when no chat was created. */
   Type.Literal("automation"),
+  /** Protocol 139: GitHub reported a session's pull request as mergeable with clean checks. `pullRequest` names it at that exact head. */
+  Type.Literal("pr-ready"),
 ]);
 const AttentionAutomationStatusSchema = Type.Union([Type.Literal("running"), Type.Literal("completed"), Type.Literal("failed"), Type.Literal("stopped"),
   Type.Literal("partial"), Type.Literal("skipped"), Type.Literal("blocked")]);
@@ -48,6 +50,12 @@ export const AttentionAutomationSchema = object({
   status: AttentionAutomationStatusSchema,
 });
 export type AttentionAutomation = Static<typeof AttentionAutomationSchema>;
+/** The pull request a `pr-ready` entry reports. A new head commit is a new entry. */
+export const AttentionPullRequestSchema = object({
+  url: Type.String({ minLength: 1, maxLength: 2048 }), repo: Type.String({ minLength: 3, maxLength: 200 }),
+  number: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), headSha: Type.String({ pattern: "^[a-f0-9]{40}(?:[a-f0-9]{24})?$" }),
+});
+export type AttentionPullRequest = Static<typeof AttentionPullRequestSchema>;
 export interface Attention {
   id: string; sessionId: string | null; projectId: string | null; kind: "question" | "bell" | "done";
   reason: Static<typeof AttentionReasonSchema>; source: "state" | "heuristic";
@@ -55,13 +63,67 @@ export interface Attention {
   operationRevision?: number;
   myWork?: { refreshId: string; revision: number; fingerprint: string };
   automation?: AttentionAutomation;
+  pullRequest?: AttentionPullRequest;
+  /** Protocol 139: hidden from the Inbox until this time, or until the user brings it back when null. It returns unread. */
+  snooze?: { until: string | null };
   deleted?: boolean;
 }
-export const inboxAttention = (entries: readonly Attention[]): Attention[] => entries.filter((entry) => entry.active && !entry.deleted)
-  .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+/** Whether the user put this entry aside and its time has not come yet. An expired snooze needs no event: the entry is simply due again. */
+export const attentionSnoozed = (entry: Pick<Attention, "snooze">, now = Date.now()): boolean =>
+  entry.snooze !== undefined && (entry.snooze.until === null || Date.parse(entry.snooze.until) > now);
+const newestFirst = (a: Attention, b: Attention) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
+const pendingAttention = (entries: readonly Attention[]) => entries.filter((entry) => entry.active && !entry.deleted);
+export const inboxAttention = (entries: readonly Attention[], now = Date.now()): Attention[] =>
+  pendingAttention(entries).filter((entry) => !attentionSnoozed(entry, now)).sort(newestFirst);
+/** Snoozed entries, the one that returns first on top and those without a time last. */
+export const snoozedAttention = (entries: readonly Attention[], now = Date.now()): Attention[] =>
+  pendingAttention(entries).filter((entry) => attentionSnoozed(entry, now))
+    .sort((a, b) => Number(a.snooze!.until === null) - Number(b.snooze!.until === null) || (a.snooze!.until ?? "").localeCompare(b.snooze!.until ?? "") || newestFirst(a, b));
+/** When the next snoozed entry is due again, so a client can redraw then. Null when none has a time. */
+export const nextAttentionWake = (entries: readonly Attention[], now = Date.now()): number | null => {
+  const until = snoozedAttention(entries, now)[0]?.snooze?.until;
+  return until ? Date.parse(until) : null;
+};
+export type AttentionSnoozeChoice = "1h" | "6h" | "20h" | "next-week" | "indefinitely";
+/** The offered snooze times, in the reader's own time zone. Next week is Monday at 9:00. */
+export function attentionSnoozeChoices(now = new Date()): { id: AttentionSnoozeChoice; label: string; until: string | null }[] {
+  const hours = (count: number) => new Date(now.getTime() + count * 3_600_000).toISOString();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((8 - now.getDay()) % 7 || 7), 9);
+  return [{ id: "1h", label: "In 1 hour", until: hours(1) }, { id: "6h", label: "In 6 hours", until: hours(6) }, { id: "20h", label: "In 20 hours", until: hours(20) },
+    { id: "next-week", label: "Next week", until: monday.toISOString() }, { id: "indefinitely", label: "Indefinitely", until: null }];
+}
+/** What an entry asks of the user, most pressing first. `possible-question` is a guess from the reply's wording, never a recorded question. */
+export type AttentionTriage = "question" | "approval" | "possible-question" | "failure" | "pr-ready" | "review" | "update";
+export const attentionTriageLabels: Record<AttentionTriage, string> = {
+  question: "Question", approval: "Approval", "possible-question": "Possible question", failure: "Failure", "pr-ready": "Ready to merge", review: "Review", update: "Update",
+};
+export function attentionTriage(entry: Attention, snapshot: Pick<Snapshot, "githubOperations" | "myWorkRefreshes">): AttentionTriage {
+  switch (entry.reason) {
+    case "question": return entry.source === "state" ? "question" : "possible-question";
+    case "approval": return "approval";
+    case "failed": return "failure";
+    case "pr-ready": return "pr-ready";
+    case "script-review": return "review";
+    case "ci": {
+      const state = snapshot.githubOperations.find((operation) => operation.id === entry.messageId)?.ci?.state;
+      return ["success", "neutral", "skipped"].includes(state ?? "") ? "update" : "failure";
+    }
+    case "my-work": {
+      const work = snapshot.myWorkRefreshes.find((refresh) => refresh.id === entry.myWork?.refreshId)?.attention.find((value) => value.itemId === entry.messageId);
+      return work?.categories.includes("failed-ci") ? "failure" : "review";
+    }
+    case "automation": return ["failed", "partial", "blocked"].includes(entry.automation?.status ?? "") ? "failure" : "update";
+    case "completed": case "tool-suggestion": return "update";
+  }
+}
+const triageOrder = Object.keys(attentionTriageLabels);
+/** Skimming order: what blocks an agent first, then failures, mergeable pull requests and news. Newest first within each. */
+export const compareAttentionTriage = (snapshot: Pick<Snapshot, "githubOperations" | "myWorkRefreshes">) => (a: Attention, b: Attention): number =>
+  triageOrder.indexOf(attentionTriage(a, snapshot)) - triageOrder.indexOf(attentionTriage(b, snapshot)) || newestFirst(a, b);
 export const attentionTypeLabels = {
   question: "Questions", failed: "Errors", "script-review": "Script reviews", approval: "Tool approvals",
   completed: "Completed work", ci: "PR checks", "my-work": "GitHub work", "tool-suggestion": "Tool suggestions", automation: "Automation runs",
+  "pr-ready": "PRs ready to merge",
 } satisfies Record<Attention["reason"], string>;
 /** What an automation Inbox entry reports. Reading it acknowledges the notification only; it never answers or approves anything. */
 export function automationAttentionText(marker: Pick<AttentionAutomation, "name" | "status">): string {
@@ -79,7 +141,9 @@ export function automationAttentionText(marker: Pick<AttentionAutomation, "name"
 export const AttentionFiltersSchema = object({
   query: Type.Optional(Type.String({ maxLength: 200 })),
   type: Type.Optional(Type.Union([Type.Literal("all"), AttentionReasonSchema])),
-  state: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("unread"), Type.Literal("read")])),
+  state: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("unread"), Type.Literal("read"),
+    /** Protocol 139. Every other state leaves snoozed entries out. */
+    Type.Literal("snoozed")])),
 });
 export type AttentionFilters = Static<typeof AttentionFiltersSchema>;
 type AttentionSources = Pick<Snapshot, "profileId" | "attention" | "sessions" | "questions" | "scriptReviews" | "githubOperations" | "myWorkRefreshes" | "automationRuns">;
@@ -115,6 +179,8 @@ export function attentionDescription(entry: Attention, snapshot: AttentionSource
     const work = snapshot.myWorkRefreshes.find((refresh) => refresh.id === entry.myWork?.refreshId)?.attention.find((value) => value.itemId === entry.messageId);
     return work ? `${work.repository}#${work.number} / ${work.categories.join(", ")} / original head ${work.headSha.slice(0, 12)}` : "Original GitHub observation unavailable.";
   }
+  if (entry.reason === "pr-ready") return entry.pullRequest ? `${entry.pullRequest.repo}#${entry.pullRequest.number} is ready to merge / head ${entry.pullRequest.headSha.slice(0, 12)}` :
+    "Original pull request unavailable.";
   if (entry.reason === "tool-suggestion") return `A repeated request could become the script tool ${entry.messageId ?? "unnamed"}. Review it in Skills / Tools.`;
   if (entry.reason === "approval") {
     const approval = session?.pendingApproval?.id === entry.messageId ? session.pendingApproval : undefined;
@@ -122,10 +188,10 @@ export function attentionDescription(entry: Attention, snapshot: AttentionSource
   }
   return "Agent done and waiting";
 }
-export function filterInboxAttention(snapshot: AttentionSources, filters: AttentionFilters = {}): Attention[] {
-  if (!Value.Check(AttentionFiltersSchema, filters)) throw new MoguriError("attention_filters", "Use a notification type, all/read/unread state and a search query up to 200 characters.");
+export function filterInboxAttention(snapshot: AttentionSources, filters: AttentionFilters = {}, now = Date.now()): Attention[] {
+  if (!Value.Check(AttentionFiltersSchema, filters)) throw new MoguriError("attention_filters", "Use a notification type, all/read/unread/snoozed state and a search query up to 200 characters.");
   const terms = filters.query?.normalize("NFKC").trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  return inboxAttention(snapshot.attention).filter((entry) => {
+  return (filters.state === "snoozed" ? snoozedAttention : inboxAttention)(snapshot.attention, now).filter((entry) => {
     if (filters.type && filters.type !== "all" && entry.reason !== filters.type ||
       filters.state === "read" && !entry.acknowledged || filters.state === "unread" && entry.acknowledged) return false;
     if (!terms.length) return true;
@@ -138,6 +204,9 @@ export const AttentionDeletedSchema = object({
   attentionIds: Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true }), actor: Type.Literal("user"),
 });
 export type AttentionDeleted = Static<typeof AttentionDeletedSchema>;
+const snoozeUntil = Type.Union([Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" }), Type.Null()]);
+export const AttentionSnoozedSchema = object({ ...AttentionDeletedSchema.properties, until: snoozeUntil });
+export type AttentionSnoozed = Static<typeof AttentionSnoozedSchema>;
 export const EngagementCommandSchema = Type.Union([
   object({ type: Type.Literal("metachat.create"), projectId: nullableId, parentSessionId: Type.Optional(id), prompt: Type.Optional(Type.String({ maxLength: 32768 })) }),
   object({ type: Type.Literal("suggestions.generate"), sessionId: nullableId, allProjects: Type.Boolean(), expectedDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }), confirmScope: Type.Literal(true) }),
@@ -145,6 +214,9 @@ export const EngagementCommandSchema = Type.Union([
   object({ type: Type.Literal("configuration.decide"), proposalId: id, approve: Type.Boolean(), expectedDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }), acknowledgeRisk: Type.Boolean() }),
   object({ type: Type.Literal("attention.acknowledge"), attentionIds: Type.Array(id, { minItems: 1, maxItems: 100 }) }),
   object({ type: Type.Literal("attention.delete"), attentionIds: Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true }) }),
+  object({ type: Type.Literal("attention.unacknowledge"), attentionIds: Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true }) }),
+  object({ type: Type.Literal("attention.snooze"), attentionIds: Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true }), until: snoozeUntil }),
+  object({ type: Type.Literal("attention.unsnooze"), attentionIds: Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true }) }),
 ]);
 export type EngagementCommand = Static<typeof EngagementCommandSchema>;
 export const EngagementQuerySchema = Type.Union([

@@ -49,7 +49,7 @@ type Finish = (events: EventInput[], result?: CommandResult) => CommandResult;
 const bodyLimit = (limit: number) => new MoguriError("body_limit", `Request body exceeds ${Math.round(limit / (1024 * 1024))} MiB.`, 413);
 const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10, REPOSITORY_TTL_MS = 5 * 60_000, MAX_READS = 64;
 /** Events that can add or withdraw a notification; every other event skips the snapshot read. */
-const NOTICE_EVENTS = new Set<string>(["attention.raised", "attention.cleared", "attention.acknowledged", "attention.deleted", "turn.started", "turn.finished"]);
+const NOTICE_EVENTS = new Set<string>(["attention.raised", "attention.cleared", "attention.acknowledged", "attention.deleted", "attention.snoozed", "turn.started", "turn.finished"]);
 const PairSchema = Type.Object({
   code: Type.String({ minLength: 8, maxLength: 16 }), deviceName: Type.String({ minLength: 1, maxLength: 64 }), protocolVersion: Type.Integer(),
 }, { additionalProperties: false });

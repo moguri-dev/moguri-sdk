@@ -3159,7 +3159,8 @@ deletion in their independent target compartment.
 Inbox notifications using the shared `filterInboxAttention` selector. Queries
 are case-insensitive, NFKC-normalized, at most 200 characters and require every
 whitespace-separated term to match. Types include `"question"`, `"failed"` and
-`"script-review"`; state is `"all"`, `"read"` or `"unread"`. Search resolves
+`"script-review"`; state is `"all"`, `"read"`, `"unread"` or `"snoozed"`, and
+every state but the last leaves snoozed entries out. Search resolves
 the notification's original public source, never an unrelated latest message.
 Filtering neither reads nor resolves items and desktop filter state resets
 across profiles. CLI: `inbox list --filters JSON`; TUI: `/inbox list JSON`.
@@ -3168,6 +3169,26 @@ across profiles. CLI: `inbox list --filters JSON`; TUI: `/inbox list JSON`.
 not their sessions, questions, approvals or budgets. An inactive deletion
 witness prevents replay; session deletion removes its notifications and witnesses.
 Stale/foreign/deleted IDs fail without removing a valid prefix.
+
+Protocol 139 (D122) adds triage:
+
+| API | Meaning |
+| --- | --- |
+| `attention.unacknowledge(ids)` | Back to unread. Nothing is reopened or asked again. |
+| `attention.snooze(ids, until)` | Hide until an ISO time at most a year ahead, or until `unsnooze` when `until` is null. The entry returns unread. |
+| `attention.unsnooze(ids)` | Bring it back now, unread. Marking it read also ends the snooze. |
+| `attentionSnoozeChoices(now?)` | The offered times: 1, 6 and 20 hours, next Monday at 9:00 local time, indefinitely. |
+| `inboxAttention`, `snoozedAttention`, `attentionSnoozed`, `nextAttentionWake` | Visible and snoozed entries at a given time, and when to redraw. No event marks the end of a snooze. |
+| `attentionTriage(entry, snapshot)`, `compareAttentionTriage(snapshot)` | What an entry asks for (`question`, `approval`, `possible-question`, `failure`, `pr-ready`, `review`, `update`) and the order to skim in. |
+
+Only pending entries can be snoozed or marked unread; a settled one fails with
+`attention_settled`. The `pr-ready` reason reports a session's pull request once
+GitHub calls it mergeable with clean checks, one entry per head commit, in
+`Attention.pullRequest`. It approves and merges nothing. `possible-question`
+comes from the reply's wording and is never a recorded question.
+Slash commands: `/inbox read|unread|unsnooze|delete ID` and
+`/inbox snooze ID 1h|6h|20h|next-week|indefinitely|ISO_TIME`.
+
 Preferences are `settings.values.notifications`: `inApp: true`, `os: false`,
 `previewContent: false` by default. Native OS delivery/navigation is an Electron
 binding of service events, not a second notification state store.
