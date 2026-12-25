@@ -48,7 +48,8 @@ test("every setting is mirrored to the global file and a clean install restores 
       settings.mcpServers = [{ id: "shared", name: "Shared", enabled: true, projectIds: [project(here).id], transport: { type: "http", url: "https://example.invalid/mcp", auth: "bearer" } }];
       settings.startup = { ...settings.startup, global: { ...settings.startup.global, autonomy: "Guided" } };
     });
-    // A file linked from a dotfiles folder stays a link.
+    // A file linked from a dotfiles folder stays a link. The change above is saved first, or its late write could replace the new link.
+    await eventually(file, (value) => value.profiles[0]?.settings.startup?.global.autonomy === "Guided");
     const dotfiles = join(fixture.directory, "dotfiles.json"); await rename(path, dotfiles); await symlink(dotfiles, path);
     await change(beta, (settings) => { settings.user = { name: "Generated Beta user" }; });
     await fixture.sdk.application.configure({ menuBar: false }, 0);
