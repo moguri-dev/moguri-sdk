@@ -3,6 +3,8 @@ on:
   push:
     # Every branch, so pull request heads are verified before merging. Tags never trigger CI; release.yml verifies them.
     branches: ["**"]
+    # A push that only changes Markdown runs nothing.
+    paths-ignore: ["**/*.md"]
 permissions:
   contents: read
   packages: read

@@ -19,12 +19,14 @@ and the package are public; a public package cannot be made private again.
 ## Steps
 
 Every merge to `main` ships a release
-([D85](architecture/decisions.md#d85-every-merge-ships-a-stable-release)):
+([D85](architecture/decisions.md#d85-every-merge-ships-a-stable-release)),
+except one that only changes Markdown (`*.md`). That one runs no workflow and
+bumps no version; the packaged docs pick it up in the next release.
 
 1. [`auto-release.yml`](../.github/workflows/auto-release.yml) runs
-   [`scripts/auto-release.mjs`](../scripts/auto-release.mjs) on each push to
-   `main`. If the merge changed `package.json`'s version (an explicit bump, or
-   a `release: X.Y.Z` PR), it tags that commit as it is. Otherwise it opens a
+   [`scripts/auto-release.mjs`](../scripts/auto-release.mjs) on each other
+   push to `main`. If the merge changed `package.json`'s version (an explicit
+   bump, or a `release: X.Y.Z` PR), it tags that commit as it is. Otherwise it opens a
    `release: X.Y.Z` PR that bumps the patch version, squash-merges it and tags
    the merge commit. A prerelease's patch step releases it as stable (for
    example `0.32.0-alpha.13` would become `0.32.0`).

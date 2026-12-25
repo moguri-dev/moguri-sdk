@@ -1,10 +1,11 @@
 name: Auto release
-# Every merge to main ships a release. A merge that changed package.json's version (an explicit bump, or a
-# "release: X.Y.Z" PR from scripts/release.mjs) is tagged as it is; any other merge gets a patch bump PR that this
-# workflow merges and tags. The tag then dispatches release.yml. See docs/releasing.md.
+# Every merge to main ships a release, except one that only changes Markdown. A merge that changed package.json's
+# version (an explicit bump, or a "release: X.Y.Z" PR from scripts/release.mjs) is tagged as it is; any other merge
+# gets a patch bump PR that this workflow merges and tags. The tag then dispatches release.yml. See docs/releasing.md.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md"]
 permissions: {}
 # Releases are serialized and never cancelled, so two quick merges ship two patch releases in order.
 concurrency:

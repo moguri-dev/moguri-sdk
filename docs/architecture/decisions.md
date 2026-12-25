@@ -2881,6 +2881,8 @@ entrypoints is not executable by a standalone Node process.
   The workflow token cannot push to `main` (the ruleset requires a PR) and its
   tags never trigger workflows, so the bump goes through a PR and the tag
   dispatches `release.yml`.
+- **Markdown only, 2026-12-25.** A merge that only changes `*.md` files runs no
+  CI and ships no release. Its text reaches the package with the next release.
 - **Other bumps.** Minor, major and exact versions are cut by hand with
   `scripts/release.mjs`, which runs the full checks and merges the release PR.
 - **Build identity.** `SDK_BUILD` carries the exact version and full commit,

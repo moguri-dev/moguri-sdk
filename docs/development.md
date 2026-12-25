@@ -97,7 +97,9 @@ microphones or live provider logins. Fresh macOS checkouts need
 
 [`ci.yml`](../.github/workflows/ci.yml) runs on pushes to every branch, so a
 pull request's head branch is verified before it merges; pull request events
-and tags do not trigger it. On `main` every commit keeps its own run; on other
+and tags do not trigger it. A push that only changes Markdown (`*.md`) runs
+nothing; if it is the last push of a pull request with code, `main` runs the
+suite after the merge. On `main` every commit keeps its own run; on other
 branches a new push cancels the superseded run. A `main` commit whose exact Git
 tree already passed CI on another branch (a squash or fast-forward merge of an
 up-to-date pull request, found through the commit's associated pull requests)
