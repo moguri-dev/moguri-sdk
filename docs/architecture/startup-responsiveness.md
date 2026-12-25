@@ -1217,10 +1217,15 @@ limits instead of a single one-second allowance for every action:
 
 | Measured operation | Maximum |
 | --- | ---: |
-| Create, draft save, ordinary/held Send, inline rename, idle archive | 700 ms each |
-| Settled-session deletion with full retained ciphertext authentication | 1,000 ms |
+| Create, draft save, ordinary/held Send, inline rename, idle archive | 500 ms each |
+| Settled-session deletion with full retained ciphertext authentication | 700 ms |
 | Initial opening window | 1,500 ms |
 | Authenticated cold startup/reopen, including issue-heavy state | 3,000 ms |
+
+Routine actions were lowered from 700 ms and deletion from 1,000 ms in December
+2026. On a developer Mac the slowest samples were 235 ms and 158 ms; over seven
+runs on shared CI runners they were 548 ms and 669 ms. Startup keeps its
+ceiling, because those runners take 2.4 to 3.9 seconds.
 
 A separate component budget keeps a later projection over 20,000 retained
 operation revisions under 100 ms
@@ -1278,7 +1283,8 @@ retained history (moguri-dev/moguri-sdk#5). Since D78 the acknowledgement drops
 only the forgotten scopes from memory, and the authenticated reread runs
 afterwards in 500-row batches. With the same 25,000-revision fixture, deletion
 takes 143 to 168 ms and the largest event-loop delay is 209 ms, with no full
-reread on the acknowledgement path. The 1,000 ms budget is unchanged.
+reread on the acknowledgement path. The 1,000 ms budget stayed unchanged then,
+and is now 700 ms.
 
 ## Cache-first desktop opening
 

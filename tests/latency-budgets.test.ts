@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertLatencyBudget, assertOperationLatency, latencyBudgetMode } from "./fixtures/latency-budgets.ts";
 
-test("each routine operation fails above 700 ms rather than passing on an average", () => {
+test("each routine operation fails above 500 ms rather than passing on an average", () => {
   for (const operation of ["session.create", "draft.save", "message.send", "session.organize", "session.archive"]) {
-    assert.doesNotThrow(() => assertOperationLatency(operation, 700, "enforce"));
-    assert.throws(() => assertOperationLatency(operation, 700.001, "enforce"), new RegExp(`${operation}.*700`));
+    assert.doesNotThrow(() => assertOperationLatency(operation, 500, "enforce"));
+    assert.throws(() => assertOperationLatency(operation, 500.001, "enforce"), new RegExp(`${operation}.*500`));
   }
 });
 
 test("authenticated deletion and cold startup have explicit separate ceilings", () => {
-  for (const [operation, limit] of [["session.delete", 1000], ["startup.window", 1500], ["startup.ready", 3000]] as const) {
+  for (const [operation, limit] of [["session.delete", 700], ["startup.window", 1500], ["startup.ready", 3000]] as const) {
     assert.doesNotThrow(() => assertOperationLatency(operation, limit, "enforce"));
     assert.throws(() => assertOperationLatency(operation, limit + 0.001, "enforce"), new RegExp(`${operation}.*${limit}`));
   }
@@ -31,7 +31,7 @@ test("CI modes skip or report a miss without failing, while invalid observations
   const report = process.env.MOGURI_LATENCY_REPORT;
   delete process.env.MOGURI_LATENCY_REPORT;
   try {
-    for (const mode of ["report", "skip"] as const) assert.doesNotThrow(() => assertOperationLatency("session.delete", 1000.001, mode));
+    for (const mode of ["report", "skip"] as const) assert.doesNotThrow(() => assertOperationLatency("session.delete", 700.001, mode));
   } finally { if (report !== undefined) process.env.MOGURI_LATENCY_REPORT = report; }
   for (const mode of ["report", "skip"] as const) {
     assert.throws(() => assertLatencyBudget("generated component", Number.NaN, 50, mode), /finite and nonnegative/);

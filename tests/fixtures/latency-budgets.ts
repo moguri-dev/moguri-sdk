@@ -3,12 +3,12 @@ import { appendFileSync } from "node:fs";
 
 export const LATENCY_SAMPLES = 3;
 export const OPERATION_LATENCY_MS = {
-  "session.create": 700,
-  "draft.save": 700,
-  "message.send": 700,
-  "session.organize": 700,
-  "session.archive": 700,
-  "session.delete": 1000,
+  "session.create": 500,
+  "draft.save": 500,
+  "message.send": 500,
+  "session.organize": 500,
+  "session.archive": 500,
+  "session.delete": 700,
   "attachment.visible": 100,
   "attachment.finished": 500,
   "attachment.document": 1500,
