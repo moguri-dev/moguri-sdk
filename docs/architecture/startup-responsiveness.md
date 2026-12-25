@@ -74,6 +74,20 @@ only; `VACUUM` rewrites the file without the freed pages.
 - The remaining unattended writes are the 4-hour SendBox/update checks, a few
   small records per check.
 
+## Global records and the profile catalog
+
+Every snapshot reads the global budget from the profile catalog. That read used
+to decrypt all global events, including phone command and update records, each
+time. The cost grows with global records, not with chat history. On a generated store with 62,906 chat events:
+
+| Global records | Service ready before | Service ready now |
+| --- | --- | --- |
+| 0 | 2.1 s | 1.8 s |
+| 1,060 | 24.8 s | 1.8 s |
+
+`tests/profile-catalog-reads.test.ts` counts decrypted global events, so it does
+not depend on machine speed. See D123 in `decisions.md`.
+
 ## Simplified opening and classifier-owned Kupo thinking
 
 The opening surface has no drafting controls. It displays the flight game,

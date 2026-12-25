@@ -89,7 +89,7 @@ export class TerminalManager {
     if (attached) void Promise.resolve(attached.channel.detach()).catch(() => console.error("Terminal owner transport detach remains unconfirmed."));
     this.attached.delete(owner.id);
     const current = this.owner(owner.id);
-    this.host.ownerChanged({ ...current, status: "unconfirmed", updatedAt: new Date().toISOString(), diagnostic });
+    if (current.status !== "unconfirmed" || current.diagnostic !== diagnostic) this.host.ownerChanged({ ...current, status: "unconfirmed", updatedAt: new Date().toISOString(), diagnostic });
     for (const terminal of this.snapshot().terminals.filter((terminal) => terminal.ownerId === owner.id && !["closed", "failed", "acknowledged"].includes(terminal.status))) {
       this.host.changed({ ...terminal, status: "unconfirmed", diagnostic: `${diagnostic} Reconcile only the existing owner; no shell or input was replayed.` });
     }
@@ -110,11 +110,18 @@ export class TerminalManager {
     }
     entry.timer = setTimeout(() => {
       entry.timer = undefined; entry.attempts++;
-      if (this.closing) return;
-      void this.reconcileOwner(id).catch((error: unknown) =>
+      void this.retryReconcile(owner).catch((error: unknown) =>
         console.error("Automatic terminal owner reconcile failed:", error instanceof MoguriError ? error.code : "terminal_reconcile"));
     }, Math.min(baseMs * 2 ** entry.attempts, maxMs));
     entry.timer.unref();
+  }
+  private async retryReconcile(owner: TerminalOwner): Promise<void> {
+    if (this.closing) return;
+    if (await brokerGone(owner)) {
+      console.error("Terminal owner is not reconciled automatically: its process has exited. Inspect and acknowledge its terminals; no shell or input was replayed.");
+      return;
+    }
+    if (!this.closing) await this.reconcileOwner(owner.id);
   }
   private resetAutoReconcile(id?: string): void {
     for (const [key, entry] of this.autoReconcile) {

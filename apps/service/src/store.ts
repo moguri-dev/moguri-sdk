@@ -1975,6 +1975,12 @@ export class EventStore {
       AND json_extract(data,'$.profile_id')=? AND seq>? ORDER BY seq`).iterate(...types, this.profileId, after);
     return this.decodeEvents(rows, false);
   }
+  /** The sequence of this profile's newest event, or 0, without decrypting any. */
+  lastSequence(): number {
+    const value = Number(this.db.prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM events WHERE json_extract(data,'$.profile_id')=?").get(this.profileId)?.seq);
+    if (!Number.isSafeInteger(value) || value < 0) throw new MoguriError("store_revision", "The newest retained sequence is unavailable. No cached source was substituted.", 409);
+    return value;
+  }
   globalBudgetSequence(): number {
     const value = Number(this.db.prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM events WHERE json_extract(data,'$.event_type') IN ('budget.recorded','budget.plan_recorded')").get()?.seq ?? 0);
     if (!Number.isSafeInteger(value) || value < 0) throw new MoguriError("budget_sequence", "Global accounting sequence is invalid. No cached or free capacity was substituted.", 409);

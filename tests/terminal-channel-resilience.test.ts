@@ -1,5 +1,7 @@
 import { ciTime } from "./fixtures/time-scale.ts";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
@@ -22,8 +24,8 @@ async function until(predicate: () => boolean, ms = ciTime(5000)) {
   const end = Date.now() + ms;
   while (!predicate()) { if (Date.now() > end) throw new Error("Generated condition was not reached."); await delay(5); }
 }
-function generatedOwner(directory: string, pid = process.pid): LocalTerminalOwner {
-  const id = randomUUID(), now = new Date().toISOString();
+function generatedOwner(directory: string, pid = process.pid, id: string = randomUUID()): LocalTerminalOwner {
+  const now = new Date().toISOString();
   return { id, profileId: PROFILE, protocol: 1, buildDigest: "a".repeat(64), scopeDigest: terminalOwnerScope({ id, profileId: PROFILE }), directory,
     endpoint: localEndpoint(directory, "control.sock"), pid, status: "running", cleanup: "retained", createdAt: now, updatedAt: now, diagnostic: null };
 }
@@ -185,23 +187,31 @@ test("a dropped broker connection still reports the owner lost", timeout, async 
   } finally { channel.detach(); await broker.close(); }
 });
 
-function managerFixture(options: { attempts?: number } = {}) {
-  const owner = generatedOwner("/private/generated/mo-abcdef", 4242);
+/** A generated process that names the owner in its arguments, as a real broker does, so its owner is not taken for a dead one. */
+async function generatedBroker(t: TestContext) {
+  const id = randomUUID(), child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", id], { stdio: "ignore", windowsHide: true });
+  await once(child, "spawn");
+  const stop = async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, "exit"); child.kill("SIGKILL"); await exited; } };
+  t.after(stop); return { id, pid: child.pid!, stop };
+}
+function managerFixture(broker: { id: string; pid: number }, options: { attempts?: number } = {}) {
+  const owner = generatedOwner("/private/generated/mo-abcdef", broker.pid, broker.id);
   const binding = { profileId: PROFILE, sessionId: "generated-session", projectId: "generated-project", workspaceId: null, root: "/private/generated/root",
     env: "Local" as const, device: "1", inode: "2", digest: "c".repeat(64) };
   const terminal: TerminalState = { id: randomUUID(), sessionId: binding.sessionId, projectId: binding.projectId, workspaceId: null, title: "Terminal", pid: 4343,
     cols: 80, rows: 24, status: "running", diagnostic: null, env: "Local", binding, ownerId: owner.id, commandId: randomUUID(), commandDigest: "d".repeat(64), launchDigest: "e".repeat(64) };
+  let ownerSaves = 0;
   let snapshot = { profileId: PROFILE, terminalOwners: [owner as TerminalOwner], terminals: [terminal] } as unknown as Snapshot;
   const host = {
     snapshot: () => snapshot,
     changed: (next: TerminalState) => { snapshot = { ...snapshot, terminals: snapshot.terminals.map((entry) => entry.id === next.id ? next : entry) }; },
-    ownerChanged: (next: TerminalOwner) => { snapshot = { ...snapshot, terminalOwners: snapshot.terminalOwners.map((entry) => entry.id === next.id ? next : entry) }; },
+    ownerChanged: (next: TerminalOwner) => { ownerSaves++; snapshot = { ...snapshot, terminalOwners: snapshot.terminalOwners.map((entry) => entry.id === next.id ? next : entry) }; },
     inputAllowed: () => {},
   };
   const vault = { read: async () => randomBytes(32).toString("base64"), write: async () => {}, remove: async () => {} } as unknown as SecretVault;
   const manager = new TerminalManager(host, { vault, autoReconcile: { attempts: options.attempts ?? 5, baseMs: 10, maxMs: 40 } });
   const info: TerminalOwnerInfo = { owner, terminalIds: [terminal.id], nodeVersion: process.version };
-  return { manager, owner, terminal, info, state: () => snapshot.terminals[0]!, ownerState: () => snapshot.terminalOwners[0]! };
+  return { manager, owner, terminal, info, state: () => snapshot.terminals[0]!, ownerState: () => snapshot.terminalOwners[0]!, ownerSaves: () => ownerSaves };
 }
 
 test("an unexpectedly lost Local channel auto-reconciles the same owner back to running with the same PID and no input replay", timeout, async (t) => {
@@ -215,7 +225,8 @@ test("an unexpectedly lost Local channel auto-reconciles the same owner back to 
     },
     inspectOwner: async () => fixture.info, detach: () => {}, retire: () => {},
   };
-  fixture = managerFixture();
+  const broker = await generatedBroker(t);
+  fixture = managerFixture(broker);
   t.mock.method(TerminalChannel, "connect", async (_owner: unknown, _key: unknown, _client: unknown, lost: (diagnostic: string) => void) => {
     lostCallbacks.push(lost); return { channel, info: fixture.info };
   });
@@ -226,7 +237,7 @@ test("an unexpectedly lost Local channel auto-reconciles the same owner back to 
   assert.equal(fixture.ownerState().status, "unconfirmed");
   await until(() => fixture.state().status === "running" && lostCallbacks.length === 2);
   assert.equal(fixture.state().pid, 4343);
-  assert.equal(fixture.ownerState().pid, 4242);
+  assert.equal(fixture.ownerState().pid, broker.pid);
   assert.deepEqual(requests, ["inspect", "inspect"], "reconciliation only inspected; no open/input was sent");
   fixture.manager.beginClose();
 });
@@ -238,7 +249,7 @@ test("automatic reconcile is bounded, resets on success and never runs during sh
     request: async () => ({ terminal: { ...fixture.terminal, status: "running", diagnostic: null }, launchDigest: fixture.terminal.launchDigest }),
     inspectOwner: async () => fixture.info, detach: () => {}, retire: () => {},
   };
-  fixture = managerFixture({ attempts: 2 });
+  fixture = managerFixture(await generatedBroker(t), { attempts: 2 });
   t.mock.method(TerminalChannel, "connect", async (_owner: unknown, _key: unknown, _client: unknown, lost: (diagnostic: string) => void) => {
     connects++; lostCallbacks.push(lost);
     if (failing) throw Object.assign(new Error("Generated refused endpoint."), { code: "ECONNREFUSED" });
@@ -262,4 +273,23 @@ test("automatic reconcile is bounded, resets on success and never runs during sh
   await delay(ciTime(100));
   assert.equal(connects, 5, "no reconcile is attempted while the controller is closing");
   assert.equal(fixture.state().status, "unconfirmed");
+});
+
+test("a console whose broker process has exited is checked once, not retried, and saves its unchanged state once", timeout, async (t) => {
+  const broker = await generatedBroker(t), fixture = managerFixture(broker, { attempts: 5 });
+  let connects = 0;
+  t.mock.method(TerminalChannel, "connect", async () => { connects++; throw Object.assign(new Error("Generated refused endpoint."), { code: "ECONNREFUSED" }); });
+  const errors = t.mock.method(console, "error", () => {});
+  await broker.stop();
+  await fixture.manager.reconcileOwner(fixture.owner.id);
+  await until(() => errors.mock.calls.some((call) => String(call.arguments[0]).includes("process has exited")));
+  await delay(ciTime(100));
+  assert.equal(connects, 1, "nothing can answer for an exited broker");
+  assert.equal(fixture.ownerState().status, "unconfirmed", "the record stays for the user to inspect");
+  assert.equal(fixture.state().status, "unconfirmed");
+  assert.equal(fixture.ownerSaves(), 1);
+  await fixture.manager.reconcileOwner(fixture.owner.id);
+  assert.equal(connects, 2, "an explicit reconcile still looks again");
+  assert.equal(fixture.ownerSaves(), 1, "the same result is not saved again");
+  fixture.manager.beginClose();
 });
