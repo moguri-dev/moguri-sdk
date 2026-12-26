@@ -1373,8 +1373,8 @@ doesn't exist offers no skills instead of failing the combined catalog.
 re-reads one source skill and installs those exact bytes disabled in a project
 or, with `null`, every project. `tools.toolsets()` returns the built-in tools
 grouped into toolsets plus the foundational scripts; listing grants nothing.
-`artifacts.library(projectId | null)` returns metadata of build outputs and
-agent-written files with their linked session. `suggestions.preview` results
+`artifacts.library(projectId | null)` returns metadata of the build outputs and
+agent-written files that existing sessions made, each with its session. `suggestions.preview` results
 include `tools`, repeated requests a script could handle. Contract:
 [skills, tools and artifacts](architecture/skills-tools-artifacts.md).
 
