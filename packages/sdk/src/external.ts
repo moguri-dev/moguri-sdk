@@ -35,7 +35,7 @@ export async function executeExternalCommand(sdk: MoguriSdk, argument: string): 
     if (!settings) throw new ClientError("settings_unavailable", "Reconnect this profile before changing this setting.");
     await sdk.settings.update({ ...settings.values, externalSessions: { ...settings.values.externalSessions, enabled: action === "on" } }, settings.revision);
     return action === "on" ? "Moguri now watches Claude Code sessions started outside it. Use /external hook install for live activity and approvals." :
-      "External sessions are off. Nothing is listed and no hook call is answered. The hook stays in your Claude Code settings until you run /external hook remove.";
+      "External sessions are off. Moguri's hook was taken out of your Claude Code settings; /external hook status says so if it could not be.";
   }
   if (action === "refresh" && !target) { await sdk.external.refresh(); return externalSummary(sdk.getState().snapshot?.external, true); }
   if (action === "hook") {

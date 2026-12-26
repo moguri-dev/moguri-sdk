@@ -81,6 +81,7 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
+| `external.approval.respond`, `external.note.queue`, `external.note.withdraw`, `external.prompt.send`, `external.stop` | Only their own fields (protocol 143, D127). See "External sessions". |
 
 Everything else is refused, including every other settings write, the settings file's export and
 import, permissions, policy, credentials, provider login, autonomy changes
@@ -365,3 +366,37 @@ Messages are encrypted with `aes128gcm` (RFC 8291), signed with VAPID
 the push services of Chrome, Firefox, Safari and Edge are contacted, over HTTPS.
 A subscription the browser dropped (404/410) is forgotten. Revoking a phone
 drops its subscription. A shown Web Push notification cannot be withdrawn.
+
+## External sessions (protocol 143, D127)
+
+A phone can watch and steer the Claude Code sessions Moguri did not start
+([contract](external-sessions.md)). They are in the snapshot as
+`snapshot.external` (`sessions`, `approvals`, `actions`, `hooks`, `watch`).
+The snapshot and the events never hold the hook listener's token.
+
+| Command | Fields | What it does |
+|---|---|---|
+| `external.approval.respond` | `requestId`, `allow` | Answers one waiting permission request. Refused once it was answered, expired, or Claude Code stopped waiting. |
+| `external.note.queue` | `id`, `text` | Queues a note Claude reads at its next stop or prompt. |
+| `external.note.withdraw` | `noteId` | Takes a waiting note back. |
+| `external.prompt.send` | `id`, `text` | Continues a Claude Code background session. A terminal session refuses it with the reason. |
+| `external.stop` | `id` | Stops a Claude Code background session. |
+
+Any other field is refused (`phone_scope`). So are `external.hooks.install`,
+`external.hooks.remove`, `external.refresh` and `external.adopt`: changing a
+file on the computer and creating a chat with repository access stay on the
+computer. `externalSessionActions(session, { ..., phone: true })` gives a
+client the same answers before it sends anything.
+
+Reads: `external.status`, `external.activity { id, limit? }` and
+`external.transcript { id, limit? }`. `external.hooks.preview` is refused: its
+diff holds the listener's token.
+
+A waiting request raises a `needs-input` notification with the ID
+`external:<requestId>`, `sessionId: null` and `externalSessionId`. Its title
+(the session's name) and body (the tool and one bounded preview) are present
+only while `notifications.previewContent` is on. An answer or an expiry
+dismisses it.
+
+The mobile client's `src/gateway/scope.ts` must list the same five commands and
+three reads.

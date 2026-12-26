@@ -1,10 +1,12 @@
 # External sessions: watch and steer agents started outside Moguri
 
-**Status: design accepted on 2026-12-26, not implemented yet.** Tracks
-[moguri-dev/moguri#176](https://github.com/moguri-dev/moguri/issues/176). Its
-decision is recorded in `decisions.md` with the first phase that ships, because
-D36 covers only harness processes that Moguri starts and owns. Nothing here
-changes current behavior.
+**Status: implemented in the SDK and service with protocol 143 (D127), all
+four phases.** Tracks
+[moguri-dev/moguri#176](https://github.com/moguri-dev/moguri/issues/176). The
+desktop app, the TUI and the phone client still need their views. Where the
+design below and [Implementation status](#implementation-status) disagree, the
+status section is what the code does: Claude Code's documentation settled a
+few points differently from the design.
 
 Scope of this document: Claude Code sessions started in a terminal or as Claude
 Code background sessions, seen and steered from the desktop, the TUI and a
@@ -294,3 +296,108 @@ user settings file: the tests use a temporary home.
    sessions. It cannot install the hook or take a session over.
 4. Activity is stored as bounded summaries. The transcript is read from Claude
    Code's file on demand and never copied.
+
+## Implementation status
+
+Built against Claude Code 2.1.334 and https://code.claude.com/docs on
+2026-12-26. No test starts Claude Code or touches the real `~/.claude`: they
+use a generated `claude` and a temporary home.
+
+### What is implemented
+
+| Phase | State | Where |
+|---|---|---|
+| Watch | Done | `packages/protocol/src/external-sessions.ts`, `apps/service/src/external-sessions.ts`, `apps/service/src/external-hooks.ts` |
+| Approvals | Done | `requestApproval`, `respond` and `expire` in `apps/service/src/external-sessions.ts` |
+| Steering | Done for notes; prompt and stop for background sessions only | `deliver`, `act`, `sendPrompt`, `stopSession` |
+| Take over | Done, not run against a real Claude Code | `adoptExternal` in `apps/service/src/controller.ts`, `forkFrom` in the Claude Agent worker |
+| Phone scope | Done in the SDK | `PHONE_EXTERNAL_COMMAND_TYPES`, `phoneExternalViolation`, [phone gateway](phone-gateway.md#external-sessions-protocol-143-d127) |
+| Clients | Not done | Desktop view, TUI `/external` wiring, phone client scope and view |
+
+Names: [SDK](../sdk.md#external-claude-code-sessions-protocol-143-d127).
+
+### Where Claude Code's documentation changed the design
+
+- **The hook cannot be conditioned on an environment variable.** A hook's `if`
+  takes permission rule syntax only. Moguri's own runs are told apart another
+  way: the `http` hook sends the header `X-Managed-By-Moguri: $MANAGED_BY_MOGURI`
+  with `allowedEnvVars: ["MANAGED_BY_MOGURI"]`, the Claude Agent harness sets
+  that variable to `1`, and the listener drops a call whose header is `1` or
+  whose session id Moguri bound. So the hook does fire for Moguri's own turns
+  and costs them one local request each. The variable is not named
+  `MOGURI_HARNESS` because no `MOGURI_*` variable reaches a harness.
+- **A prompt goes through `claude --resume <id> --bg "<prompt>"`,** not
+  `claude --resume <id> "prompt"`. Without a terminal the documented plain form
+  sends nothing and exits with status 1. `--bg` continues a background session
+  under the same id, or starts a copy and prints a `note:` line; Moguri records
+  that as `copied`.
+- **`claude agents --json --all`** is what the watcher runs, so finished
+  background sessions keep their final state. `stopped` is a state of its own.
+- **`PermissionRequest` carries no request id** (as the design assumed) and no
+  `tool_use_id`. Moguri's id names the one open hook call.
+- **A fork is named by Claude Code.** `--session-id` together with
+  `--fork-session` is not documented, so the first turn of a taken-over chat
+  starts with `--resume <id> --fork-session` and Moguri binds the id Claude
+  Code reports.
+
+### What is not possible, and what the code does instead
+
+- **A prompt or a stop for a session running in a terminal.** Claude Code
+  documents no way in. `externalSessionActions` says so and the commands are
+  refused with the same words. A note still works: Claude reads it at its next
+  stop.
+- **Knowing that the terminal already answered.** Claude Code does not tell a
+  pending hook that its request was answered elsewhere, other than by closing
+  the connection. When it closes, the request expires as `closed`. Whether the
+  terminal dialog is shown while the hook is pending is not documented, so
+  with nobody connected to Moguri a request is not held at all.
+- **Reading an organization's MDM or server-managed policy.** Only the
+  file-based managed settings are checked before an install
+  (`allowManagedHooksOnly`, `disableAllHooks`, `allowedHttpHookUrls`).
+- **A version table.** There is no check of the Claude Code version at start.
+  Each part turns itself off by what it sees: a listing that is not a JSON
+  list, a transcript with no readable line, a command that exits non-zero.
+  The reason is in `external.status` and in the command's error.
+- **Editing the settings file without changing its layout.** A file written by
+  a standard JSON tool keeps every byte outside Moguri's entries. A file with
+  hand-made layout (inline objects, comments are refused) is rewritten with its
+  own indentation and a warning in the preview; every key and value is kept.
+  Removing the hook from a file nobody touched since restores its exact
+  earlier bytes.
+
+### Not verified by running
+
+No real Claude Code session was started, so these rest on the documentation
+alone: that an unset variable listed in `allowedEnvVars` becomes an empty
+header value, the deny answer of `PermissionRequest`
+(`decision: { behavior: "deny", message }`, taken from the field table), the
+`session_id: ""` of the first stream-json user message of a forked session,
+and that `--resume <id> --fork-session` finds a session from another folder.
+
+### How the listener keeps others out
+
+- **A web page.** The listener answers only `POST` to
+  `/v1/external/hooks/<Event>` with `Content-Type: application/json`, the exact
+  `Host: 127.0.0.1:<port>`, and the bearer token. Any `Origin` or
+  `Sec-Fetch-Site` header is refused, there is no CORS answer and no
+  `OPTIONS`, so a page cannot send the token header across origins, and a DNS
+  rebinding name fails the Host check. Above all, no route on the listener
+  answers an approval.
+- **Another user's process.** It can reach the loopback port but needs the
+  token, which is in the user's own Claude Code settings (a warning is shown
+  when that file is readable by others) and in a `0600` file in Moguri's state
+  folder. With the token it could post made-up activity or a made-up request.
+  It still cannot approve anything: an answer is accepted only through the
+  authenticated service API or a paired phone, and is written to the
+  connection that asked.
+- **The token itself** opens nothing else: the service API and the phone
+  gateway refuse it.
+
+### Known limits
+
+- One fixed port per computer account: a second profile that installs the hook
+  gets "port taken" and no live events until it uses another `hookPort`.
+- Phones count as connected clients for the fast poll and for holding
+  approvals only while their event socket is open.
+- Activity is kept as events (at most 600 a minute), so a very busy external
+  session grows the store like a busy Moguri session.

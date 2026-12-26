@@ -59,7 +59,7 @@ const post = (port: number, token: string, payload: Record<string, unknown>) => 
     const chunks: Buffer[] = [];
     response.on("data", (chunk: Buffer) => chunks.push(chunk)).on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
   });
-  call.on("error", () => resolve({ status: 0, body: "" })); call.end(body);
+  call.on("error", reject); call.end(body);
 });
 
 test("the SDK, the slash command and a paired phone drive external sessions through the service", async () => {

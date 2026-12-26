@@ -420,20 +420,44 @@ test("a taken port is reported and no other port is tried", async () => {
   const blocker = createServer();
   try {
     fixture.runtime.start();
-    const port = await fixture.installed();
-    assert.equal((await status(fixture)).listener.state, "listening");
-    await fixture.configure({ enabled: false });
-    assert.equal((await status(fixture)).listener.state, "off");
-    await assert.rejects(fixture.hook(port, "Stop", { session_id: NATIVE.terminal }), "with the feature off nothing listens");
+    const port = await freePort();
     await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
-    await fixture.configure({ enabled: true });
+    await fixture.configure({ enabled: true, hookPort: port });
+    const shown = await preview(fixture, "install");
+    await fixture.runtime.execute({ type: "external.hooks.install", expectedDigest: shown.digest, acknowledge: true }, fixture.finish);
     const listener = (await status(fixture)).listener;
     assert.equal(listener.state, "port-taken"); assert.equal(listener.port, port);
     assert.match(listener.diagnostic ?? "", new RegExp(`Port ${port} on this computer is already in use.*no other port was tried`));
     await new Promise<void>((resolve) => blocker.close(() => resolve()));
     await fixture.runtime.sync();
     assert.equal((await status(fixture)).listener.state, "listening", "the listener comes back once the port is free");
+    assert.equal((await fixture.hook(port, "Stop", { session_id: NATIVE.terminal })).status, 200);
   } finally { if (blocker.listening) blocker.close(); await fixture.close(); }
+});
+
+test("turning the feature off takes the hook out again, and leaves entries someone changed", async () => {
+  const fixture = await externalFixture();
+  try {
+    await writeFile(fixture.settingsPath, USER_SETTINGS, { mode: 0o600 });
+    fixture.runtime.start();
+    const port = await fixture.installed(), token = await fixture.token();
+    await fixture.configure({ enabled: false });
+    assert.equal(await readFile(fixture.settingsPath, "utf8"), USER_SETTINGS, "the file is back to its exact earlier bytes");
+    assert.deepEqual([fixture.external().hooks?.installed, (await status(fixture)).listener.state, (await status(fixture)).listener.diagnostic], [false, "off", null]);
+    assert.deepEqual(await readdir(fixture.stateDir), []);
+    await assert.rejects(fixture.hook(port, "Stop", { session_id: NATIVE.terminal }, { authorization: `Bearer ${token}` }), "with the feature off nothing listens");
+
+    const again = await fixture.installed();
+    const changed = JSON.parse(await readFile(fixture.settingsPath, "utf8")) as { hooks: Record<string, { hooks: { timeout?: number }[] }[]> };
+    changed.hooks.Stop!.at(-1)!.hooks[0]!.timeout = 99;
+    const text = JSON.stringify(changed, null, 2);
+    await writeFile(fixture.settingsPath, text);
+    await fixture.configure({ enabled: false });
+    assert.equal(await readFile(fixture.settingsPath, "utf8"), text, "a file with a changed entry is left alone");
+    const left = await status(fixture);
+    assert.equal(fixture.external().hooks?.installed, true);
+    assert.match(left.listener.diagnostic ?? "", new RegExp(`External sessions are off, but Moguri's hook is still in .*settings\\.json: these entries were changed after Moguri wrote them: Stop: http://127\\.0\\.0\\.1:${again}`));
+  } finally { await fixture.close(); }
 });
 
 test("a transcript is read on demand from Claude Code's own folder and never stored", async () => {

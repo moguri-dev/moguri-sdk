@@ -161,6 +161,7 @@ export class ExternalSessions {
       this.timer = null; this.failures = 0;
       await this.stopListening();
       this.disabled();
+      await this.removeWhenOff();
       return;
     }
     await this.listen();
@@ -416,6 +417,25 @@ export class ExternalSessions {
     return finish([{ event_type: "external.approval_answered", profile_id: this.host.snapshot().profileId, payload: { requestId: command.requestId, allow: command.allow, actor: "user", at: this.iso() } }]);
   }
 
+  /**
+   * Turning the feature off takes out exactly what the install put in. Entries someone changed are left alone and reported; Claude
+   * Code then finds nobody at the listener's address and carries on.
+   */
+  private async removeWhenOff(): Promise<void> {
+    if (this.closed || !this.state().hooks?.installed) return;
+    const path = this.location().settingsPath;
+    try {
+      const { plan, file, port } = await this.plan("remove");
+      if (plan.edited.length) throw new MoguriError("external_hooks_edited", `these entries were changed after Moguri wrote them: ${plan.edited.join("; ")}.`, 409);
+      if (plan.after !== plan.before) await writeClaudeSettings(file, plan.after);
+      await removeHookBackup(this.stateDir); await removeHookToken(this.stateDir);
+      this.commit([this.hooksEvent(false, port, null, digest(plan.after ?? ""))]);
+    } catch (error) {
+      const diagnostic = `External sessions are off, but Moguri's hook is still in ${path}: ${error instanceof Error ? error.message : "unknown error"} Remove those entries yourself. Until then Claude Code's hook calls find nobody and are skipped.`;
+      this.listener = { ...this.listener, diagnostic };
+      console.error(diagnostic);
+    }
+  }
   /** Hands the session its waiting notes, oldest first, as far as they fit in what Claude Code accepts from one hook. */
   private deliver(externalSessionId: string, via: "stop" | "prompt"): string | null {
     const notes = this.state().sessions.find((session) => session.id === externalSessionId)?.notes ?? [], taken: typeof notes = [];
