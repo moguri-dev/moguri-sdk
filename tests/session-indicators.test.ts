@@ -504,6 +504,37 @@ test("unverified PR responses retain explicit diagnostics, never guess draft/mer
   } finally { value.observer.close(); await fixture.close(); }
 });
 
+test("a GitHub write made in Moguri re-reads the project's PRs at once, and a failed read keeps the last state GitHub reported", async (t) => {
+  const fixture = await setupFixture(), errors = t.mock.method(console, "error", () => {});
+  let merged = false, failing = false, reads = 0;
+  const { session, writes, observer } = harness(fixture, { fetch: async () => {
+    reads++;
+    return failing ? new Response(null, { status: 500 }) : Response.json(response(7, false, merged));
+  } });
+  const wrote = () => observer.changed([{ event_type: "github.operation_recorded", session_id: session.id,
+    payload: { operation: { status: "completed", projectId: session.projectId, originSessionId: session.id } } } as StoredEvent]);
+  session.prUrl = url(); observer.start();
+  try {
+    await waitFor(() => writes.length === 1);
+    assert.equal(session.prObservation?.pullRequest.state, "open");
+    const fresh = reads;
+    observer.changed([{ event_type: "turn.finished", session_id: session.id } as StoredEvent]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(reads, fresh, "a PR read moments ago is not read again by an ordinary event");
+    failing = true; wrote();
+    await waitFor(() => session.prObservation?.pullRequest.diagnostic);
+    assert.equal(session.prObservation?.pullRequest.state, "open", "the last reported state stays next to the diagnostic");
+    assert.equal(session.prObservation?.pullRequest.readyToMerge, undefined, "an unverified PR is never ready to merge");
+    assert.equal(errors.mock.callCount(), 1);
+    failing = false; merged = true; wrote();
+    await waitFor(() => session.prObservation?.pullRequest.state === "merged");
+    assert.equal(session.prObservation?.pullRequest.diagnostic, null, "the write is seen without waiting out the failure backoff");
+    const settled = reads; wrote();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(reads, settled, "a verified merge is final and is not read again");
+  } finally { observer.close(); await fixture.close(); }
+});
+
 test("malformed legacy links and failed metadata commits cannot create immediate retry loops", async (t) => {
   const fixture = await setupFixture(), errors = t.mock.method(console, "error", () => {});
   const invalid = harness(fixture, {}, 5);
