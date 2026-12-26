@@ -51,6 +51,17 @@ const PHONE_LIFECYCLE_FIELDS = {
 export const PHONE_LIFECYCLE_COMMAND_TYPES = Object.keys(PHONE_LIFECYCLE_FIELDS) as (keyof typeof PHONE_LIFECYCLE_FIELDS)[];
 
 /**
+ * Protocol 141 (D125): dismissing an interruption, a chat's own continue-at-reset choice and starring a model. None of them changes
+ * a permission, a default or what a model may do.
+ */
+const PHONE_CHOICE_FIELDS = {
+  "session.interruption.dismiss": ["sessionId"],
+  "session.limit.continue_at_reset": ["sessionId", "automatic"],
+  "models.favorite.set": ["modelId", "favorite", "expectedRevision"],
+} as const satisfies Record<string, readonly string[]>;
+export const PHONE_CHOICE_COMMAND_TYPES = Object.keys(PHONE_CHOICE_FIELDS) as (keyof typeof PHONE_CHOICE_FIELDS)[];
+
+/**
  * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
  * `approval.respond` with `remember`, `queue.add` with `client`, prompt text `phoneSlashViolation` refuses, and `session.create`
  * with anything beyond `projectId`, the `overrides` of `phoneOverridesViolation` and, for a free chat, `reference: "moguri"`
@@ -61,6 +72,7 @@ export const PHONE_COMMAND_TYPES = [
   "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
   "terminal.open", "terminal.close",
   ...PHONE_LIFECYCLE_COMMAND_TYPES,
+  ...PHONE_CHOICE_COMMAND_TYPES,
   ...PHONE_SESSION_COMMAND_TYPES,
   ...PHONE_PANE_COMMAND_TYPES,
 ] as const;
@@ -127,6 +139,10 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   if (lifecycle) {
     if (Object.keys(command).some((key) => key !== "type" && !lifecycle.includes(key))) return "A paired phone can archive, restore, delete or continue a session, but cannot change how that is done.";
     if (command.type === "session.delete" && command.confirm !== true) return "A paired phone deletes a session only after you confirm it.";
+  }
+  const choice = (PHONE_CHOICE_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
+  if (choice && Object.keys(command).some((key) => key !== "type" && !choice.includes(key))) {
+    return "A paired phone can dismiss an interruption, choose whether a chat continues when its limit resets and star a model, but cannot add other fields.";
   }
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
   return phonePaneCommandViolation(command);

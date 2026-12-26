@@ -74,11 +74,13 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
 | `session.archive`, `session.restore`, `session.continue` | As on the computer (protocol 140, D124). An archived session stays in the phone's snapshot, so it can be restored. `session.continue` resumes a chat that a usage limit or a restart interrupted. Any field the computer's own dialogs do not send is refused. |
 | `session.delete` | Needs `confirm: true` and the session's exact `expectedRevision`, so a client asks first (protocol 140, D124). `children` and `confirmRunning` as on the computer. `skipCleanup` is refused: a phone never skips the project's cleanup script. |
+| `session.interruption.dismiss`, `session.limit.continue_at_reset` | As on the computer (protocol 141, D125): forget an interruption, or save the chat's own choice to continue when its usage limit resets (`automatic`). Any other field is refused. |
+| `models.favorite.set` | Star or unstar one model ID at the settings' exact `expectedRevision` (protocol 141, D125). It is the only settings write a phone may send: a star changes no permission, no default and no model's availability. Any other field is refused. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
 
-Everything else is refused, including settings, the settings file's export and
+Everything else is refused, including every other settings write, the settings file's export and
 import, permissions, policy, credentials, provider login, autonomy changes
 (`session.autonomy`, `session.yolo`), the model remembered for new chats,
 `session.resume`, bulk session changes, project removal and `session.repository.creation` (retrying or dismissing a
@@ -101,6 +103,7 @@ A phone may choose these controls for a new session (`session.create`
 |---|---|
 | `modelId` | Must be in `snapshot.provider.models` and offered in the session's Env, else `model_unavailable` or `model_env` (409). A disabled or missing model is never replaced by another one. `null` clears the model. |
 | `modelOptions.thinkingEffort`, `modelOptions.contextWindow`, `preferredThinkingEffort` | Must fit the selected model, else `model_thinking` or `model_context` (400). Choosing another model without an effort keeps the session's preferred effort where the new model supports it. |
+| `ultracode` | Only `true` with a Claude Agent model (`ModelInfo.ultracode`), else `ultracode_model` (409). Protocol 141, D125. |
 | `kupoMode` | Only with the `kupo` model. |
 | `env` | Must be in the profile's allowed-Env policy (`env_denied`, 403) and ready (`env_unavailable`, 409). |
 | `budget` | `{ kind: "unlimited" }`, or `{ kind: "limited", tokens?, usd?, basis: "estimate" }` with at least one limit (`budget_policy`, 409; `budget_limit`, 400). The profile's own budgets still apply on top. |

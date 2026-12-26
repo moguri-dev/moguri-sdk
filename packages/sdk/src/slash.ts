@@ -1,6 +1,6 @@
 import { ClientError } from "../../client/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
-import { attentionSnoozeChoices, AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
+import { attentionSnoozeChoices, AttentionFiltersSchema, claudeAgentUltracode, preferredModelSource, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
 import { workspaceFeatureSlash } from "./workspace-features.ts";
 import { resolveSessionReference } from "./session-ids.ts";
 import { integrationSlash } from "./integration-slash.ts";
@@ -330,6 +330,16 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       await sdk.sessions.modelOptions(session.id, options, session.revision, true);
       return { kind: "ok", message: `Thinking effort set to ${effort === "default" ? "the model default" : effort}. The context window and other controls were preserved.` };
     }
+    case "ultracode": {
+      const choice = command.argument.trim().toLowerCase(), supported = claudeAgentUltracode(session.controls.modelId);
+      const cost = "Claude Code then plans a workflow of many subagents for each substantive task, which uses more of your plan.";
+      if (!choice) return { kind: "text", text: supported ? `Ultracode is ${session.controls.ultracode ? "on" : "off"} for this chat. ${cost} Use /ultracode on or /ultracode off.` :
+        "Ultracode is a Claude Code setting. This chat's model is not a Claude Agent model, so it is off." };
+      if (choice !== "on" && choice !== "off") throw new ClientError("ultracode_input", "Use /ultracode on, /ultracode off, or /ultracode alone to see the current choice.");
+      if (choice === "on" && !supported) throw new ClientError("ultracode_model", "Ultracode is a Claude Code setting, so only a Claude Agent model can use it. Choose a Claude Agent model first; nothing was changed.");
+      await sdk.sessions.ultracode(session.id, choice === "on", session.revision);
+      return { kind: "ok", message: choice === "on" ? `Ultracode is on for this chat from its next turn. ${cost}` : "Ultracode is off for this chat from its next turn." };
+    }
     case "context-window": {
       const model = sdk.getState().snapshot?.provider.models.find((entry) => entry.id === session.controls.modelId);
       if (!model) throw new ClientError("model_context_model", "Choose an available fixed model or automatic Kupo before setting its context window. No model was substituted.");
@@ -472,12 +482,15 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         if (action === "catalogue" && !id) return { kind: "text", text: JSON.stringify(sdk.models.catalogue(), null, 2) };
         if ((action === "enable" || action === "disable") && id && !value) await sdk.models.setEnabled(id, action === "enable");
         else if (action === "provider" && id && (value === "enable" || value === "disable") && !extra.length) await sdk.models.setProviderEnabled(id, value === "enable");
+        else if (action === "offering" && id && (value === "enable" || value === "disable") && !extra.length) await sdk.models.setOfferingEnabled(id, value === "enable");
         else if (action === "source" && id && value && !extra.length) await sdk.models.selectSource(id, value);
-        else throw new ClientError("model_preference_command", "Use /models catalogue, enable API_ID, disable API_ID, provider PROVIDER_ID enable|disable, or source API_ID MODEL_ID. These profile preferences never sign in or start inference.");
+        else throw new ClientError("model_preference_command", "Use /models catalogue, enable API_ID, disable API_ID, provider PROVIDER_ID enable|disable, offering MODEL_ID enable|disable, or source API_ID MODEL_ID (the preferred provider when none is named). These profile preferences never sign in or start inference.");
         return { kind: "ok", message: "Profile model availability saved. Existing session IDs, credentials and model charges were preserved; no inference started." };
       }
       if (command.name === "models" || !command.argument) return client === "cli" ? { kind: "text", text: JSON.stringify(sdk.getState().snapshot!.provider.models, null, 2) } : { kind: "panel", panel: "Models" };
-      const model = sdk.getState().snapshot!.provider.models.find((model) => model.id === command.argument && (!model.environments || model.environments.includes(session.controls.env)));
+      // An offering's own ID names exactly it; an upstream model ID names its preferred source (D125).
+      const provider = sdk.getState().snapshot!.provider, named = preferredModelSource(provider.catalogue, provider.models, command.argument);
+      const model = named && (!named.environments || named.environments.includes(session.controls.env)) ? named : null;
       if (!model) throw new ClientError("model_unavailable", "Choose an exact available model ID for this env. Inspect /models and /kupo status; no provider or policy fallback was used.");
       await sdk.sessions.selectModel(session.id, model.id, session.revision);
       return { kind: "ok", message: model.synthetic ? `Kupo ${sdk.routing.policy()?.workflow === "auto" ? "Automatic" : sdk.routing.policy()?.workflow === "compound" ? "Compound" : "Single"} selected. Actual roles are metered separately; no inference started and no permission changed.` : `${model.name} selected explicitly. Previous model-specific options were cleared; no inference started.` };

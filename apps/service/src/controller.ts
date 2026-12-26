@@ -7,9 +7,9 @@ import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type 
 import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
-import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
-import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
+import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
 import { ACP_CLIENT_VERSION, AcpAgentProvider, acpAutonomousReads, acpCommand, acpEditTool, acpPolicyCalls, acpReadOnlyTool } from "./acp-agent.ts";
 import { MOGURI_ACP_INSTRUCTIONS } from "./acp-agent-stream.ts";
@@ -18,7 +18,7 @@ import { agentWorkerMessage, HARNESS_INPUT_BYTES, type AgentParentMessage, type 
 import { MOGURI_CLAUDE_INSTRUCTIONS } from "./claude-agent-stream.ts";
 import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harnessSessionCallName, harnessSessionTool } from "./harness-session-tools.ts";
 import { harnessLimit, type HarnessLimitReport } from "./harness-limits.ts";
-import { describeHarnessLimit } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { describeHarnessLimit, limitContinuesAtReset, limitResumeRefusal } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { PlanUsage } from "./plan-usage.ts";
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
@@ -1221,6 +1221,7 @@ export class ControlPlane extends EventEmitter {
     const before = previous.modelPreferences ?? defaultModelPreferences(), after = settings.modelPreferences ?? defaultModelPreferences();
     const disabledModels = new Set(after.disabledModels.filter((id) => !before.disabledModels.includes(id)));
     const disabledProviders = new Set(after.disabledProviders.filter((id) => !before.disabledProviders.includes(id)));
+    const disabledOfferings = new Set((after.disabledOfferings ?? []).filter((id) => !before.disabledOfferings?.includes(id)));
     const catalogue = this.provider.state.catalogue;
     for (const provider of catalogue?.providers ?? []) {
       if (provider.scope === "copilot") continue;
@@ -1230,7 +1231,7 @@ export class ControlPlane extends EventEmitter {
         !newEndpoints.find((endpoint) => endpoint.id === provider.endpointId)?.enabled) disabledProviders.add(provider.id);
     }
     const ids = new Set(catalogue?.models.flatMap((entry) => entry.offerings.filter((offering) =>
-      disabledModels.has(entry.apiModelId) || disabledProviders.has(offering.model.providerId ?? "")).map((offering) => offering.model.id)) ?? []);
+      disabledModels.has(entry.apiModelId) || disabledOfferings.has(offering.model.id) || disabledProviders.has(offering.model.providerId ?? "")).map((offering) => offering.model.id)) ?? []);
     if (previous.kupo.enabled && !settings.kupo.enabled) ids.add(KUPO_MODEL_ID);
     return next.sessions.filter((session) => session.controls.modelId !== null && ids.has(session.controls.modelId))
       .map((session) => ({ event_type: "session.configured", profile_id: this.profileId, project_id: session.projectId,
@@ -2281,11 +2282,11 @@ export class ControlPlane extends EventEmitter {
   }
   /** D92. Chats waiting for a harness usage limit to reset, with the instant each may continue. Each limit is attempted once per service run. */
   private limitResumes(): { id: string; turnId: string; at: number }[] {
-    if (!this.limitsReady || this.shuttingDown || this.projection.settings.values.interactions.continueAfterLimit === false) return [];
-    const now = this.intake.clock.now();
+    if (!this.limitsReady || this.shuttingDown) return [];
+    const now = this.intake.clock.now(), profileDefault = this.projection.settings.values.interactions.continueAfterLimit !== false;
     return interruptedSessions(this.projection.sessions).flatMap(({ id, turnId: active, interruption, controls }) => {
       const limit = interruption!.limit, turnId = interruption!.turnId;
-      if (!limit?.resumeAt || !turnId || active || this.limitAttempts.has(turnId)) return [];
+      if (!limit?.resumeAt || !limitContinuesAtReset(limit, profileDefault) || !turnId || active || this.limitAttempts.has(turnId)) return [];
       const provider = limit.harness === "claude-agent" ? this.claudeAgent : limit.harness === "codex-agent" ? this.codexAgent : this.acpAgents[limit.harness];
       const at = Date.parse(limit.resumeAt);
       // After a restart the harness may still be probing or not list the chat's model yet; look again shortly rather than spend the
@@ -2334,7 +2335,10 @@ export class ControlPlane extends EventEmitter {
     ], { settingsRevision: settings.revision, projectRevision: configuration?.revision ?? null }, this.projection.lastModelSelection);
     // Before discovery finishes, an absent model is unknown rather than retired, so the saved default is kept.
     if (!this.provider.state.catalogue) return resolved;
-    const offered = new Set(this.snapshot().provider.models.map((model) => model.id));
+    const models = this.snapshot().provider.models, offered = new Set(models.map((model) => model.id)), named = resolved.controls.modelId;
+    // A default stored as an upstream model ID names no provider, so it means the preferred source (D125).
+    const preferred = named && resolved.defaults.sources.modelId !== "session" && !agentHarnessOf(named) ? preferredModelSource(this.provider.state.catalogue, models, named) : null;
+    if (preferred && preferred.id !== named) resolved.controls.modelId = preferred.id;
     return fallbackUnavailableDefaultModel(resolved, (modelId) => Boolean(agentHarnessOf(modelId)) || offered.has(modelId),
       this.projection.sessions.filter((session) => session.kind === "agent"));
   }
@@ -4890,6 +4894,9 @@ export class ControlPlane extends EventEmitter {
       }
     }
     if (controls.modelId === KUPO_MODEL_ID) this.requireKupo(controls, session);
+    if (controls.ultracode && !claudeAgentUltracode(controls.modelId)) {
+      throw new MoguriError("ultracode_model", "Ultracode is a Claude Code setting, so only a Claude Agent model can use it. Choose a Claude Agent model or turn Ultracode off; nothing was changed.", 409);
+    }
     const harness = agentHarnessOf(controls.modelId);
     if (harness) { this.agentHarnessAvailable(harness, controls, requireModel, session); return; }
     const model = this.snapshot().provider.models.find((model) => model.id === controls.modelId);
@@ -5426,6 +5433,14 @@ export class ControlPlane extends EventEmitter {
       case "session.continue": return this.continueInterrupted(session, finish);
       case "session.interruption.dismiss":
         return finish(session.interruption ? [this.event(session, "session.interruption_recorded", { interruption: null, actor: "user" })] : []);
+      case "session.limit.continue_at_reset": {
+        const interruption = session.interruption, limit = interruption?.limit;
+        if (!interruption || !limit) throw new MoguriError("limit_missing", "This chat is not waiting on a usage limit. Nothing was changed.", 409);
+        const refusal = command.automatic ? limitResumeRefusal(limit) : null;
+        if (refusal) throw new MoguriError("limit_not_resumable", refusal, 409);
+        return finish(limit.automatic === command.automatic ? [] :
+          [this.event(session, "session.interruption_recorded", { actor: "user", interruption: { ...interruption, limit: { ...limit, automatic: command.automatic } } })]);
+      }
       case "session.resume":
         this.assertCommandsInspected(session);
         if (session.turnId || (!session.queue.length && !this.blocked(session))) throw new MoguriError("not_resumable", "There is no paused work or failed workspace to resume.", 409);
@@ -7076,7 +7091,8 @@ export class ControlPlane extends EventEmitter {
         expected = { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: { ...readiness.environment, ...push }, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...offered, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...offered,
+          ...claudeStartUltracode(current.controls, readiness.version), ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;

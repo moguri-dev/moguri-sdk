@@ -3,6 +3,7 @@ import { ModelOptionsSchema, supportedThinkingEffort, ThinkingEffortSchema, type
 import { SessionBudgetSchema } from "./budgets.ts";
 import { VerbositySchema } from "./preferences.ts";
 import { KupoModeSchema } from "./kupo-modes.ts";
+import { claudeAgentUltracode } from "./claude-agent.ts";
 
 export const ControlsSchema = Type.Object({
   env: Type.Union([Type.Literal("Local"), Type.Literal("Sandbox"), Type.Literal("Remote")]),
@@ -11,6 +12,11 @@ export const ControlsSchema = Type.Object({
   automaticApprovals: Type.Optional(Type.Boolean()),
   budget: SessionBudgetSchema,
   modelOptions: Type.Optional(ModelOptionsSchema),
+  /**
+   * Protocol 141 (D125). Claude Code's Ultracode setting for a Claude Agent chat: Claude plans a workflow of subagents for each
+   * substantive task. It is a setting, not an effort level, and only models with `ModelInfo.ultracode` accept `true`.
+   */
+  ultracode: Type.Optional(Type.Boolean()),
   preferredThinkingEffort: Type.Optional(ThinkingEffortSchema),
   verbosity: Type.Optional(VerbositySchema),
   kupoMode: Type.Optional(KupoModeSchema),
@@ -44,12 +50,12 @@ export const ControlDefaultsSchema = Type.Partial(ControlsSchema);
 export type ControlDefaults = Static<typeof ControlDefaultsSchema>;
 export type DefaultSource = "factory" | "last-used" | "global" | "profile" | "project" | "session";
 export interface DefaultsSnapshot {
-  sources: Record<Exclude<keyof Controls, "verbosity" | "automaticApprovals" | "preferredThinkingEffort" | "kupoMode">, DefaultSource> & { verbosity?: DefaultSource; automaticApprovals?: DefaultSource; preferredThinkingEffort?: DefaultSource; kupoMode?: DefaultSource };
+  sources: Record<Exclude<keyof Controls, "verbosity" | "automaticApprovals" | "preferredThinkingEffort" | "kupoMode" | "ultracode">, DefaultSource> & { verbosity?: DefaultSource; automaticApprovals?: DefaultSource; preferredThinkingEffort?: DefaultSource; kupoMode?: DefaultSource; ultracode?: DefaultSource };
   settingsRevision: number;
   projectRevision: number | null;
 }
 export interface ResolvedControls { controls: Controls; defaults: DefaultsSnapshot }
-export const controlKeys = ["env", "modelId", "autonomy", "automaticApprovals", "budget", "modelOptions", "preferredThinkingEffort", "verbosity", "kupoMode"] as const;
+export const controlKeys = ["env", "modelId", "autonomy", "automaticApprovals", "budget", "modelOptions", "ultracode", "preferredThinkingEffort", "verbosity", "kupoMode"] as const;
 export const factoryControls = (): Controls => ({ env: "Local", modelId: null, autonomy: "Manual", budget: { kind: "unlimited" } });
 export const selectAutonomyControls = (controls: Controls, autonomy: Controls["autonomy"]): Controls => ({
   ...controls, autonomy, automaticApprovals: autonomy === "Autopilot" || autonomy === "Autopilot Max",
@@ -57,11 +63,18 @@ export const selectAutonomyControls = (controls: Controls, autonomy: Controls["a
 /** Autonomous and Autopilot (stored "Autopilot"/"Autopilot Max") approve tools automatically unless the controls explicitly opt out; unmarked legacy selections count as automatic. */
 export const automaticApprovalsEnabled = (controls: Pick<Controls, "autonomy" | "automaticApprovals">): boolean =>
   (controls.autonomy === "Autopilot" || controls.autonomy === "Autopilot Max") && controls.automaticApprovals !== false;
-export function selectModelControls(controls: Controls, model: { id: string; synthetic?: boolean; thinkingLevels?: readonly ThinkingEffort[] } | null): Controls {
+/** Ultracode follows the model: a saved default or an earlier model's choice never reaches a model that lacks it. */
+function withoutUnsupportedUltracode(resolved: ResolvedControls): ResolvedControls {
+  if (resolved.controls.ultracode === undefined || resolved.defaults.sources.ultracode === "session" || claudeAgentUltracode(resolved.controls.modelId)) return resolved;
+  const { ultracode: _, ...controls } = resolved.controls, { ultracode: __, ...sources } = resolved.defaults.sources;
+  return { controls, defaults: { ...resolved.defaults, sources } };
+}
+export function selectModelControls(controls: Controls, model: { id: string; synthetic?: boolean; thinkingLevels?: readonly ThinkingEffort[]; ultracode?: boolean } | null): Controls {
   const preferred = controls.preferredThinkingEffort ?? controls.modelOptions?.thinkingEffort;
   const effort = preferred && model && !model.synthetic ? supportedThinkingEffort(preferred, model.thinkingLevels ?? []) : undefined;
-  const { modelOptions: _, preferredThinkingEffort: __, ...other } = controls;
+  const { modelOptions: _, preferredThinkingEffort: __, ultracode, ...other } = controls;
   return { ...other, modelId: model?.id ?? null,
+    ...(ultracode !== undefined && model?.ultracode ? { ultracode } : {}),
     ...(model?.id === "kupo" && model.synthetic ? { kupoMode: controls.kupoMode ?? "balanced" } : {}),
     ...(effort !== undefined ? { modelOptions: { thinkingEffort: effort } } : {}),
     ...(preferred !== undefined && preferred !== effort ? { preferredThinkingEffort: preferred } : {}) };
@@ -92,7 +105,7 @@ export function resolveControls(layers: { source: Exclude<DefaultSource, "factor
       controls.preferredThinkingEffort = lastModelSelection.preferredThinkingEffort; sources.preferredThinkingEffort = "last-used";
     }
   }
-  return { controls, defaults: { sources, ...revisions } };
+  return withoutUnsupportedUltracode({ controls, defaults: { sources, ...revisions } });
 }
 /**
  * A saved default model (global, profile or project) that is no longer offered falls back to the model,
@@ -114,5 +127,5 @@ export function fallbackUnavailableDefaultModel(resolved: ResolvedControls, offe
   else delete sources.preferredThinkingEffort;
   if (latest?.controls.kupoMode !== undefined) { controls.kupoMode = latest.controls.kupoMode; sources.kupoMode = "last-used"; }
   else delete sources.kupoMode;
-  return { controls, defaults: { ...resolved.defaults, sources } };
+  return withoutUnsupportedUltracode({ controls, defaults: { ...resolved.defaults, sources } });
 }

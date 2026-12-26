@@ -39,13 +39,15 @@ test("explicit local endpoints use the maintained worker without Copilot, ambien
     await sdk.command({ type: "provider.login" });
     fixture.provider.authorize();
     await waitFor(() => sdk.models.catalogue().models[0]?.offerings.length === 2);
-    assert.equal(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).length, 0);
+    const selectable = () => sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).map((model) => model.id);
+    await waitFor(() => selectable().length === 2);
+    assert.deepEqual([selectable(), sdk.models.catalogue().models[0]!.sourceModelId], [[fixture.modelId, model.id], fixture.modelId]);
+    assert.equal(fixture.session().controls.modelId, model.id);
     await sdk.models.selectSource(fixture.modelId, model.id);
-    assert.ok(sdk.getState().snapshot!.provider.models.some((candidate) => candidate.id === model.id));
-    assert.equal(sdk.getState().snapshot!.provider.models.some((candidate) => candidate.id === fixture.modelId), false);
+    assert.deepEqual([selectable(), sdk.models.catalogue().models[0]!.sourceModelId], [[model.id, fixture.modelId], model.id]);
     await sdk.models.selectSource(fixture.modelId, fixture.modelId);
-    assert.equal(sdk.getState().snapshot!.provider.models.some((candidate) => candidate.id === model.id), false);
-    assert.ok(sdk.getState().snapshot!.provider.models.some((candidate) => candidate.id === fixture.modelId));
+    assert.deepEqual([selectable(), sdk.models.catalogue().models[0]!.sourceModelId], [[fixture.modelId, model.id], fixture.modelId]);
+    assert.equal(fixture.session().controls.modelId, model.id);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 test("local credentials are resource-bound, echoed secrets never enter streaming/events, and endpoint changes do not reuse keys", mac, async () => {

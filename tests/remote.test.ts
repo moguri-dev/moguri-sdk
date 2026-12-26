@@ -97,13 +97,13 @@ test("configured remote-local endpoints are discovered through SSH with one expl
     const offerings = sdk.models.catalogue().models.find((model) => model.apiModelId === fixture.modelId)!.offerings;
     assert.equal(offerings.length, 2);
     assert.equal(new Set(offerings.map((offering) => offering.model.id)).size, 2);
-    assert.equal(fixture.controller.snapshot().provider.models.filter((model) => !model.synthetic).length, 0);
+    assert.equal(fixture.controller.snapshot().provider.models.filter((model) => !model.synthetic).length, 2);
     await sdk.models.selectSource(fixture.modelId, fixture.modelId);
     await assert.rejects(() => fixture.select(), /not.*approved.*environment|not.*discovered/i);
     const model = offerings.find((offering) => offering.model.id.startsWith("remote."))!.model;
     assert.ok(model); assert.deepEqual(model.environments, ["Remote"]);
     await sdk.models.selectSource(fixture.modelId, model.id);
-    assert.deepEqual(fixture.controller.snapshot().provider.models.filter((model) => !model.synthetic).map((model) => model.id), [model.id]);
+    assert.deepEqual(fixture.controller.snapshot().provider.models.filter((model) => !model.synthetic).map((model) => model.id), [model.id, fixture.modelId]);
     await fixture.select(model.id); await fixture.send("generated remote-local answer");
     await waitFor(() => fixture.session().status === "completed");
     assert.equal(fixture.requests.length, 1); assert.equal(fixture.headers[0], undefined);

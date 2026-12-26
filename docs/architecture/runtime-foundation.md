@@ -248,7 +248,7 @@ records the individual worker/cancellation measurements and retained evidence.
 
 An explicit registry combines Copilot's independent account state with configured
 local endpoints. Model IDs include provider identity; duplicate upstream names
-must not select another provider. Endpoint discovery is bounded to explicitly
+are separate selectable offerings and never select another provider (D125). Endpoint discovery is bounded to explicitly
 configured URLs and user-declared model limits. Missing metadata, unreachable
 servers, changed configurations and missing credentials are visible states,
 not reasons to use another model.
