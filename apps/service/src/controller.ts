@@ -31,6 +31,7 @@ import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./s
 import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { SessionWatchRuntime } from "./session-watches.ts";
 import { ReviewNotes } from "./review-notes.ts";
+import { ReviewPrNotes, ReviewPullRequest } from "./review-pr-notes.ts";
 import { isReviewCommand, type ReviewCommand, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { systemTimeZone } from "./system-time-zone.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
@@ -349,6 +350,8 @@ export class ControlPlane extends EventEmitter {
   private readonly groupPrs: GroupPullRequests;
   private readonly watches: SessionWatchRuntime;
   private readonly reviewNotes: ReviewNotes;
+  private readonly reviewPullRequest: ReviewPullRequest;
+  private readonly reviewPrNotes: ReviewPrNotes;
   private readonly automations: AutomationRuntime;
   private readonly roundups: DependencyRoundupRuntime;
   private readonly personas: PersonaRuntime;
@@ -732,6 +735,8 @@ export class ControlPlane extends EventEmitter {
       checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
       send: (session, text, delivery, finish, events) => this.sendReviewNotes(session, text, delivery, finish, events),
     });
+    this.reviewPullRequest = new ReviewPullRequest({ snapshot: () => this.snapshot(), github: (query, signal) => this.platform.github.query(query, signal) });
+    this.reviewPrNotes = new ReviewPrNotes(this.reviewNotes, this.reviewPullRequest);
     this.roundups = new DependencyRoundupRuntime({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), finish: (id, hash) => this.commandFinish(id, hash),
       now: () => this.intake.clock.now(), myWork: () => this.platform.myWork,
@@ -5060,8 +5065,9 @@ export class ControlPlane extends EventEmitter {
     if (!source) throw new MoguriError("command_continuation", "The original queued continuation text is invalid. No draft or model was substituted.", 409);
     return this.projectWork.start(session, chosen, source, { guard });
   }
-  private reviewCommand(command: ReviewCommand, finish: WorkspaceFinish, signal: AbortSignal): Promise<CommandResult> {
-    if (command.type === "review.notes.from_pr" || command.type === "review.run.start" || command.type === "review.run.stop") {
+  private async reviewCommand(command: ReviewCommand, finish: WorkspaceFinish, signal: AbortSignal): Promise<CommandResult> {
+    if (command.type === "review.notes.from_pr") return this.reviewPrNotes.build(this.reviewNotes.session(command.sessionId), command.source, finish, signal);
+    if (command.type === "review.run.start" || command.type === "review.run.stop") {
       throw new MoguriError("review_unavailable", "This service cannot run that review command yet. Nothing was changed.", 409);
     }
     return this.reviewNotes.execute(command, finish, signal);

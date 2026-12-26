@@ -148,6 +148,7 @@ function item(value: unknown, kind: GithubItem["kind"]): GithubItem {
       additions: numeric(data.additions), deletions: numeric(data.deletions), patch: typeof data.patch === "string" ? data.patch : null,
       url: string(data.blob_url) || null } : {}),
     ...(kind === "comment" && string(data.path) ? { path: string(data.path), ...(numeric(data.line) ? { line: numeric(data.line) } : {}) } : {}),
+    ...(kind === "comment" && string(data.author_association) ? { authorAssociation: string(data.author_association).slice(0, 40) } : {}),
     ...(kind === "job" && Array.isArray(data.steps) ? { steps: data.steps.map((step) => ({ name: string(record(step).name),
       status: string(record(step).status), conclusion: string(record(step).conclusion) || null })) } : {}),
     ...(kind === "tag" ? { title: string(data.name), tag: string(data.name), body: "", state: "", url: null, headSha: sha.test(string(record(data.commit).sha)) ? string(record(data.commit).sha) : null } : {}),
