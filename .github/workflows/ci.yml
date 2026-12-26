@@ -64,19 +64,18 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm audit --audit-level=moderate
       - run: npm run typecheck
-  # The suite runs one file at a time and takes about 100 minutes on one shared macOS runner, so it is split across three.
+  # The suite runs one file at a time, so Ubuntu splits it across three runners.
   # node --test-shard assigns files round-robin in glob order, so the shards partition the whole suite exactly.
-  # Three macOS shards plus verify-sdk make four concurrent macOS jobs.
+  # macOS runs it unsplit in the macos job below: hosted macOS arm64 runners are scarce, and each extra job waits for one.
   test:
-    name: Test (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
+    name: Test (ubuntu-latest, shard ${{ matrix.shard }}/3)
     needs: reuse
     if: needs.reuse.outputs.verified != 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-latest]
         shard: [1, 2, 3]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -93,25 +92,18 @@ jobs:
       - name: Install ripgrep and a standalone Cargo
         run: |
           tools="$RUNNER_TEMP/native-tools"; mkdir -p "$tools"
-          if [ "$RUNNER_OS" = macOS ]; then
-            brew install ripgrep rust; rust="$(brew --prefix rust)/bin"
-          else
-            sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep cargo; rust=/usr/bin
-          fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep cargo
           # The native cache runs Cargo with a private HOME, where the runner's rustup proxies find no toolchain.
-          ln -s "$rust/cargo" "$tools/cargo"; ln -s "$rust/rustc" "$tools/rustc"
+          ln -s /usr/bin/cargo "$tools/cargo"; ln -s /usr/bin/rustc "$tools/rustc"
           echo "$tools" >> "$GITHUB_PATH"
           rg --version
       - run: npm ci --no-fund --no-progress
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run build
-      - if: runner.os == 'macOS'
-        run: npm exec -- playwright install chromium
-      - if: runner.os == 'Linux'
-        run: npm exec -- playwright install --with-deps chromium
+      - run: npm exec -- playwright install --with-deps chromium
       # Shared runners are several times slower than a developer Mac: stretch harness deadlines (ciTime), never product budgets.
-      # Product latency budgets run in the latency job below instead.
+      # Product latency budgets run in the macos job below instead.
       - run: npm test
         env:
           NODE_OPTIONS: --test-reporter=tap
@@ -121,7 +113,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: generated-test-evidence-${{ matrix.os }}-shard-${{ matrix.shard }}
+          name: generated-test-evidence-ubuntu-latest-shard-${{ matrix.shard }}
           path: |
             test-results/
             .moguri/artifacts/
@@ -155,6 +147,11 @@ jobs:
       - run: npm run verify:starter
         env:
           MOGURI_TEST_TIME_SCALE: "4"
+      # The packed-consumer checks that apply on Linux. The release workflow runs the same command on Ubuntu, so it is proved here first.
+      - run: npm run verify:sdk
+        env:
+          MOGURI_TEST_TIME_SCALE: "4"
+          MOGURI_LATENCY_BUDGETS: skip
       # The keyring is new and empty, and its password is generated here and never leaves this step.
       - name: Qualify the installed Local runtime with a real keyring
         env:
@@ -270,12 +267,12 @@ jobs:
           if grep -E "^(not )?ok .* # SKIP" "$RUNNER_TEMP/windows-runtime.tap"; then
             echo "::error::A Windows host qualification was skipped. Every check in this job must run."; exit 1
           fi
-  # The full packed-consumer checks run on macOS, the reference host; the job above qualifies the packed SDK on Linux. This job also
-  # measures the product latency budgets, which are hard gates locally (including verify:sdk before tagging). On shared runners every sample is only
-  # reported: a miss is a warning to investigate, never a failed main build or a reason to raise a budget. Sharing one runner
-  # keeps CI at four macOS jobs; GitHub sometimes fails to acquire a fifth macOS arm64 runner.
-  verify-sdk:
-    name: Packed SDK and latency budgets (macos-15)
+  # The only macOS job, because hosted macOS arm64 runners are scarce and every job waits for its own. It first installs the packed
+  # tarball into a separate consumer on the reference host (verify:sdk) and measures the product latency budgets, which are hard
+  # gates locally (including verify:sdk before tagging). On shared runners every sample is only reported: a miss is a warning to
+  # investigate, never a failed main build or a reason to raise a budget. Then it runs the whole suite unsplit, about 100 minutes.
+  macos:
+    name: macOS packed SDK, latency budgets and full suite (macos-15)
     needs: reuse
     if: needs.reuse.outputs.verified != 'true'
     runs-on: macos-15
@@ -287,13 +284,25 @@ jobs:
           cache: npm
           registry-url: https://npm.pkg.github.com
           scope: "@moguri-dev"
-      # verify:sdk exercises the lean file tools in the installed package, which run ripgrep.
-      - name: Install ripgrep
-        run: brew install ripgrep && rg --version
+      # The lean file tools run ripgrep, and the native dependency cache tests run real Go, Cargo and pip.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Install ripgrep and a standalone Cargo
+        run: |
+          tools="$RUNNER_TEMP/native-tools"; mkdir -p "$tools"
+          brew install ripgrep rust; rust="$(brew --prefix rust)/bin"
+          # The native cache runs Cargo with a private HOME, where the runner's rustup proxies find no toolchain.
+          ln -s "$rust/cargo" "$tools/cargo"; ln -s "$rust/rustc" "$tools/rustc"
+          echo "$tools" >> "$GITHUB_PATH"
+          rg --version
       - run: npm ci --no-fund --no-progress
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: npm run build
+      - id: build
+        run: npm run build
+      - run: npm exec -- playwright install chromium
       - run: npm run verify:sdk
         env:
           MOGURI_TEST_TIME_SCALE: "4"
@@ -303,11 +312,27 @@ jobs:
       - run: npm run verify:starter
         env:
           MOGURI_TEST_TIME_SCALE: "4"
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run test:latency
         env:
           MOGURI_TEST_TIME_SCALE: "4"
           MOGURI_LATENCY_BUDGETS: report
           MOGURI_LATENCY_REPORT: ${{ runner.temp }}/latency.jsonl
-      - if: always()
+      - if: ${{ !cancelled() }}
         run: node scripts/latency-report.mjs "$RUNNER_TEMP/verify-sdk-latency.jsonl" "$RUNNER_TEMP/latency.jsonl"
+      # Runs even when a packed-consumer check failed, so one run reports both.
+      # Shared runners are several times slower than a developer Mac: stretch harness deadlines (ciTime), never product budgets.
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm test
+        env:
+          NODE_OPTIONS: --test-reporter=tap
+          MOGURI_TEST_TIME_SCALE: "4"
+          MOGURI_LATENCY_BUDGETS: skip
+      - if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: generated-test-evidence-macos-15
+          path: |
+            test-results/
+            .moguri/artifacts/
+          if-no-files-found: ignore
