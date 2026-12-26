@@ -696,6 +696,20 @@ Thinking levels apply only to fixed models. Default clears only the selected
 override, and rejected/stale changes preserve
 the draft, history and original controls.
 
+Protocol 141 (D125) adds Ultracode for Claude Agent chats. `controls.ultracode`
+(optional boolean) turns on Claude Code's Ultracode setting, where Claude plans
+a workflow of many subagents for each substantive task and so uses more of the
+plan. `ModelInfo.ultracode` is `true` on the models that accept it (every
+Claude Agent alias); show the toggle only there.
+`sessions.ultracode(sessionId, on, expectedRevision?)` saves it through
+`session.configure`, `/ultracode on|off` is the slash form (no argument shows
+the state) and `commands.control(sessionId, "ultracode", "on")` queues it during
+a turn. `true` on any other model is refused (`ultracode_model`), choosing
+another model drops it, and `claudeAgentUltracode(modelId)` answers the same
+question without a snapshot. An installed Claude Code older than
+`ULTRACODE_CLAUDE_CODE_VERSION` (2.1.284) fails the turn with an update notice.
+See [agent harnesses](architecture/agent-harnesses.md#ultracode-protocol-141-d125).
+
 ```ts
 const sdk = await connectMoguri({ autoStart: false });
 const session = sdk.getState().snapshot!.sessions[0]!;
@@ -2600,7 +2614,7 @@ third-party apps, and `examples/starter` in the package is a runnable one.
 | `routing` | Actual mode/capability/profile readiness, revision-bound policy and original classifier/role/selected-response history. Explicit Single/Compound stays separate. Finite automatic work requires complete selected-boundary holds/finishing; unsupported image/effort/model combinations stay blocked. |
 | `workspaces` | Explicit Local create/discover/inspect/bind/remove/reconcile/wait and session-bound Git/files reads. Owned directory identity is not a process-containment claim. |
 | `terminal` | Exact Local/pinned-SSH PTY open/read/resize/input/close, one independent Local `openGlobal(root)` per profile, disclosed `defaultRoot()`, terminal/owner reconciliation and explicit inspection acknowledgements. Captured env/peer/root survives restart; input/resize bypass durable receipts. |
-| `slash` / `slashCommands` | One browser-safe low-level dispatcher/catalogue. Frontend text uses `commands.submit`, not eager `slash` dispatch. `commands.control(sessionId, name, argument)` queues one session control (`model`, `effort`, `context-window`, `model-settings`, `kupo-mode`, `env`, `autonomy`, `budget`) as its exact single-line slash command without touching the draft, so clients can change controls during a turn. Results are typed session/native-panel/copy/text actions, not client-owned domain state. |
+| `slash` / `slashCommands` | One browser-safe low-level dispatcher/catalogue. Frontend text uses `commands.submit`, not eager `slash` dispatch. `commands.control(sessionId, name, argument)` queues one session control (`model`, `effort`, `ultracode`, `context-window`, `model-settings`, `kupo-mode`, `env`, `autonomy`, `budget`) as its exact single-line slash command without touching the draft, so clients can change controls during a turn. Results are typed session/native-panel/copy/text actions, not client-owned domain state. |
 | `suggestions` | Local scoped preview, exact source digest and explicit generation consent. Analysis uses a normal cancellable/accounted metachat turn. |
 | `metachat` / `configuration` | Explicit settings chat, non-secret exact proposals, review and human risk/base-bound apply/reject. No model application or automatic enablement. |
 | `attention` | Shared Inbox list/read/delete; questions/approvals remain unresolved until an actual answer/decision, and deleting a notification never deletes its session. |

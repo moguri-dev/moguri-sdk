@@ -34,11 +34,15 @@ export function claudeAgentAlias(modelId: string | null | undefined): ClaudeAgen
   if (!modelId?.startsWith(`${CLAUDE_AGENT_PROVIDER_ID}.`)) return null;
   return CLAUDE_AGENT_MODELS.find((model) => claudeAgentModelId(model.alias) === modelId)?.alias ?? null;
 }
+/** Protocol 141 (D125): whether this model ID accepts `controls.ultracode`. Every Claude Agent alias does; Claude Code itself decides whether the account's model can run it. */
+export const claudeAgentUltracode = (modelId: string | null | undefined): boolean => claudeAgentAlias(modelId) !== null;
+/** The first Claude Code version that turns Ultracode on from a setting without changing the effort level. */
+export const ULTRACODE_CLAUDE_CODE_VERSION = [2, 1, 284] as const;
 export const isClaudeAgentModel = (model: Pick<ModelInfo, "id" | "source"> | null | undefined): boolean =>
   Boolean(model && (model.source === "claude-agent" || claudeAgentAlias(model.id)));
 export const claudeAgentModelInfo = (alias: ClaudeAgentModelAlias): ModelInfo => {
   const model = CLAUDE_AGENT_MODELS.find((entry) => entry.alias === alias)!;
-  return { id: claudeAgentModelId(alias), name: model.name, contextWindow: model.contextWindow, maxTokens: model.maxTokens, imageInput: true, toolInput: true,
+  return { id: claudeAgentModelId(alias), name: model.name, contextWindow: model.contextWindow, maxTokens: model.maxTokens, imageInput: true, toolInput: true, ultracode: true,
     thinkingLevels: [], kupoThinkingLevels: [], providerId: CLAUDE_AGENT_PROVIDER_ID, source: "claude-agent", apiModelId: `${CLAUDE_AGENT_PROVIDER_ID}:${alias}`,
     endpointBoundary: "network", environments: ["Local"] };
 };

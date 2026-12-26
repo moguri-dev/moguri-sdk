@@ -40,6 +40,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   extraRoots: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), { maxItems: 8 })),
   /** PNG images the user attached to this prompt, as base64, in attachment order. */
   images: Type.Optional(Type.Array(Type.Object({ mediaType: Type.Literal("image/png"), data: Type.String({ minLength: 1, maxLength: 12 * 1024 * 1024 }) }, { additionalProperties: false }), { maxItems: 16 })),
+  /** D125: start Claude Code with its Ultracode setting on. Absent leaves the user's own Claude settings alone. */
+  ultracode: Type.Optional(Type.Literal(true)),
   /** Protocol 128: name the chat from this first prompt with one separate tool-less call of the same model. */
   title: Type.Optional(Type.Object({ prompt: Type.String({ minLength: 1, maxLength: 16 * 1024 }), systemPrompt: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false })),
 }, { additionalProperties: false });

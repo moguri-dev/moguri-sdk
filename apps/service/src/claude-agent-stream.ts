@@ -22,10 +22,16 @@ export const MOGURI_CLAUDE_INSTRUCTIONS = `You are running inside Moguri, which 
 
 /** The per-turn session tools as Claude Code MCP configuration: always listed, and never timed out while Moguri is still working on a call. */
 export const claudeMcpServers = (tools: SessionToolCommand) => ({ [HARNESS_SESSION_SERVER]: { type: "stdio" as const, ...tools, timeout: HARNESS_TOOL_TIMEOUT_MS, alwaysLoad: true } });
+/**
+ * Claude Code settings Moguri passes for one turn, on top of the user's own settings files, or null for none. Both transports send this
+ * one object (`--settings` and the SDK's `settings` option), so a later setting joins it and never adds a second argument.
+ */
+export const claudeFlagSettings = (start: Pick<ClaudeWorkerStart, "ultracode">): { ultracode: true } | null => start.ultracode ? { ultracode: true } : null;
 export function claudeStreamArgs(start: ClaudeWorkerStart, tools: SessionToolCommand | null = null): string[] {
+  const settings = claudeFlagSettings(start);
   return ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--include-partial-messages",
     "--model", start.model, "--permission-prompt-tool", "stdio", "--permission-mode", start.readOnly ? "plan" : "default",
-    "--setting-sources", "user,project,local", "--disallowedTools", "AskUserQuestion",
+    "--setting-sources", "user,project,local", ...(settings ? ["--settings", JSON.stringify(settings)] : []), "--disallowedTools", "AskUserQuestion",
     ...(start.extraRoots?.length ? ["--add-dir", ...start.extraRoots] : []),
     "--append-system-prompt", start.appendSystemPrompt, ...(tools ? ["--mcp-config", JSON.stringify({ mcpServers: claudeMcpServers(tools) })] : []),
     ...(start.resume ? ["--resume", start.nativeSessionId] : ["--session-id", start.nativeSessionId])];

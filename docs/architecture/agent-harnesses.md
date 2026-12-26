@@ -225,6 +225,58 @@ A steer on a running harness turn interrupts it and sends the steer as the next
 prompt with a note asking the agent to continue the interrupted work afterwards.
 The interrupted native session is resumed when the usual resume rules allow it.
 
+### Ultracode (protocol 141, D125)
+
+Ultracode is a Claude Code setting, not an effort level: with it on, Claude
+plans a workflow of subagents for each substantive task, at whatever effort the
+session runs at. It draws more on the user's plan, because one request runs
+many agents.
+
+- **Control.** `controls.ultracode` (optional boolean, absent is off). Only a
+  model with `ModelInfo.ultracode` accepts `true`: every Claude Agent alias.
+  Any other model is refused with `ultracode_model` (409). Choosing another
+  model drops the control, and a saved default never reaches a model that
+  lacks it. Clients show the toggle only for a model with the flag. Change it
+  with `sessions.ultracode(sessionId, on)`, `/ultracode on|off` (no argument
+  shows the state) or the queueable `ultracode` control during a turn. A phone
+  may choose it (`PHONE_CONTROL_KEYS`).
+- **What Claude Code receives.** The start frame carries `ultracode: true`.
+  `claudeFlagSettings(start)` builds one settings object that both transports
+  send: `--settings {"ultracode":true}` for `stream-json` and `settings: {
+  ultracode: true }` for the Agent SDK, which passes the same argument. A later
+  setting joins that object, so there is never a second `--settings`. It sits on
+  top of the user's own settings files (`--setting-sources user,project,local`
+  is unchanged). With the control off nothing is passed, so a user who set
+  `"ultracode": true` in their own Claude settings keeps it.
+- **Never a prompt keyword or `--effort ultracode`.** The `ultracode` keyword
+  only fires for input a human typed, not for `-p` or SDK messages, and
+  `--effort ultracode` also forces `xhigh`.
+- **Version floor.** Claude Code 2.1.284 is the first version where the setting
+  toggles Ultracode without changing the effort level
+  (`ULTRACODE_CLAUDE_CODE_VERSION`). On an older install a turn with Ultracode
+  on fails before Claude Code starts (`claude_agent_ultracode`), with a notice
+  to update Claude Code or turn Ultracode off. It is never dropped silently.
+  Chats without Ultracode run as before on any supported version.
+- **Claude Code's own limits.** Ultracode is unavailable when the user turned
+  workflows off (`disableWorkflows`, `CLAUDE_CODE_DISABLE_WORKFLOWS=1`) or the
+  account's model lacks `xhigh` effort. Moguri cannot see either, so Claude
+  Code decides and the turn runs without a workflow.
+- **The `Workflow` tool.** In `-p` and SDK sessions a `Workflow` call goes
+  through the session's ordinary permission evaluation, so it reaches Moguri
+  as any other tool: `can_use_tool` (or `canUseTool`), subject
+  `claude:Workflow`, one approval. No allowlist drops it. A read-only session
+  denies it, as it denies every tool that is not a read. A tool rule for
+  `claude:Workflow` or `*` and a default deny apply first; otherwise Manual
+  and Guided ask, and Autonomous approves it like other harness tools. Its subagents' tool
+  calls are separate approvals, one at a time. There is no dedicated workflow
+  view; the call shows as a generic tool call.
+- **Effort is still provider defined.** Claude Agent models keep
+  `thinkingLevels: []`; this change does not make effort selectable for them.
+
+Sources checked on 2026-12-26: `code.claude.com/docs/en/model-config`,
+`/workflows` and `/agent-sdk/typescript`, plus the `settings` option and
+`ultracode` key in `@anthropic-ai/claude-agent-sdk` 0.3.325.
+
 ### Approval policy
 
 Claude tools map to the closest Moguri policy subject so existing hard denials,
@@ -472,6 +524,11 @@ policy mapping, environment curation, approval and denial, resume, stop and
 process-group cleanup, hard denials over the script exception, unapproved
 results, allowed and denied sandbox network prompts followed by archive, resume safety, transcript handoff, pasted text, missing sign-in and the
 108 migration.
+
+`tests/claude-ultracode.test.ts` covers Ultracode: the settings argument with
+and without it on both transports, the start frame from the chat's controls,
+the version floor, refusal on other models, `/ultracode`, the queued control and
+the phone control key. No real Claude Code session runs in any test.
 
 `tests/codex-agent.test.ts` drives a generated `tests/fixtures/fake-codex.mjs`
 that speaks the app-server protocol without contacting OpenAI. Coverage includes

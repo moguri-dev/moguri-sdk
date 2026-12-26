@@ -186,6 +186,7 @@ export const slashCommands = [
   { name: "models", description: "Choose a model or manage profile availability and its exact provider source", argument: "[catalogue|enable API_ID|disable API_ID|provider PROVIDER_ID enable|disable|source API_ID MODEL_ID]" },
   { name: "thinking", description: "Set this model's supported thinking effort, preserving its context window", argument: "LEVEL|default" },
   { name: "effort", description: "Set thinking effort; same as /thinking", argument: "LEVEL|default" },
+  { name: "ultracode", description: "Show or set Ultracode for a Claude Agent chat: Claude Code plans a workflow of many subagents for each task, which uses more of your plan", argument: "[on|off]" },
   { name: "context-window", description: "Set an exact working token ceiling or its supported min/half/max, preserving effort", argument: "TOKENS|min|half|max" },
   { name: "model-settings", description: "Inspect supported working windows or explicitly set model tuning", argument: "[reset|OPTIONS_JSON]" },
   { name: "model", description: "Explicitly select an available fixed model or Kupo", argument: "[EXACT_MODEL_ID]" },

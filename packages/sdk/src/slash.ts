@@ -1,6 +1,6 @@
 import { ClientError } from "../../client/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
-import { attentionSnoozeChoices, AttentionFiltersSchema, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
+import { attentionSnoozeChoices, AttentionFiltersSchema, claudeAgentUltracode, DashboardQuerySchema, ArtifactKindSchema, CandidatePatchSchema, CandidateGenerationInputSchema, CompoundInputSchema, WinddownQuerySchema, WinddownCommandSchema, DecisionSettingsSchema, BudgetQuerySchema, TelemetryQuerySchema, CompactionCommandSchema, CompactionQuerySchema, KupoSettingsSchema, KUPO_MODEL_ID, ModelOptionsSchema, SandboxCommandSchema, SandboxQuerySchema, DocumentReadOptionsSchema, DocumentSearchOptionsSchema, DocumentListOptionsSchema, parse, isRecord, sessionPullRequestUrl, BUDGET_WARNING, PROTOCOL_VERSION, SDK_BUILD, aboutText } from "../../protocol/src/index.ts";
 import { workspaceFeatureSlash } from "./workspace-features.ts";
 import { resolveSessionReference } from "./session-ids.ts";
 import { integrationSlash } from "./integration-slash.ts";
@@ -329,6 +329,16 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       const options = effort === "default" ? other : parse(ModelOptionsSchema, { ...other, thinkingEffort: effort });
       await sdk.sessions.modelOptions(session.id, options, session.revision, true);
       return { kind: "ok", message: `Thinking effort set to ${effort === "default" ? "the model default" : effort}. The context window and other controls were preserved.` };
+    }
+    case "ultracode": {
+      const choice = command.argument.trim().toLowerCase(), supported = claudeAgentUltracode(session.controls.modelId);
+      const cost = "Claude Code then plans a workflow of many subagents for each substantive task, which uses more of your plan.";
+      if (!choice) return { kind: "text", text: supported ? `Ultracode is ${session.controls.ultracode ? "on" : "off"} for this chat. ${cost} Use /ultracode on or /ultracode off.` :
+        "Ultracode is a Claude Code setting. This chat's model is not a Claude Agent model, so it is off." };
+      if (choice !== "on" && choice !== "off") throw new ClientError("ultracode_input", "Use /ultracode on, /ultracode off, or /ultracode alone to see the current choice.");
+      if (choice === "on" && !supported) throw new ClientError("ultracode_model", "Ultracode is a Claude Code setting, so only a Claude Agent model can use it. Choose a Claude Agent model first; nothing was changed.");
+      await sdk.sessions.ultracode(session.id, choice === "on", session.revision);
+      return { kind: "ok", message: choice === "on" ? `Ultracode is on for this chat from its next turn. ${cost}` : "Ultracode is off for this chat from its next turn." };
     }
     case "context-window": {
       const model = sdk.getState().snapshot?.provider.models.find((entry) => entry.id === session.controls.modelId);
