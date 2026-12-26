@@ -1,5 +1,9 @@
-const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-const words = (query: string) => fold(query).trim().split(/\s+/).filter(Boolean);
+/** Case- and accent-insensitive form of a search text. */
+export const foldSearchText = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+const fold = foldSearchText;
+/** The folded words of a query; an empty list for a blank one. */
+export const searchWords = (query: string) => fold(query).trim().split(/\s+/).filter(Boolean);
+const words = searchWords;
 
 /** Every query word must appear verbatim (case- and accent-insensitive); suited to long labels such as paths, where subsequences over-match. */
 export function wordMatch(query: string, text: string): boolean {
