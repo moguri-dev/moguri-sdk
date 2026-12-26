@@ -7,7 +7,7 @@ import test from "node:test";
 import { externalPreview, loopbackPeer, toolPreview } from "../apps/service/src/external-sessions.ts";
 import { hookHandler, planHookInstall, planHookRemoval, unifiedDiff } from "../apps/service/src/external-hooks.ts";
 import { digest } from "../apps/service/src/store.ts";
-import { EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, defaultSettings, externalSessionsEnabled, externalStatusLine, externalSessionTitle, listedSessionState, parseClaudeAgents,
+import { EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, defaultSettings, externalActionContext, externalSessionActions, externalSessionsEnabled, externalStatusLine, externalSessionTitle, listedSessionState, parseClaudeAgents,
   type ExternalStatus } from "../packages/protocol/src/index.ts";
 import { NATIVE, externalFixture, freePort, listed } from "./fixtures/external-sessions.ts";
 
@@ -555,5 +555,130 @@ test("with nobody connected, or too many requests open, Claude Code is not kept 
     assert.deepEqual(await fixture.hook(port, "PermissionRequest", PERMISSION), { status: 200, body: "" }, "the twenty-first open request gets no decision at once");
     for (const approval of fixture.external().approvals) await respond(fixture, approval.id, true);
     assert.ok((await Promise.all(held)).every((answer) => answer.body.includes('"allow"')));
+  } finally { await fixture.close(); }
+});
+
+const BACKGROUND = { id: "7c5dcf5d", cwd: "", kind: "background", startedAt: 1_900_000_000_500, sessionId: NATIVE.background, state: "working", pid: 4103, status: "busy", name: "Generated background session" };
+const context = (fixture: Awaited<ReturnType<typeof externalFixture>>, phone = false) => externalActionContext(fixture.snapshot(), { phone });
+
+test("a note waits for the session and is handed over once, at its next stop or prompt", async () => {
+  const fixture = await externalFixture();
+  try {
+    fixture.runtime.start();
+    await fixture.list([listed()]);
+    await fixture.runtime.execute({ type: "external.refresh" }, fixture.finish);
+    const id = fixture.external().sessions[0]!.id, queue = (text: string) => fixture.runtime.execute({ type: "external.note.queue", id, text }, fixture.finish);
+    assert.deepEqual(externalSessionActions(fixture.external().sessions[0]!, context(fixture)).note, { available: false, reason: "This goes through Moguri's hook in Claude Code. Install it first." });
+    await assert.rejects(queue("generated note"), /Install it first/);
+    const port = await fixture.installed(), base = { session_id: NATIVE.terminal, cwd: "/generated/work/app" };
+    assert.equal(externalSessionActions(fixture.external().sessions[0]!, context(fixture)).note.available, true);
+    await assert.rejects(queue("   "), /Write the note first/);
+    const first = await queue("Use the generated parser, not the old one."), second = await queue("And keep the tests green.");
+    assert.deepEqual(fixture.external().sessions[0]?.notes.map((note) => note.text), ["Use the generated parser, not the old one.", "And keep the tests green."]);
+    await fixture.runtime.execute({ type: "external.note.withdraw", noteId: second.id! }, fixture.finish);
+    await assert.rejects(fixture.runtime.execute({ type: "external.note.withdraw", noteId: second.id! }, fixture.finish), /no longer waiting/);
+
+    const stop = await fixture.hook(port, "Stop", { ...base, stop_hook_active: false, last_assistant_message: "Done." });
+    assert.deepEqual(JSON.parse(stop.body), { decision: "block", reason: "The user sent this note through Moguri while you were working:\n\nUse the generated parser, not the old one." });
+    assert.deepEqual([fixture.external().sessions[0]?.notes, fixture.external().sessions[0]?.state], [[], "working"]);
+    assert.deepEqual(fixture.events.filter((event) => event.event_type === "external.note_delivered").map((event) => event.event_type === "external.note_delivered" && [event.payload.noteId, event.payload.via]), [[first.id, "stop"]]);
+    assert.deepEqual(await fixture.hook(port, "Stop", { ...base, stop_hook_active: true }), { status: 200, body: "" }, "a delivered note is never handed over twice");
+    assert.equal(fixture.external().sessions[0]?.state, "idle");
+
+    await queue("First."); await queue("Second.");
+    const prompt = await fixture.hook(port, "UserPromptSubmit", { ...base, prompt: "generated prompt" });
+    assert.deepEqual(JSON.parse(prompt.body), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The user sent these notes through Moguri while you were working:\n\nFirst.\n\nSecond." } });
+    assert.deepEqual(fixture.external().sessions[0]?.notes, []);
+
+    for (let index = 0; index < 10; index++) await queue(`Generated note ${index} ${"x ".repeat(2_000)}`);
+    await assert.rejects(queue("One too many."), /10 notes are already waiting/);
+    const partial = JSON.parse((await fixture.hook(port, "Stop", base)).body) as { reason: string };
+    assert.ok(partial.reason.length < 10_000 && partial.reason.includes("Generated note 0") && !partial.reason.includes("Generated note 9"));
+    assert.equal(fixture.external().sessions[0]?.notes.length, 8, "what does not fit waits for the next stop");
+
+    await fixture.list([]);
+    await fixture.runtime.poll();
+    await fixture.hook(port, "SessionEnd", { ...base, reason: "other" });
+    await assert.rejects(queue("Too late."), /This session has ended/);
+  } finally { await fixture.close(); }
+});
+
+test("a prompt and a stop reach a background session through Claude Code's own commands", async () => {
+  const fixture = await externalFixture({ actionTimeoutMs: 700 });
+  try {
+    fixture.runtime.start();
+    await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home }]);
+    await fixture.runtime.execute({ type: "external.refresh" }, fixture.finish);
+    const terminal = fixture.external().sessions.find((session) => !session.background)!, background = fixture.external().sessions.find((session) => session.background)!;
+    const actions = (id: string) => externalSessionActions(fixture.external().sessions.find((session) => session.id === id)!, context(fixture));
+    assert.match(actions(terminal.id).prompt.reason ?? "", /no way to put a prompt into a session that runs in a terminal\. Queue a note instead/);
+    assert.match(actions(terminal.id).stop.reason ?? "", /Stop this one in its terminal/);
+    await assert.rejects(fixture.runtime.execute({ type: "external.prompt.send", id: terminal.id, text: "generated" }, fixture.finish), /no way to put a prompt into a session that runs in a terminal/);
+    await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: terminal.id }, fixture.finish), /Stop this one in its terminal/);
+    assert.deepEqual([actions(background.id).prompt, actions(background.id).stop], [{ available: true, reason: null }, { available: true, reason: null }]);
+    const commands = async () => (await fixture.calls()).filter((call) => call.args[0] !== "agents");
+
+    const sent = await fixture.runtime.execute({ type: "external.prompt.send", id: background.id, text: "  Now add the generated tests\nand run them.  " }, fixture.finish);
+    assert.deepEqual((await commands()).map((call) => [call.args, call.cwd.endsWith("home"), call.managed]), [[["--resume", NATIVE.background, "--bg", "Now add the generated tests\nand run them."], true, null]]);
+    const action = fixture.external().actions[0]!;
+    assert.deepEqual([action.id, action.kind, action.status, action.exitCode, action.copied, action.preview], [sent.id, "prompt", "exited", 0, false, "Now add the generated tests and run them."]);
+    assert.deepEqual(fixture.events.filter((event) => event.event_type === "external.prompt_sent").map((event) => event.event_type === "external.prompt_sent" && event.payload.action.status), ["started", "exited"],
+      "the intent is recorded before the command runs");
+
+    await fixture.runtime.execute({ type: "external.prompt.send", id: background.id, text: "generated copy please" }, fixture.finish);
+    assert.deepEqual([fixture.external().actions[0]?.copied, fixture.external().actions[0]?.diagnostic], [true, "note: that session is running elsewhere, so this is a copy under a new ID"]);
+    await fixture.runtime.execute({ type: "external.prompt.send", id: background.id, text: "--dangerously-skip-permissions" }, fixture.finish);
+    assert.equal((await commands()).at(-1)?.args.at(-1), " --dangerously-skip-permissions", "a prompt is never read as an option");
+
+    await assert.rejects(fixture.runtime.execute({ type: "external.prompt.send", id: background.id, text: "generated refusal" }, fixture.finish), /Claude Code refused \(exit 1\): Workspace not trusted/);
+    assert.deepEqual([fixture.external().actions[0]?.status, fixture.external().actions[0]?.exitCode, fixture.external().actions[0]?.diagnostic], ["exited", 1, "Workspace not trusted"]);
+    const slow = fixture.runtime.execute({ type: "external.prompt.send", id: background.id, text: "generated hang" }, fixture.finish);
+    await fixture.until(() => fixture.external().actions[0]?.status === "started");
+    await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish), /still sending the last request/);
+    await assert.rejects(slow, /does not know whether this arrived\. It was not sent again/);
+    assert.equal(fixture.external().actions[0]?.status, "unconfirmed");
+    assert.equal((await commands()).filter((call) => call.args.at(-1) === "generated hang").length, 1, "an unconfirmed prompt is not sent again");
+
+    await fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish);
+    assert.deepEqual((await commands()).at(-1)?.args, ["stop", "7c5dcf5d"]);
+    assert.deepEqual([fixture.external().actions[0]?.kind, fixture.external().actions[0]?.status, fixture.external().actions[0]?.exitCode], ["stop", "exited", 0]);
+    await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home, state: "stopped", pid: undefined, status: undefined }]);
+    await fixture.runtime.poll();
+    assert.equal(actions(background.id).stop.reason, "This session is not running.");
+    assert.equal(actions(background.id).prompt.available, true, "a stopped background session can still be continued");
+    await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home, id: "generated-missing" }]);
+    await fixture.runtime.poll();
+    await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish), /Claude Code refused \(exit 1\): No background session with that id/);
+    await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home, id: "--all" }]);
+    await fixture.runtime.poll();
+    await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish), /will not pass to a command/);
+
+    const restarted = await externalFixture({}, { enabled: true });
+    try {
+      for (const event of fixture.events) restarted.replay(event);
+      restarted.replay({ ...fixture.events.at(-1)!, event_type: "external.prompt_sent", payload: { action: { ...action, id: "generated-left-open", status: "started", exitCode: null, endedAt: null } } } as typeof fixture.events[number]);
+      restarted.runtime.start();
+      const left = restarted.external().actions.find((entry) => entry.id === "generated-left-open");
+      assert.deepEqual([left?.status, left?.diagnostic], ["unconfirmed", "Moguri restarted before it saw how this ended. It was not sent again."]);
+      assert.deepEqual(await restarted.calls(), [], "a restart never replays a prompt or a stop");
+    } finally { await restarted.close(); }
+  } finally { await fixture.close(); }
+});
+
+test("the action helper says what is possible for a session and why not", async () => {
+  const fixture = await externalFixture({}, null);
+  try {
+    const session = { id: "ext_generated", agent: "claude-code" as const, nativeId: NATIVE.background, shortId: "7c5dcf5d", cwd: "/generated/work", name: null, state: "working" as const, waitingFor: null, background: true,
+      source: { listed: true, hooked: true }, projectId: "generated-project", startedAt: null, firstSeenAt: "", lastSeenAt: "", lastActivityAt: null, summary: null, transcriptPath: "/generated/t.jsonl", notes: [], adoptedSessionId: null, revision: 0 };
+    const on = { enabled: true, hooksInstalled: true };
+    assert.ok(Object.values(externalSessionActions(session, { enabled: false, hooksInstalled: true })).every((action) => !action.available && action.reason === "External sessions are turned off."));
+    assert.ok(Object.values(externalSessionActions(session, on)).every((action) => action.available && action.reason === null));
+    assert.equal(externalSessionActions(session, { ...on, listening: false }).respond.reason, "Moguri's listener is not running, so Claude Code can't reach it.");
+    assert.equal(externalSessionActions(session, { ...on, phone: true }).adopt.reason, "Taking a session over is done on the computer.");
+    assert.equal(externalSessionActions({ ...session, projectId: null }, on).adopt.reason, "Add this session's folder to Moguri as a project first.");
+    assert.equal(externalSessionActions({ ...session, adoptedSessionId: "generated" }, on).adopt.reason, "This session was already taken over into a Moguri chat.");
+    assert.equal(externalSessionActions({ ...session, nativeId: null }, on).prompt.reason, "Claude Code has not reported this session's id yet.");
+    assert.equal(externalSessionActions({ ...session, transcriptPath: null }, on).transcript.available, false);
+    assert.deepEqual(externalActionContext(fixture.snapshot()), { enabled: false, hooksInstalled: false });
   } finally { await fixture.close(); }
 });

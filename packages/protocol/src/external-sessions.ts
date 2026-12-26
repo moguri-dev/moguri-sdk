@@ -277,6 +277,13 @@ export const ExternalSessionCommandSchema = Type.Union([
   object({ type: Type.Literal("external.refresh") }),
   /** Answers one waiting permission request of an external session. The answer goes to that hook call and nowhere else. */
   object({ type: Type.Literal("external.approval.respond"), requestId: Type.String({ minLength: 1, maxLength: 64 }), allow: Type.Boolean() }),
+  /** Queues a note the session reads when it next stops or takes a prompt. The result's `id` is the note's. */
+  object({ type: Type.Literal("external.note.queue"), id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.noteBytes }) }),
+  object({ type: Type.Literal("external.note.withdraw"), noteId: id }),
+  /** Continues a Claude Code background session with a new prompt (`claude --resume <id> --bg`). Never replayed. */
+  object({ type: Type.Literal("external.prompt.send"), id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.promptBytes }) }),
+  /** Stops a Claude Code background session (`claude stop <id>`). */
+  object({ type: Type.Literal("external.stop"), id }),
 ]);
 export type ExternalSessionCommand = Static<typeof ExternalSessionCommandSchema>;
 export const isExternalSessionCommand = (value: unknown): value is ExternalSessionCommand => Value.Check(ExternalSessionCommandSchema, value);
@@ -389,3 +396,46 @@ export const externalApprovalStatusLabel = (approval: Pick<ExternalApproval, "st
 };
 export const waitingExternalApprovals = (snapshot: { external?: ExternalSnapshot }, externalSessionId?: string): ExternalApproval[] =>
   (snapshot.external?.approvals ?? []).filter((approval) => approval.status === "waiting" && (!externalSessionId || approval.externalSessionId === externalSessionId));
+
+export const EXTERNAL_ACTIONS = ["respond", "note", "prompt", "stop", "adopt", "transcript"] as const;
+export type ExternalActionName = (typeof EXTERNAL_ACTIONS)[number];
+export interface ExternalActionAvailability { available: boolean; reason: string | null }
+export interface ExternalActionContext {
+  /** The setting is on. */
+  enabled: boolean;
+  /** Moguri's hook is in the user's Claude Code settings. */
+  hooksInstalled: boolean;
+  /** The listener is running. Leave it out when unknown: an installed hook then counts as listening. */
+  listening?: boolean;
+  /** The caller is a paired phone. */
+  phone?: boolean;
+}
+/** The context of a snapshot, plus the listener state when the caller has asked for `external.status`. */
+export const externalActionContext = (snapshot: { settings: { values: WithExternalSettings }; external?: ExternalSnapshot }, options: { status?: Pick<ExternalStatus, "listener">; phone?: boolean } = {}): ExternalActionContext =>
+  ({ enabled: externalSessionsEnabled(snapshot.settings.values), hooksInstalled: snapshot.external?.hooks?.installed === true,
+    ...(options.status ? { listening: options.status.listener.state === "listening" } : {}), ...(options.phone ? { phone: true } : {}) });
+const ENDED: ReadonlySet<ExternalSessionState> = new Set(["done", "failed", "stopped", "gone"]);
+const yes: ExternalActionAvailability = { available: true, reason: null };
+const no = (reason: string): ExternalActionAvailability => ({ available: false, reason });
+/**
+ * What can be done with one external session right now, and in plain words why not. The service refuses with the same reasons, so a
+ * client that follows this never offers an action that fails.
+ */
+export function externalSessionActions(session: ExternalSession, context: ExternalActionContext): Record<ExternalActionName, ExternalActionAvailability> {
+  const off = context.enabled ? null : no("External sessions are turned off.");
+  const hook = !context.hooksInstalled ? no("This goes through Moguri's hook in Claude Code. Install it first.") :
+    context.listening === false ? no("Moguri's listener is not running, so Claude Code can't reach it.") : null;
+  const ended = ENDED.has(session.state) ? no("This session has ended.") : null;
+  return {
+    respond: off ?? hook ?? ended ?? yes,
+    note: off ?? hook ?? ended ?? (session.notes.length >= EXTERNAL_LIMITS.notes ? no(`${EXTERNAL_LIMITS.notes} notes are already waiting for this session.`) : yes),
+    prompt: off ?? (!session.background ? no("Claude Code has no way to put a prompt into a session that runs in a terminal. Queue a note instead: Claude reads it when it next stops.") :
+      !session.nativeId ? no("Claude Code has not reported this session's id yet.") : yes),
+    stop: off ?? (!session.background ? no("Claude Code only stops background sessions from outside. Stop this one in its terminal.") :
+      !session.shortId ? no("Claude Code has not reported this session's id yet.") : ended ? no("This session is not running.") : yes),
+    adopt: off ?? (context.phone ? no("Taking a session over is done on the computer.") : session.adoptedSessionId ? no("This session was already taken over into a Moguri chat.") :
+      !session.nativeId ? no("Claude Code has not reported this session's id yet.") :
+      !session.projectId ? no("Add this session's folder to Moguri as a project first.") : yes),
+    transcript: off ?? (session.transcriptPath ? yes : no("Claude Code tells Moguri where the transcript is once the hook is installed and the session is active.")),
+  };
+}

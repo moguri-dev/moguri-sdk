@@ -22,8 +22,11 @@ if (args[0] === "agents") {
 } else if (args.includes("--bg")) {
   const prompt = args.at(-1) ?? "";
   if (prompt.includes("generated refusal")) { process.stderr.write("Workspace not trusted\n"); process.exit(1); }
-  if (prompt.includes("generated copy")) process.stdout.write("note: that session is running elsewhere, so this is a copy under a new ID\n");
-  process.stdout.write("backgrounded \u00b7 7c5dcf5d\n"); process.exit(0);
+  if (prompt.includes("generated hang")) setInterval(() => {}, 1000);
+  else {
+    if (prompt.includes("generated copy")) process.stdout.write("note: that session is running elsewhere, so this is a copy under a new ID\n");
+    process.stdout.write("backgrounded \u00b7 7c5dcf5d\n"); process.exit(0);
+  }
 } else
 if (args[0] === "--version") { process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
 if (args[0] === "auth" && args[1] === "status") {
