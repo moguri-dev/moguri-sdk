@@ -322,10 +322,12 @@ jobs:
         run: node scripts/latency-report.mjs "$RUNNER_TEMP/verify-sdk-latency.jsonl" "$RUNNER_TEMP/latency.jsonl"
       # Runs even when a packed-consumer check failed, so one run reports both.
       # Shared runners are several times slower than a developer Mac: stretch harness deadlines (ciTime), never product budgets.
+      # Two test files at a time keep this scarce runner for about half as long. The latency checks above still run alone.
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm test
         env:
           NODE_OPTIONS: --test-reporter=tap
+          MOGURI_TEST_CONCURRENCY: "2"
           MOGURI_TEST_TIME_SCALE: "4"
           MOGURI_LATENCY_BUDGETS: skip
       - if: failure()
