@@ -1,0 +1,296 @@
+# External sessions: watch and steer agents started outside Moguri
+
+**Status: proposed design, not implemented.** Tracks
+[moguri-dev/moguri#176](https://github.com/moguri-dev/moguri/issues/176). It
+needs a new decision (proposed number D125) before any code, because D36 covers
+only harness processes that Moguri starts and owns. Nothing here changes current
+behavior.
+
+Scope of this document: Claude Code sessions started in a terminal or as Claude
+Code background sessions, seen and steered from the desktop, the TUI and a
+paired phone. The model list part of the same issue is separate work and is not
+covered here.
+
+## What the user gets
+
+1. A list of the Claude Code sessions running on this computer that Moguri did
+   not start, with their folder, name and state (working, waiting for you,
+   done, failed).
+2. A live view of each one: prompts, tool calls and results as they happen.
+3. Answering a permission request from Moguri, including from the phone, while
+   the terminal prompt keeps working.
+4. Sending a note to a running session, and a new prompt to an idle background
+   session.
+5. Taking a finished or idle session over into a normal Moguri session.
+
+## Facts this design rests on
+
+Checked in the issue on 2026-12-19 with Claude Code 2.1.334. Each must be
+checked again against the current Claude Code docs when its phase is built.
+
+| Need | Claude Code surface | Limit |
+| --- | --- | --- |
+| Find sessions | `claude agents --json` | Polling only |
+| Live events | A global `http` hook in `~/.claude/settings.json` | Fires for every local session, also Moguri's own |
+| Transcript | `transcript_path` in hook payloads | File format is internal; display only |
+| Answer permissions | `PermissionRequest` and `PreToolUse` hook decisions | The payload has no request id |
+| Note to a running turn | `Stop` hook `decision: "block"` with a reason, `UserPromptSubmit` `additionalContext` | Cannot rewrite the user's prompt |
+| New prompt | `claude --resume <id> "prompt"` | Background sessions only |
+| Stop | `claude stop <id>` | Background sessions only |
+| Take over | `--resume` with `--fork-session` in the Claude Agent harness | Only once the external session is idle |
+
+What Moguri has today (main at 0.36.6, protocol 139):
+
+- The harness starts `claude` in a process group Moguri owns
+  (`apps/service/src/claude-agent-stream.ts`, D36). It does not pass
+  `--fork-session` yet.
+- No `MOGURI_*` variable reaches the `claude` process: `harnessEnvironment`
+  rebuilds the environment from an allowlist (`apps/service/src/claude-agent.ts`).
+- The service listens on `127.0.0.1` with a random port and one bearer token
+  per start, stored in `<stateDir>/connection.json`
+  (`apps/service/src/server.ts`). That token grants the whole API.
+- Session kinds are `agent`, `side`, `subagent` and `metachat`
+  (`packages/protocol/src/sessions.ts`). There is no observed kind.
+- No service code writes to `~/.claude`.
+
+## Rules
+
+These follow from `AGENTS.md` and D36 and are not up for trade.
+
+- **Observed, not owned.** Moguri owns no process, cleanup or tool run of an
+  external session. It never records such a call as approved, completed or
+  stopped unless Moguri itself decided it or saw the confirmation.
+- **One request, one answer.** An approval answers only the hook call that
+  created it.
+- **Never hang the terminal.** With Moguri down, slow or refusing, Claude Code
+  behaves as if Moguri were not installed.
+- **Opt in.** Off by default. Turning it on shows the exact change to the
+  user's Claude Code settings, and turning it off removes exactly that.
+- **The user decides.** Scripts, plugins, policy, Autopilot and Kupo never
+  answer an external permission request. The recorded actor is the user.
+- **No budgets.** As in D36, Moguri does not meter or cap an external session,
+  and says so in the view.
+- **No credentials.** Moguri uses the user's own unmodified `claude`, its
+  documented commands and hooks. It reads no Claude Code credential.
+
+## Design
+
+### Data model
+
+External sessions are **not** `Session` records. A `Session` carries a queue,
+controls, a worktree and approvals that Moguri owns, and every client assumes
+so. A new record keeps the two apart:
+
+```ts
+interface ExternalSession {
+  id: string;                 // Moguri's id, stable across restarts
+  agent: "claude-code";
+  nativeId: string;           // Claude Code session id
+  cwd: string;
+  name: string | null;
+  state: "working" | "waiting" | "idle" | "done" | "failed" | "gone";
+  waitingFor: string | null;
+  background: boolean;        // can take a new prompt and a stop
+  source: { listed: boolean; hooked: boolean };
+  firstSeenAt: string; lastSeenAt: string;
+  adoptedSessionId: string | null;   // set after a take-over
+}
+```
+
+New event family, all append only, none of them reusing `tool.*` or `agent.*`:
+
+| Event | Meaning |
+| --- | --- |
+| `external.session_observed` | First sight, or a change of state, name or folder |
+| `external.activity_observed` | One hook payload, bounded and redacted |
+| `external.approval_requested` | A permission hook call is waiting; carries Moguri's request id |
+| `external.approval_answered` | The user's answer was written to that call's open connection |
+| `external.approval_expired` | The call closed, timed out, was answered in the terminal, or the service restarted |
+| `external.note_queued`, `external.note_delivered` | A note waiting for, or handed to, a `Stop` or `UserPromptSubmit` hook |
+| `external.prompt_sent` | `claude --resume` was run for a background session, with its exit status |
+| `external.session_adopted` | Taken over into a Moguri session |
+
+`external.activity_observed` stores a bounded summary (tool name, a short
+argument preview, outcome), not the transcript. The transcript stays in Claude
+Code's file and is read on demand for display, so Moguri never becomes a second
+copy of the user's history. A parse failure shows "This Claude Code version
+writes a transcript Moguri cannot read" and keeps the summaries.
+
+Protocol bump with a store marker (`external_sessions_schema`) and the usual
+"older lineage" refusal, as in the Inbox migration.
+
+### Finding sessions
+
+A watcher in the service runs `claude agents --json` every 5 seconds while any
+client is connected and the feature is on, every 60 seconds otherwise, with a
+3 second timeout and no retry storm: three failures in a row switch to the slow
+rate and show the reason once. It uses the same `claude` binary the harness
+found.
+
+Sessions Moguri started are left out by their native id, which Moguri already
+records in `agent.session_bound`.
+
+### Live events and the hook
+
+Turning the feature on adds one `http` hook entry per event to
+`~/.claude/settings.json`, pointing at a new, separate listener:
+
+- **Own port and token.** The hook gets a token that can only post to
+  `/v1/external/hooks/*`. It never gets the bearer token from
+  `connection.json`, which would hand the whole API to anything that can read
+  the user's Claude Code settings.
+- **Stable address.** The hook URL must survive a service restart, so this
+  listener uses a fixed loopback port chosen at opt-in (and shown in the
+  review), not the random API port. If the port is taken at start, the feature
+  reports it and stays off. Nothing else is tried.
+- **Own runs skipped.** The harness sets `MOGURI_HARNESS=1` on its `claude`
+  child (added to the allowlist in `harnessEnvironment`). The hook entry is
+  written so that it does nothing when that variable is set. As a second
+  check, the listener drops payloads whose session id is one Moguri bound.
+  Without both, Moguri's own turns would ask twice.
+- **Bounded.** 256 KiB per payload, loopback only, exact Host check, constant
+  time token compare, unknown fields ignored, unknown hook events counted and
+  dropped.
+
+### Consent and the settings file
+
+There is no precedent in the service for writing a user file outside Moguri's
+state, so this adds one, modelled on `configuration.decide` (digest bound,
+explicit acknowledgement) and on the CLI launcher contract (never overwrite,
+remove only what was written):
+
+1. `external.hooks.preview` returns the exact unified diff of
+   `~/.claude/settings.json`, the file's digest and the port.
+2. `external.hooks.install { expectedDigest, acknowledge: true }` rechecks the
+   digest, writes atomically, and records the inserted block and its digest.
+3. `external.hooks.remove` removes exactly that block if it is still
+   byte-identical. If the user edited it, Moguri shows the lines and asks,
+   and changes nothing by itself.
+4. A settings file that is not valid JSON, is a symlink out of the home
+   folder, or is managed by an organization policy is refused with the reason.
+
+The feature works without the hook too: the list and states come from
+`claude agents --json`. The hook adds live activity, approvals and notes.
+
+### Approvals
+
+The `PermissionRequest` hook call stays open while the user decides.
+
+- The listener creates a request id per hook call and emits
+  `external.approval_requested`. Claude Code's payload has no id of its own,
+  so two identical requests are two different cards.
+- `external.approval.respond { requestId, allow }` writes the decision to that
+  call's open connection and nothing else. If the connection is gone, the
+  command fails with "This request was already answered or timed out" and
+  records nothing as approved.
+- The call is answered with "no decision" after 25 seconds without an answer,
+  or sooner when the hook's own timeout is shorter, so the terminal prompt
+  takes over. The card then expires.
+- On service start every open request is expired before anything else, so a
+  card from before a restart can never answer a later request.
+- No "remember" option. Lasting rules belong to Claude Code's own settings.
+
+Open question for review: 25 seconds is short for someone answering on a
+phone, and a longer wait also delays the terminal prompt for someone sitting
+at the computer. Moguri cannot tell which of the two is the case, so the
+proposal is one setting, 25 seconds by default.
+
+### Steering
+
+- **Note to a running session.** `external.note.queue { id, text }` stores a
+  note. The next `Stop` hook for that session returns `decision: "block"` with
+  the note as the reason, so the agent continues with it. A
+  `UserPromptSubmit` hook delivers it as additional context instead when the
+  user types first. The view says "Delivered when the agent next stops" until
+  `external.note_delivered`. Notes are bounded (8 KiB, 10 per session) and can
+  be withdrawn while queued.
+- **New prompt.** Only for an idle background session:
+  `external.prompt.send` runs `claude --resume <id> "<prompt>"` detached from
+  Moguri's process groups, records the exit status, and never treats a zero
+  exit as "the work succeeded".
+- **Stop.** Only for a background session, through `claude stop <id>`. Moguri
+  never signals an interactive session by pid: that would be guessing who owns
+  the process.
+- **Interactive terminal sessions** can be watched, answered and given notes.
+  They cannot be given a new prompt or stopped from Moguri. The view says so.
+
+### Take over
+
+`external.adopt { id, projectId? }` creates a normal Claude Agent session that
+starts with `--resume <nativeId> --fork-session`, so the external session's own
+history is untouched. Allowed only while the external session is idle, done or
+gone. From then on it is an ordinary Moguri session with Moguri's approvals,
+queue and worktree rules, and the external record links to it.
+
+### Clients and the phone
+
+All clients use the same SDK API: `sdk.external.list()`, `activity(id)`,
+`respond`, `note`, `prompt`, `stop`, `adopt`, plus `hooks.preview/install/remove`.
+
+- **Desktop:** an "External sessions" group in the sidebar and a read-mostly
+  session view with the note box, the approval card and Take over.
+- **TUI:** `/external` list and the same actions.
+- **Phone:** the list, the live view, approvals, notes, prompt and stop for
+  background sessions. The phone scope gains
+  `PHONE_EXTERNAL_COMMAND_TYPES`: `external.approval.respond`,
+  `external.note.queue`, `external.note.withdraw`, `external.prompt.send`,
+  `external.stop`. It does **not** gain `external.hooks.*` or `external.adopt`:
+  editing files on the computer and creating sessions with repository access
+  stay on the computer. A waiting request raises the same `needs-input`
+  notification as a Moguri approval, without the tool arguments unless the
+  preview setting allows them.
+
+## Phases
+
+Each phase is one SDK release plus client releases, and is useful by itself.
+
+1. **Watch.** Record, events, watcher, hook listener, consent flow, list and
+   live view on desktop, TUI and phone. No way to act.
+2. **Approvals.** Request ids, the open-call answer, expiry, phone scope.
+3. **Steering.** Notes, prompt and stop for background sessions.
+4. **Take over.** `--fork-session` in the harness and `external.adopt`.
+
+## Tests
+
+Only a generated fake `claude` (a script that answers `agents --json`,
+`--resume` and `stop`) and generated hook payloads. No real Claude Code, no
+user settings file: the tests use a temporary home.
+
+- Install, edit by hand, remove: Moguri removes only its own block; a changed
+  block is reported and left.
+- Hook token cannot call `/v1/commands` or `/v1/query`.
+- A payload from a Moguri harness run is dropped by the marker and by the id.
+- Two identical permission requests with a restart between them: the first
+  card is expired and its answer is refused; the second is answered once.
+- Answer after the timeout, and after the terminal answered: refused, nothing
+  recorded as approved.
+- Service down: the fake hook call returns within its timeout and the fake
+  `claude` continues.
+- Migration from 139 and refusal of an older build on newer state.
+- Phone scope: the five commands pass, `external.hooks.install` and
+  `external.adopt` are refused.
+
+## Risks and what is deliberately left out
+
+- **Claude Code changes.** Hooks, `agents --json` and the transcript format can
+  change. Each surface is version checked at start; an unknown version turns
+  that part off with a message and never guesses.
+- **A local process that can read `~/.claude/settings.json` can post fake
+  events** with the hook token. It can make a fake card appear, but an answer
+  only ever goes back to the connection that asked, so it cannot approve
+  anything in a real session. Fake activity is labelled as observed, never as
+  Moguri's own record.
+- **Not included:** Channels and Remote Control (not usable by a third party
+  today), Codex and ACP agents (no live observation surface found), budgets,
+  Kupo and Autopilot for external sessions, and any remembered permission.
+
+## Decisions needed from review
+
+1. One fixed loopback port for the hook listener, chosen at opt-in. The
+   alternative is a small relay command the hook runs, which finds the current
+   port itself: no fixed port, but one more program on the user's PATH.
+2. Approval wait of 25 seconds by default, user adjustable.
+3. The phone can answer approvals, send notes and prompts and stop background
+   sessions, but cannot install the hook or take a session over.
+4. Activity is stored as bounded summaries; the transcript is read from Claude
+   Code's file on demand and never copied.
