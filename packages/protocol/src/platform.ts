@@ -139,6 +139,7 @@ export * from "./extensions.ts";
 import { GithubCommandSchema, GithubQuerySchema, type GithubResponse, type GithubSnapshot } from "./github-workflows.ts";
 import { MyWorkCommandSchema, MyWorkQuerySchema, type MyWorkResponse, type MyWorkSnapshot } from "./my-work.ts";
 import { RoundupCommandSchema, RoundupQuerySchema, type RoundupResponse } from "./dependency-roundups.ts";
+import { ReviewQuerySchema, type ReviewResponse } from "./review.ts";
 export * from "./my-work.ts";
 import { LinearCommandSchema, LinearQuerySchema, type LinearResponse, type LinearSnapshot } from "./linear-workflows.ts";
 export * from "./github-workflows.ts";
@@ -570,6 +571,7 @@ export const QuerySchema = Type.Union([
   GithubQuerySchema,
   MyWorkQuerySchema,
   RoundupQuerySchema,
+  ReviewQuerySchema,
   LinearQuerySchema,
   ExtensionQuerySchema,
   KnowledgeQuerySchema,
@@ -688,6 +690,9 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   personas: import("./personas.ts").Persona[];
   /** Recent persona runs (every active run included), also after their persona is deleted. */
   personaRuns: import("./personas.ts").PersonaRun[];
+  /** Protocol 142 (D126): review notes of live sessions, and their review runs (running ones and the latest ended ones). */
+  reviewNotes?: import("./review.ts").ReviewNote[];
+  reviewRuns?: import("./review.ts").ReviewRun[];
   modelFailures: import("./model-recovery.ts").ModelFailure[];
   modelRecoveryCycle: import("./model-recovery.ts").RecoveryCycle | null;
   coordinationLinks: CoordinationLink[];
@@ -744,7 +749,7 @@ export interface VoiceStatus {
   transcribeReady?: boolean;
 }
 export type SandboxStatus = SandboxReadiness;
-export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedCommandResponse | MyWorkResponse | RoundupResponse
+export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedCommandResponse | MyWorkResponse | RoundupResponse | ReviewResponse
   | CandidateWorkspaceResponse
   | RepositoryImportResponse
   | WorkspaceFolderResponse

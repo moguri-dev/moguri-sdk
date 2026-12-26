@@ -100,6 +100,7 @@ import { LinearWorkflows, type LinearWorkflowOptions } from "./linear-workflows.
 import { isGithubCommand, isGithubQuery } from "../../../packages/protocol/src/github-workflows.ts";
 import { isMyWorkCommand, isMyWorkQuery } from "../../../packages/protocol/src/my-work.ts";
 import { isRoundupCommand, isRoundupQuery } from "../../../packages/protocol/src/dependency-roundups.ts";
+import { isReviewQuery, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { MyWorkRuntime } from "./my-work.ts";
 import { isKanbanCommand, isKanbanQuery, type KanbanCommand, type KanbanQuery, type KanbanResponse } from "../../../packages/protocol/src/kanban.ts";
 import { isPricingCommand, isPricingQuery } from "../../../packages/protocol/src/pricing.ts";
@@ -232,6 +233,8 @@ export interface PlatformHost {
   kanbanQuery(query: KanbanQuery): Promise<KanbanResponse>;
   /** Protocol 119: the controller-owned dependency roundup view (#8, D66). */
   roundupQuery(query: import("../../../packages/protocol/src/dependency-roundups.ts").RoundupQuery): Promise<import("../../../packages/protocol/src/dependency-roundups.ts").RoundupResponse>;
+  /** Protocol 142 (D126): review notes, the review diff and the review preview of one session. */
+  reviewQuery?(query: ReviewQuery, signal: AbortSignal): Promise<ReviewResponse>;
   lifecycleFollowUp?(sessionId: string, facts: import("../../../packages/protocol/src/session-lifecycle.ts").LifecycleFacts, extra?: EventInput[]): void;
   kanbanCommand(command: KanbanCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   coordinationQuery?(query: CoordinationQuery): CoordinationResponse;
@@ -1164,6 +1167,10 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isGithubQuery(query)) return this.github.query(query, signal);
     if (isMyWorkQuery(query)) return this.myWork.query(query, signal);
     if (isRoundupQuery(query)) return this.host.roundupQuery(query);
+    if (isReviewQuery(query)) {
+      if (!this.host.reviewQuery) throw new MoguriError("review_host", "This host has no review notes.", 409);
+      return this.host.reviewQuery(query, AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]));
+    }
     if (isLinearQuery(query)) return this.linear.query(query);
     if (isExtensionQuery(query)) return this.extensions.query(query);
     if (isKnowledgeQuery(query)) return this.knowledge.query(query);

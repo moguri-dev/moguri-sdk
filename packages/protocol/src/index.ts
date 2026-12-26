@@ -122,6 +122,8 @@ export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 export * from "./personas.ts";
+import { ReviewCommandSchema, projectReviewNote, projectReviewRun, recentReviewRuns, reviewEventTypes, type ReviewEventPayloads, type ReviewNote, type ReviewRun } from "./review.ts";
+export * from "./review.ts";
 import { RepositoryCreationCommandSchema, RepositoryCreationSchema, repositoryCreationEventTypes, repositoryCreationOpen, type RepositoryCreation, type RepositoryCreationEventPayloads } from "./repository-creation.ts";
 export * from "./repository-creation.ts";
 import { ModelAuthorizationChangeSchema, projectModelFailure, projectRecoveryCycle, type ModelFailure, type RecoveryCycle } from "./model-recovery.ts";
@@ -211,6 +213,7 @@ export const CommandSchema = object({
     GroupWorkCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
+    ReviewCommandSchema,
     RepositoryCreationCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
     object({ type: Type.Literal("draft.paste"), ...sessionId, expectedRevision: revision, text, attachments, pastedText: text,
@@ -498,7 +501,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads {
+export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -756,6 +759,7 @@ export const eventTypes: readonly EventType[] = [
   "session.interruption_recorded",
   ...roundupEventTypes,
   ...personaEventTypes,
+  ...reviewEventTypes,
   ...repositoryCreationEventTypes,
   ...agentEventTypes,
   ...workspaceFolderEventTypes,
@@ -905,6 +909,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
   const personaRuns = new Map<string, PersonaRun>();
+  const reviewNotes = new Map<string, ReviewNote>();
+  const reviewRuns = new Map<string, ReviewRun>();
   const automationScriptOwner = (attempt: { sessionId: string; turnId: string; automation?: { runId: string; step: number }; watchId?: string }) => {
     const watch = attempt.watchId ? watches.get(attempt.watchId) : undefined;
     if (watch) return ["active", "finished"].includes(watch.status) && ![...trustedScriptAttempts.values()].some((value) => value.watchId === watch.id) && watch.sessionId === attempt.sessionId && watch.target.kind === "timer" && watch.target.script !== null;
@@ -1092,6 +1098,28 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         throw new MoguriError("persona_corrupt", "A persona run lost its exact enabled persona, profile or tagged source. No work was replayed.", 409);
       }
       personaRuns.set(run.id, projectPersonaRun(previous, run));
+    }
+    if (event.event_type === "review.note_added" || event.event_type === "review.note_edited" || event.event_type === "review.note_resolved") {
+      const note = event.payload.note, previous = reviewNotes.get(note.id);
+      if (!sessions.has(note.sessionId) || event.session_id !== note.sessionId || (event.event_type === "review.note_added") !== !previous ||
+        previous && previous.sessionId !== note.sessionId) throw new MoguriError("review_note_corrupt", "A review note lost its owning session. State was preserved.", 409);
+      reviewNotes.set(note.id, projectReviewNote(note));
+    }
+    if (event.event_type === "review.note_removed") reviewNotes.delete(event.payload.noteId);
+    if (event.event_type === "review.notes_sent") for (const noteId of event.payload.noteIds) {
+      const note = reviewNotes.get(noteId);
+      if (note && note.sessionId === event.session_id) reviewNotes.set(noteId, { ...note, state: "sent", sentMessageId: event.payload.messageId, updatedAt: event.timestamp });
+    }
+    if (event.event_type === "review.note_outdated" || event.event_type === "review.note_moved") {
+      const note = reviewNotes.get(event.payload.noteId);
+      if (note && note.sessionId === event.session_id && (note.state === "open" || note.state === "outdated")) reviewNotes.set(note.id, event.event_type === "review.note_moved" ?
+        projectReviewNote({ ...note, line: event.payload.line, endLine: event.payload.endLine, state: "open", updatedAt: event.timestamp }) :
+        { ...note, state: "outdated", updatedAt: event.timestamp });
+    }
+    if (event.event_type === "review.run_started" || event.event_type === "review.run_finished") {
+      const run = event.payload.run;
+      if (!sessions.has(run.sessionId) || event.session_id !== run.sessionId) throw new MoguriError("review_run_corrupt", "A review run lost its owning session. State was preserved.", 409);
+      reviewRuns.set(run.id, projectReviewRun(reviewRuns.get(run.id), run));
     }
     if (event.event_type === "project.work_recorded") {
       const run = event.payload.run;
@@ -2895,6 +2923,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     personas: [...personas.values()].filter((persona) => persona.status !== "deleted"),
     // Runs stay visible after their persona is deleted: their kept chats remain attributed to the actual persona run.
     personaRuns: recentPersonaRuns([...personaRuns.values()]),
+    reviewNotes: [...reviewNotes.values()].filter((note) => sessions.has(note.sessionId)),
+    reviewRuns: recentReviewRuns([...reviewRuns.values()].filter((run) => sessions.has(run.sessionId))),
     modelFailures: [...modelFailures.values()].filter((failure) => sessions.has(failure.sessionId)), modelRecoveryCycle,
     chatWriters: [...chatWriters.values()], notificationSounds: [...notificationSounds.values()], registry: [...registry.values()], proposals: [...proposals.values()], knowledge: [...knowledge.values()],
     skillAdmissions: [...skillAdmissions.values()].filter((admission) => sessions.has(admission.sessionId)),
