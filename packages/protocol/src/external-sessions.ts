@@ -1,0 +1,390 @@
+import { Type, type Static, type TSchema } from "typebox";
+import { Value } from "typebox/value";
+import { HOST_PATH_LINE, insideHostPath } from "./core.ts";
+
+/**
+ * Protocol 143 (D127): Claude Code sessions started outside Moguri, watched and steered from Moguri
+ * (`docs/architecture/external-sessions.md`). They are observed, never owned: no budget, queue, worktree or Moguri approval applies.
+ */
+const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
+const id = Type.String({ minLength: 1, maxLength: 128 });
+const hash = Type.String({ pattern: "^[a-f0-9]{64}$" });
+
+export const EXTERNAL_HOOK_DEFAULT_PORT = 47_843;
+export const EXTERNAL_HOOK_PATH = "/v1/external/hooks/";
+/** The variable Moguri's own Claude Code runs carry, so the hook listener skips them. */
+export const MOGURI_HARNESS_VARIABLE = "MANAGED_BY_MOGURI";
+export const MOGURI_HARNESS_HEADER = "x-managed-by-moguri";
+/** The Claude Code hook events Moguri installs. Any other event that reaches the listener is counted and dropped. */
+export const EXTERNAL_HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "Notification", "Stop", "SessionEnd"] as const;
+export type ExternalHookEvent = (typeof EXTERNAL_HOOK_EVENTS)[number];
+export const EXTERNAL_LIMITS = {
+  /** Records kept in the snapshot; the oldest gone ones leave first. */
+  sessions: 200,
+  /** Activity summaries a read returns per session. */
+  activity: 200,
+  /** Characters of one stored preview: a prompt, a tool argument, a message. */
+  preview: 240,
+  /** One hook payload. */
+  payloadBytes: 256 * 1024,
+  /** Seconds a permission request waits for Moguri before the terminal prompt takes over. */
+  waitDefaultSeconds: 25, waitMinSeconds: 5, waitMaxSeconds: 120,
+  /** Seconds Claude Code gives the permission hook; always above the longest wait. */
+  permissionHookTimeoutSeconds: 125,
+  /** Seconds Claude Code gives every other hook. */
+  hookTimeoutSeconds: 5, sessionEndHookTimeoutSeconds: 2,
+  /** Open permission requests at once; later ones go straight to the terminal prompt. */
+  openApprovals: 20,
+  /** Closed approvals and finished actions kept in the snapshot. */
+  recent: 20,
+  /** Hook payloads recorded per minute; the rest are answered and counted, not stored. */
+  eventsPerMinute: 600,
+  notes: 10, noteBytes: 8 * 1024, promptBytes: 64 * 1024,
+  transcriptEntries: 200, transcriptBytes: 2 * 1024 * 1024, transcriptText: 4000,
+} as const;
+
+export const ExternalSessionsSettingsSchema = object({
+  /** Off by default. On starts the watcher; the hook is a separate, reviewed step. */
+  enabled: Type.Boolean(),
+  /** Seconds a permission request waits for an answer from Moguri. Absent means 25. */
+  approvalWaitSeconds: Type.Optional(Type.Integer({ minimum: EXTERNAL_LIMITS.waitMinSeconds, maximum: EXTERNAL_LIMITS.waitMaxSeconds })),
+  /** The fixed loopback port of the hook listener. Absent means 47843. Changing it needs the hook installed again. */
+  hookPort: Type.Optional(Type.Integer({ minimum: 1024, maximum: 65_535 })),
+});
+export type ExternalSessionsSettings = Static<typeof ExternalSessionsSettingsSchema>;
+type WithExternalSettings = { externalSessions?: ExternalSessionsSettings };
+export const externalSessionsEnabled = (settings: WithExternalSettings): boolean => settings.externalSessions?.enabled === true;
+export const externalApprovalWaitSeconds = (settings: WithExternalSettings): number => settings.externalSessions?.approvalWaitSeconds ?? EXTERNAL_LIMITS.waitDefaultSeconds;
+export const externalHookPort = (settings: WithExternalSettings): number => settings.externalSessions?.hookPort ?? EXTERNAL_HOOK_DEFAULT_PORT;
+
+export type ExternalSessionState = "working" | "waiting" | "idle" | "done" | "failed" | "stopped" | "gone";
+export interface ExternalNote { id: string; externalSessionId: string; text: string; queuedAt: string }
+export interface ExternalSession {
+  /** Moguri's id, stable across restarts. */
+  id: string;
+  agent: "claude-code";
+  /** Claude Code's full session id; null until Claude Code reports one. */
+  nativeId: string | null;
+  /** A background session's short id, the one `claude stop` takes. */
+  shortId: string | null;
+  cwd: string;
+  name: string | null;
+  state: ExternalSessionState;
+  waitingFor: string | null;
+  /** A Claude Code background session: it can take a new prompt and a stop. */
+  background: boolean;
+  source: { listed: boolean; hooked: boolean };
+  /** The Moguri project whose folder contains `cwd`, when there is one. */
+  projectId: string | null;
+  startedAt: string | null;
+  firstSeenAt: string; lastSeenAt: string;
+  lastActivityAt: string | null;
+  /** The latest activity as one short line. The transcript is never stored. */
+  summary: string | null;
+  /** Claude Code's own transcript file, read on demand for display only. */
+  transcriptPath: string | null;
+  notes: ExternalNote[];
+  /** Set after a take-over. */
+  adoptedSessionId: string | null;
+  revision: number;
+}
+/** What the watcher or the hook listener saw of one session. The projection keeps notes, summary and adoption. */
+export type ExternalObservation = Omit<ExternalSession, "notes" | "adoptedSessionId" | "revision" | "summary" | "lastActivityAt" | "firstSeenAt">;
+
+export type ExternalActivityKind = "session_start" | "prompt" | "tool" | "permission" | "notification" | "stop" | "session_end";
+export interface ExternalActivity {
+  id: string; at: string; kind: ExternalActivityKind;
+  tool: string | null;
+  /** A bounded, redacted preview: never a full prompt, argument or result. */
+  preview: string | null;
+  outcome: "ok" | "failed" | null;
+}
+export type ExternalApprovalExpiry = "timeout" | "closed" | "restart" | "disabled";
+export interface ExternalApproval {
+  /** Moguri's request id, one per hook call. Claude Code's payload has none. */
+  id: string; externalSessionId: string;
+  tool: string; preview: string | null;
+  requestedAt: string; expiresAt: string;
+  status: "waiting" | "allowed" | "denied" | "expired";
+  expiry: ExternalApprovalExpiry | null;
+  closedAt: string | null;
+}
+export interface ExternalAction {
+  id: string; kind: "prompt" | "stop"; externalSessionId: string;
+  preview: string | null;
+  /** `started` is written before the command runs; `unconfirmed` means Moguri restarted or timed out before it saw the exit. */
+  status: "started" | "exited" | "unconfirmed";
+  exitCode: number | null;
+  /** Claude Code said it started a copy under a new session id instead of continuing in place. */
+  copied: boolean;
+  diagnostic: string | null;
+  startedAt: string; endedAt: string | null;
+}
+export interface ExternalHooksRecord {
+  installed: boolean;
+  settingsPath: string; port: number;
+  /** Digests only: the token and the user's settings never enter the event stream. */
+  tokenDigest: string; blockDigest: string;
+  /** The settings file's digest right after Moguri wrote it. */
+  fileDigest: string;
+  events: ExternalHookEvent[];
+  at: string; revision: number;
+}
+export interface ExternalWatchReport { status: "ok" | "failing" | "unavailable"; diagnostic: string | null; at: string }
+export interface ExternalSnapshot {
+  sessions: ExternalSession[];
+  /** Waiting requests, then the latest closed ones. */
+  approvals: ExternalApproval[];
+  actions: ExternalAction[];
+  hooks: ExternalHooksRecord | null;
+  watch: ExternalWatchReport | null;
+}
+export const emptyExternalSnapshot = (): ExternalSnapshot => ({ sessions: [], approvals: [], actions: [], hooks: null, watch: null });
+
+export interface ExternalSessionEventPayloads {
+  /** First sight, or a change of state, name or folder. */
+  "external.session_observed": { session: ExternalObservation };
+  /** One hook payload as a bounded, redacted summary. */
+  "external.activity_observed": { externalSessionId: string; activity: ExternalActivity };
+  "external.approval_requested": { approval: Pick<ExternalApproval, "id" | "externalSessionId" | "tool" | "preview" | "requestedAt" | "expiresAt"> };
+  /** The user's answer was written to that hook call's open connection. */
+  "external.approval_answered": { requestId: string; allow: boolean; actor: "user"; at: string };
+  "external.approval_expired": { requestId: string; reason: ExternalApprovalExpiry; at: string };
+  "external.note_queued": { note: ExternalNote };
+  "external.note_withdrawn": { noteId: string; at: string };
+  "external.note_delivered": { noteId: string; via: "stop" | "prompt"; at: string };
+  "external.prompt_sent": { action: ExternalAction };
+  "external.stop_sent": { action: ExternalAction };
+  "external.session_adopted": { externalSessionId: string; sessionId: string; nativeSessionId: string; at: string };
+  "external.hooks_recorded": { hooks: Omit<ExternalHooksRecord, "revision"> };
+  "external.watch_reported": { report: ExternalWatchReport };
+}
+export const externalSessionEventTypes = ["external.session_observed", "external.activity_observed", "external.approval_requested", "external.approval_answered",
+  "external.approval_expired", "external.note_queued", "external.note_withdrawn", "external.note_delivered", "external.prompt_sent", "external.stop_sent",
+  "external.session_adopted", "external.hooks_recorded", "external.watch_reported"] as const;
+export type ExternalSessionEventType = (typeof externalSessionEventTypes)[number];
+/** One event of the family without its profile; the service adds that when it commits. */
+export type ExternalSessionEvent = { [K in ExternalSessionEventType]: { event_type: K; payload: ExternalSessionEventPayloads[K] } }[ExternalSessionEventType];
+type ExternalEvent = ExternalSessionEvent;
+const externalEventTypes = new Set<string>(externalSessionEventTypes);
+export const isExternalSessionEvent = <T extends { event_type: string }>(event: T): event is T & ExternalEvent => externalEventTypes.has(event.event_type);
+/** Any event of this family, or a settings value that only protocol 143 understands, pins a store to protocol 143 or later. */
+export const hasExternalSessionHistory = (event: { event_type: string; payload?: unknown }): boolean => externalEventTypes.has(event.event_type) ||
+  event.event_type === "settings.updated" && typeof event.payload === "object" && event.payload !== null &&
+    (event.payload as { settings?: WithExternalSettings }).settings?.externalSessions !== undefined;
+
+/** The projection's working state. `applyExternalEvent` is the only writer. */
+export interface ExternalProjection {
+  sessions: Map<string, ExternalSession>;
+  approvals: Map<string, ExternalApproval>;
+  actions: Map<string, ExternalAction>;
+  notes: Map<string, ExternalNote>;
+  hooks: ExternalHooksRecord | null;
+  watch: ExternalWatchReport | null;
+}
+export const createExternalProjection = (): ExternalProjection => ({ sessions: new Map(), approvals: new Map(), actions: new Map(), notes: new Map(), hooks: null, watch: null });
+const activitySummary = (activity: ExternalActivity): string | null => {
+  const text = activity.kind === "tool" ? [activity.tool, activity.preview].filter(Boolean).join(": ") : activity.preview ?? "";
+  const line = `${activity.kind === "tool" && activity.outcome === "failed" ? "Failed: " : ""}${text}`.trim();
+  return line ? line.slice(0, EXTERNAL_LIMITS.preview) : null;
+};
+function trim<T>(entries: Map<string, T>, open: (entry: T) => boolean, limit: number): void {
+  const closed = [...entries].filter(([, entry]) => !open(entry));
+  for (const [key] of closed.slice(0, Math.max(0, closed.length - limit))) entries.delete(key);
+}
+/** One external event's effect. `adopt` reports a take-over so the caller can mark the Moguri session it created. */
+export function applyExternalEvent(state: ExternalProjection, event: ExternalEvent, adopt?: (sessionId: string, from: { externalSessionId: string; nativeSessionId: string }) => void): void {
+  const session = (key: string) => state.sessions.get(key);
+  switch (event.event_type) {
+    case "external.session_observed": {
+      const seen = event.payload.session, previous = session(seen.id);
+      state.sessions.set(seen.id, { ...seen, firstSeenAt: previous?.firstSeenAt ?? seen.lastSeenAt, summary: previous?.summary ?? null, lastActivityAt: previous?.lastActivityAt ?? null,
+        notes: previous?.notes ?? [], adoptedSessionId: previous?.adoptedSessionId ?? null, revision: (previous?.revision ?? -1) + 1 });
+      if (state.sessions.size > EXTERNAL_LIMITS.sessions) {
+        const gone = [...state.sessions.values()].filter((entry) => entry.state === "gone" && !entry.adoptedSessionId).sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt));
+        for (const entry of gone.slice(0, state.sessions.size - EXTERNAL_LIMITS.sessions)) state.sessions.delete(entry.id);
+      }
+      break;
+    }
+    case "external.activity_observed": {
+      const owner = session(event.payload.externalSessionId);
+      if (owner) Object.assign(owner, { summary: activitySummary(event.payload.activity) ?? owner.summary, lastActivityAt: event.payload.activity.at, revision: owner.revision + 1 });
+      break;
+    }
+    case "external.approval_requested":
+      state.approvals.set(event.payload.approval.id, { ...event.payload.approval, status: "waiting", expiry: null, closedAt: null });
+      break;
+    case "external.approval_answered": {
+      const approval = state.approvals.get(event.payload.requestId);
+      if (approval?.status === "waiting") Object.assign(approval, { status: event.payload.allow ? "allowed" : "denied", closedAt: event.payload.at });
+      trim(state.approvals, (entry) => entry.status === "waiting", EXTERNAL_LIMITS.recent);
+      break;
+    }
+    case "external.approval_expired": {
+      const approval = state.approvals.get(event.payload.requestId);
+      if (approval?.status === "waiting") Object.assign(approval, { status: "expired", expiry: event.payload.reason, closedAt: event.payload.at });
+      trim(state.approvals, (entry) => entry.status === "waiting", EXTERNAL_LIMITS.recent);
+      break;
+    }
+    case "external.note_queued": {
+      const note = event.payload.note, owner = session(note.externalSessionId);
+      state.notes.set(note.id, note);
+      if (owner) Object.assign(owner, { notes: [...owner.notes, note], revision: owner.revision + 1 });
+      break;
+    }
+    case "external.note_withdrawn": case "external.note_delivered": {
+      const note = state.notes.get(event.payload.noteId), owner = note && session(note.externalSessionId);
+      state.notes.delete(event.payload.noteId);
+      if (owner) Object.assign(owner, { notes: owner.notes.filter((entry) => entry.id !== event.payload.noteId), revision: owner.revision + 1 });
+      break;
+    }
+    case "external.prompt_sent": case "external.stop_sent":
+      state.actions.set(event.payload.action.id, event.payload.action);
+      trim(state.actions, (entry) => entry.status === "started", EXTERNAL_LIMITS.recent);
+      break;
+    case "external.session_adopted": {
+      const owner = session(event.payload.externalSessionId);
+      if (owner) Object.assign(owner, { adoptedSessionId: event.payload.sessionId, revision: owner.revision + 1 });
+      adopt?.(event.payload.sessionId, { externalSessionId: event.payload.externalSessionId, nativeSessionId: event.payload.nativeSessionId });
+      break;
+    }
+    case "external.hooks_recorded":
+      state.hooks = { ...event.payload.hooks, revision: (state.hooks?.revision ?? -1) + 1 };
+      break;
+    case "external.watch_reported":
+      state.watch = event.payload.report;
+      break;
+  }
+}
+const stateOrder: Record<ExternalSessionState, number> = { waiting: 0, working: 1, idle: 2, done: 3, failed: 4, stopped: 5, gone: 6 };
+/** Sessions that need the user first, then running ones, then the rest by latest sight. */
+export const sortExternalSessions = (sessions: readonly ExternalSession[]): ExternalSession[] =>
+  [...sessions].sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.id.localeCompare(b.id));
+export function externalSnapshot(state: ExternalProjection): ExternalSnapshot {
+  const approvals = [...state.approvals.values()];
+  return { sessions: sortExternalSessions([...state.sessions.values()]),
+    approvals: [...approvals.filter((entry) => entry.status === "waiting"), ...approvals.filter((entry) => entry.status !== "waiting").reverse()],
+    actions: [...state.actions.values()].reverse(), hooks: state.hooks, watch: state.watch };
+}
+
+const path = Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH_LINE });
+export const ExternalSessionCommandSchema = Type.Union([
+  /** Writes the reviewed change to the user's Claude Code settings. `expectedDigest` is the digest `external.hooks.preview` returned. */
+  object({ type: Type.Literal("external.hooks.install"), expectedDigest: hash, acknowledge: Type.Literal(true) }),
+  /** Removes exactly what Moguri wrote. A changed entry is reported and left alone. */
+  object({ type: Type.Literal("external.hooks.remove"), expectedDigest: hash, acknowledge: Type.Literal(true) }),
+  /** Lists Claude Code sessions now instead of at the next poll. */
+  object({ type: Type.Literal("external.refresh") }),
+]);
+export type ExternalSessionCommand = Static<typeof ExternalSessionCommandSchema>;
+export const isExternalSessionCommand = (value: unknown): value is ExternalSessionCommand => Value.Check(ExternalSessionCommandSchema, value);
+export const ExternalSessionQuerySchema = Type.Union([
+  object({ type: Type.Literal("external.status") }),
+  object({ type: Type.Literal("external.hooks.preview"), action: Type.Union([Type.Literal("install"), Type.Literal("remove")]) }),
+  object({ type: Type.Literal("external.activity"), id, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: EXTERNAL_LIMITS.activity })) }),
+  object({ type: Type.Literal("external.transcript"), id, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: EXTERNAL_LIMITS.transcriptEntries })) }),
+]);
+export type ExternalSessionQuery = Static<typeof ExternalSessionQuerySchema>;
+export const isExternalSessionQuery = (value: unknown): value is ExternalSessionQuery => Value.Check(ExternalSessionQuerySchema, value);
+export const ExternalPathSchema = path;
+
+export interface ExternalHooksPreview {
+  action: "install" | "remove";
+  settingsPath: string; port: number;
+  /** Binds consent to this exact change: the file as it is now and as it would be written. */
+  digest: string;
+  /** Unified diff of the settings file. It contains the hook token, so it is shown only on the computer. */
+  diff: string;
+  /** False when the file already is what the action would write. */
+  changes: boolean;
+  events: ExternalHookEvent[];
+  warnings: string[];
+}
+export interface ExternalStatus {
+  enabled: boolean;
+  /** The `claude` binary the watcher runs, or null when none was found. */
+  executable: string | null;
+  watch: ExternalWatchReport | null;
+  /** Milliseconds between two listings right now; null while the feature is off. */
+  pollMs: number | null;
+  listener: { state: "off" | "listening" | "port-taken" | "token-missing" | "failed"; port: number; diagnostic: string | null };
+  hooks: ExternalHooksRecord | null;
+  approvalWaitSeconds: number;
+  /** Payloads the listener answered without recording, since the service started. */
+  dropped: { own: number; unknownEvent: number; rateLimited: number; refused: number };
+}
+export interface ExternalTranscriptEntry { role: "user" | "assistant"; text: string; at: string | null }
+export type ExternalSessionResponse =
+  | { type: "external.status"; status: ExternalStatus }
+  | { type: "external.hooks.preview"; preview: ExternalHooksPreview }
+  | { type: "external.activity"; activity: ExternalActivity[] }
+  | { type: "external.transcript"; entries: ExternalTranscriptEntry[]; truncated: boolean };
+
+/** One entry of `claude agents --json`, reduced to the documented fields. Unknown fields are ignored. */
+export interface ListedClaudeSession {
+  kind: "interactive" | "background"; cwd: string; startedAt: number | null;
+  id: string | null; sessionId: string | null; name: string | null; pid: number | null;
+  state: string | null; status: string | null; waitingFor: string | null;
+}
+const record = (value: unknown): Record<string, unknown> | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const line = (value: unknown, limit: number): string | null => typeof value === "string" && value.trim() ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, limit) : null;
+/**
+ * Reads the output of `claude agents --json`. An entry without a usable folder or kind is skipped and counted; text that is not a
+ * JSON array is an error, so a changed format turns the list off instead of emptying it.
+ */
+export function parseClaudeAgents(output: string): { sessions: ListedClaudeSession[]; skipped: number } | { error: string } {
+  let parsed: unknown;
+  try { parsed = JSON.parse(output); } catch { return { error: "Claude Code did not print a JSON list of its sessions." }; }
+  if (!Array.isArray(parsed)) return { error: "Claude Code printed something other than a list of its sessions." };
+  const sessions: ListedClaudeSession[] = [];
+  let skipped = 0;
+  for (const value of parsed) {
+    const entry = record(value), cwd = entry && typeof entry.cwd === "string" && Value.Check(path, entry.cwd) ? entry.cwd : null;
+    if (!entry || !cwd || entry.kind !== "interactive" && entry.kind !== "background") { skipped++; continue; }
+    sessions.push({ kind: entry.kind, cwd, startedAt: typeof entry.startedAt === "number" && Number.isFinite(entry.startedAt) && entry.startedAt > 0 ? entry.startedAt : null,
+      id: line(entry.id, 128), sessionId: line(entry.sessionId, 128), name: line(entry.name, 200),
+      pid: typeof entry.pid === "number" && Number.isSafeInteger(entry.pid) && entry.pid > 0 ? entry.pid : null,
+      state: line(entry.state, 32), status: line(entry.status, 32), waitingFor: line(entry.waitingFor, 120) });
+  }
+  return { sessions, skipped };
+}
+/** Moguri's state for a listed session. An unknown word from a newer Claude Code reads as working while its process is busy, else idle. */
+export function listedSessionState(entry: Pick<ListedClaudeSession, "kind" | "state" | "status">): ExternalSessionState {
+  if (entry.status === "waiting") return "waiting";
+  if (entry.kind === "background") {
+    switch (entry.state) {
+      case "blocked": return "waiting";
+      case "working": return "working";
+      case "done": return "done";
+      case "failed": return "failed";
+      case "stopped": return "stopped";
+    }
+  }
+  return entry.status === "busy" ? "working" : "idle";
+}
+/** The project whose folder holds `cwd`; the deepest one wins. */
+export function externalProjectMatch(cwd: string, projects: readonly { id: string; path: string }[]): string | null {
+  return projects.filter((project) => insideHostPath(cwd, project.path)).sort((a, b) => b.path.length - a.path.length)[0]?.id ?? null;
+}
+
+const STATE_LABELS: Record<ExternalSessionState, string> = { working: "Working", waiting: "Waiting for you", idle: "Idle", done: "Done", failed: "Failed", stopped: "Stopped", gone: "Ended" };
+export const externalStateLabel = (state: ExternalSessionState): string => STATE_LABELS[state];
+/** The session's own name, else its folder's name. */
+export const externalSessionTitle = (session: Pick<ExternalSession, "name" | "cwd">): string =>
+  session.name ?? session.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? session.cwd;
+export const externalKindLabel = (session: Pick<ExternalSession, "background">): string => session.background ? "Claude Code background session" : "Claude Code terminal session";
+export const externalStatusLine = (session: Pick<ExternalSession, "state" | "waitingFor">): string =>
+  session.state === "waiting" && session.waitingFor ? `${STATE_LABELS.waiting}: ${session.waitingFor}` : STATE_LABELS[session.state];
+/** Shown in every external session view: D36 budgets do not apply here. */
+export const EXTERNAL_UNMETERED_NOTICE = "Moguri watches this session but does not own it: no budget, cap or Moguri approval rule applies to it.";
+export const externalApprovalStatusLabel = (approval: Pick<ExternalApproval, "status" | "expiry">): string => {
+  if (approval.status !== "expired") return approval.status === "waiting" ? "Waiting for your answer" : approval.status === "allowed" ? "Allowed" : "Denied";
+  switch (approval.expiry) {
+    case "timeout": return "Not answered in time; the terminal prompt took over";
+    case "closed": return "Answered in the terminal or cancelled";
+    case "restart": return "Moguri restarted; answer in the terminal";
+    default: return "External sessions were turned off";
+  }
+};
+export const waitingExternalApprovals = (snapshot: { external?: ExternalSnapshot }, externalSessionId?: string): ExternalApproval[] =>
+  (snapshot.external?.approvals ?? []).filter((approval) => approval.status === "waiting" && (!externalSessionId || approval.externalSessionId === externalSessionId));

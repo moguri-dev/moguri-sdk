@@ -114,6 +114,9 @@ export class PhoneGateway {
   /** Starts the listener when the retained settings have it on. A bind failure is reported in status, never fatal to the service. */
   start(): Promise<void> { return this.reconcile(); }
 
+  /** Phones of this profile with an open connection. */
+  connected(profileId: string): number { return [...this.sockets.values()].filter((device) => device.profileId === profileId).length; }
+
   status(profileId: string): PhoneGatewayStatus {
     const pairing = this.livePairing(profileId), port = this.listening?.port ?? this.options.port ?? this.settings.port;
     return {

@@ -1,6 +1,6 @@
 // Generated Claude Code stand-in for Moguri tests. It speaks the stream-json control protocol only;
 // it never contacts Anthropic, reads credentials or runs a model.
-import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -9,7 +9,22 @@ import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
-if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")) })}\n`);
+if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")), managed: process.env.MANAGED_BY_MOGURI ?? null })}\n`);
+// External sessions (D127): the read-only listing, and the two commands that act on a background session.
+if (args[0] === "agents") {
+  const listing = process.env.FAKE_CLAUDE_AGENTS ? readFileSync(process.env.FAKE_CLAUDE_AGENTS, "utf8") : "[]";
+  if (listing.startsWith("!hang")) setInterval(() => {}, 1000);
+  else if (listing.startsWith("!fail")) { process.stderr.write("generated listing failure\n"); process.exit(1); }
+  else { process.stdout.write(listing); process.exit(0); }
+} else if (args[0] === "stop") {
+  if (args[1] === "generated-missing") { process.stderr.write("No background session with that id\n"); process.exit(1); }
+  process.stdout.write(`stopped ${args[1]}\n`); process.exit(0);
+} else if (args.includes("--bg")) {
+  const prompt = args.at(-1) ?? "";
+  if (prompt.includes("generated refusal")) { process.stderr.write("Workspace not trusted\n"); process.exit(1); }
+  if (prompt.includes("generated copy")) process.stdout.write("note: that session is running elsewhere, so this is a copy under a new ID\n");
+  process.stdout.write("backgrounded \u00b7 7c5dcf5d\n"); process.exit(0);
+} else
 if (args[0] === "--version") { process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
 if (args[0] === "auth" && args[1] === "status") {
   const method = process.env.FAKE_CLAUDE_AUTH ?? "api_key";

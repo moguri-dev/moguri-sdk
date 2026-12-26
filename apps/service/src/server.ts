@@ -255,6 +255,8 @@ export async function startService(options: ServiceOptions) {
         const officialSpeech = !model || model.id === NEMOTRON_MODEL.id && model.revision === NEMOTRON_MODEL.revision && model.sha256 === NEMOTRON_MODEL.sha256;
         return new ControlPlane(view, provider, options.workerPath, {
           ...platform, stateDir, profileHooks, virtualDisk: disk,
+          external: { ...platform?.external, clients: platform?.external?.clients ??
+            (() => [...authenticated.values()].filter((profileId) => profileId === view.profileId).length + (phone?.connected(view.profileId) ?? 0)) },
           cache: { ...platform?.cache, cacheDirectory: platform?.cache?.cacheDirectory ?? join(resourceBase, "dependency-cache") },
           speech: { ...platform?.speech, modelDirectory: platform?.speech?.modelDirectory ?? (officialSpeech ? join(resourceBase, "speech-models") : undefined),
             managedModelDirectory: platform?.speech?.modelDirectory === undefined ? true : platform.speech.managedModelDirectory },

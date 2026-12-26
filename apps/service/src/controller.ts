@@ -1353,6 +1353,7 @@ export class ControlPlane extends EventEmitter {
     this.platform?.sessions.power.update();
     this.platform?.telemetryExport.observe(appended, this.projection.telemetryExport, this.projection);
     this.platform?.analytics.observe(appended);
+    this.platform?.external.observe(appended);
     if (appended.some((event) => event.event_type === "queue.enqueued" && (event.payload.item.lifecycle || event.payload.item.automation))) queueMicrotask(() => this.pumpAll());
     this.profileHooks?.committed(this.profileId, appended);
     this.emit("change", appended);
