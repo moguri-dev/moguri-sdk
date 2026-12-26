@@ -103,6 +103,7 @@ A phone may choose these controls for a new session (`session.create`
 |---|---|
 | `modelId` | Must be in `snapshot.provider.models` and offered in the session's Env, else `model_unavailable` or `model_env` (409). A disabled or missing model is never replaced by another one. `null` clears the model. |
 | `modelOptions.thinkingEffort`, `modelOptions.contextWindow`, `preferredThinkingEffort` | Must fit the selected model, else `model_thinking` or `model_context` (400). Choosing another model without an effort keeps the session's preferred effort where the new model supports it. |
+| `ultracode` | Only `true` with a Claude Agent model (`ModelInfo.ultracode`), else `ultracode_model` (409). Protocol 141, D125. |
 | `kupoMode` | Only with the `kupo` model. |
 | `env` | Must be in the profile's allowed-Env policy (`env_denied`, 403) and ready (`env_unavailable`, 409). |
 | `budget` | `{ kind: "unlimited" }`, or `{ kind: "limited", tokens?, usd?, basis: "estimate" }` with at least one limit (`budget_policy`, 409; `budget_limit`, 400). The profile's own budgets still apply on top. |

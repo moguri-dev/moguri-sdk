@@ -4312,8 +4312,8 @@ protocol bump (141), so clients need one release, not three.
   enabled providers that offer the same `apiModelId` still form one catalogue
   entry, selectable only after `models.source.select` picks one source. Making
   each offering selectable is not a contained change. `selectableModels` feeds
-  `snapshot.provider.models`, which admission, Kupo's pools, prices and
-  default-model fallback all read as "one model per upstream ID". The rule
+  `snapshot.provider.models`, which admission, Kupo's pools and default-model
+  fallback all read as "one model per upstream ID". The rule
   "duplicate upstream IDs require one explicit provider and disabling that
   source never enables another offering" is tested in
   `tests/model-availability.test.ts`, and that test would have to change. It
@@ -4324,9 +4324,37 @@ protocol bump (141), so clients need one release, not three.
 - **Phone.** `models.favorite.set` is in the phone scope. It is the only
   settings write a phone may send, because it changes no permission.
 
+### Ultracode for Claude Agent chats
+
+- **Before.** Moguri passed Claude Code no settings and no effort. A user could
+  turn Ultracode on only in their own Claude settings, for every session.
+- **Now.** `controls.ultracode` is a per-chat control beside `modelOptions`, and
+  `ModelInfo.ultracode` marks the models that accept it (every Claude Agent
+  alias). The start frame carries it and both transports send Claude Code one
+  settings object: `--settings {"ultracode":true}`, or the Agent SDK's
+  `settings` option. `/ultracode on|off`, the queueable `ultracode` control and
+  the phone control key reach it.
+- **Why a setting.** Anthropic documents Ultracode as a Claude Code setting,
+  not an effort level. The prompt keyword does not fire for input that is not
+  typed by a human, and `--effort ultracode` also forces `xhigh`. T3 Code sends
+  the setting too.
+- **Why a control and not a model option.** `ModelOptionsSchema` comes from
+  `@moguri-dev/decision` and harness chats clear their model options. A control
+  is carried by defaults, queued commands and the phone scope already.
+- **Refusals.** `true` on a model without the flag is refused, and choosing
+  another model drops the control. Claude Code below 2.1.284 fails the turn
+  with an update notice; the setting is never dropped silently.
+- **Not done.** Effort stays provider defined for Claude Agent models. Making
+  it selectable means giving them `thinkingLevels`, which Kupo's pools, effort
+  validation and the remembered model selection all read, and passing
+  `--effort` and the SDK's `effort` option.
+- **Cost.** Ultracode runs many subagents per request, so it reaches a plan
+  limit sooner. The help text says so. Moguri cannot cap it: Claude Code owns
+  its model calls (D25).
+
 ### Stored data
 
 Only the `limit_reset_stars_ultracode_schema` marker. A store that holds a
-continue-at-reset choice, a starred model, or one of the new phone commands,
-cannot be relabelled as older. The TUI, phone client and desktop app need a release on
+continue-at-reset choice, a starred model, an Ultracode control or default, or
+one of the new phone commands, cannot be relabelled as older. The TUI, phone client and desktop app need a release on
 protocol 141.

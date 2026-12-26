@@ -4,8 +4,8 @@ import { constants } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
 import {
-  CLAUDE_AGENT_MODELS, CLAUDE_AGENT_PROVIDER_ID, claudeAgentModelInfo, defaultClaudeAgentSettings, isRecord, MoguriError,
-  type AgentAuthMethod, type ClaudeAgentSettings, type ModelOffering, type ModelProvider, type ToolCall,
+  CLAUDE_AGENT_MODELS, CLAUDE_AGENT_PROVIDER_ID, claudeAgentModelInfo, defaultClaudeAgentSettings, isRecord, MoguriError, ULTRACODE_CLAUDE_CODE_VERSION,
+  type AgentAuthMethod, type ClaudeAgentSettings, type Controls, type ModelOffering, type ModelProvider, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
 import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
 import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
@@ -109,13 +109,24 @@ export function parseClaudeVersion(output: string): string | null {
   const match = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(output);
   return match ? `${match[1]}.${match[2]}.${match[3]}` : null;
 }
-export function supportedClaudeVersion(version: string): boolean {
+export function supportedClaudeVersion(version: string, floor: readonly number[] = MINIMUM_CLAUDE_CODE_VERSION): boolean {
   const parts = version.split(".").map(Number);
-  for (const [index, minimum] of MINIMUM_CLAUDE_CODE_VERSION.entries()) {
+  for (const [index, minimum] of floor.entries()) {
     if ((parts[index] ?? 0) > minimum) return true;
     if ((parts[index] ?? 0) < minimum) return false;
   }
   return true;
+}
+/**
+ * D125. The start frame's Ultracode field for a chat's controls. An installed Claude Code that cannot turn Ultracode on from a setting
+ * fails the start: the user asked for it, so it is never dropped silently.
+ */
+export function claudeStartUltracode(controls: Pick<Controls, "ultracode">, version: string): { ultracode?: true } {
+  if (!controls.ultracode) return {};
+  if (!supportedClaudeVersion(version, ULTRACODE_CLAUDE_CODE_VERSION)) {
+    throw new MoguriError("claude_agent_ultracode", `Ultracode needs Claude Code ${ULTRACODE_CLAUDE_CODE_VERSION.join(".")} or later, and this is ${version}. Update Claude Code with its own installer and refresh Claude Agent, or turn Ultracode off with /ultracode off. Nothing was started.`, 409);
+  }
+  return { ultracode: true };
 }
 /** Reads only authMethod; account email, organization and tokens are never retained. */
 export function parseAuthStatus(code: number | null, stdout: string): AgentAuthMethod {

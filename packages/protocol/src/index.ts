@@ -156,6 +156,7 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 140 (D124): a paired phone may archive, restore, delete and continue a session. */
 /** Protocol 141 (D125): `HarnessLimit.automatic` and `session.limit.continue_at_reset`; a phone may dismiss an interruption and send that choice. */
 /** D125: `settings.favoriteModels` and `models.favorite.set`, which a phone may send too. */
+/** D125: `controls.ultracode`, `ModelInfo.ultracode` and the queueable `/ultracode` control for Claude Agent chats. */
 export const PROTOCOL_VERSION = 141;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
@@ -452,7 +453,7 @@ export interface Session {
   /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
   agentContext?: AgentContext;
 }
-export interface ModelInfo { id: string; name: string; contextWindow: number; supportedContextWindows?: number[]; imageInput: boolean; toolInput?: boolean; thinkingLevels?: ThinkingEffort[]; kupoThinkingLevels?: ThinkingEffort[]; kupoThinkingMinimumOutput?: Partial<Record<ThinkingEffort, number>>; providerId?: string; source?: "copilot" | "local" | "hosted" | "claude-agent" | "codex-agent" | "antigravity-agent" | "gemini-agent"; apiModelId?: string; maxTokens?: number; environments?: Controls["env"][]; synthetic?: boolean; endpointBoundary?: "loopback" | "network" }
+export interface ModelInfo { id: string; name: string; contextWindow: number; supportedContextWindows?: number[]; imageInput: boolean; toolInput?: boolean; /** Protocol 141 (D125): the model accepts `controls.ultracode` (Claude Agent models). */ ultracode?: boolean; thinkingLevels?: ThinkingEffort[]; kupoThinkingLevels?: ThinkingEffort[]; kupoThinkingMinimumOutput?: Partial<Record<ThinkingEffort, number>>; providerId?: string; source?: "copilot" | "local" | "hosted" | "claude-agent" | "codex-agent" | "antigravity-agent" | "gemini-agent"; apiModelId?: string; maxTokens?: number; environments?: Controls["env"][]; synthetic?: boolean; endpointBoundary?: "loopback" | "network" }
 export interface ProviderState {
   status: "disconnected" | "connecting" | "connected" | "error";
   models: ModelInfo[];

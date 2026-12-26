@@ -7,9 +7,9 @@ import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type 
 import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
-import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, claudeAgentUltracode, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
-import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool } from "./claude-agent.ts";
+import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
 import { ACP_CLIENT_VERSION, AcpAgentProvider, acpAutonomousReads, acpCommand, acpEditTool, acpPolicyCalls, acpReadOnlyTool } from "./acp-agent.ts";
 import { MOGURI_ACP_INSTRUCTIONS } from "./acp-agent-stream.ts";
@@ -4890,6 +4890,9 @@ export class ControlPlane extends EventEmitter {
       }
     }
     if (controls.modelId === KUPO_MODEL_ID) this.requireKupo(controls, session);
+    if (controls.ultracode && !claudeAgentUltracode(controls.modelId)) {
+      throw new MoguriError("ultracode_model", "Ultracode is a Claude Code setting, so only a Claude Agent model can use it. Choose a Claude Agent model or turn Ultracode off; nothing was changed.", 409);
+    }
     const harness = agentHarnessOf(controls.modelId);
     if (harness) { this.agentHarnessAvailable(harness, controls, requireModel, session); return; }
     const model = this.snapshot().provider.models.find((model) => model.id === controls.modelId);
@@ -7084,7 +7087,8 @@ export class ControlPlane extends EventEmitter {
         expected = { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: { ...readiness.environment, ...push }, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...offered, ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
+          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...offered,
+          ...claudeStartUltracode(current.controls, readiness.version), ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;

@@ -534,6 +534,13 @@ export class MoguriSdk extends TransportClient {
       return this.sessions.configure(sessionId, { ...(keepPreference ? session.controls : controls), modelOptions }, expectedRevision,
         session.controls.modelId === null ? false : rememberModelSelection);
     },
+    /** Protocol 141 (D125): Claude Code's Ultracode setting for a Claude Agent chat (`controls.ultracode`). The service refuses `true` for any other model. */
+    ultracode: (sessionId: string, on: boolean, expectedRevision = this.sessionRevision(sessionId)) => {
+      const session = this.getState().snapshot?.sessions.find((session) => session.id === sessionId);
+      if (!session) throw new ClientError("session_missing", "Choose an existing session.");
+      const { ultracode: _, ...controls } = session.controls;
+      return this.sessions.configure(sessionId, on ? { ...controls, ultracode: true } : controls, expectedRevision);
+    },
     context: (sessionId: string) => this.query({ type: "session.context", sessionId }),
     organize: (sessionId: string, changes: SessionChanges, expectedRevision = this.sessionRevision(sessionId), confirmDetach?: true) =>
       this.command({ type: "session.organize", sessionId, changes, expectedRevision, ...(confirmDetach ? { confirmDetach } : {}) }),

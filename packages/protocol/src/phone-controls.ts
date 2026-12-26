@@ -6,7 +6,7 @@ import { parseSlashInput } from "./queued-commands.ts";
  * still checks every value: the Env against the allowed-Env policy, the budget against the budget rules and the model against the
  * models on offer. See "Session options" in docs/architecture/phone-gateway.md.
  */
-export const PHONE_CONTROL_KEYS = ["env", "modelId", "modelOptions", "preferredThinkingEffort", "budget", "kupoMode"] as const;
+export const PHONE_CONTROL_KEYS = ["env", "modelId", "modelOptions", "ultracode", "preferredThinkingEffort", "budget", "kupoMode"] as const;
 export const PHONE_MODEL_OPTION_KEYS = ["thinkingEffort", "contextWindow"] as const;
 /** Controls a phone leaves as the computer set them. Autonomy hands out automatic tool approvals, so it is never a phone's choice. */
 export const PHONE_LOCKED_CONTROL_KEYS = ["autonomy", "automaticApprovals", "verbosity"] as const;
@@ -27,7 +27,7 @@ const modelOptionsAllowed = (value: unknown) => value === undefined || Boolean(r
 export function phoneOverridesViolation(overrides: unknown): string | null {
   const values = record(overrides);
   return values && within(values, PHONE_CONTROL_KEYS) && modelOptionsAllowed(values.modelOptions) ? null :
-    "A paired phone can choose a new session's model, effort, context window, Kupo mode, Env and budget, but not its autonomy or other defaults.";
+    "A paired phone can choose a new session's model, effort, context window, Ultracode, Kupo mode, Env and budget, but not its autonomy or other defaults.";
 }
 
 /**
@@ -38,7 +38,7 @@ export function phoneControlsViolation(current: Controls, requested: unknown): s
   const values = record(requested);
   const allowed = values && within(values, [...PHONE_CONTROL_KEYS, ...PHONE_LOCKED_CONTROL_KEYS]) && modelOptionsAllowed(values.modelOptions) &&
     PHONE_LOCKED_CONTROL_KEYS.every((key) => JSON.stringify(values[key]) === JSON.stringify(current[key]));
-  return allowed ? null : "A paired phone can change a session's model, effort, context window, Kupo mode, Env and budget. Autonomy and its other controls stay as they are; change them on your computer.";
+  return allowed ? null : "A paired phone can change a session's model, effort, context window, Ultracode, Kupo mode, Env and budget. Autonomy and its other controls stay as they are; change them on your computer.";
 }
 
 /** Why a phone may not send this prompt text, or null. The service runs slash text, so it must not do what the phone's commands cannot. */
