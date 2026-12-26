@@ -114,6 +114,8 @@ folder. A session may run `git worktree add` only to those same locations;
 any other target is denied. `settings.workspace.staleWorktreeDays` (default
 14) removes clean agent-made worktrees nothing touched for that long.
 `settings.savedFilters` stores named session searches.
+`settings.favoriteModels` stores starred model IDs (protocol 141, see
+`models.setFavorite`).
 
 `workspaces.reviewCleanup(projectId?)` lists the managed worktrees of one project
 or of all with a `state`: `ready`, `review` (its `reason` names ignored files that
@@ -591,9 +593,10 @@ Protocol 137 (D113) widens the scope in three ways:
   `session.archive`, `session.restore`, `session.delete` and `session.continue`
   (`PHONE_LIFECYCLE_COMMAND_TYPES`) with the fields the computer's own dialogs
   send. `session.delete` needs `confirm: true`; `skipCleanup` is refused.
-- **Interruptions (protocol 141, D125).** `session.interruption.dismiss` and
-  `session.limit.continue_at_reset` (`PHONE_CHOICE_COMMAND_TYPES`), with only
-  their own fields.
+- **Interruptions and stars (protocol 141, D125).**
+  `session.interruption.dismiss`, `session.limit.continue_at_reset` and
+  `models.favorite.set` (`PHONE_CHOICE_COMMAND_TYPES`), with only their own
+  fields.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
 - **Versions.** The snapshot a phone reads carries
@@ -3000,6 +3003,24 @@ set, plus the synthetic Kupo entry with its actual readiness.
 `models.selectSource(apiModelId, concreteModelId, expectedRevision?)` use the
 current profile settings revision when omitted. Concurrent edits fail rather
 than overwrite another client.
+
+Protocol 141 (D125) adds starred models. `settings.favoriteModels` holds up to
+256 unique `ModelInfo.id` values, oldest first. One ID is one provider's
+offering, so the same model from two providers is starred separately.
+`models.setFavorite(modelId, favorite, expectedRevision?)` sends
+`models.favorite.set`. Starring needs an ID the profile offers now
+(`snapshot.provider.models` or any catalogue offering, also a disabled one);
+unstarring a stale ID always works, and repeating a choice records nothing. A
+star is a display preference: it never changes `permissionRevision`,
+invalidates an approval or makes a model selectable.
+
+`starredModelGroups(models, settings.favoriteModels, providerName?)` returns
+`{ starred, groups }` for a picker. `groups` has one entry per provider in
+first-seen order (`providerId`, `name`, `models`); a starred model is in
+`starred` and stays in its provider group. Every list keeps the order of
+`models`, so pass it a search result to keep the ranking. `providerName`
+receives `(providerId, model)` and labels the group; without it the label is
+the provider ID.
 
 Multiple offerings require one explicit selected source. Disabled models,
 providers and unselected offerings fail raw session selection and every new

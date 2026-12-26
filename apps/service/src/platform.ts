@@ -3,7 +3,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import {
-  isAskMoguriQuery, isAskMoguriSession, isAskMoguriTool, defaultSettings, defaultModelPreferences, guidanceText, userNameText, toolPreferenceGuidance, verbosityGuidance, validateSpeechWav, validateNotificationWav, isRecord, MoguriError, SYSTEM_PROMPT_WARNING, projectWorkflowDefaults, type ProjectSettings,
+  isAskMoguriQuery, isAskMoguriSession, isAskMoguriTool, defaultSettings, defaultModelPreferences, MAX_FAVORITE_MODELS, guidanceText, userNameText, toolPreferenceGuidance, verbosityGuidance, validateSpeechWav, validateNotificationWav, isRecord, MoguriError, SYSTEM_PROMPT_WARNING, projectWorkflowDefaults, type ProjectSettings,
   isWorkspaceCommand, isWorkspaceQuery,
   isSessionWorkspaceCommand, isSessionWorkspaceQuery,
   isExecutionCommand, isExecutionQuery, type ExecutionCommand, type RemoteReadiness,
@@ -1816,6 +1816,21 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
         settings.modelPreferences = preferences;
         const event = this.settingsEvent(settings, command.expectedRevision, false), result = finish([event], { revision: event.payload.revision });
         this.host.invalidateApprovals(); return result;
+      }
+      case "models.favorite.set": {
+        const settings = structuredClone(snapshot.settings.values), favorites = settings.favoriteModels ?? [], starred = favorites.includes(command.modelId);
+        if (starred === command.favorite) return finish([], { revision: snapshot.settings.revision });
+        if (command.favorite) {
+          const offered = snapshot.provider.models.some((model) => model.id === command.modelId) ||
+            Boolean(snapshot.provider.catalogue?.models.some((entry) => entry.offerings.some((offering) => offering.model.id === command.modelId)));
+          if (!offered) throw new MoguriError("model_favorite", "Star a model this profile offers now. An unknown model ID was not saved.", 409);
+          if (favorites.length >= MAX_FAVORITE_MODELS) throw new MoguriError("model_favorite_limit", `A profile keeps up to ${MAX_FAVORITE_MODELS} starred models. Unstar one first.`, 409);
+        }
+        const next = command.favorite ? [...favorites, command.modelId] : favorites.filter((id) => id !== command.modelId);
+        if (next.length) settings.favoriteModels = next; else delete settings.favoriteModels;
+        // A star is a display preference: no approval is invalidated and the permission revision stays.
+        const event = this.settingsEvent(settings, command.expectedRevision, false);
+        return finish([event], { revision: event.payload.revision });
       }
       case "settings.update":
       case "settings.reset": {

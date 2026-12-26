@@ -106,7 +106,7 @@ export const singleEventPayloadSchemaMarker = "single_event_payload_schema";
 export const inboxTriageSchemaMarker = "inbox_triage_schema";
 /** Protocol 140 marker (D124): a paired phone may archive, restore, delete and continue a session. */
 export const phoneSessionLifecycleSchemaMarker = "phone_session_lifecycle_schema";
-/** Protocol 141 marker (D125): a chat's own continue-at-reset choice. */
+/** Protocol 141 marker (D125): a chat's own continue-at-reset choice and starred models. */
 export const resetStarsUltracodeSchemaMarker = "limit_reset_stars_ultracode_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
@@ -1436,10 +1436,11 @@ export class EventStore {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
       }
       if (version >= 141) require(resetStarsUltracodeSchemaMarker, "Limit reset, starred model and Ultracode");
-      if (version >= 4 && version < 141 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','session.interruption_recorded') ORDER BY seq").iterate(), true, version < 10)
+      if (version >= 4 && version < 141 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','session.interruption_recorded','settings.updated') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_CHOICE_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
-          event.event_type === "session.interruption_recorded" && event.payload.interruption?.limit?.automatic !== undefined)) {
-        throw new Error("Continue-at-reset choices or interruptions a phone dismissed cannot become a pre-141 lineage. Original state was preserved.");
+          event.event_type === "session.interruption_recorded" && event.payload.interruption?.limit?.automatic !== undefined ||
+          event.event_type === "settings.updated" && event.payload.settings.favoriteModels !== undefined)) {
+        throw new Error("Continue-at-reset choices, starred models or interruptions a phone dismissed cannot become a pre-141 lineage. Original state was preserved.");
       }
       if (version >= 140) require(phoneSessionLifecycleSchemaMarker, "Phone session lifecycle");
       if (version >= 4 && version < 140 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)

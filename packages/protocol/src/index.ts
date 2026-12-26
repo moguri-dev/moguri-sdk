@@ -42,6 +42,7 @@ import type { RemoteExecution } from "./execution.ts";
 import type { ManagedWorkspace, ChangeSet } from "./worktrees.ts";
 export * from "./controls.ts";
 export * from "./providers.ts";
+export * from "./model-favorites.ts";
 import type { McpAuthorization } from "./oauth.ts";
 import { AttentionAutomationSchema, AttentionDeletedSchema, AttentionPullRequestSchema, AttentionSnoozedSchema, type AttentionDeleted, type AttentionSnoozed, type ConfigurationProposal, type Attention, type SuggestionSource } from "./engagement.ts";
 import { AttachmentSchema, type Attachment } from "./inputs.ts";
@@ -154,6 +155,7 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 138 (D121): the event store keeps each sealed payload once. No message or snapshot changes. */
 /** Protocol 140 (D124): a paired phone may archive, restore, delete and continue a session. */
 /** Protocol 141 (D125): `HarnessLimit.automatic` and `session.limit.continue_at_reset`; a phone may dismiss an interruption and send that choice. */
+/** D125: `settings.favoriteModels` and `models.favorite.set`, which a phone may send too. */
 export const PROTOCOL_VERSION = 141;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;

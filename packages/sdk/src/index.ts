@@ -585,6 +585,9 @@ export class MoguriSdk extends TransportClient {
     },
     setEnabled: (apiModelId: string, enabled: boolean, expectedRevision = this.settingsRevision()) =>
       this.command({ type: "models.model.set", apiModelId, enabled, expectedRevision }),
+    /** Protocol 141 (D125): star or unstar one model ID (one provider's offering) in `settings.favoriteModels`. It changes no permission or availability. */
+    setFavorite: (modelId: string, favorite: boolean, expectedRevision = this.settingsRevision()) =>
+      this.command({ type: "models.favorite.set", modelId, favorite, expectedRevision }),
     selectSource: (apiModelId: string, modelId: string, expectedRevision = this.settingsRevision()) =>
       this.command({ type: "models.source.select", apiModelId, modelId, expectedRevision }),
     setProviderEnabled: async (providerId: string, enabled: boolean, expectedRevision = this.settingsRevision()) => {
