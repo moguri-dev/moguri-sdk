@@ -133,7 +133,9 @@ test("cloud and catalogue providers keep keys in the vault, need their own conne
       assert.equal(modelLab(listed(id)[0]!).id, { vertex: "google", xai: "xai", mistral: "mistral" }[id]);
     }
     const shared = sdk.getState().snapshot!.provider.catalogue!.models.find((entry) => entry.apiModelId === "gemini-2.5-flash")!;
-    assert.deepEqual([shared.offerings.map((offering) => offering.model.providerId).sort(), shared.diagnostic], [["gemini", "vertex"], "Choose one provider for this model."]);
+    assert.deepEqual([shared.offerings.map((offering) => offering.model.providerId).sort(), shared.diagnostic], [["gemini", "vertex"], null]);
+    assert.equal(shared.sourceModelId, shared.offerings[0]!.model.id);
+    assert.deepEqual(sdk.getState().snapshot!.provider.models.filter((model) => model.apiModelId === "gemini-2.5-flash").map((model) => model.id), shared.offerings.map((offering) => offering.model.id));
     for (const [id, key] of Object.entries(keys)) assert.deepEqual(JSON.parse(secrets.get(hostedSecretId(id as "gemini"))!), { type: "api_key", key });
     const retained = JSON.stringify([sdk.getState().snapshot, fixture.service.controller.events(0)]);
     for (const key of Object.values(keys)) assert.equal(retained.includes(key), false, "a key reached the snapshot or event history");

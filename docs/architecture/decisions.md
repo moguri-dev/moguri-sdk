@@ -4308,19 +4308,53 @@ protocol bump (141), so clients need one release, not three.
   offering. `starredModelGroups(models, favorites, providerName?)` returns the
   starred models and every model under its provider; a starred model is in
   both.
-- **Not done: selecting one upstream model from two providers at once.** Two
-  enabled providers that offer the same `apiModelId` still form one catalogue
-  entry, selectable only after `models.source.select` picks one source. Making
-  each offering selectable is not a contained change. `selectableModels` feeds
-  `snapshot.provider.models`, which admission, Kupo's pools and default-model
-  fallback all read as "one model per upstream ID". The rule
-  "duplicate upstream IDs require one explicit provider and disabling that
-  source never enables another offering" is tested in
-  `tests/model-availability.test.ts`, and that test would have to change. It
-  needs its own decision: how Kupo counts two sources of one model, which
-  source a disabled one falls back to (today: none), and what the single
-  `sources` choice then means. Models whose IDs differ per provider (a Copilot
-  model and a Claude Agent alias, for example) already show under both.
+- **One model from two providers.** Before, two enabled providers offering the
+  same `apiModelId` formed one entry that was unselectable until
+  `models.source.select` picked one source, and only that source was
+  selectable. Now every usable offering is its own model in
+  `snapshot.provider.models`, with its own `ModelInfo.id` and `providerId`.
+  Usable means: the upstream model is enabled, the offering is not in
+  `modelPreferences.disabledOfferings`, its provider is enabled and it is
+  advertised now.
+- **Preferred source.** `models.source.select` and `modelPreferences.sources`
+  stay, with a new meaning: the provider used when something names the upstream
+  model without a provider. `ModelCatalogueEntry.sourceModelId` is the stored
+  choice while that offering is usable, else the first usable offering in
+  catalogue order, else null. The stored choice is kept while its offering is
+  unusable and applies again when it returns. Offerings of one upstream model
+  are adjacent in `snapshot.provider.models`, the preferred one first. An
+  offering's own ID always means exactly that offering:
+  `preferredModelSource(catalogue, models, id)` resolves an ID that way, and
+  `/model` and saved defaults use it. `session.create` and `session.configure`
+  stay exact and accept offering IDs only.
+- **Disabling.** `models.provider.set` removes that provider's offerings,
+  `models.model.set { apiModelId }` the upstream model from every provider, and
+  `models.model.set { apiModelId, modelId }` (new) one offering, stored in
+  `modelPreferences.disabledOfferings`. The other offerings stay selectable. A
+  chat on a removed offering loses its model as before; it is never moved to
+  another provider. Choosing a disabled offering is refused as before.
+- **Kupo.** Kupo settings name offerings by `ModelInfo.id`
+  (`approvedModelIds`, `classifierModelId`, `decisionModelId`, the Compound
+  route roles, and the per-model keys of profiles, classes and efforts), so the
+  user chooses model and provider together. A named offering is what Kupo runs
+  on. If it is disabled or gone, the existing refusals apply (`routing_pool`,
+  `routing_classifier`, `routing_decision_model`, `compound_route`) and Kupo
+  shows as unavailable with that diagnostic; the same model from another
+  provider is never used instead. An upstream model the policy does not name
+  (an Automatic policy with an empty `approvedModelIds`) counts once, as its
+  preferred source. Two offerings of one model are both in a pool only when the
+  policy names both; only then can Critique, Cascade or Council pair them.
+  `oneSourcePerModel(models, named)` implements this in the service's pool
+  wrappers. `modelProviderChoices(catalogue)` lists each model that two or more
+  enabled providers offer, with every offering's ID, provider ID and name.
+- **Stored state.** No migration. IDs saved before protocol 141 are offering
+  IDs and keep naming the same offering; a Copilot offering's ID equals its
+  upstream ID. A stored `sources` choice becomes the preference. Only
+  `disabledOfferings` is new, and a store holding it refuses a pre-141 label.
+- **Permissions.** Every `modelPreferences` change still bumps
+  `permissionRevision` and invalidates approvals, the preferred source
+  included, because it changes which endpoint an unnamed Kupo model sends
+  chat data to.
 - **Phone.** `models.favorite.set` is in the phone scope. It is the only
   settings write a phone may send, because it changes no permission.
 

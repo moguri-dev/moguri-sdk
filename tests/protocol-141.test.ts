@@ -28,6 +28,8 @@ const lineages: Record<string, EventInput> = {
   "a phone's continue-at-reset choice": admitted("session.limit.continue_at_reset"),
   "a phone's starred model": admitted("models.favorite.set"),
   "a starred model": { event_type: "settings.updated", profile_id: "default", payload: { settings: { ...defaultSettings(), favoriteModels: ["generated-model"] }, revision: 1, permissionRevision: 0 } },
+  "one disabled offering": { event_type: "settings.updated", profile_id: "default", payload: { settings: { ...defaultSettings(),
+    modelPreferences: { disabledProviders: [], disabledModels: [], disabledOfferings: ["generated-model"], sources: [] } }, revision: 1, permissionRevision: 0 } },
   "a chat with Ultracode": { event_type: "session.configured", profile_id: "default", project_id: null, session_id: "generated-session",
     payload: { controls: { env: "Local", modelId: "claude-agent.sonnet", autonomy: "Manual", budget: { kind: "unlimited" }, ultracode: true } } },
   "an Ultracode default": { event_type: "global.controls_changed", profile_id: GLOBAL_PROFILE_ID, payload: { revision: 1, values: { ultracode: true } } },

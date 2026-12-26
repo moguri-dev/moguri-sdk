@@ -230,11 +230,15 @@ test("disabled IDs and exact provider choices survive a real service restart wit
     const reopened = await new MoguriSdk(restarted.connection).ready();
     try {
       assert.deepEqual(reopened.settings.get()!.values.modelPreferences, preferences);
-      assert.equal(reopened.models.catalogue().models[0]!.sourceModelId, local);
-      assert.equal(reopened.getState().snapshot!.provider.models.filter((model) => !model.synthetic).length, 0);
-      await reopened.models.setEnabled(fixture.modelId, true);
+      assert.equal(reopened.models.catalogue().models[0]!.sourceModelId, null);
       assert.equal(reopened.getState().snapshot!.provider.models.filter((model) => !model.synthetic).length, 0);
       await assert.rejects(() => reopened.slash(fixture.sessionId, `/model ${fixture.modelId}`), /available|disabled/i);
+      await reopened.models.setEnabled(fixture.modelId, true);
+      // The preferred provider is still disabled, so only the other offering is selectable and the stored preference is kept.
+      assert.deepEqual(reopened.getState().snapshot!.provider.models.filter((model) => !model.synthetic).map((model) => model.id), [fixture.modelId]);
+      assert.equal(reopened.models.catalogue().models[0]!.sourceModelId, fixture.modelId);
+      assert.deepEqual(reopened.settings.get()!.values.modelPreferences!.sources, preferences!.sources);
+      await assert.rejects(() => reopened.slash(fixture.sessionId, `/model ${local}`), /available|disabled/i);
       assert.equal(fixture.requests.length, 0);
     } finally { reopened.disconnect(); }
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
@@ -286,37 +290,41 @@ test("disabling a model after admission retains the actual completion and charge
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("duplicate upstream IDs require one explicit provider and disabling that source never enables another offering", async () => {
+test("duplicate upstream IDs are each selectable, the preferred source is only a default, and disabling one source keeps the others", async () => {
   const fixture = await setupFixture({ exposeModels: true, maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const endpoint = (id: string): LocalEndpoint => ({ id, name: `Generated ${id}`, enabled: true, baseUrl: `${fixture.baseUrl}/v1`, auth: "none",
       models: [{ id: fixture.modelId, name: "Generated shared model", contextWindow: fixture.contextWindow, maxTokens: 128, imageInput: false }] });
-    const settings = sdk.settings.get()!;
+    const settings = sdk.settings.get()!, selectable = () => sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).map((model) => model.id);
     await sdk.settings.update({ ...settings.values, localModels: [endpoint("first"), endpoint("second")] }, settings.revision);
     await waitFor(() => sdk.getState().snapshot?.provider.catalogue?.models.find((entry) => entry.apiModelId === fixture.modelId)?.offerings.every((entry) => entry.available));
     const group = sdk.models.catalogue().models.find((entry) => entry.apiModelId === fixture.modelId)!;
-    assert.equal(group.offerings.length, 3); assert.equal(group.sourceModelId, null);
-    assert.equal(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).length, 0);
     const first = localModelId("first", fixture.modelId), second = localModelId("second", fixture.modelId);
-    await assert.rejects(() => sdk.slash(fixture.sessionId, `/model ${first}`), /available|source/i);
+    assert.equal(group.offerings.length, 3); assert.equal(group.sourceModelId, fixture.modelId); assert.equal(group.diagnostic, null);
+    assert.deepEqual(selectable(), [fixture.modelId, first, second]);
+    await sdk.slash(fixture.sessionId, `/model ${first}`);
     await sdk.models.selectSource(fixture.modelId, first);
-    assert.deepEqual(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).map((model) => model.id), [first]);
-    await assert.rejects(() => sdk.slash(fixture.sessionId, `/model ${second}`), /available|source/i);
-    await assert.rejects(() => sdk.slash(fixture.sessionId, `/model ${fixture.modelId}`), /available|source/i);
+    assert.deepEqual(selectable(), [first, fixture.modelId, second]);
+    await sdk.slash(fixture.sessionId, `/model ${second}`);
+    await sdk.slash(fixture.sessionId, `/model ${fixture.modelId}`);
     await sdk.models.setProviderEnabled("local.first", false);
-    assert.equal(sdk.models.catalogue().models[0]?.sourceModelId, first);
-    assert.equal(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).length, 0);
+    await waitFor(() => selectable().includes(second));
+    assert.equal(sdk.models.catalogue().models[0]?.sourceModelId, fixture.modelId);
+    assert.deepEqual(selectable(), [fixture.modelId, second]);
+    await assert.rejects(() => sdk.slash(fixture.sessionId, `/model ${first}`), /available|source/i);
     assert.equal(sdk.settings.get()!.values.localModels[0]!.enabled, false);
     await sdk.models.setProviderEnabled("local.first", true);
-    await waitFor(() => sdk.getState().snapshot?.provider.models.some((model) => model.id === first));
-    assert.deepEqual(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).map((model) => model.id), [first]);
+    await waitFor(() => sdk.getState().snapshot?.provider.models.some((model) => model.id === first) && selectable().length === 3);
+    assert.deepEqual(selectable(), [first, fixture.modelId, second]);
     const current = sdk.settings.get()!;
     await sdk.settings.update({ ...current.values, localModels: [endpoint("second")] }, current.revision);
-    assert.equal(sdk.models.catalogue().models[0]!.sourceModelId, first);
-    assert.match(sdk.models.catalogue().models[0]!.diagnostic!, /selected source is unavailable/i);
-    assert.equal(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).length, 0);
-    await sdk.models.selectSource(fixture.modelId, fixture.modelId);
-    assert.deepEqual(sdk.getState().snapshot!.provider.models.filter((model) => !model.synthetic).map((model) => model.id), [fixture.modelId]);
+    await waitFor(() => selectable().includes(second));
+    assert.equal(sdk.models.catalogue().models[0]!.sourceModelId, fixture.modelId);
+    assert.equal(sdk.models.catalogue().models[0]!.diagnostic, null);
+    assert.deepEqual(selectable(), [fixture.modelId, second]);
+    assert.deepEqual(sdk.settings.get()!.values.modelPreferences!.sources, [{ apiModelId: fixture.modelId, modelId: first }]);
+    await sdk.models.selectSource(fixture.modelId, second);
+    assert.deepEqual(selectable(), [second, fixture.modelId]);
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
 });

@@ -7,7 +7,7 @@ import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type 
 import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
-import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, claudeAgentUltracode, codexAgentModelName, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
@@ -1221,6 +1221,7 @@ export class ControlPlane extends EventEmitter {
     const before = previous.modelPreferences ?? defaultModelPreferences(), after = settings.modelPreferences ?? defaultModelPreferences();
     const disabledModels = new Set(after.disabledModels.filter((id) => !before.disabledModels.includes(id)));
     const disabledProviders = new Set(after.disabledProviders.filter((id) => !before.disabledProviders.includes(id)));
+    const disabledOfferings = new Set((after.disabledOfferings ?? []).filter((id) => !before.disabledOfferings?.includes(id)));
     const catalogue = this.provider.state.catalogue;
     for (const provider of catalogue?.providers ?? []) {
       if (provider.scope === "copilot") continue;
@@ -1230,7 +1231,7 @@ export class ControlPlane extends EventEmitter {
         !newEndpoints.find((endpoint) => endpoint.id === provider.endpointId)?.enabled) disabledProviders.add(provider.id);
     }
     const ids = new Set(catalogue?.models.flatMap((entry) => entry.offerings.filter((offering) =>
-      disabledModels.has(entry.apiModelId) || disabledProviders.has(offering.model.providerId ?? "")).map((offering) => offering.model.id)) ?? []);
+      disabledModels.has(entry.apiModelId) || disabledOfferings.has(offering.model.id) || disabledProviders.has(offering.model.providerId ?? "")).map((offering) => offering.model.id)) ?? []);
     if (previous.kupo.enabled && !settings.kupo.enabled) ids.add(KUPO_MODEL_ID);
     return next.sessions.filter((session) => session.controls.modelId !== null && ids.has(session.controls.modelId))
       .map((session) => ({ event_type: "session.configured", profile_id: this.profileId, project_id: session.projectId,
@@ -2334,7 +2335,10 @@ export class ControlPlane extends EventEmitter {
     ], { settingsRevision: settings.revision, projectRevision: configuration?.revision ?? null }, this.projection.lastModelSelection);
     // Before discovery finishes, an absent model is unknown rather than retired, so the saved default is kept.
     if (!this.provider.state.catalogue) return resolved;
-    const offered = new Set(this.snapshot().provider.models.map((model) => model.id));
+    const models = this.snapshot().provider.models, offered = new Set(models.map((model) => model.id)), named = resolved.controls.modelId;
+    // A default stored as an upstream model ID names no provider, so it means the preferred source (D125).
+    const preferred = named && resolved.defaults.sources.modelId !== "session" && !agentHarnessOf(named) ? preferredModelSource(this.provider.state.catalogue, models, named) : null;
+    if (preferred && preferred.id !== named) resolved.controls.modelId = preferred.id;
     return fallbackUnavailableDefaultModel(resolved, (modelId) => Boolean(agentHarnessOf(modelId)) || offered.has(modelId),
       this.projection.sessions.filter((session) => session.kind === "agent"));
   }

@@ -11,13 +11,17 @@ const modelKey = Type.String({ minLength: 1, maxLength: 200 });
 export const ModelPreferencesSchema = Type.Object({
   disabledProviders: Type.Array(providerId, { maxItems: 32, uniqueItems: true }),
   disabledModels: Type.Array(modelKey, { maxItems: 1024, uniqueItems: true }),
+  /** Protocol 141 (D125): single offerings (`ModelInfo.id`) turned off while the upstream model stays on for its other providers. */
+  disabledOfferings: Type.Optional(Type.Array(providerId, { maxItems: 1024, uniqueItems: true })),
+  /** Protocol 141 (D125): the preferred source of an upstream model for uses that name no provider. Every enabled offering stays selectable. */
   sources: Type.Array(Type.Object({ apiModelId: modelKey, modelId: providerId }, { additionalProperties: false }), { maxItems: 1024 }),
 }, { additionalProperties: false });
 export type ModelPreferences = Static<typeof ModelPreferencesSchema>;
 export const defaultModelPreferences = (): ModelPreferences => ({ disabledProviders: [], disabledModels: [], sources: [] });
 export const ModelPreferenceCommandSchema = Type.Union([
   Type.Object({ type: Type.Literal("models.provider.set"), providerId, enabled: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
-  Type.Object({ type: Type.Literal("models.model.set"), apiModelId: modelKey, enabled: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
+  /** With `modelId` (protocol 141, D125) only that one offering of the upstream model is turned on or off. */
+  Type.Object({ type: Type.Literal("models.model.set"), apiModelId: modelKey, modelId: Type.Optional(providerId), enabled: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("models.source.select"), apiModelId: modelKey, modelId: providerId, expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
   /** Protocol 141 (D125): star or unstar one `ModelInfo.id` in `settings.favoriteModels`. */
   Type.Object({ type: Type.Literal("models.favorite.set"), modelId: providerId, favorite: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
@@ -56,36 +60,84 @@ export interface ModelProvider extends ProviderConnection {
   enabled: boolean; scope: "copilot" | "local" | "remote" | "agent" | "hosted"; endpointId: string | null;
   account?: HostedAccountState;
 }
-export interface ModelOffering { model: ModelInfo; available: boolean; price?: ModelPrice }
+export interface ModelOffering {
+  model: ModelInfo; available: boolean; price?: ModelPrice;
+  /** Protocol 141 (D125): this one offering is turned off in the profile (`modelPreferences.disabledOfferings`). */
+  disabled?: boolean;
+}
 export interface ModelCatalogueEntry {
-  apiModelId: string; name: string; enabled: boolean; sourceModelId: string | null; offerings: ModelOffering[]; diagnostic: string | null;
+  apiModelId: string; name: string; enabled: boolean;
+  /**
+   * Protocol 141 (D125): the preferred source, used when something names this upstream model without a provider. It is the
+   * stored `modelPreferences.sources` choice while that offering is usable, else the first usable offering in catalogue
+   * order, else null. Every usable offering is selectable by its own ID whichever one is preferred.
+   */
+  sourceModelId: string | null;
+  offerings: ModelOffering[];
+  /** Why no offering is usable, or null. */
+  diagnostic: string | null;
 }
 export interface ModelCatalogue { providers: ModelProvider[]; models: ModelCatalogueEntry[] }
+const usableOfferings = (catalogue: ModelCatalogue, entry: ModelCatalogueEntry): ModelOffering[] => !entry.enabled ? [] :
+  entry.offerings.filter((offering) => !offering.disabled && offering.available &&
+    catalogue.providers.some((provider) => provider.id === offering.model.providerId && provider.enabled));
 export function modelCatalogue(providers: ModelProvider[], offerings: ModelOffering[], preferences: ModelPreferences): ModelCatalogue {
-  const grouped = new Map<string, ModelOffering[]>();
-  for (const offering of offerings) {
+  const grouped = new Map<string, ModelOffering[]>(), catalogue: ModelCatalogue = { providers, models: [] };
+  for (const { disabled: _, ...offering } of offerings) {
     const key = offering.model.apiModelId ?? offering.model.id;
-    grouped.set(key, [...grouped.get(key) ?? [], offering]);
+    grouped.set(key, [...grouped.get(key) ?? [], preferences.disabledOfferings?.includes(offering.model.id) ? { ...offering, disabled: true } : offering]);
   }
-  const models = [...grouped].map(([apiModelId, variants]): ModelCatalogueEntry => {
+  for (const [apiModelId, variants] of grouped) {
     const enabled = !preferences.disabledModels.includes(apiModelId), choice = preferences.sources.find((source) => source.apiModelId === apiModelId);
-    const sourceModelId = choice?.modelId ?? (variants.length === 1 ? variants[0]!.model.id : null);
-    const selected = variants.find((variant) => variant.model.id === sourceModelId), provider = providers.find((entry) => entry.id === selected?.model.providerId);
-    const diagnostic = !enabled ? "Disabled in this profile." : sourceModelId === null ? "Choose one provider for this model." :
-      !selected ? "The selected source is unavailable. Choose another source explicitly; no fallback occurred." :
-        !provider?.enabled ? "The selected provider is disabled." : !selected.available ? "The selected source is not currently advertised or ready." : null;
-    return { apiModelId, name: selected?.model.name ?? variants[0]!.model.name, enabled, sourceModelId, offerings: variants, diagnostic };
-  });
-  return { providers, models };
+    const entry: ModelCatalogueEntry = { apiModelId, name: variants[0]!.model.name, enabled, sourceModelId: null, offerings: variants, diagnostic: null };
+    const usable = usableOfferings(catalogue, entry), preferred = usable.find((offering) => offering.model.id === choice?.modelId) ?? usable[0];
+    catalogue.models.push({ ...entry, name: preferred?.model.name ?? entry.name, sourceModelId: preferred?.model.id ?? null,
+      diagnostic: !enabled ? "Disabled in this profile." : preferred ? null : "No enabled provider offers this model right now." });
+  }
+  return catalogue;
 }
+/** Every usable offering as its own selectable model. Offerings of one upstream model stay together, the preferred source first. */
 export function selectableModels(catalogue: ModelCatalogue): ModelInfo[] {
-  return catalogue.models.flatMap((entry) => {
-    if (entry.diagnostic) return [];
-    const selected = entry.offerings.find((offering) => offering.model.id === entry.sourceModelId);
-    return selected ? [selected.model] : [];
+  return catalogue.models.flatMap((entry) => usableOfferings(catalogue, entry)
+    .sort((a, b) => Number(b.model.id === entry.sourceModelId) - Number(a.model.id === entry.sourceModelId)).map((offering) => offering.model));
+}
+/**
+ * The models a pool or count works on (Kupo): every offering `named` lists, and for an upstream model with none named its
+ * first listed offering, which `snapshot.provider.models` makes the preferred source. So one upstream model counts once
+ * unless the user named several of its offerings on purpose.
+ */
+export function oneSourcePerModel<T extends Pick<ModelInfo, "id" | "apiModelId" | "synthetic">>(models: readonly T[], named: readonly (string | null | undefined)[] = []): T[] {
+  const key = (model: T) => model.apiModelId ?? model.id, picked = new Set(models.filter((model) => named.includes(model.id)).map(key)), seen = new Set<string>();
+  return models.filter((model) => {
+    if (model.synthetic || named.includes(model.id)) return true;
+    if (picked.has(key(model)) || seen.has(key(model))) return false;
+    seen.add(key(model)); return true;
   });
+}
+export interface ModelProviderChoice {
+  apiModelId: string; name: string; preferredModelId: string;
+  offerings: Array<{ modelId: string; providerId: string; providerName: string; preferred: boolean }>;
+}
+/** For a picker: each upstream model that two or more enabled providers offer now, with the offering ID to store for each provider. */
+export function modelProviderChoices(catalogue: ModelCatalogue): ModelProviderChoice[] {
+  return catalogue.models.flatMap((entry) => {
+    const usable = usableOfferings(catalogue, entry);
+    return usable.length < 2 || entry.sourceModelId === null ? [] : [{ apiModelId: entry.apiModelId, name: entry.name, preferredModelId: entry.sourceModelId,
+      offerings: usable.map(({ model }) => ({ modelId: model.id, providerId: model.providerId ?? model.id,
+        providerName: catalogue.providers.find((provider) => provider.id === model.providerId)?.name ?? model.providerId ?? model.id, preferred: model.id === entry.sourceModelId })) }];
+  });
+}
+/**
+ * The model a bare ID means: an offering's own ID names exactly that offering; an upstream ID names its preferred source.
+ * Null when the ID is neither, or the upstream model has no usable offering.
+ */
+export function preferredModelSource(catalogue: ModelCatalogue | undefined, models: readonly ModelInfo[], modelId: string): ModelInfo | null {
+  const exact = models.find((model) => model.id === modelId);
+  if (exact || catalogue?.models.some((entry) => entry.offerings.some((offering) => offering.model.id === modelId))) return exact ?? null;
+  const preferred = catalogue?.models.find((entry) => entry.apiModelId === modelId)?.sourceModelId;
+  return models.find((model) => model.id === preferred) ?? null;
 }
 export function validateModelPreferences(preferences: ModelPreferences): void {
   if (new Set(preferences.sources.map((entry) => entry.apiModelId)).size !== preferences.sources.length) throw new MoguriError("model_source", "Choose at most one source for each exact upstream model ID.");
-  if (preferences.sources.some((entry) => entry.modelId === "kupo")) throw new MoguriError("model_source", "Kupo is controlled by its routing policy, not a concrete provider preference.");
+  if (preferences.sources.some((entry) => entry.modelId === "kupo") || preferences.disabledOfferings?.includes("kupo")) throw new MoguriError("model_source", "Kupo is controlled by its routing policy, not a concrete provider preference.");
 }

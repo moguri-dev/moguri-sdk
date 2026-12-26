@@ -183,7 +183,7 @@ export const slashCommands = [
   { name: "updates", description: "Inspect public-release updates or explicitly check/cancel", argument: "[status|history|read ID|check|cancel ID]" },
   { name: "script-review", description: "Read complete script/advice, approve its safe assessment or explicitly force unsafe advice", argument: "[list|read ID|approve ID REVIEW_REV SHA SESSION_REV confirm-reviewed|force ID REVIEW_REV SHA SESSION_REV confirm-unsafe]" },
   { name: "repo-trust", description: "Review, explicitly trust or revoke the exact existing Local repository script baseline", argument: "[preview|trust SHA REV confirm-existing|revoke REV confirm-revoke]" },
-  { name: "models", description: "Choose a model or manage profile availability and its exact provider source", argument: "[catalogue|enable API_ID|disable API_ID|provider PROVIDER_ID enable|disable|source API_ID MODEL_ID]" },
+  { name: "models", description: "Choose a model or manage profile availability and its preferred provider", argument: "[catalogue|enable API_ID|disable API_ID|provider PROVIDER_ID enable|disable|offering MODEL_ID enable|disable|source API_ID MODEL_ID]" },
   { name: "thinking", description: "Set this model's supported thinking effort, preserving its context window", argument: "LEVEL|default" },
   { name: "effort", description: "Set thinking effort; same as /thinking", argument: "LEVEL|default" },
   { name: "ultracode", description: "Show or set Ultracode for a Claude Agent chat: Claude Code plans a workflow of many subagents for each task, which uses more of your plan", argument: "[on|off]" },

@@ -1439,12 +1439,12 @@ export class EventStore {
       if (version >= 4 && version < 141 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','session.interruption_recorded','settings.updated','session.created','session.configured','project.configured','global.controls_changed') ORDER BY seq").iterate(), true, version < 10)
         .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_CHOICE_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
           event.event_type === "session.interruption_recorded" && event.payload.interruption?.limit?.automatic !== undefined ||
-          event.event_type === "settings.updated" && (event.payload.settings.favoriteModels !== undefined ||
+          event.event_type === "settings.updated" && (event.payload.settings.favoriteModels !== undefined || event.payload.settings.modelPreferences?.disabledOfferings !== undefined ||
             event.payload.settings.startup?.global?.ultracode !== undefined || event.payload.settings.startup?.profile?.ultracode !== undefined) ||
           (event.event_type === "session.created" || event.event_type === "session.configured") && event.payload.controls.ultracode !== undefined ||
           event.event_type === "project.configured" && event.payload.configuration.values?.defaults?.ultracode !== undefined ||
           event.event_type === "global.controls_changed" && event.payload.values.ultracode !== undefined)) {
-        throw new Error("Continue-at-reset choices, starred models, Ultracode controls or interruptions a phone dismissed cannot become a pre-141 lineage. Original state was preserved.");
+        throw new Error("Continue-at-reset choices, starred models, single disabled model offerings, Ultracode controls or interruptions a phone dismissed cannot become a pre-141 lineage. Original state was preserved.");
       }
       if (version >= 140) require(phoneSessionLifecycleSchemaMarker, "Phone session lifecycle");
       if (version >= 4 && version < 140 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)

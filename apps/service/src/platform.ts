@@ -1806,10 +1806,14 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
         } else {
           const model = catalogue.models.find((entry) => entry.apiModelId === command.apiModelId);
           if (!model) throw new MoguriError("model_catalogue", "Choose an exact upstream model ID from this profile's current inventory.", 409);
-          if (command.type === "models.model.set") preferences.disabledModels = [...preferences.disabledModels.filter((id) => id !== model.apiModelId), ...(!command.enabled ? [model.apiModelId] : [])];
+          const offering = command.modelId === undefined ? undefined : model.offerings.find((entry) => entry.model.id === command.modelId);
+          if (command.modelId !== undefined && !offering) throw new MoguriError("model_catalogue", "Choose one of this model's own offerings from the current inventory. Nothing was changed.", 409);
+          if (command.type === "models.model.set" && offering) {
+            const disabled = [...(preferences.disabledOfferings ?? []).filter((id) => id !== offering.model.id), ...(!command.enabled ? [offering.model.id] : [])];
+            if (disabled.length) preferences.disabledOfferings = disabled; else delete preferences.disabledOfferings;
+          } else if (command.type === "models.model.set") preferences.disabledModels = [...preferences.disabledModels.filter((id) => id !== model.apiModelId), ...(!command.enabled ? [model.apiModelId] : [])];
           else {
-            const offering = model.offerings.find((entry) => entry.model.id === command.modelId);
-            if (!offering?.available || !catalogue.providers.some((provider) => provider.id === offering.model.providerId && provider.enabled)) throw new MoguriError("model_source", "Enable and refresh this exact provider before choosing its model source. No other source was selected.", 409);
+            if (!offering?.available || offering.disabled || !catalogue.providers.some((provider) => provider.id === offering.model.providerId && provider.enabled)) throw new MoguriError("model_source", "Enable and refresh this exact provider and offering before preferring it. The preferred source was not changed.", 409);
             preferences.sources = [...preferences.sources.filter((entry) => entry.apiModelId !== model.apiModelId), { apiModelId: model.apiModelId, modelId: offering.model.id }];
           }
         }

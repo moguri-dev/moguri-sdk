@@ -43,8 +43,8 @@ export async function previewProfileImport(target: ProfileImportTarget, source: 
   const preview: ProfileImportPreview = {
     format: "moguri-profile-import", version: 1, targetProfileId: target.profileId, sourceProfileId: source.profileId, sourceName: source.name,
     hostedProviders, localEndpoints,
-    modelPreferences: preferences && (preferences.disabledProviders.length || preferences.disabledModels.length || preferences.sources.length) ?
-      { disabledProviders: preferences.disabledProviders.length, disabledModels: preferences.disabledModels.length, sources: preferences.sources.length } : null,
+    modelPreferences: preferences && (preferences.disabledProviders.length || preferences.disabledModels.length || preferences.disabledOfferings?.length || preferences.sources.length) ?
+      { disabledProviders: preferences.disabledProviders.length, disabledModels: preferences.disabledModels.length + (preferences.disabledOfferings?.length ?? 0), sources: preferences.sources.length } : null,
     skillSources: (source.settings.skillSources ?? []).map((skill) => ({ id: skill.id, kind: skill.kind, name: skill.name, location: skillLocation(skill),
       personal: skill.kind === "remote" && skill.personal === true,
       configured: targetSkills.some((existing) => existing.id === skill.id || existing.kind === skill.kind && skillLocation(existing) === skillLocation(skill)) })),

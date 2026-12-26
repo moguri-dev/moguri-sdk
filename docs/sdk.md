@@ -2618,7 +2618,7 @@ third-party apps, and `examples/starter` in the package is a runnable one.
 | `suggestions` | Local scoped preview, exact source digest and explicit generation consent. Analysis uses a normal cancellable/accounted metachat turn. |
 | `metachat` / `configuration` | Explicit settings chat, non-secret exact proposals, review and human risk/base-bound apply/reject. No model application or automatic enablement. |
 | `attention` | Shared Inbox list/read/delete; questions/approvals remain unresolved until an actual answer/decision, and deleting a notification never deletes its session. |
-| `models` | Profile-owned `catalogue()`, `setProviderEnabled`, `setEnabled` and exclusive `selectSource`, plus explicit refresh, informational `evidence(modelId)`, always-visible Kupo and resource-bound endpoint keys. Selection and admission use only enabled, available, chosen sources; disabled inventory remains inspectable. No sign-in, inference, host scan, automatic evidence read or substitution. |
+| `models` | Profile-owned `catalogue()`, `setProviderEnabled`, `setEnabled`, `setOfferingEnabled`, `providerChoices()` and `selectSource` (the preferred source, D125), plus explicit refresh, informational `evidence(modelId)`, always-visible Kupo and resource-bound endpoint keys. Selection and admission use only enabled, available offerings; disabled inventory remains inspectable. No sign-in, inference, host scan, automatic evidence read or substitution. |
 | `attachments` | Explicit local text/images, exact folder/reference/session previews and confirmation, private snapshot reads. Unsupported models preserve context rather than silently dropping images. |
 | `remote` | Explicit pinned-target probe/status, resource-bound endpoint keys and existing-run reconciliation/inspection acknowledgement. No provisioning, key forwarding, Local fallback or side-effect replay. |
 
@@ -3036,9 +3036,33 @@ first-seen order (`providerId`, `name`, `models`); a starred model is in
 receives `(providerId, model)` and labels the group; without it the label is
 the provider ID.
 
-Multiple offerings require one explicit selected source. Disabled models,
-providers and unselected offerings fail raw session selection and every new
-model admission, not only `/model`. Disabling preserves credentials, source
+Protocol 141 (D125): every usable offering is its own selectable model, also
+when two providers offer the same `apiModelId`. Each has its own `ModelInfo.id`
+and `providerId`, and offerings of one upstream model are adjacent in
+`snapshot.provider.models` with the preferred source first.
+`models.selectSource` no longer gates selection. It sets the preferred source:
+the provider used when something names the upstream model without a provider
+(a default saved as an upstream ID, `/model UPSTREAM_ID`, and a Kupo pool for a
+model its policy does not name). `catalogue().models[].sourceModelId` is the
+effective preferred source: the stored choice while it is usable, else the
+first usable offering in catalogue order, else null with a `diagnostic`. No
+entry asks the user to choose a provider any more.
+`models.setOfferingEnabled(modelId, enabled, expectedRevision?)` turns one
+provider's offering off or on (`models.model.set` with `modelId`, stored in
+`modelPreferences.disabledOfferings`, shown as `offerings[].disabled`); the
+model stays selectable from its other providers. `models.providerChoices()`
+returns, for each model that two or more enabled providers offer,
+`{ apiModelId, name, preferredModelId, offerings: [{ modelId, providerId,
+providerName, preferred }] }`. Store `modelId` wherever a setting names a
+model: session controls, defaults and Kupo's `approvedModelIds`,
+`classifierModelId`, `decisionModelId` and Compound route roles. Kupo runs
+exactly the offerings its policy names and never replaces one by another
+provider's; a model the policy does not name counts once, as its preferred
+source. Slash: `/models offering MODEL_ID enable|disable` and
+`/models source API_ID MODEL_ID`.
+
+Disabled models, providers and offerings fail raw session selection and every
+new model admission, not only `/model`. Disabling preserves credentials, source
 choices, current session/default IDs, original results and ledger charges.
 Reenabling Copilot explicitly refreshes its configured metadata; a refresh
 failure reports that the preference was saved without claiming connection or

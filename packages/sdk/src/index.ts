@@ -2,6 +2,7 @@ import { MoguriClient as TransportClient, ClientError } from "../../client/src/i
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
+import { modelProviderChoices } from "../../protocol/src/providers.ts";
 import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
@@ -595,6 +596,15 @@ export class MoguriSdk extends TransportClient {
     /** Protocol 141 (D125): star or unstar one model ID (one provider's offering) in `settings.favoriteModels`. It changes no permission or availability. */
     setFavorite: (modelId: string, favorite: boolean, expectedRevision = this.settingsRevision()) =>
       this.command({ type: "models.favorite.set", modelId, favorite, expectedRevision }),
+    /** Protocol 141 (D125): the models two or more enabled providers offer, with each provider's offering ID, for a model and provider picker. */
+    providerChoices: () => modelProviderChoices(this.models.catalogue()),
+    /** Protocol 141 (D125): turn one provider's offering of a model on or off. The model stays selectable from its other providers. */
+    setOfferingEnabled: (modelId: string, enabled: boolean, expectedRevision = this.settingsRevision()) => {
+      const entry = this.models.catalogue().models.find((entry) => entry.offerings.some((offering) => offering.model.id === modelId));
+      if (!entry) throw new ClientError("model_catalogue", "Choose a model offering from this profile's inventory. Nothing was changed.");
+      return this.command({ type: "models.model.set", apiModelId: entry.apiModelId, modelId, enabled, expectedRevision });
+    },
+    /** Sets the preferred source of an upstream model, used where no provider is named. Every enabled offering stays selectable (D125). */
     selectSource: (apiModelId: string, modelId: string, expectedRevision = this.settingsRevision()) =>
       this.command({ type: "models.source.select", apiModelId, modelId, expectedRevision }),
     setProviderEnabled: async (providerId: string, enabled: boolean, expectedRevision = this.settingsRevision()) => {
