@@ -102,7 +102,7 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
     permissionMode: start.readOnly ? "plan" : "default", settingSources: ["user", "project", "local"], disallowedTools: ["AskUserQuestion"],
     includePartialMessages: true, systemPrompt: { type: "preset", preset: "claude_code", append: start.appendSystemPrompt },
     ...(tools ? { mcpServers: claudeMcpServers(tools) } : {}), ...(start.extraRoots?.length ? { additionalDirectories: start.extraRoots } : {}),
-    ...(start.resume ? { resume: start.nativeSessionId } : { sessionId: start.nativeSessionId }),
+    ...(start.forkFrom ? { resume: start.forkFrom, forkSession: true } : start.resume ? { resume: start.nativeSessionId } : { sessionId: start.nativeSessionId }),
     canUseTool: async (name, value, options) => permission(await approve(normalizer, name, value, options.toolUseID), value),
     hooks: { PreToolUse: [{ hooks: [async () => preToolUseAsk()] }] },
     spawnClaudeCodeProcess: (options) => claude.spawn(options.command, options.args, options.cwd ?? start.root, options.env) as never,
@@ -144,7 +144,7 @@ function nameChat(start: ClaudeWorkerStart): Promise<void> {
   });
 }
 async function run(start: ClaudeWorkerStart): Promise<void> {
-  const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send);
+  const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send, start.forkFrom);
   let outcome: Outcome = "failed", diagnostic: string | null = null;
   // The chat is renamed before Claude Code starts on the request; a slow naming call keeps running alongside the turn.
   const naming = nameChat(start);

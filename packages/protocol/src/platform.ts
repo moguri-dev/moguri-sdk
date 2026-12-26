@@ -44,7 +44,7 @@ import { DashboardQuerySchema, type DashboardResponse } from "./dashboard.ts";
 import { AnalyticsQuerySchema, type AnalyticsResponse } from "./analytics.ts";
 import { SessionLifecycleSettingsSchema } from "./session-lifecycle.ts";
 import { ClockHoursSchema } from "./local-clock.ts";
-import { ExternalSessionCommandSchema, ExternalSessionQuerySchema, ExternalSessionsSettingsSchema, type ExternalSessionResponse, type ExternalSnapshot } from "./external-sessions.ts";
+import { ExternalAdoptCommandSchema, ExternalSessionCommandSchema, ExternalSessionQuerySchema, ExternalSessionsSettingsSchema, type ExternalSessionResponse, type ExternalSnapshot } from "./external-sessions.ts";
 import { PrAutomationCommandSchema, PrAutomationSettingsSchema, type PrAutomationRecord } from "./pr-automation.ts";
 export * from "./skill-gateway.ts";
 export * from "./skill-list.ts";
@@ -443,6 +443,7 @@ export const PlatformCommandSchema = Type.Union([
   WorkspaceFolderCommandSchema,
   PrAutomationCommandSchema,
   ExternalSessionCommandSchema,
+  ExternalAdoptCommandSchema,
   SessionControlsCommandSchema,
   SessionGroupCommandSchema,
   ScriptReviewCommandSchema,

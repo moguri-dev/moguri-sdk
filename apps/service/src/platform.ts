@@ -1650,6 +1650,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
   async execute(command: PlatformCommand, finish: PlatformHost["finish"]): Promise<CommandResult> {
     if (command.type === "model.runtime.review") throw new MoguriError("model_readiness_user_authority",
       "Runtime executable review requires the actual-user controller command and canonical receipt, not a script/plugin delegate.", 403);
+    if (command.type === "external.adopt") throw new MoguriError("external_adopt_authority", "Taking an external session over requires the authoritative controller. Nothing was created.", 403);
     if (command.type === "session.group.stop") throw new MoguriError("session_group_authority", "Stop group requires the authoritative controller and the actual user's review. No script/plugin delegate was used.", 403);
     if (command.type === "session.wait" || command.type === "session.wait.cancel" || command.type === "sessions.bulk") {
       throw new MoguriError("session_controls_authority", "Session waits and whole-set lifecycle actions require the authoritative controller. No partial client operation was substituted.", 409);

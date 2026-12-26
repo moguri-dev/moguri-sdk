@@ -8,6 +8,7 @@ import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
 import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { claudeAgentModelId, externalActionContext, externalSessionActions, externalSessionTitle, type ExternalAdoptCommand } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
 import { CODEX_CLIENT_VERSION, CodexAgentProvider, codexAutonomousReads, codexEditTool, codexPolicyCalls, codexReadOnlyTool } from "./codex-agent.ts";
@@ -327,6 +328,7 @@ export class ControlPlane extends EventEmitter {
   get profileId(): string { return this.store.profileId; }
   private history: StoredEvent[];
   private projection;
+  private readonly adopting = new Set<string>();
   private readonly runs = new Map<string, Run>();
   private readonly candidateWorkers = new Map<string, { run: Run; exited: Promise<void> }>();
   private readonly nativeAdmissions = new Map<string, { turnId: string; abort: AbortController; done: Promise<void> }>();
@@ -2241,6 +2243,27 @@ export class ControlPlane extends EventEmitter {
       } else origin = "explicit-checkout";
     }
     return finish([create(command.workspaceId ?? null, origin)], { id });
+  }
+  /** D127: a new Claude Agent chat whose first turn continues a copy of an external Claude Code session. The external session is not touched. */
+  private async adoptExternal(command: ExternalAdoptCommand, finish: WorkspaceFinish): Promise<CommandResult> {
+    const external = this.projection.external?.sessions.find((session) => session.id === command.id);
+    if (!external) throw new MoguriError("external_session_missing", "That external session is no longer listed.", 404);
+    const projectId = command.projectId ?? external.projectId;
+    const { available, reason } = externalSessionActions({ ...external, projectId }, externalActionContext(this.projection)).adopt;
+    if (!available || !projectId || !external.nativeId) throw new MoguriError("external_unavailable", reason ?? "This session can't be taken over.", 409);
+    if (this.adopting.has(external.id)) throw new MoguriError("external_busy", "Moguri is already taking this session over.", 409);
+    this.projectRequired(projectId);
+    const preferred = this.startup(projectId).controls.modelId, modelId = command.modelId ?? (claudeAgentAlias(preferred) ? preferred! : claudeAgentModelId("sonnet"));
+    if (!claudeAgentAlias(modelId)) throw new MoguriError("external_adopt_model", "A session taken over from Claude Code continues on a Claude Agent model. Choose one of those.", 400);
+    const nativeSessionId = external.nativeId;
+    this.adopting.add(external.id);
+    try {
+      return await this.createSession({ type: "session.create", projectId, title: externalSessionTitle(external).slice(0, 120), overrides: { modelId } }, (events, result, forget) => {
+        if (!result?.id) throw new MoguriError("external_adopt", "The new chat has no identity. Nothing was taken over.", 409);
+        return finish([...events, { event_type: "external.session_adopted", profile_id: this.profileId, project_id: projectId, session_id: result.id,
+          payload: { externalSessionId: external.id, sessionId: result.id, nativeSessionId, at: new Date().toISOString() } }], result, forget);
+      });
+    } finally { this.adopting.delete(external.id); }
   }
   private assertCommandsInspected(session: Session): void {
     if (this.projection.jobs.some((job) => job.kind === "command.watch" && job.status === "partial" && job.commandJob && !job.commandJob.inspected &&
@@ -5363,6 +5386,7 @@ export class ControlPlane extends EventEmitter {
       if (sessionId) await this.settleCheckpointReaders(sessionId);
       return result;
     }
+    if (command.type === "external.adopt") return this.adoptExternal(command, finish);
     if (isPlatformCommand(command)) return this.platform.execute(command, finish);
     switch (command.type) {
       case "session.repository.creation": {
@@ -7134,10 +7158,13 @@ export class ControlPlane extends EventEmitter {
       if (harness === "claude-agent") {
         const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
         template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
-        expected = { nativeSessionId, resumed: Boolean(prior) };
+        // D127: the first turn of a taken-over chat starts as a copy of the external session; Claude Code names the copy.
+        const forkFrom = !prior && !current.agentSession ? current.adoptedFrom?.nativeSessionId : undefined;
+        expected = forkFrom ? null : { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
         start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: { ...readiness.environment, ...push }, root,
-          prompt: this.agentPrompt(current, turnId, expected.resumed, harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: expected.resumed, readOnly, ...offered,
+          prompt: this.agentPrompt(current, turnId, Boolean(prior) || Boolean(forkFrom), harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: Boolean(prior), readOnly, ...offered,
+          ...(forkFrom ? { forkFrom } : {}),
           ...claudeStartUltracode(current.controls, readiness.version), ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };
       } else if (isAcpHarness(harness)) {

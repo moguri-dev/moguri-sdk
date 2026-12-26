@@ -34,14 +34,14 @@ export function claudeStreamArgs(start: ClaudeWorkerStart, tools: SessionToolCom
     "--setting-sources", "user,project,local", ...(settings ? ["--settings", JSON.stringify(settings)] : []), "--disallowedTools", "AskUserQuestion",
     ...(start.extraRoots?.length ? ["--add-dir", ...start.extraRoots] : []),
     "--append-system-prompt", start.appendSystemPrompt, ...(tools ? ["--mcp-config", JSON.stringify({ mcpServers: claudeMcpServers(tools) })] : []),
-    ...(start.resume ? ["--resume", start.nativeSessionId] : ["--session-id", start.nativeSessionId])];
+    ...(start.forkFrom ? ["--resume", start.forkFrom, "--fork-session"] : start.resume ? ["--resume", start.nativeSessionId] : ["--session-id", start.nativeSessionId])];
 }
 /** The prompt as Claude Code's user message; attached images go first as base64 image blocks, then the text. */
 export const claudeUserMessage = (start: ClaudeWorkerStart) => ({
   type: "user", message: { role: "user", content: start.images?.length ? [
     ...start.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } })),
     ...(start.prompt ? [{ type: "text", text: start.prompt }] : []),
-  ] : start.prompt }, parent_tool_use_id: null, session_id: start.nativeSessionId,
+  ] : start.prompt }, parent_tool_use_id: null, session_id: start.forkFrom ? "" : start.nativeSessionId,
 });
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -103,7 +103,9 @@ export class ClaudeStreamNormalizer {
   private limitReply = false;
   private context: number | null = null;
   private mainModel: string | null = null;
-  constructor(private readonly nativeSessionId: string, private readonly emit: (message: AgentWorkerMessage) => void) {}
+  private nativeSessionId: string | null;
+  /** `forkFrom` set: the session is a copy of that one and Claude Code names it, so the first init decides the ID. */
+  constructor(nativeSessionId: string, private readonly emit: (message: AgentWorkerMessage) => void, private readonly forkFrom?: string) { this.nativeSessionId = forkFrom ? null : nativeSessionId; }
   stepFor(toolUseId: string): string | null { return this.toolSteps.get(toolUseId) ?? this.lastStep; }
   private begin(messageId: string, model: string | null) {
     let step = this.steps.get(messageId);
@@ -126,6 +128,12 @@ export class ClaudeStreamNormalizer {
     if (!isObject(raw)) return;
     const subagent = typeof raw.parent_tool_use_id === "string";
     if (raw.type === "system" && raw.subtype === "init") {
+      if (this.nativeSessionId === null) {
+        if (typeof raw.session_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw.session_id) || raw.session_id === this.forkFrom) {
+          throw new Error("Claude Code did not start a copy of the session under a new ID. Nothing was taken over.");
+        }
+        this.nativeSessionId = raw.session_id;
+      }
       if (raw.session_id !== this.nativeSessionId) throw new Error("Claude Code started a different native session than Moguri bound. No session was adopted.");
       // Claude Code repeats init for internal follow-up turns (for example after a background task ends); the binding is already adopted.
       if (this.initialized) return;
@@ -178,6 +186,7 @@ export class ClaudeStreamNormalizer {
       return;
     }
     if (raw.type === "result") {
+      if (this.nativeSessionId === null) throw new Error("Claude Code reported a result before it named its session. Nothing was adopted.");
       this.result = { ...summarizeResult(raw, this.nativeSessionId), contextTokens: this.context, contextWindow: claudeContextWindow(raw.modelUsage, this.mainModel) };
       // A turn whose last reply is Claude Code's own limit notice did not finish its work, whatever the result says.
       if (this.limitReply && this.result.outcome === "completed") this.result = { ...this.result, outcome: "partial", diagnostic: "Claude Code stopped at its usage limit." };

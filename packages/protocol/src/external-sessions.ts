@@ -286,6 +286,12 @@ export const ExternalSessionCommandSchema = Type.Union([
   object({ type: Type.Literal("external.stop"), id }),
 ]);
 export type ExternalSessionCommand = Static<typeof ExternalSessionCommandSchema>;
+/**
+ * Takes an external session over into a new Moguri chat on the Claude Agent harness. The chat starts as a copy of the session
+ * (`--resume <id> --fork-session`), so the session's own history is untouched. The result's `id` is the new chat's.
+ */
+export const ExternalAdoptCommandSchema = object({ type: Type.Literal("external.adopt"), id, projectId: Type.Optional(id), modelId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })) });
+export type ExternalAdoptCommand = Static<typeof ExternalAdoptCommandSchema>;
 export const isExternalSessionCommand = (value: unknown): value is ExternalSessionCommand => Value.Check(ExternalSessionCommandSchema, value);
 export const ExternalSessionQuerySchema = Type.Union([
   object({ type: Type.Literal("external.status") }),
@@ -434,6 +440,7 @@ export function externalSessionActions(session: ExternalSession, context: Extern
     stop: off ?? (!session.background ? no("Claude Code only stops background sessions from outside. Stop this one in its terminal.") :
       !session.shortId ? no("Claude Code has not reported this session's id yet.") : ended ? no("This session is not running.") : yes),
     adopt: off ?? (context.phone ? no("Taking a session over is done on the computer.") : session.adoptedSessionId ? no("This session was already taken over into a Moguri chat.") :
+      session.state === "working" || session.state === "waiting" ? no("Wait until Claude Code is idle in this session, or stop it first. Taking it over while it works would leave two copies doing the same work.") :
       !session.nativeId ? no("Claude Code has not reported this session's id yet.") :
       !session.projectId ? no("Add this session's folder to Moguri as a project first.") : yes),
     transcript: off ?? (session.transcriptPath ? yes : no("Claude Code tells Moguri where the transcript is once the hook is installed and the session is active.")),

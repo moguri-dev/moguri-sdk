@@ -34,6 +34,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   model: Type.String({ minLength: 1, maxLength: 64 }),
   nativeSessionId: Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }),
   resume: Type.Boolean(),
+  /** D127: start as a copy of this earlier native session (`--resume <id> --fork-session`). Claude Code assigns the copy's ID. */
+  forkFrom: Type.Optional(Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" })),
   readOnly: Type.Boolean(), askMoguri: Type.Optional(Type.Literal(true)), group: Type.Optional(Type.Literal(true)),
   appendSystemPrompt: Type.String({ maxLength: 16 * 1024 }),
   /** D99: folders outside `root` the agent may also use, such as the session's temporary folder. */

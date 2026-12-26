@@ -45,7 +45,8 @@ if (args[0] === "-p") {
   });
 } else {
 const option = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1); };
-const sessionId = option("--resume") ?? option("--session-id") ?? "00000000-0000-4000-8000-000000000000";
+// A fork is a copy under an ID Claude Code chooses.
+const sessionId = args.includes("--fork-session") ? randomUUID() : option("--resume") ?? option("--session-id") ?? "00000000-0000-4000-8000-000000000000";
 const model = option("--model") ?? "sonnet";
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const pending = new Map();

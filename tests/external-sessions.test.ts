@@ -668,7 +668,7 @@ test("a prompt and a stop reach a background session through Claude Code's own c
 test("the action helper says what is possible for a session and why not", async () => {
   const fixture = await externalFixture({}, null);
   try {
-    const session = { id: "ext_generated", agent: "claude-code" as const, nativeId: NATIVE.background, shortId: "7c5dcf5d", cwd: "/generated/work", name: null, state: "working" as const, waitingFor: null, background: true,
+    const session = { id: "ext_generated", agent: "claude-code" as const, nativeId: NATIVE.background, shortId: "7c5dcf5d", cwd: "/generated/work", name: null, state: "idle" as const, waitingFor: null, background: true,
       source: { listed: true, hooked: true }, projectId: "generated-project", startedAt: null, firstSeenAt: "", lastSeenAt: "", lastActivityAt: null, summary: null, transcriptPath: "/generated/t.jsonl", notes: [], adoptedSessionId: null, revision: 0 };
     const on = { enabled: true, hooksInstalled: true };
     assert.ok(Object.values(externalSessionActions(session, { enabled: false, hooksInstalled: true })).every((action) => !action.available && action.reason === "External sessions are turned off."));
@@ -677,6 +677,7 @@ test("the action helper says what is possible for a session and why not", async 
     assert.equal(externalSessionActions(session, { ...on, phone: true }).adopt.reason, "Taking a session over is done on the computer.");
     assert.equal(externalSessionActions({ ...session, projectId: null }, on).adopt.reason, "Add this session's folder to Moguri as a project first.");
     assert.equal(externalSessionActions({ ...session, adoptedSessionId: "generated" }, on).adopt.reason, "This session was already taken over into a Moguri chat.");
+    assert.match(externalSessionActions({ ...session, state: "working" }, on).adopt.reason ?? "", /Wait until Claude Code is idle/);
     assert.equal(externalSessionActions({ ...session, nativeId: null }, on).prompt.reason, "Claude Code has not reported this session's id yet.");
     assert.equal(externalSessionActions({ ...session, transcriptPath: null }, on).transcript.available, false);
     assert.deepEqual(externalActionContext(fixture.snapshot()), { enabled: false, hooksInstalled: false });
