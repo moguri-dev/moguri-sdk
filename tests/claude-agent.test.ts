@@ -21,6 +21,7 @@ import { removeClaudeAgentFixtureMarker, retainedCiphertextRows } from "./fixtur
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
 import { removeGenerated } from "./fixtures/access.ts";
+import { readJsonLines } from "./fixtures/json-lines.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 async function fakeClaude(directory: string, auth = "api_key"): Promise<{ executable: string; log: string }> {
@@ -168,7 +169,7 @@ for (const transport of ["stream-json", "sdk"] as const) {
       const second = await waitFor(() => { const current = fixture.session(); return current.messages.some((message) => message.text.startsWith("Generated Claude reply: generated follow-up")) && !current.turnId ? current : false; }, 20_000);
       assert.equal(second.status, "completed");
       assert.equal(second.agentSession?.nativeSessionId, binding.nativeSessionId); assert.equal(second.agentSession?.resumed, true);
-      const launches = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args?: string[]; env?: string[] }).filter((entry) => entry.args && entry.args[0] !== "--version" && entry.args[0] !== "auth");
+      const launches = (await readJsonLines<{ args?: string[]; env?: string[] }>(fixture.log)).filter((entry) => entry.args && entry.args[0] !== "--version" && entry.args[0] !== "auth");
       assert.equal(launches.length, 2);
       assert.equal(argument(launches[0]!.args!, "--session-id"), binding.nativeSessionId);
       assert.equal(argument(launches[1]!.args!, "--resume"), binding.nativeSessionId);
@@ -271,7 +272,7 @@ test("Claude Agent sends a prompt with a user-selected skill instead of leaving 
     await sdk.command({ type: "message.send", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision, delivery: "auto" });
     const done = await waitFor(() => { const session = fixture.session(); return session.messages.some((message) => message.role === "user") && !session.turnId && !session.queue.length ? session : false; }, 30_000);
     assert.equal(done.lastError ?? null, null); assert.equal(done.status, "completed");
-    const prompts = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { prompt?: string });
+    const prompts = await readJsonLines<{ prompt?: string }>(fixture.log);
     assert.match(prompts.findLast((entry) => entry.prompt)!.prompt!, /Generated skill request\.[\s\S]*<user-selected-skill name="generated-harness-skill"[^>]*>[\s\S]*Generated harness skill body\./);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
@@ -316,7 +317,7 @@ test("Claude Agent denial, stop and missing sign-in keep truthful outcomes witho
 
 test("Claude Agent keeps hard denials, flags unapproved results, kills its process group and only resumes unchanged native sessions", { timeout: ciTime(90_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
-  const log = async () => (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args?: string[]; prompt?: string; orphan?: number });
+  const log = () => readJsonLines<{ args?: string[]; prompt?: string; orphan?: number }>(fixture.log);
   const settings = async (change: (values: UserSettings) => UserSettings) => {
     const current = fixture.service.controller.snapshot().settings;
     await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: current.revision, acknowledgePromptRisk: false, settings: change(current.values) }));
@@ -420,7 +421,7 @@ test("Claude Agent runs a group chat from its Moguri folder and each write is au
     for (const binding of done.repositories!) assert.match(await readFile(join(binding.root.root, "generated-claude-group.txt"), "utf8"), /^Generated .* edit\.$/);
     assert.equal(existsSync(join(secondPath, "generated-claude-group.txt")), false);
     assert.equal(existsSync(join(done.groupRoot!.root, "generated-outside.txt")), false);
-    const args = (await readFile(fixture.log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args?: string[] }).findLast((entry) => entry.args)!.args!;
+    const args = (await readJsonLines<{ args?: string[] }>(fixture.log)).findLast((entry) => entry.args)!.args!;
     assert.match(argument(args, "--append-system-prompt") ?? "", /This is a group chat[\s\S]*authorizes work in every listed repository/);
     const secondRoot = done.repositories!.find((binding) => binding.projectId === second)!.root.root;
     assert.ok(argument(args, "--append-system-prompt")!.includes(`Instructions: ${join(secondRoot, "AGENTS.md")}`), "each member's own instruction files are named");

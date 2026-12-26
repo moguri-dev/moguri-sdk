@@ -20,6 +20,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
 import { removeGenerated } from "./fixtures/access.ts";
+import { readJsonLines } from "./fixtures/json-lines.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-acp.mjs", import.meta.url));
 async function acpFixture(harness: AcpHarness, options: { auth?: string; version?: string } = {}) {
@@ -32,7 +33,7 @@ async function acpFixture(harness: AcpHarness, options: { auth?: string; version
   const settings = fixture.service.controller.snapshot().settings;
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, [ACP_AGENT_SPECS[harness].settingsKey]: { ...defaultAcpAgentSettings(), enabled: true } } }));
-  const entries = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+  const entries = () => readJsonLines(log);
   return { ...fixture, entries, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 

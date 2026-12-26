@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import type { PlatformOptions } from "../../apps/service/src/platform.ts";
 import { setupFixture, waitFor } from "../fixture.ts";
 import { generatedProgram } from "./generated-program.ts";
 import { removeGenerated } from "./access.ts";
+import { readJsonLines } from "./json-lines.ts";
 
 export const harnesses = {
   "claude stream-json": { kind: "claude", modelId: claudeAgentModelId("sonnet"), settings: { claudeAgent: { ...defaultClaudeAgentSettings(), enabled: true, transport: "stream-json" } } },
@@ -43,6 +44,6 @@ export async function harnessFixture(harness: Harness, extra: PlatformOptions = 
     return pending;
   };
   const children = () => controller.snapshot().sessions.filter((session) => session.createdParentSessionId === fixture.sessionId);
-  return { ...fixture, kind, modelId, other, platform, update, approve, children, log: async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>),
+  return { ...fixture, kind, modelId, other, platform, update, approve, children, log: () => readJsonLines(log),
     close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }

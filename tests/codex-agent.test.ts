@@ -15,6 +15,7 @@ import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
 import { removeGenerated } from "./fixtures/access.ts";
+import { readJsonLines } from "./fixtures/json-lines.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-codex.mjs", import.meta.url));
 async function codexFixture(auth = "chatgpt") {
@@ -25,7 +26,7 @@ async function codexFixture(auth = "chatgpt") {
   const settings = fixture.service.controller.snapshot().settings;
   await fixture.service.controller.dispatch(envelope({ type: "settings.update", expectedRevision: settings.revision, acknowledgePromptRisk: false,
     settings: { ...settings.values, codexAgent: { ...defaultCodexAgentSettings(), enabled: true } } }));
-  const entries = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+  const entries = () => readJsonLines(log);
   return { ...fixture, log, entries, close: async () => { await fixture.close(); await removeGenerated(directory); } };
 }
 const modelId = codexAgentModelId("gpt-generated");
