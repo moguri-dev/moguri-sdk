@@ -18,7 +18,7 @@ import { agentWorkerMessage, HARNESS_INPUT_BYTES, type AgentParentMessage, type 
 import { MOGURI_CLAUDE_INSTRUCTIONS } from "./claude-agent-stream.ts";
 import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harnessSessionCallName, harnessSessionTool } from "./harness-session-tools.ts";
 import { harnessLimit, type HarnessLimitReport } from "./harness-limits.ts";
-import { describeHarnessLimit } from "../../../packages/protocol/src/interrupted-sessions.ts";
+import { describeHarnessLimit, limitContinuesAtReset, limitResumeRefusal } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { PlanUsage } from "./plan-usage.ts";
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
@@ -2281,11 +2281,11 @@ export class ControlPlane extends EventEmitter {
   }
   /** D92. Chats waiting for a harness usage limit to reset, with the instant each may continue. Each limit is attempted once per service run. */
   private limitResumes(): { id: string; turnId: string; at: number }[] {
-    if (!this.limitsReady || this.shuttingDown || this.projection.settings.values.interactions.continueAfterLimit === false) return [];
-    const now = this.intake.clock.now();
+    if (!this.limitsReady || this.shuttingDown) return [];
+    const now = this.intake.clock.now(), profileDefault = this.projection.settings.values.interactions.continueAfterLimit !== false;
     return interruptedSessions(this.projection.sessions).flatMap(({ id, turnId: active, interruption, controls }) => {
       const limit = interruption!.limit, turnId = interruption!.turnId;
-      if (!limit?.resumeAt || !turnId || active || this.limitAttempts.has(turnId)) return [];
+      if (!limit?.resumeAt || !limitContinuesAtReset(limit, profileDefault) || !turnId || active || this.limitAttempts.has(turnId)) return [];
       const provider = limit.harness === "claude-agent" ? this.claudeAgent : limit.harness === "codex-agent" ? this.codexAgent : this.acpAgents[limit.harness];
       const at = Date.parse(limit.resumeAt);
       // After a restart the harness may still be probing or not list the chat's model yet; look again shortly rather than spend the
@@ -5426,6 +5426,14 @@ export class ControlPlane extends EventEmitter {
       case "session.continue": return this.continueInterrupted(session, finish);
       case "session.interruption.dismiss":
         return finish(session.interruption ? [this.event(session, "session.interruption_recorded", { interruption: null, actor: "user" })] : []);
+      case "session.limit.continue_at_reset": {
+        const interruption = session.interruption, limit = interruption?.limit;
+        if (!interruption || !limit) throw new MoguriError("limit_missing", "This chat is not waiting on a usage limit. Nothing was changed.", 409);
+        const refusal = command.automatic ? limitResumeRefusal(limit) : null;
+        if (refusal) throw new MoguriError("limit_not_resumable", refusal, 409);
+        return finish(limit.automatic === command.automatic ? [] :
+          [this.event(session, "session.interruption_recorded", { actor: "user", interruption: { ...interruption, limit: { ...limit, automatic: command.automatic } } })]);
+      }
       case "session.resume":
         this.assertCommandsInspected(session);
         if (session.turnId || (!session.queue.length && !this.blocked(session))) throw new MoguriError("not_resumable", "There is no paused work or failed workspace to resume.", 409);

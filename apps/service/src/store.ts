@@ -7,7 +7,7 @@ import * as vec from "sqlite-vec";
 import { Value } from "typebox/value";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../../packages/protocol/src/milestone-models.ts";
 import { hasGithubPrCiHistory } from "../../../packages/protocol/src/github-workflows.ts";
-import { PHONE_LIFECYCLE_COMMAND_TYPES } from "../../../packages/protocol/src/phone-gateway.ts";
+import { PHONE_CHOICE_COMMAND_TYPES, PHONE_LIFECYCLE_COMMAND_TYPES } from "../../../packages/protocol/src/phone-gateway.ts";
 import { hasMyWorkHistory } from "../../../packages/protocol/src/my-work.ts";
 import { hasBackgroundServiceHistory, PHONE_SESSION_COMMAND_TYPES } from "../../../packages/protocol/src/application.ts";
 import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } from "../../../packages/protocol/src/script-reviews.ts";
@@ -106,6 +106,8 @@ export const singleEventPayloadSchemaMarker = "single_event_payload_schema";
 export const inboxTriageSchemaMarker = "inbox_triage_schema";
 /** Protocol 140 marker (D124): a paired phone may archive, restore, delete and continue a session. */
 export const phoneSessionLifecycleSchemaMarker = "phone_session_lifecycle_schema";
+/** Protocol 141 marker (D125): a chat's own continue-at-reset choice. */
+export const resetStarsUltracodeSchemaMarker = "limit_reset_stars_ultracode_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1017,6 +1019,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=140; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 141 (D125) only adds optional fields and commands; no stored row changes.
+      if (version < 141) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(resetStarsUltracodeSchemaMarker);
+          this.db.exec("PRAGMA user_version=141; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1424,6 +1434,12 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 141) require(resetStarsUltracodeSchemaMarker, "Limit reset, starred model and Ultracode");
+      if (version >= 4 && version < 141 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','session.interruption_recorded') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_CHOICE_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
+          event.event_type === "session.interruption_recorded" && event.payload.interruption?.limit?.automatic !== undefined)) {
+        throw new Error("Continue-at-reset choices or interruptions a phone dismissed cannot become a pre-141 lineage. Original state was preserved.");
       }
       if (version >= 140) require(phoneSessionLifecycleSchemaMarker, "Phone session lifecycle");
       if (version >= 4 && version < 140 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='application.phone_command_admitted' ORDER BY seq").iterate(), true, version < 10)

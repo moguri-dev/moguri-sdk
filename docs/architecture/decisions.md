@@ -4266,3 +4266,37 @@ list and resuming interrupted work should not need the computer.
 - **Stored data.** Only the `phone_session_lifecycle_schema` marker. A store
   where a phone sent one of these commands cannot be relabelled as older. The
   TUI, phone client and desktop app need a release on protocol 140.
+
+## D125. Continue at reset per chat, starred models and Ultracode
+
+**Decision, 2026-12-26.** Three requests for the 0.37.0 clients share one
+protocol bump (141), so clients need one release, not three.
+
+### A chat's own choice to continue when its limit resets
+
+- **Before.** `settings.interactions.continueAfterLimit` was the only switch
+  (D92): every chat a usage limit stopped continued at `resumeAt`, or none did.
+  A failed turn could not offer the choice for that chat alone.
+- **Now.** `HarnessLimit.automatic` is the chat's own choice; absent follows the
+  setting. `session.limit.continue_at_reset { sessionId, automatic }` records the
+  same interruption again with only that field changed. It is refused when the
+  chat has no limit interruption, and when turning it on for a limit without
+  `resumeAt`; the message says why. SDK: `sessions.setContinueAtReset` and
+  `sessions.continueAllAtReset`.
+- **New work at reset.** `limitResetFor(snapshot, session)` gives the latest
+  reset still ahead that blocks the chat's harness. Clients pass it to the
+  existing `prompt.schedule` `at` timing. A second scheduler would duplicate
+  the scheduled-prompt list, its restart recovery and its cancellation.
+- **Not done.** Limit detection for other harnesses. ACP agents send no
+  `agent.limit`, and GitHub Copilot and ChatGPT failures carry no reset time.
+- **Phone.** `session.interruption.dismiss` and
+  `session.limit.continue_at_reset` join `session.continue` (D124) in the phone
+  scope. They start no work that Continue could not start and change no
+  permission.
+
+### Stored data
+
+Only the `limit_reset_stars_ultracode_schema` marker. A store that holds a
+continue-at-reset choice, or one of the new phone commands, cannot be
+relabelled as older. The TUI, phone client and desktop app need a release on
+protocol 141.

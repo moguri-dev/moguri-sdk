@@ -227,7 +227,7 @@ export const tuiSlashCommands = [] = [
   { name: "otlp", description: "Review profile-owned metadata export; never sends model data", argument: "status|review INPUT_JSON|apply REVIEW_JSON confirm-reviewed|credential set|remove ENDPOINT NAME" },
   { name: "stainless", description: "Stainless browser status, compatibility check, or open this session's Local preview", argument: "status|check|open [URL]" },
   { name: "automations", description: "List waits, automations and runs, or enable, pause, run, stop or delete one", argument: "[list|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
-  { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask]" },
+  { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask|at-reset ID [off]|at-reset all]" },
 ] as const satisfies readonly { name: string; description: string; argument?: string }[];
 const builtinSlashNames: ReadonlyMap<string, string> = new Map([...tuiSlashCommands, ...slashCommands].flatMap((command) =>
   [command.name, ...("aliases" in command ? command.aliases : [])].map((name) => [name.toLowerCase(), command.name] as const)));

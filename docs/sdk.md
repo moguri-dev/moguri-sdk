@@ -406,6 +406,8 @@ and inspect its original receipt rather than sending a replacement.
 | `sessions.continueInterrupted(sessionId)` | Release the recorded waiting prompts and, when a turn was running, queue the continue workflow ahead of them. Rechecks policy, Env and model. |
 | `sessions.continueAllInterrupted()` | Continue each interrupted chat; returns `{ sessionId, error }` per chat so one failure doesn't stop the rest. |
 | `sessions.dismissInterruption(sessionId)` | Forget the record without continuing; held prompts stay held. |
+| `sessions.setContinueAtReset(sessionId, on)` | Protocol 141. The chat's own choice to continue when its usage limit resets (`session.limit.continue_at_reset`). It overrides `interactions.continueAfterLimit` both ways. Refused without a limit interruption (`limit_missing`), or when turning it on for a limit with no `resumeAt` (`limit_not_resumable`, with the reason). |
+| `sessions.continueAllAtReset()` | Protocol 141. Turns the choice on for every limited chat that has a `resumeAt`. Returns `{ changed: string[], skipped: { sessionId, reason }[] }`; a chat already on is in neither list. |
 
 `settings.interactions.continueInterrupted` (`ask` or `always`) controls
 whether the service continues interrupted chats automatically after a restart.
@@ -433,6 +435,17 @@ in the service's memory and refreshes with each report.
 such as `5h 42% · week 18%` for a harness chat with an unlimited budget, or null
 to show the budget as before; `describePlanLimits` formats one harness
 ([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
+
+Protocol 141 adds `interruption.limit.automatic`, the chat's own choice (absent
+follows the setting). `limitContinuesAtReset(limit, profileDefault)` says
+whether a limit continues by itself and `limitResumeRefusal(limit)` why it
+cannot. `limitResetFor(snapshot, session, now?)` returns the latest reset still
+ahead that blocks the chat's harness (ISO time or null), from the chat's own
+limit and the rejected `snapshot.planUsage` windows. Pass it to
+`scheduledPrompts.create` as an `at` timing to start new work when the limit
+resets. `/interrupted at-reset ID [off]` and `/interrupted at-reset all` are the
+slash forms
+([D125](architecture/decisions.md#d125-continue-at-reset-per-chat-starred-models-and-ultracode)).
 
 ### Plan usage (D104, protocol 134)
 
@@ -578,6 +591,9 @@ Protocol 137 (D113) widens the scope in three ways:
   `session.archive`, `session.restore`, `session.delete` and `session.continue`
   (`PHONE_LIFECYCLE_COMMAND_TYPES`) with the fields the computer's own dialogs
   send. `session.delete` needs `confirm: true`; `skipCleanup` is refused.
+- **Interruptions (protocol 141, D125).** `session.interruption.dismiss` and
+  `session.limit.continue_at_reset` (`PHONE_CHOICE_COMMAND_TYPES`), with only
+  their own fields.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
 - **Versions.** The snapshot a phone reads carries
