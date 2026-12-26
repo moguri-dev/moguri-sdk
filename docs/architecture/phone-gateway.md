@@ -72,6 +72,8 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `queue.edit` | Text and `attachments` the service captured for that prompt. Refused slash commands: see "Slash commands". |
 | `attachment.image.add`, `attachment.paste.add`, `attachment.upload.add`, `attachment.document.cancel` | Content only; see "Attachments". |
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
+| `session.archive`, `session.restore`, `session.continue` | As on the computer (protocol 140, D124). An archived session stays in the phone's snapshot, so it can be restored. `session.continue` resumes a chat that a usage limit or a restart interrupted. Any field the computer's own dialogs do not send is refused. |
+| `session.delete` | Needs `confirm: true` and the session's exact `expectedRevision`, so a client asks first (protocol 140, D124). `children` and `confirmRunning` as on the computer. `skipCleanup` is refused: a phone never skips the project's cleanup script. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
@@ -79,7 +81,7 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 Everything else is refused, including settings, the settings file's export and
 import, permissions, policy, credentials, provider login, autonomy changes
 (`session.autonomy`, `session.yolo`), the model remembered for new chats,
-session deletion and `session.repository.creation` (retrying or dismissing a
+`session.resume`, bulk session changes, project removal and `session.repository.creation` (retrying or dismissing a
 repository request). A phone sees Kupo's decision model and each
 turn's decision warning in its snapshot, but cannot change the model or run
 `routing.decision-models` (D115).

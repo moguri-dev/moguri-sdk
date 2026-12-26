@@ -573,6 +573,10 @@ Protocol 137 (D113) widens the scope in three ways:
   (`phoneSlashViolation`) stay refused.
   `modelsForEnv(snapshot.provider.models, env)` lists the selectable models;
   the reads `routing.options` and `routing.modes` cover a Kupo session.
+- **Archive, restore, delete, continue (protocol 140, D124).**
+  `session.archive`, `session.restore`, `session.delete` and `session.continue`
+  (`PHONE_LIFECYCLE_COMMAND_TYPES`) with the fields the computer's own dialogs
+  send. `session.delete` needs `confirm: true`; `skipCleanup` is refused.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
 - **Versions.** The snapshot a phone reads carries
