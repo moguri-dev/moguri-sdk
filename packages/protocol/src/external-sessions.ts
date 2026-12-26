@@ -275,6 +275,8 @@ export const ExternalSessionCommandSchema = Type.Union([
   object({ type: Type.Literal("external.hooks.remove"), expectedDigest: hash, acknowledge: Type.Literal(true) }),
   /** Lists Claude Code sessions now instead of at the next poll. */
   object({ type: Type.Literal("external.refresh") }),
+  /** Answers one waiting permission request of an external session. The answer goes to that hook call and nowhere else. */
+  object({ type: Type.Literal("external.approval.respond"), requestId: Type.String({ minLength: 1, maxLength: 64 }), allow: Type.Boolean() }),
 ]);
 export type ExternalSessionCommand = Static<typeof ExternalSessionCommandSchema>;
 export const isExternalSessionCommand = (value: unknown): value is ExternalSessionCommand => Value.Check(ExternalSessionCommandSchema, value);
@@ -286,7 +288,6 @@ export const ExternalSessionQuerySchema = Type.Union([
 ]);
 export type ExternalSessionQuery = Static<typeof ExternalSessionQuerySchema>;
 export const isExternalSessionQuery = (value: unknown): value is ExternalSessionQuery => Value.Check(ExternalSessionQuerySchema, value);
-export const ExternalPathSchema = path;
 
 export interface ExternalHooksPreview {
   action: "install" | "remove";

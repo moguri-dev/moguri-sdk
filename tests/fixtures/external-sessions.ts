@@ -78,10 +78,16 @@ export async function externalFixture(options: ExternalSessionsOptions = {}, ini
     await runtime.execute({ type: "external.hooks.install", expectedDigest: preview.preview.digest, acknowledge: true }, finish);
     return port;
   };
-  return { directory, home, stateDir, settingsPath, runtime, events, projects, finish, configure, token, hook, installed, snapshot,
+  const until = async <T>(read: () => T | undefined | null | false, ms = 10_000): Promise<T> => {
+    for (const end = Date.now() + ms; Date.now() < end;) { const value = read(); if (value) return value; await new Promise((resolve) => setTimeout(resolve, 10)); }
+    throw new Error("The generated external fixture waited too long.");
+  };
+  return { directory, home, stateDir, settingsPath, runtime, until, events, projects, finish, configure, token, hook, installed, snapshot,
     external: () => externalSnapshot(projection), list: (entries: unknown) => writeFile(agents, typeof entries === "string" ? entries : JSON.stringify(entries)),
     calls: async () => (await readJsonLines(log).catch(() => [])) as { args: string[]; cwd: string; env: string[]; managed: string | null }[],
-    advance: (ms: number) => { now += ms; }, bind: (nativeSessionId: string) => commit([{ event_type: "agent.session_bound", profile_id: "default", session_id: "generated-session", turn_id: "generated-turn",
+    advance: (ms: number) => { now += ms; },
+    /** Loads one event of an earlier run, as a restarted service reads its store. */
+    replay: (event: StoredEvent) => { events.push(event); if (isExternalSessionEvent(event)) applyExternalEvent(projection, event); if (event.event_type === "settings.updated") settings = event.payload.settings; }, bind: (nativeSessionId: string) => commit([{ event_type: "agent.session_bound", profile_id: "default", session_id: "generated-session", turn_id: "generated-turn",
       payload: { binding: { harness: "claude-agent", nativeSessionId, modelId: "generated", transport: "stream-json", executable: { path: executable, version: "2.1.334" }, authMethod: "api_key", root: home, resumed: false } } } as EventInput]),
     close: async () => { await runtime.close(); await removeGenerated(directory); } };
 }

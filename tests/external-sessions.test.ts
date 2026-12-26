@@ -460,3 +460,100 @@ test("a transcript is read on demand from Claude Code's own folder and never sto
     await assert.rejects(fixture.runtime.query({ type: "external.transcript", id: "ext_missing" }), /no longer listed/);
   } finally { await fixture.close(); }
 });
+
+const PERMISSION = { session_id: NATIVE.terminal, cwd: "/generated/work/app", permission_mode: "default", tool_name: "Bash",
+  tool_input: { command: "npm publish", description: "generated-tool-input-body-that-must-not-be-stored" }, permission_suggestions: [{ type: "addRules", rules: ["generated-suggestion"] }] };
+const waiting = (fixture: Awaited<ReturnType<typeof externalFixture>>) => fixture.until(() => fixture.external().approvals.find((approval) => approval.status === "waiting"));
+const respond = (fixture: Awaited<ReturnType<typeof externalFixture>>, requestId: string, allow: boolean) =>
+  fixture.runtime.execute({ type: "external.approval.respond", requestId, allow }, fixture.finish);
+
+test("a permission request answered in time reaches the one hook call that asked, once", async () => {
+  const fixture = await externalFixture();
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), call = fixture.hook(port, "PermissionRequest", PERMISSION);
+    const approval = await waiting(fixture);
+    assert.deepEqual([approval.tool, approval.preview, approval.status], ["Bash", "npm publish", "waiting"]);
+    assert.equal(Date.parse(approval.expiresAt) - Date.parse(approval.requestedAt), 25_000, "the wait is 25 seconds unless the user changes it");
+    assert.deepEqual([fixture.external().sessions[0]?.state, fixture.external().sessions[0]?.waitingFor], ["waiting", "permission prompt"]);
+    await assert.rejects(respond(fixture, "generated-unknown-request", true), /not known/);
+    await respond(fixture, approval.id, true);
+    const answer = await call;
+    assert.equal(answer.status, 200);
+    assert.deepEqual(JSON.parse(answer.body), { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
+    assert.equal(fixture.external().approvals[0]?.status, "allowed");
+    await assert.rejects(respond(fixture, approval.id, false), /already answered\. Nothing was sent again/);
+    assert.equal(fixture.external().approvals[0]?.status, "allowed", "a replayed answer changes nothing");
+
+    const second = fixture.hook(port, "PermissionRequest", PERMISSION), next = await waiting(fixture);
+    assert.notEqual(next.id, approval.id, "every hook call gets its own request id");
+    await respond(fixture, next.id, false);
+    assert.deepEqual(JSON.parse((await second).body), { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "Denied by the user from Moguri." } } });
+    assert.deepEqual(fixture.external().approvals.map((entry) => entry.status), ["denied", "allowed"]);
+    const stored = JSON.stringify(fixture.events);
+    assert.ok(!stored.includes("generated-tool-input-body") && !stored.includes("generated-suggestion"), "only the tool name and one bounded preview are recorded");
+    assert.deepEqual(fixture.events.filter((event) => event.event_type === "external.approval_answered").map((event) => event.event_type === "external.approval_answered" && [event.payload.allow, event.payload.actor]),
+      [[true, "user"], [false, "user"]]);
+  } finally { await fixture.close(); }
+});
+
+test("a permission request nobody answers falls back to Claude Code's own prompt, and a late answer is refused", async () => {
+  const fixture = await externalFixture({ approvalWaitMs: 150 });
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), started = Date.now(), answer = await fixture.hook(port, "PermissionRequest", PERMISSION);
+    assert.deepEqual([answer.status, answer.body], [200, ""], "no decision: Claude Code asks in its terminal");
+    assert.ok(Date.now() - started >= 140);
+    const approval = fixture.external().approvals[0]!;
+    assert.deepEqual([approval.status, approval.expiry], ["expired", "timeout"]);
+    await assert.rejects(respond(fixture, approval.id, true), /no longer waiting in Moguri: nobody answered in time\. Answer it in the Claude Code terminal/);
+    assert.equal(fixture.events.filter((event) => event.event_type === "external.approval_answered").length, 0);
+  } finally { await fixture.close(); }
+});
+
+test("a permission request ends when Claude Code hangs up, when the feature goes off, and when Moguri restarts", async () => {
+  const fixture = await externalFixture();
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), token = await fixture.token();
+    const controller = new AbortController();
+    const hung = fetch(`http://127.0.0.1:${port}${EXTERNAL_HOOK_PATH}PermissionRequest`, { method: "POST", signal: controller.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ hook_event_name: "PermissionRequest", ...PERMISSION }) }).catch(() => null);
+    const first = await waiting(fixture);
+    controller.abort(); await hung;
+    await fixture.until(() => fixture.external().approvals.find((approval) => approval.id === first.id)?.expiry === "closed");
+    await assert.rejects(respond(fixture, first.id, true), /Claude Code stopped waiting for it/);
+
+    const held = fixture.hook(port, "PermissionRequest", PERMISSION).catch(() => ({ status: 0, body: "" })), second = await waiting(fixture);
+    await fixture.configure({ enabled: false });
+    assert.deepEqual([(await held).body, fixture.external().approvals.find((approval) => approval.id === second.id)?.expiry], ["", "disabled"]);
+
+    fixture.events.push({ ...fixture.events.at(-1)!, seq: fixture.events.length + 1, event_type: "external.approval_requested",
+      payload: { approval: { id: "generated-left-open", externalSessionId: second.externalSessionId, tool: "Bash", preview: null, requestedAt: second.requestedAt, expiresAt: second.expiresAt } } } as typeof fixture.events[number]);
+    const restarted = await externalFixture({}, { enabled: true });
+    try {
+      for (const event of fixture.events) restarted.replay(event);
+      restarted.runtime.start();
+      assert.deepEqual(restarted.external().approvals.find((approval) => approval.id === "generated-left-open")?.expiry, "restart");
+      await assert.rejects(respond(restarted, "generated-left-open", true), /Moguri restarted/);
+    } finally { await restarted.close(); }
+  } finally { await fixture.close(); }
+});
+
+test("with nobody connected, or too many requests open, Claude Code is not kept waiting", async () => {
+  let clients = 0;
+  const fixture = await externalFixture({ clients: () => clients });
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed();
+    assert.deepEqual(await fixture.hook(port, "PermissionRequest", PERMISSION), { status: 200, body: "" });
+    assert.deepEqual(fixture.external().approvals, []);
+    assert.equal(fixture.external().sessions[0]?.state, "waiting", "the session still shows that it needs the user");
+    clients = 1;
+    const held = Array.from({ length: 20 }, () => fixture.hook(port, "PermissionRequest", PERMISSION));
+    await fixture.until(() => fixture.external().approvals.length === 20);
+    assert.deepEqual(await fixture.hook(port, "PermissionRequest", PERMISSION), { status: 200, body: "" }, "the twenty-first open request gets no decision at once");
+    for (const approval of fixture.external().approvals) await respond(fixture, approval.id, true);
+    assert.ok((await Promise.all(held)).every((answer) => answer.body.includes('"allow"')));
+  } finally { await fixture.close(); }
+});

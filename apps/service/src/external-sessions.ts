@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, EXTERNAL_LIMITS, MOGURI_HARNESS_HEADER, MoguriError, defaultClaudeAgentSettings, externalApprovalWaitSeconds, externalHookPort,
   externalProjectMatch, externalSessionsEnabled, insideHostPath, isRecord, listedSessionState, parseClaudeAgents,
-  type CommandResult, type EventInput, type ExternalActivity, type ExternalActivityKind, type ExternalHookEvent, type ExternalObservation, type ExternalSession, type ExternalSessionEvent,
+  type CommandResult, type EventInput, type ExternalActivity, type ExternalApprovalExpiry, type ExternalActivityKind, type ExternalHookEvent, type ExternalObservation, type ExternalSession, type ExternalSessionEvent,
   type ExternalSessionCommand, type ExternalSessionQuery, type ExternalSessionResponse, type ExternalSessionState, type ExternalStatus, type ExternalTranscriptEntry,
   type ExternalWatchReport, type ListedClaudeSession, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -37,7 +37,11 @@ export interface ExternalSessionsOptions {
   /** Connected clients of this profile; absent counts as one. */
   clients?: () => number;
   now?: () => number;
+  /** How long a permission request waits for an answer, in place of the setting. Tests use it to wait less than the setting allows. */
+  approvalWaitMs?: number;
 }
+interface PendingApproval { settle(reply: HookReply): void; open(): boolean }
+const EXPIRY_REASONS: Record<ExternalApprovalExpiry, string> = { timeout: "nobody answered in time", closed: "Claude Code stopped waiting for it", restart: "Moguri restarted", disabled: "external sessions were turned off" };
 const POLL_FAST_MS = 5_000, POLL_SLOW_MS = 60_000, LIST_TIMEOUT_MS = 3_000, FAILURES_BEFORE_SLOW = 3, HOOKED_ONLY_TTL_MS = 24 * 60 * 60_000;
 const SECRET = /\b(?:sk|pk|rk|ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|AIza)[A-Za-z0-9_-]{12,}|\b[A-Za-z0-9+_-]{40,}={0,2}|((?:token|secret|password|passwd|api[_-]?key|authorization)["'\s:=]{1,4}(?:(?:bearer|basic)\s+)?|\b(?:bearer|basic)\s+)[^\s"']{6,}/gi;
 /** One short line of untrusted text: control characters out, likely secrets masked, at most 240 characters. */
@@ -79,6 +83,7 @@ export class ExternalSessions {
   private token: string | null = null;
   private listener: ExternalStatus["listener"];
   private readonly own = new Set<string>();
+  private readonly pending = new Map<string, PendingApproval>();
   private readonly recorded: number[] = [];
   private readonly dropped = { own: 0, unknownEvent: 0, rateLimited: 0, refused: 0 };
   constructor(private readonly host: ExternalSessionsHost, private readonly stateDir: string, private readonly options: ExternalSessionsOptions = {}) {
@@ -111,7 +116,11 @@ export class ExternalSessions {
     void this.sync();
   }
   /** Cards and actions from before a restart can never be answered or confirmed: their connections and processes are gone. */
-  private restartEvents(): ExternalSessionEvent[] { return []; }
+  private restartEvents(): ExternalSessionEvent[] {
+    const at = this.iso();
+    return this.state().approvals.filter((approval) => approval.status === "waiting")
+      .map((approval) => ({ event_type: "external.approval_expired" as const, payload: { requestId: approval.id, reason: "restart" as const, at } }));
+  }
   /** Called with every committed batch: a new Moguri-owned Claude session to skip, or a settings change to follow. */
   observe(events: readonly StoredEvent[]): void {
     let changed = false;
@@ -151,7 +160,7 @@ export class ExternalSessions {
     if (!this.timer && !this.polling) this.schedule(0);
   }
   /** What turning the feature off ends beyond the watcher and the listener. */
-  private disabled(): void {}
+  private disabled(): void { for (const id of [...this.pending.keys()]) this.expire(id, "disabled"); }
 
   private interval(): number {
     const fast = this.options.pollMs?.fast ?? POLL_FAST_MS, slow = this.options.pollMs?.slow ?? POLL_SLOW_MS;
@@ -302,7 +311,7 @@ export class ExternalSessions {
       while (this.recorded.length && now - this.recorded[0]! > 60_000) this.recorded.shift();
       if (this.recorded.length >= EXTERNAL_LIMITS.eventsPerMinute) { this.dropped.rateLimited++; return end(200); }
       this.recorded.push(now);
-      end(200, await this.hook(event as ExternalHookEvent, nativeId, payload, request, response));
+      end(200, await this.hook(event as ExternalHookEvent, nativeId, payload, response, (reply) => end(200, reply)));
     } catch (error) {
       console.error("An external session hook call failed:", error instanceof Error ? error.message : "unknown error");
       end(500);
@@ -324,7 +333,7 @@ export class ExternalSessions {
       activity: { id: randomUUID(), at: this.iso(), kind, tool: fields.tool ?? null, preview: fields.preview ?? null, outcome: fields.outcome ?? null } } }]);
   }
   /** Records one hook payload as a summary and returns what Claude Code should read back, or null for no decision. */
-  private async hook(event: ExternalHookEvent, nativeId: string, payload: Record<string, unknown>, _request: IncomingMessage, _response: ServerResponse): Promise<HookReply> {
+  private async hook(event: ExternalHookEvent, nativeId: string, payload: Record<string, unknown>, response: ServerResponse, send: (reply: HookReply) => void): Promise<HookReply> {
     const tool = externalPreview(payload.tool_name)?.slice(0, 128) ?? null;
     switch (event) {
       case "SessionStart": this.activity(this.hooked(nativeId, payload, "idle"), "session_start", { preview: externalPreview(payload.source) }); return null;
@@ -332,9 +341,11 @@ export class ExternalSessions {
       case "PostToolUse": case "PostToolUseFailure":
         this.activity(this.hooked(nativeId, payload, "working"), "tool", { tool, preview: toolPreview(payload.tool_input), outcome: event === "PostToolUse" ? "ok" : "failed" });
         return null;
-      case "PermissionRequest":
-        this.activity(this.hooked(nativeId, payload, "waiting", "permission prompt"), "permission", { tool, preview: toolPreview(payload.tool_input) });
-        return null;
+      case "PermissionRequest": {
+        const session = this.hooked(nativeId, payload, "waiting", "permission prompt"), preview = toolPreview(payload.tool_input);
+        this.activity(session, "permission", { tool, preview });
+        return this.requestApproval(session.id, tool ?? "A tool", preview, response, send);
+      }
       case "Notification": {
         const kind = payload.notification_type, state = kind === "permission_prompt" ? "waiting" : kind === "idle_prompt" ? "idle" : null;
         this.activity(this.hooked(nativeId, payload, state, state === "waiting" ? "permission prompt" : null), "notification", { preview: externalPreview(payload.message) });
@@ -347,6 +358,46 @@ export class ExternalSessions {
         return null;
       }
     }
+  }
+
+  /**
+   * Holds one permission hook call open for the user's answer. Claude Code's payload carries no request id, so Moguri makes one and
+   * ties it to this connection: the answer can go nowhere else. With nobody connected, or too many requests open, Claude Code gets no
+   * decision at once and asks in its own terminal.
+   */
+  private requestApproval(externalSessionId: string, tool: string, preview: string | null, response: ServerResponse, send: (reply: HookReply) => void): Promise<HookReply> {
+    if ((this.options.clients?.() ?? 1) === 0 || this.pending.size >= EXTERNAL_LIMITS.openApprovals) return Promise.resolve(null);
+    const id = randomUUID(), waitMs = this.options.approvalWaitMs ?? externalApprovalWaitSeconds(this.settings()) * 1000;
+    this.commit([{ event_type: "external.approval_requested", payload: { approval: { id, externalSessionId, tool, preview, requestedAt: this.iso(), expiresAt: new Date(this.now() + waitMs).toISOString() } } }]);
+    return new Promise((resolve) => {
+      const closed = () => this.expire(id, "closed"), timer = setTimeout(() => this.expire(id, "timeout"), waitMs);
+      response.once("close", closed);
+      this.pending.set(id, { open: () => !response.destroyed && !response.writableEnded, settle: (reply) => {
+        clearTimeout(timer); response.off("close", closed); this.pending.delete(id);
+        if (reply) send(reply);
+        resolve(null);
+      } });
+    });
+  }
+  /** Ends a request without a decision: Claude Code falls back to its own terminal prompt. */
+  private expire(id: string, reason: ExternalApprovalExpiry): void {
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    entry.settle(null);
+    this.commit([{ event_type: "external.approval_expired", payload: { requestId: id, reason, at: this.iso() } }]);
+  }
+  private respond(command: Extract<ExternalSessionCommand, { type: "external.approval.respond" }>, finish: WorkspaceFinish): CommandResult {
+    const approval = this.state().approvals.find((entry) => entry.id === command.requestId), entry = this.pending.get(command.requestId);
+    if (!approval) throw new MoguriError("external_approval_missing", "That permission request is not known. Nothing was answered.", 404);
+    if (approval.status === "allowed" || approval.status === "denied") throw new MoguriError("external_approval_answered", "That permission request was already answered. Nothing was sent again.", 409);
+    if (approval.status === "expired" || !entry || !entry.open()) {
+      const reason = approval.expiry ? EXPIRY_REASONS[approval.expiry] : EXPIRY_REASONS.closed;
+      if (entry) this.expire(command.requestId, "closed");
+      else if (approval.status === "waiting") this.commit([{ event_type: "external.approval_expired", payload: { requestId: approval.id, reason: "closed", at: this.iso() } }]);
+      throw new MoguriError("external_approval_expired", `That permission request is no longer waiting in Moguri: ${reason}. Answer it in the Claude Code terminal.`, 409);
+    }
+    entry.settle({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: command.allow ? { behavior: "allow" } : { behavior: "deny", message: "Denied by the user from Moguri." } } });
+    return finish([{ event_type: "external.approval_answered", profile_id: this.host.snapshot().profileId, payload: { requestId: command.requestId, allow: command.allow, actor: "user", at: this.iso() } }]);
   }
 
   private async plan(action: "install" | "remove"): Promise<{ plan: HookPlan; file: SettingsFile; port: number; token: string | null; warnings: string[] }> {
@@ -384,6 +435,7 @@ export class ExternalSessions {
   async execute(command: ExternalSessionCommand, finish: WorkspaceFinish): Promise<CommandResult> {
     switch (command.type) {
       case "external.hooks.install": case "external.hooks.remove": return this.changeHooks(command, finish);
+      case "external.approval.respond": return this.respond(command, finish);
       case "external.refresh":
         if (!this.enabled()) throw new MoguriError("external_off", "External sessions are off, so nothing was listed.", 409);
         await this.sync(); await this.poll();
