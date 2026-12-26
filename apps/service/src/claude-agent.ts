@@ -21,6 +21,8 @@ export interface ClaudeAgentOptions {
   workerPath?: string;
   environment?: NodeJS.ProcessEnv;
   probeTimeoutMs?: number;
+  /** D128: the variable that points Claude Code at the active account's configuration directory; empty for the default account. */
+  account?: () => Record<string, string>;
 }
 export interface ClaudeAgentReadiness { executable: string; version: string; authMethod: AgentAuthMethod;
   /** The subscription Claude Code names in its status, for example "max"; null for an API key or cloud account. */
@@ -162,7 +164,13 @@ export class ClaudeAgentProvider {
   get current(): ClaudeAgentSettings { return this.settings() ?? defaultClaudeAgentSettings(); }
   get enabled(): boolean { return this.current.enabled; }
   get discovering(): boolean { return Boolean(this.task); }
-  private configurationSignature() { return JSON.stringify(this.current); }
+  private account(): Record<string, string> { return this.options.account?.() ?? {}; }
+  private configurationSignature() { return JSON.stringify([this.current, this.account()]); }
+  /** The installed executable and the environment it gets, for a status probe of an account other than the active one. */
+  async installation(): Promise<{ executable: string; environment: Record<string, string>; timeoutMs?: number } | null> {
+    const base = this.options.environment ?? process.env, executable = await resolveClaudeExecutable(this.current, this.options, base);
+    return executable ? { executable, environment: claudeAgentEnvironment(base, executable), timeoutMs: this.options.probeTimeoutMs } : null;
+  }
   provider(enabled: boolean): ModelProvider {
     return { id: CLAUDE_AGENT_PROVIDER_ID, name: "Claude Agent", source: "claude-agent", scope: "agent", endpointId: null, enabled: enabled && this.enabled,
       status: this.status, diagnostic: this.diagnostic };
@@ -200,7 +208,7 @@ export class ClaudeAgentProvider {
     if (!executable) return { readiness: null, status: "disconnected", diagnostic: this.current.executablePath ?
       "The configured Claude Code executable is missing or not executable. Fix the path in Settings, then refresh." :
       "Claude Code was not found on PATH or its documented install locations. Install it from https://code.claude.com/docs/en/setup or set its absolute path in Settings, then refresh." };
-    const environment = claudeAgentEnvironment(base, executable), timeout = this.options.probeTimeoutMs;
+    const environment = { ...claudeAgentEnvironment(base, executable), ...this.account() }, timeout = this.options.probeTimeoutMs;
     const versionResult = await runClaudeProbe(executable, ["--version"], environment, signal, timeout);
     const version = versionResult.code === 0 ? parseClaudeVersion(versionResult.stdout) : null;
     if (!version) return { readiness: null, status: "error", diagnostic: "The executable did not report a Claude Code version. Point Settings at the official, unmodified Claude Code." };
@@ -217,10 +225,10 @@ export class ClaudeAgentProvider {
     if (!this.readiness || this.status !== "connected" || this.signature !== this.configurationSignature()) {
       throw new MoguriError("claude_agent_unavailable", this.diagnostic ?? "Refresh Claude Agent before starting a turn. No other model was substituted.", 409);
     }
-    return { ...this.readiness, environment: claudeAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), settings: this.current };
+    return { ...this.readiness, environment: { ...claudeAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), ...this.account() }, settings: this.current };
   }
-  ownOutputDirectories(nativeSessionId: string, root: string): string[] {
-    return claudeOwnOutputDirectories(nativeSessionId, root, this.options.environment ?? process.env);
+  ownOutputDirectories(nativeSessionId: string, root: string, account: Record<string, string> = this.account()): string[] {
+    return claudeOwnOutputDirectories(nativeSessionId, root, { ...(this.options.environment ?? process.env), ...account });
   }
   async close(): Promise<void> { this.closed = true; this.abort.abort(); await this.task?.catch(() => {}); }
 }

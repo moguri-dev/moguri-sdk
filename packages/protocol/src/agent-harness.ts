@@ -21,6 +21,8 @@ export const AgentSessionBindingSchema = Type.Object({
   authMethod: AgentAuthMethodSchema,
   root: Type.String({ minLength: 1, maxLength: 4096 }),
   resumed: Type.Boolean(),
+  /** Protocol 144 (D128): the harness account this turn ran on. Absent means the default account. */
+  accountId: Type.Optional(Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,62}$" })),
 }, { additionalProperties: false });
 export type AgentSessionBinding = Static<typeof AgentSessionBindingSchema>;
 const tokens = Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]);

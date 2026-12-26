@@ -17,6 +17,8 @@ export interface CodexAgentOptions {
   workerPath?: string;
   environment?: NodeJS.ProcessEnv;
   probeTimeoutMs?: number;
+  /** D128: the variable that points Codex at the active account's home; empty for the default account. */
+  account?: () => Record<string, string>;
 }
 export interface CodexAgentReadiness { executable: string; version: string; authMethod: AgentAuthMethod; models: CodexAgentModel[] }
 export const CODEX_CLIENT_VERSION = `protocol-${PROTOCOL_VERSION}`;
@@ -87,6 +89,17 @@ export function probeCodex(executable: string, environment: Record<string, strin
     return { version, authMethod, models: codexModels(pages) };
   });
 }
+/** D128: one account's sign-in kind and plan name, as its own `account/read` reports them. The account's address is discarded. */
+export function readCodexAccount(executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 15_000): Promise<{ authMethod: AgentAuthMethod; plan: string | null }> {
+  return withCodex(executable, environment, signal, timeoutMs, async (server) => {
+    const result = await server.request("account/read", {}), account = isJson(result) && isJson(result.account) ? result.account : null;
+    return { authMethod: codexAuthMethod(result), plan: account && typeof account.planType === "string" && /^[\w -]{1,64}$/.test(account.planType) && account.planType !== "unknown" ? account.planType : null };
+  });
+}
+/** D104: the limit windows of the account this environment selects, read without a thread or model call. */
+export function readCodexPlanUsage(executable: string, environment: Record<string, string>, signal: AbortSignal, timeoutMs = 15_000): Promise<PlanReport> {
+  return withCodex(executable, environment, signal, timeoutMs, async (server) => codexPlanReport(await server.request("account/rateLimits/read")));
+}
 
 export class CodexAgentProvider {
   readonly id = CODEX_AGENT_PROVIDER_ID;
@@ -104,7 +117,16 @@ export class CodexAgentProvider {
   get current(): CodexAgentSettings { return this.settings() ?? defaultCodexAgentSettings(); }
   get enabled(): boolean { return this.current.enabled; }
   get discovering(): boolean { return Boolean(this.task); }
-  private configurationSignature() { return JSON.stringify(this.current); }
+  private account(): Record<string, string> { return this.options.account?.() ?? {}; }
+  private configurationSignature() { return JSON.stringify([this.current, this.account()]); }
+  private async executable(base: NodeJS.ProcessEnv): Promise<string | null> {
+    return resolveHarnessExecutable("codex", this.options.executable ?? this.current.executablePath, this.options.installLocations ?? defaultCodexInstallLocations(base.HOME ?? homedir()), base);
+  }
+  /** The installed executable and the environment it gets, for a status probe of an account other than the active one. */
+  async installation(): Promise<{ executable: string; environment: Record<string, string>; timeoutMs?: number } | null> {
+    const base = this.options.environment ?? process.env, executable = await this.executable(base);
+    return executable ? { executable, environment: codexAgentEnvironment(base, executable), timeoutMs: this.options.probeTimeoutMs } : null;
+  }
   provider(enabled: boolean): ModelProvider {
     return { id: CODEX_AGENT_PROVIDER_ID, name: "Codex Agent", source: "codex-agent", scope: "agent", endpointId: null, enabled: enabled && this.enabled,
       status: this.status, diagnostic: this.diagnostic };
@@ -138,13 +160,11 @@ export class CodexAgentProvider {
     await task;
   }
   private async probe(signal: AbortSignal): Promise<{ readiness: CodexAgentReadiness | null; status: ModelProvider["status"]; diagnostic: string | null }> {
-    const base = this.options.environment ?? process.env;
-    const executable = await resolveHarnessExecutable("codex", this.options.executable ?? this.current.executablePath,
-      this.options.installLocations ?? defaultCodexInstallLocations(base.HOME ?? homedir()), base);
+    const base = this.options.environment ?? process.env, executable = await this.executable(base);
     if (!executable) return { readiness: null, status: "disconnected", diagnostic: this.current.executablePath ?
       "The configured Codex executable is missing or not executable. Fix the path in Settings, then refresh." :
       "Codex was not found on PATH or its usual install locations. Install it from https://developers.openai.com/codex/cli or set its absolute path in Settings, then refresh." };
-    const result = await probeCodex(executable, codexAgentEnvironment(base, executable), signal, this.options.probeTimeoutMs);
+    const result = await probeCodex(executable, { ...codexAgentEnvironment(base, executable), ...this.account() }, signal, this.options.probeTimeoutMs);
     if (!result.version) return { readiness: null, status: "error", diagnostic: "The executable did not report a Codex version from `codex app-server`. Point Settings at the official Codex CLI." };
     if (result.authMethod === "none") return { readiness: null, status: "disconnected",
       diagnostic: `Codex ${result.version} is installed but not signed in. Run \`codex login\` in your own terminal (OpenAI's sign-in flow), then refresh. Moguri never collects Codex credentials.` };
@@ -156,12 +176,12 @@ export class CodexAgentProvider {
     if (!this.readiness || this.status !== "connected" || this.signature !== this.configurationSignature()) {
       throw new MoguriError("codex_agent_unavailable", this.diagnostic ?? "Refresh Codex Agent before starting a turn. No other model was substituted.", 409);
     }
-    return { ...this.readiness, environment: codexAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable) };
+    return { ...this.readiness, environment: { ...codexAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), ...this.account() } };
   }
   /** D104: the account's own limit windows and plan name, read by the user's Codex CLI with its own sign-in. */
   planUsage(signal: AbortSignal): Promise<PlanReport> {
     const { executable, environment } = this.ready();
-    return withCodex(executable, environment, signal, this.options.probeTimeoutMs ?? 15_000, async (server) => codexPlanReport(await server.request("account/rateLimits/read")));
+    return readCodexPlanUsage(executable, environment, signal, this.options.probeTimeoutMs);
   }
   async close(): Promise<void> { this.closed = true; this.abort.abort(); await this.task?.catch(() => {}); }
 }

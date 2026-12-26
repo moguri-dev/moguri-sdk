@@ -115,6 +115,8 @@ export * from "./session-watches.ts";
 import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
 import { PlanUsageCommandSchema, type PlanSubscription } from "./plan-usage.ts";
+import { HarnessAccountCommandSchema, harnessAccountEventTypes, projectHarnessAccounts, type HarnessAccountEventPayloads, type HarnessAccountsState, type HarnessAccountsView } from "./harness-accounts.ts";
+export * from "./harness-accounts.ts";
 export * from "./plan-usage.ts";
 import { InterruptedSessionCommandSchema, projectInterruption, type HarnessPlanLimits, type InterruptedSessionEventPayloads, type SessionInterruption } from "./interrupted-sessions.ts";
 export * from "./interrupted-sessions.ts";
@@ -163,7 +165,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** D125: `controls.ultracode`, `ModelInfo.ultracode` and the queueable `/ultracode` control for Claude Agent chats. */
 /** Protocol 142 (D126): review notes (`review.note.*`, `review.notes.send`, `review.notes.from_pr`, `session.review_diff`) and the review agent (`review.run.*`, the `review.model` setting, budget role `review`). */
 /** Protocol 143 (D127): external Claude Code sessions: `snapshot.external`, the `external.*` events, commands and queries, and `settings.externalSessions`. */
-export const PROTOCOL_VERSION = 143;
+/** Protocol 144 (D128): several accounts per agent harness (`harness.account.*`, `Snapshot.harnessAccounts`), plan usage per account (`Snapshot.planUsageAccounts`) and `session.limit.switch`. */
+export const PROTOCOL_VERSION = 144;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -245,6 +248,7 @@ export const CommandSchema = object({
     object({ type: Type.Literal("provider.logout") }),
     object({ type: Type.Literal("provider.refresh") }),
     PlanUsageCommandSchema,
+    HarnessAccountCommandSchema,
     object({ type: Type.Literal("policy.set"), allowedEnvs: Type.Array(Type.Union([Type.Literal("Local"), Type.Literal("Sandbox"), Type.Literal("Remote")]), { minItems: 1, uniqueItems: true }) }),
     PlatformCommandSchema,
   ]),
@@ -497,6 +501,11 @@ export interface Snapshot extends PlatformSnapshot {
   harnessPlanLimits?: HarnessPlanLimits[];
   /** Protocol 134: the plan limits of every signed-in subscription, as its own provider reported them (D104). */
   planUsage?: PlanSubscription[];
+  /** Protocol 144 (D128): the profile's durable harness account list; `harnessAccounts` is the same list with what each harness reports. */
+  harnessAccountState?: HarnessAccountsState;
+  harnessAccounts?: HarnessAccountsView;
+  /** Protocol 144 (D128): plan usage of every account of every harness. `planUsage` keeps the active account's entry. */
+  planUsageAccounts?: PlanSubscription[];
 }
 export interface Connection {
   protocolVersion: number;
@@ -507,7 +516,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads {
+export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -763,6 +772,7 @@ export const eventTypes: readonly EventType[] = [
   ...automationEventTypes,
   ...sessionWatchEventTypes,
   "session.interruption_recorded",
+  ...harnessAccountEventTypes,
   ...roundupEventTypes,
   ...personaEventTypes,
   ...reviewEventTypes,
@@ -840,7 +850,7 @@ export function queueItemConflict(session: Pick<Session, "queueRevision" | "queu
   const changed = session.queueItemRevisions?.[itemId];
   return expectedRevision > session.queueRevision || changed === undefined ? expectedRevision !== session.queueRevision : changed > expectedRevision;
 }
-export function projectEvents(events: StoredEvent[], profileId: string = PROFILE_ID): { projects: Project[]; sessions: Session[]; policy: Policy; blockedProjects: string[]; blockedSessions: string[]; blockedWorkspaces: string[]; chatTitles: ChatTitleRecord[] } & PlatformSnapshot {
+export function projectEvents(events: StoredEvent[], profileId: string = PROFILE_ID): { projects: Project[]; sessions: Session[]; policy: Policy; blockedProjects: string[]; blockedSessions: string[]; blockedWorkspaces: string[]; chatTitles: ChatTitleRecord[]; harnessAccountState?: HarnessAccountsState } & PlatformSnapshot {
   const projects = new Map<string, Project>();
   const sessions = new Map<string, Session>();
   const chatTitles = new Map<string, ChatTitleRecord>();
@@ -916,6 +926,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   let roundupSettings: RoundupSettings | null = null;
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
+  let harnessAccountState: HarnessAccountsState | undefined;
   const personaRuns = new Map<string, PersonaRun>();
   const reviewNotes = new Map<string, ReviewNote>();
   const reviewRuns = new Map<string, ReviewRun>();
@@ -1089,6 +1100,10 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         throw new MoguriError("roundup_corrupt", "A dependency roundup run lost its exact settings, profile or owned refresh. No read was replayed.", 409);
       }
       roundupRuns.set(run.id, projectRoundupRun(previous, run));
+    }
+    if (event.event_type === "harness.accounts_changed") {
+      if (event.project_id || event.session_id || event.turn_id) throw new MoguriError("harness_accounts_corrupt", "A harness account record lost its profile owner. State was preserved.", 409);
+      harnessAccountState = projectHarnessAccounts(harnessAccountState, event.payload.state, event.payload.change);
     }
     if (event.event_type === "persona.recorded") {
       const persona = event.payload.persona;
@@ -2933,6 +2948,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     automationRuns: recentAutomationRuns([...automationRuns.values()].filter((run) => automations.get(run.automationId)?.status !== "deleted" || activeAutomationRun(run))),
     dependencyRoundup: roundupSettings, dependencyRoundupRuns: recentRoundupRuns([...roundupRuns.values()]),
     personas: [...personas.values()].filter((persona) => persona.status !== "deleted"),
+    ...(harnessAccountState ? { harnessAccountState } : {}),
     // Runs stay visible after their persona is deleted: their kept chats remain attributed to the actual persona run.
     personaRuns: recentPersonaRuns([...personaRuns.values()]),
     reviewNotes: [...reviewNotes.values()].filter((note) => sessions.has(note.sessionId)),

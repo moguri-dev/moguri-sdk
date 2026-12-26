@@ -2,6 +2,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { AgentHarnessSchema, agentHarnessOf, agentHarnessProduct, type AgentHarness } from "./agent-harness.ts";
 import { MoguriError } from "./core.ts";
+import { accountPlanUsage, DEFAULT_ACCOUNT_ID } from "./harness-accounts.ts";
 import type { Session, Snapshot } from "./index.ts";
 
 /** Protocol 115 store marker for continuing chats interrupted by a quit, restart or crash (D51). */
@@ -95,9 +96,12 @@ export function limitResumeRefusal(limit: HarnessLimit): string | null {
  * limit interruption and from the rejected windows the harness's subscription reported for the whole plan or for this chat's model.
  * Pass it as the `at` timing of `prompt.schedule` to start new work when the limit resets.
  */
-export function limitResetFor(snapshot: Pick<Snapshot, "planUsage">, session: Pick<Session, "controls" | "interruption">, now = Date.now()): string | null {
+export function limitResetFor(snapshot: Pick<Snapshot, "planUsage" | "planUsageAccounts" | "harnessAccounts">, session: Pick<Session, "controls" | "interruption" | "agentSession">, now = Date.now()): string | null {
   const harness = session.interruption?.limit?.harness ?? agentHarnessOf(session.controls.modelId), modelId = session.controls.modelId?.toLowerCase() ?? "";
-  const windows = harness ? snapshot.planUsage?.find((subscription) => subscription.id === harness)?.windows ?? [] : [];
+  // Protocol 144 (D128): the windows of the account the chat's last turn ran on, never another account's.
+  const windows = !harness ? [] : session.agentSession?.harness === harness && (snapshot.planUsageAccounts || snapshot.harnessAccounts) ?
+    accountPlanUsage(snapshot, harness, session.agentSession.accountId ?? DEFAULT_ACCOUNT_ID)?.windows ?? [] :
+    snapshot.planUsage?.find((subscription) => subscription.id === harness)?.windows ?? [];
   const resets = [session.interruption?.limit?.resetsAt ?? null, ...windows.flatMap((window) =>
     window.status === "rejected" && (window.model === null || modelId.includes(window.model.toLowerCase())) ? [window.resetsAt] : [])]
     .flatMap((value) => value !== null && Date.parse(value) > now ? [Date.parse(value)] : []);

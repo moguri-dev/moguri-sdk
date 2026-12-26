@@ -219,6 +219,25 @@ A refresh uses a separate bounded process, starts no thread and makes no model
 call. A failed read keeps the earlier values and records the reason
 ([D104](decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
+Protocol 144 keeps the values per harness and account. `Snapshot.planUsage` is
+the selected account's entry, and `Snapshot.planUsageAccounts` adds the other
+accounts of Claude Agent and Codex Agent, each with `accountId`,
+`accountLabel`, `checkedAt` and `readBy`. Other Codex accounts are read on
+refresh and every 30 minutes; a Claude account only while it runs a turn
+([harness accounts](harness-accounts.md), D128).
+
+### Accounts (protocol 144, D128)
+
+| Harness | Several accounts | How |
+| --- | --- | --- |
+| Claude Agent | Yes | `CLAUDE_CONFIG_DIR` points Claude Code at the account's folder |
+| Codex Agent | Yes | `CODEX_HOME`; kept apart for file credential storage, not documented for keyring storage |
+| Antigravity CLI, Gemini CLI, GitHub Copilot | No | No documented way; one account, with the reason in the snapshot |
+
+The variable is added to the harness environment for the probe, the turn and
+the limit read of that account, and to nothing else
+([harness accounts](harness-accounts.md)).
+
 ### Steering
 
 A steer on a running harness turn interrupts it and sends the steer as the next

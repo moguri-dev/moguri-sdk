@@ -161,6 +161,7 @@ ChatGPT failures carry no reset time.
 | CLI | `moguri interrupted [list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask|at-reset ID [off]|at-reset all]`. |
 | SDK | `sessions.interrupted()`, `continueInterrupted(id)`, `continueAllInterrupted()` (per-chat results), `dismissInterruption(id)`, `setContinueAtReset(id, on)`, `continueAllAtReset()` (`{ changed, skipped }`); `limitResetFor`, `limitContinuesAtReset` and `limitResumeRefusal` are pure helpers; `executeInterruptedCommand` is the shared helper. |
 | Phone | `session.continue`, `session.interruption.dismiss` and `session.limit.continue_at_reset` are in the phone scope (protocols 140 and 141). |
+| Another account or model | Protocol 144, D128: `limitAlternatives` lists them and `session.limit.switch` continues on the one the user picks. Nothing is picked automatically ([harness accounts](harness-accounts.md#at-a-limit)). |
 
 ## Schema and migration
 

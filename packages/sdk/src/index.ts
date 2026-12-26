@@ -1,5 +1,5 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
-import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
+import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, accountUsageRows, interruptedSessions, limitAlternatives, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
@@ -7,6 +7,7 @@ import { modelProviderChoices } from "../../protocol/src/providers.ts";
 import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
+import type { AccountHarness } from "../../protocol/src/harness-accounts.ts";
 import { kupoProfileDraft, lineageDraft } from "./compound.ts";
 import { executeSlash, type SlashResult } from "./slash.ts";
 import { runInTerminal } from "./terminal-run.ts";
@@ -51,6 +52,7 @@ export { clockSlash, timerSlash, waitsSlash, watchesSummary, watchStatus, watchW
 export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from "./personas.ts";
 export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
 export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
+export { accountsText, executeAccountsCommand, limitAlternativesText } from "./harness-accounts.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
 export { executeExternalCommand, externalSummary } from "./external.ts";
@@ -509,6 +511,14 @@ export class MoguriSdk extends TransportClient {
       }
       return { changed, skipped };
     },
+    /** D128: what a chat stopped at a usage limit may continue on, each with its reason when not offered; null when it is not waiting on a limit. Nothing is selected. */
+    limitAlternatives: (sessionId: string) => {
+      const snapshot = this.getState().snapshot, session = snapshot?.sessions.find((entry) => entry.id === sessionId);
+      return snapshot && session ? limitAlternatives(snapshot, session) : null;
+    },
+    /** D128: continues a limit-stopped chat on an offered account (which becomes the agent's selected account) or model (this chat only). */
+    switchLimit: (sessionId: string, alternative: { kind: "account"; accountId: string } | { kind: "model"; modelId: string }) =>
+      this.command({ type: "session.limit.switch", sessionId, alternative }),
     progress: (sessionId: string) => this.query({ type: "session.progress", sessionId }),
     create: (projectId: string | null = null, title?: string, overrides?: ControlDefaults, workspaceId?: string, workspaceMode?: ProjectSettings["repo"]["workspaceMode"]) =>
       this.command({ type: "session.create", projectId, ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}), ...(workspaceId ? { workspaceId } : {}), ...(workspaceMode ? { workspaceMode } : {}) }),
@@ -620,6 +630,26 @@ export class MoguriSdk extends TransportClient {
     preview: (sessionId: string | null = null, allProjects = sessionId === null) => this.query({ type: "suggestions.preview", sessionId, allProjects }),
     generate: (sessionId: string | null, expectedDigest: string, allProjects: boolean, confirmScope: true) => this.command({ type: "suggestions.generate", sessionId, expectedDigest, allProjects, confirmScope }),
   };
+  /**
+   * D128: several signed-in accounts of one agent in this profile. An account is a folder Moguri owns in the profile's state; the agent
+   * signs in to it by itself (see the account's `signIn`). Read them from `snapshot.harnessAccounts`, their usage with `accountUsageRows`.
+   */
+  readonly accounts = {
+    view: () => this.getState().snapshot?.harnessAccounts ?? null,
+    add: (harness: AccountHarness, label: string) => this.command({ type: "harness.account.add", harness, label, expectedRevision: this.accounts.view()?.revision ?? 0 }),
+    rename: (harness: AccountHarness, accountId: string, label: string) => this.command({ type: "harness.account.rename", harness, accountId, label, expectedRevision: this.accounts.view()?.revision ?? 0 }),
+    /** Deletes the account's Moguri-owned folder. `confirmAccountId` repeats the account ID. The default account cannot be removed. */
+    remove: (harness: AccountHarness, accountId: string, confirmAccountId: string) =>
+      this.command({ type: "harness.account.remove", harness, accountId, confirmAccountId, expectedRevision: this.accounts.view()?.revision ?? 0 }),
+    /** The account new turns of this agent use. A running turn keeps the account it started with. */
+    select: (harness: AccountHarness, accountId: string) => this.command({ type: "harness.account.select", harness, accountId, expectedRevision: this.accounts.view()?.revision ?? 0 }),
+    /** Asks each account's agent for its sign-in state again. No model call. */
+    refresh: (harness?: AccountHarness) => this.command({ type: "harness.account.refresh", ...(harness ? { harness } : {}) }),
+    usageRows: (now = Date.now()) => {
+      const snapshot = this.getState().snapshot;
+      return snapshot ? accountUsageRows(snapshot, now, snapshot.settings.values.interactions.planWarningPercent) : [];
+    },
+  };
   readonly models = {
     readinessTarget: (sessionId: string, modelId: string, signal?: AbortSignal) =>
       this.query({ type: "model.readiness.target", sessionId, modelId }, signal),
@@ -664,7 +694,7 @@ export class MoguriSdk extends TransportClient {
       return result;
     },
     refresh: () => this.command({ type: "provider.refresh" }),
-    /** D104: asks the agents that can answer without a model call for their plan limits; the snapshot's `planUsage` then updates. At most one read a minute. */
+    /** D104: asks the agents and accounts that can answer without a model call for their plan limits; the snapshot's `planUsage` then updates. At most one read a minute. */
     refreshPlanUsage: () => this.command({ type: "plan.usage.refresh" }),
     evidence: (modelId: string) => this.query({ type: "model.evidence", modelId }),
     setToken: (endpointId: string, token: string) => this.command({ type: "models.token.set", endpointId, token }),
