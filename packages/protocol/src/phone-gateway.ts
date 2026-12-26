@@ -51,12 +51,13 @@ const PHONE_LIFECYCLE_FIELDS = {
 export const PHONE_LIFECYCLE_COMMAND_TYPES = Object.keys(PHONE_LIFECYCLE_FIELDS) as (keyof typeof PHONE_LIFECYCLE_FIELDS)[];
 
 /**
- * Protocol 141 (D125): dismissing an interruption and a chat's own continue-at-reset choice. Neither changes a permission, a default
- * or what a model may do.
+ * Protocol 141 (D125): dismissing an interruption, a chat's own continue-at-reset choice and starring a model. None of them changes
+ * a permission, a default or what a model may do.
  */
 const PHONE_CHOICE_FIELDS = {
   "session.interruption.dismiss": ["sessionId"],
   "session.limit.continue_at_reset": ["sessionId", "automatic"],
+  "models.favorite.set": ["modelId", "favorite", "expectedRevision"],
 } as const satisfies Record<string, readonly string[]>;
 export const PHONE_CHOICE_COMMAND_TYPES = Object.keys(PHONE_CHOICE_FIELDS) as (keyof typeof PHONE_CHOICE_FIELDS)[];
 
@@ -141,7 +142,7 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   }
   const choice = (PHONE_CHOICE_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
   if (choice && Object.keys(command).some((key) => key !== "type" && !choice.includes(key))) {
-    return "A paired phone can dismiss an interruption and choose whether a chat continues when its limit resets, but cannot add other fields.";
+    return "A paired phone can dismiss an interruption, choose whether a chat continues when its limit resets and star a model, but cannot add other fields.";
   }
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
   return phonePaneCommandViolation(command);

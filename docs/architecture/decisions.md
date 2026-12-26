@@ -4294,9 +4294,39 @@ protocol bump (141), so clients need one release, not three.
   scope. They start no work that Continue could not start and change no
   permission.
 
+### Starred models
+
+- **Before.** The model picker had no favourites. `modelPreferences` holds
+  what a profile may use, so a change there bumps `permissionRevision` and
+  invalidates approvals.
+- **Now.** `settings.favoriteModels` holds up to 256 unique `ModelInfo.id`
+  values beside `savedFilters`, outside `modelPreferences`. `models.favorite.set
+  { modelId, favorite, expectedRevision }` reuses `settings.updated`. Starring
+  needs an ID the profile offers now; unstarring a stale ID always works. No
+  approval is invalidated and `permissionRevision` stays.
+- **Provider division.** A star is one `ModelInfo.id`, which is one provider's
+  offering. `starredModelGroups(models, favorites, providerName?)` returns the
+  starred models and every model under its provider; a starred model is in
+  both.
+- **Not done: selecting one upstream model from two providers at once.** Two
+  enabled providers that offer the same `apiModelId` still form one catalogue
+  entry, selectable only after `models.source.select` picks one source. Making
+  each offering selectable is not a contained change. `selectableModels` feeds
+  `snapshot.provider.models`, which admission, Kupo's pools, prices and
+  default-model fallback all read as "one model per upstream ID". The rule
+  "duplicate upstream IDs require one explicit provider and disabling that
+  source never enables another offering" is tested in
+  `tests/model-availability.test.ts`, and that test would have to change. It
+  needs its own decision: how Kupo counts two sources of one model, which
+  source a disabled one falls back to (today: none), and what the single
+  `sources` choice then means. Models whose IDs differ per provider (a Copilot
+  model and a Claude Agent alias, for example) already show under both.
+- **Phone.** `models.favorite.set` is in the phone scope. It is the only
+  settings write a phone may send, because it changes no permission.
+
 ### Stored data
 
 Only the `limit_reset_stars_ultracode_schema` marker. A store that holds a
-continue-at-reset choice, or one of the new phone commands, cannot be
-relabelled as older. The TUI, phone client and desktop app need a release on
+continue-at-reset choice, a starred model, or one of the new phone commands,
+cannot be relabelled as older. The TUI, phone client and desktop app need a release on
 protocol 141.

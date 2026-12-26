@@ -5,18 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { GLOBAL_PROFILE_ID, PHONE_CHOICE_COMMAND_TYPES, PHONE_COMMAND_TYPES, PROTOCOL_VERSION, phoneScopeViolation, type EventInput } from "../packages/protocol/src/index.ts";
+import { defaultSettings, GLOBAL_PROFILE_ID, PHONE_CHOICE_COMMAND_TYPES, PHONE_COMMAND_TYPES, PROTOCOL_VERSION, phoneScopeViolation, type EventInput } from "../packages/protocol/src/index.ts";
 import { EventStore, resetStarsUltracodeSchemaMarker } from "../apps/service/src/store.ts";
 
-test("a phone may dismiss an interruption and choose continue-at-reset, with only their own fields", () => {
+test("a phone may dismiss an interruption, choose continue-at-reset and star a model, with only their own fields", () => {
   assert.deepEqual(PHONE_CHOICE_COMMAND_TYPES.filter((type) => !PHONE_COMMAND_TYPES.includes(type)), []);
-  for (const type of ["session.continue", "session.interruption.dismiss", "session.limit.continue_at_reset"] as const) assert.ok(PHONE_COMMAND_TYPES.includes(type), type);
+  for (const type of ["session.continue", "session.interruption.dismiss", "session.limit.continue_at_reset", "models.favorite.set"] as const) assert.ok(PHONE_COMMAND_TYPES.includes(type), type);
   for (const allowed of [{ type: "session.interruption.dismiss", sessionId: "s" }, { type: "session.limit.continue_at_reset", sessionId: "s", automatic: true },
-    { type: "session.limit.continue_at_reset", sessionId: "s", automatic: false }]) {
+    { type: "session.limit.continue_at_reset", sessionId: "s", automatic: false }, { type: "models.favorite.set", modelId: "generated-model", favorite: true, expectedRevision: 3 }]) {
     assert.equal(phoneScopeViolation(allowed), null, JSON.stringify(allowed));
   }
   for (const refused of [{ type: "session.interruption.dismiss", sessionId: "s", generated: 1 }, { type: "session.limit.continue_at_reset", sessionId: "s", automatic: true, generated: 1 },
-    { type: "models.source.select", apiModelId: "generated", modelId: "generated-model", expectedRevision: 3 },
+    { type: "models.favorite.set", modelId: "generated-model", favorite: true, expectedRevision: 3, generated: 1 }, { type: "models.source.select", apiModelId: "generated", modelId: "generated-model", expectedRevision: 3 },
     { type: "models.model.set", apiModelId: "generated", enabled: false, expectedRevision: 3 }]) {
     assert.ok(phoneScopeViolation(refused), JSON.stringify(refused));
   }
@@ -26,6 +26,8 @@ const admitted = (commandType: (typeof PHONE_CHOICE_COMMAND_TYPES)[number]): Eve
   payload: { deviceId: "generated-device", profileId: "default", commandId: "generated-command", commandDigest: "generated-digest", commandType } });
 const lineages: Record<string, EventInput> = {
   "a phone's continue-at-reset choice": admitted("session.limit.continue_at_reset"),
+  "a phone's starred model": admitted("models.favorite.set"),
+  "a starred model": { event_type: "settings.updated", profile_id: "default", payload: { settings: { ...defaultSettings(), favoriteModels: ["generated-model"] }, revision: 1, permissionRevision: 0 } },
   "a chat's own continue-at-reset choice": { event_type: "session.interruption_recorded", profile_id: "default", project_id: null, session_id: "generated-session", payload: { actor: "user",
     interruption: { cause: "limit", turnId: "generated-turn", queuedItemIds: [], at: "2030-01-01T10:00:00.000Z",
       limit: { harness: "claude-agent", resetsAt: "2030-01-01T12:00:00.000Z", resumeAt: "2030-01-01T12:01:00.000Z", automatic: false } } } },

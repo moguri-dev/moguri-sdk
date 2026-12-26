@@ -19,6 +19,8 @@ export const ModelPreferenceCommandSchema = Type.Union([
   Type.Object({ type: Type.Literal("models.provider.set"), providerId, enabled: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("models.model.set"), apiModelId: modelKey, enabled: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("models.source.select"), apiModelId: modelKey, modelId: providerId, expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
+  /** Protocol 141 (D125): star or unstar one `ModelInfo.id` in `settings.favoriteModels`. */
+  Type.Object({ type: Type.Literal("models.favorite.set"), modelId: providerId, favorite: Type.Boolean(), expectedRevision: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
 ]);
 
 export const LocalEndpointSchema = Type.Object({
