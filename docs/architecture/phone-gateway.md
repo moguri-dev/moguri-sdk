@@ -74,6 +74,7 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `session.stop`, `question.answer`, `question.answer_batch`, `attention.acknowledge` | As on the computer. |
 | `session.archive`, `session.restore`, `session.continue` | As on the computer (protocol 140, D124). An archived session stays in the phone's snapshot, so it can be restored. `session.continue` resumes a chat that a usage limit or a restart interrupted. Any field the computer's own dialogs do not send is refused. |
 | `session.delete` | Needs `confirm: true` and the session's exact `expectedRevision`, so a client asks first (protocol 140, D124). `children` and `confirmRunning` as on the computer. `skipCleanup` is refused: a phone never skips the project's cleanup script. |
+| `session.interruption.dismiss`, `session.limit.continue_at_reset` | As on the computer (protocol 141, D125): forget an interruption, or save the chat's own choice to continue when its usage limit resets (`automatic`). Any other field is refused. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |

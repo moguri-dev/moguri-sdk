@@ -2,7 +2,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { AgentHarnessSchema, agentHarnessOf, agentHarnessProduct, type AgentHarness } from "./agent-harness.ts";
 import { MoguriError } from "./core.ts";
-import type { Session } from "./index.ts";
+import type { Session, Snapshot } from "./index.ts";
 
 /** Protocol 115 store marker for continuing chats interrupted by a quit, restart or crash (D51). */
 export const INTERRUPTED_SESSIONS_SCHEMA = "interrupted_sessions_schema";
@@ -17,6 +17,8 @@ export const HarnessLimitSchema = Type.Object({
   resetsAt: Type.Union([instant, Type.Null()]),
   /** When Moguri may continue by itself, or null when only the user can (no reset time, a spend or credit limit, or unconfirmed tool effects). */
   resumeAt: Type.Union([instant, Type.Null()]),
+  /** Protocol 141 (D125): this chat's own choice to continue at `resumeAt`. Absent follows `settings.interactions.continueAfterLimit`. */
+  automatic: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type HarnessLimit = Static<typeof HarnessLimitSchema>;
 /**
@@ -70,6 +72,8 @@ export const InterruptedSessionCommandSchema = Type.Union([
   Type.Object({ type: Type.Literal("session.continue"), sessionId: id }, { additionalProperties: false }),
   /** Forget the interruption without continuing; the chat keeps its held prompts and paused state. A pending continuation after a limit is cancelled. */
   Type.Object({ type: Type.Literal("session.interruption.dismiss"), sessionId: id }, { additionalProperties: false }),
+  /** Protocol 141 (D125): this chat's own choice to continue by itself when its usage limit resets, whatever the profile setting says. */
+  Type.Object({ type: Type.Literal("session.limit.continue_at_reset"), sessionId: id, automatic: Type.Boolean() }, { additionalProperties: false }),
 ]);
 export type InterruptedSessionCommand = Static<typeof InterruptedSessionCommandSchema>;
 export const ContinueInterruptedSchema = Type.Union([Type.Literal("ask"), Type.Literal("always")]);
@@ -78,10 +82,31 @@ export type ContinueInterrupted = Static<typeof ContinueInterruptedSchema>;
 /** Chats that a quit, restart, crash or usage limit interrupted and that the user has not continued, dismissed or moved on from. */
 export const interruptedSessions = (sessions: readonly Session[]): Session[] =>
   sessions.filter((session) => session.interruption && session.status !== "archived");
+/** Whether a chat stopped at a usage limit continues by itself: its own choice, else the profile's (`settings.interactions.continueAfterLimit !== false`). */
+export const limitContinuesAtReset = (limit: HarnessLimit, profileDefault = true): boolean => Boolean(limit.resumeAt) && (limit.automatic ?? profileDefault);
+/** Why a limit cannot continue by itself, or null when it can. The record keeps no finer reason than its two times. */
+export function limitResumeRefusal(limit: HarnessLimit): string | null {
+  if (limit.resumeAt) return null;
+  return limit.resetsAt === null ? `${agentHarnessProduct(limit.harness)} reported no reset time for this limit, so only you can continue this chat.` :
+    `This limit cannot continue by itself: it needs more credit or spend, its reset time had already passed, or a tool call's effects are unconfirmed. Inspect the chat, then use Continue.`;
+}
+/**
+ * Protocol 141 (D125). The latest reset still ahead that blocks this chat's harness, as an ISO time, or null: from the chat's own
+ * limit interruption and from the rejected windows the harness's subscription reported for the whole plan or for this chat's model.
+ * Pass it as the `at` timing of `prompt.schedule` to start new work when the limit resets.
+ */
+export function limitResetFor(snapshot: Pick<Snapshot, "planUsage">, session: Pick<Session, "controls" | "interruption">, now = Date.now()): string | null {
+  const harness = session.interruption?.limit?.harness ?? agentHarnessOf(session.controls.modelId), modelId = session.controls.modelId?.toLowerCase() ?? "";
+  const windows = harness ? snapshot.planUsage?.find((subscription) => subscription.id === harness)?.windows ?? [] : [];
+  const resets = [session.interruption?.limit?.resetsAt ?? null, ...windows.flatMap((window) =>
+    window.status === "rejected" && (window.model === null || modelId.includes(window.model.toLowerCase())) ? [window.resetsAt] : [])]
+    .flatMap((value) => value !== null && Date.parse(value) > now ? [Date.parse(value)] : []);
+  return resets.length ? new Date(Math.max(...resets)).toISOString() : null;
+}
 /** `automatic` is `settings.interactions.continueAfterLimit !== false`; it only changes how a pending limit is described. */
 export function describeInterruption(interruption: SessionInterruption, automatic = true): string {
   const queued = interruption.queuedItemIds.length, prompts = `${queued} queued prompt${queued === 1 ? "" : "s"}`;
-  if (interruption.limit) return describeHarnessLimit(interruption.limit, automatic);
+  if (interruption.limit) return describeHarnessLimit(interruption.limit, interruption.limit.automatic ?? automatic);
   const cause = interruption.cause === "shutdown" ? "when Moguri quit" : "when Moguri restarted";
   return interruption.turnId ? `Stopped mid-turn ${cause}${queued ? `, with ${prompts} waiting` : ""}` : `${prompts} waiting ${cause}`;
 }
@@ -98,6 +123,11 @@ export function projectInterruption(session: Pick<Session, "id" | "turnId" | "qu
     return undefined;
   }
   const queued = new Map(session.queue.map((item) => [item.id, item]));
+  // Protocol 141: the user's continue-at-reset choice re-records the same limit after its turn ended; only `limit.automatic` may differ.
+  const { automatic: _, ...chosen } = value.limit ?? {}, { automatic: __, ...recorded } = session.interruption?.limit ?? {};
+  const choice = Boolean(value.limit && session.interruption?.limit) && session.status !== "archived" && Value.Check(SessionInterruptionSchema, value) &&
+    JSON.stringify({ ...value, limit: chosen }) === JSON.stringify({ ...session.interruption, limit: recorded });
+  if (choice) return structuredClone(value);
   if (!Value.Check(SessionInterruptionSchema, value) || !Number.isFinite(Date.parse(value.at)) || session.status === "archived" ||
     (value.cause === "limit") !== (value.limit !== undefined) || value.limit && (!value.turnId || value.queuedItemIds.length > 0 ||
       [value.limit.resetsAt, value.limit.resumeAt].some((time) => time !== null && !Number.isFinite(Date.parse(time)))) ||

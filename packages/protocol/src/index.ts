@@ -153,7 +153,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** D115: Kupo's `decisionModelId` setting, `RoutingTurn.decision` on `routing.planned` and `routing.finished`, and the `routing.decision-models` query. */
 /** Protocol 138 (D121): the event store keeps each sealed payload once. No message or snapshot changes. */
 /** Protocol 140 (D124): a paired phone may archive, restore, delete and continue a session. */
-export const PROTOCOL_VERSION = 140;
+/** Protocol 141 (D125): `HarnessLimit.automatic` and `session.limit.continue_at_reset`; a phone may dismiss an interruption and send that choice. */
+export const PROTOCOL_VERSION = 141;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
