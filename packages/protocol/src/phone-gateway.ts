@@ -39,6 +39,18 @@ const PHONE_ATTACHMENT_FIELDS: Record<(typeof PHONE_ATTACHMENT_COMMAND_TYPES)[nu
 export const PHONE_SESSION_COMMAND_TYPES = ["session.configure", ...PHONE_ATTACHMENT_COMMAND_TYPES] as const;
 
 /**
+ * Protocol 140 (D124): what the computer's own archive, delete and Continue dialogs send. `session.delete` needs `confirm: true` and
+ * cannot carry `skipCleanup`, so a phone never skips the project's cleanup script.
+ */
+const PHONE_LIFECYCLE_FIELDS = {
+  "session.archive": ["sessionId", "expectedRevision", "children", "confirmRunning"],
+  "session.restore": ["sessionId"],
+  "session.delete": ["sessionId", "expectedRevision", "confirm", "children", "confirmRunning"],
+  "session.continue": ["sessionId"],
+} as const satisfies Record<string, readonly string[]>;
+export const PHONE_LIFECYCLE_COMMAND_TYPES = Object.keys(PHONE_LIFECYCLE_FIELDS) as (keyof typeof PHONE_LIFECYCLE_FIELDS)[];
+
+/**
  * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
  * `approval.respond` with `remember`, `queue.add` with `client`, prompt text `phoneSlashViolation` refuses, and `session.create`
  * with anything beyond `projectId`, the `overrides` of `phoneOverridesViolation` and, for a free chat, `reference: "moguri"`
@@ -48,6 +60,7 @@ export const PHONE_COMMAND_TYPES = [
   "session.create", "draft.save", "message.send", "queue.add", "queue.send-now", "queue.edit", "queue.reorder", "queue.remove",
   "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
   "terminal.open", "terminal.close",
+  ...PHONE_LIFECYCLE_COMMAND_TYPES,
   ...PHONE_SESSION_COMMAND_TYPES,
   ...PHONE_PANE_COMMAND_TYPES,
 ] as const;
@@ -109,6 +122,11 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   const fields = (PHONE_ATTACHMENT_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
   if (fields && Object.keys(command).some((key) => key !== "type" && !fields.includes(key))) {
     return "A paired phone can attach an image, a file or pasted text by its content, but never by a path on your computer.";
+  }
+  const lifecycle = (PHONE_LIFECYCLE_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
+  if (lifecycle) {
+    if (Object.keys(command).some((key) => key !== "type" && !lifecycle.includes(key))) return "A paired phone can archive, restore, delete or continue a session, but cannot change how that is done.";
+    if (command.type === "session.delete" && command.confirm !== true) return "A paired phone deletes a session only after you confirm it.";
   }
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
   return phonePaneCommandViolation(command);

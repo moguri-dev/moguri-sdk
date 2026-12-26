@@ -4240,3 +4240,29 @@ after a restart and on every later start.
   to the saved one isn't saved again. An explicit reconcile still looks.
 - **Unchanged.** The complete global history is still authenticated when the
   service starts. No protocol or stored data change.
+
+## D124. A phone can archive, restore, delete and continue a session
+
+**Decision, 2026-12-26.** Asked for the 0.37.0 phone app: cleaning up the session
+list and resuming interrupted work should not need the computer.
+
+- **Before.** The phone scope refused `session.archive`, `session.restore`,
+  `session.delete` and `session.continue`. Deletion was refused on purpose, so a
+  lost or misused phone could not destroy work.
+- **Now.** Protocol 140 puts the four commands in the phone scope
+  (`PHONE_LIFECYCLE_COMMAND_TYPES`), with only the fields the computer's own
+  dialogs send. `session.delete` needs `confirm: true` and the session's exact
+  revision, as on the computer, so a phone client must ask first. `skipCleanup`
+  is refused: a phone never skips the project's cleanup script. Child sessions
+  and running turns keep the same reviewed choices (`children`,
+  `confirmRunning`).
+- **What limits the risk.** Only an allowed Tailscale login with a paired,
+  unrevoked device reaches the gateway. Every admitted command is recorded with
+  its device (`application.phone_command_admitted`). An archived session stays
+  in the phone's snapshot and can be restored. A deleted one is gone, as on the
+  computer.
+- **Still refused.** `session.resume`, bulk session changes, project removal,
+  settings, permissions and autonomy.
+- **Stored data.** Only the `phone_session_lifecycle_schema` marker. A store
+  where a phone sent one of these commands cannot be relabelled as older. The
+  TUI, phone client and desktop app need a release on protocol 140.

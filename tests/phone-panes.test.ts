@@ -32,7 +32,7 @@ test("pane reads and changes are allowed one by one, and everything else is refu
     { type: "session.side.prompt", prompt: "x" }, { type: "github.execute", scope, action: { kind: "git.push" } }, { type: "github.execute", scope, action: { kind: "git.remote.set" } },
     { type: "session.from-work", projectId: "p", prUrl: "https://github.com/generated-owner/fixture/pull/11" }, { type: "session.from-work", projectId: "p", issueId: "i", github: { repository: "generated-owner/fixture" } },
     { type: "github.execute", scope: { env: "Local", projectId: "p" }, action: { kind: "github.pr.merge" } }, { type: "github.execute", scope, action: { kind: "github.release.publish" } },
-    { type: "settings.update" }, { type: "session.delete" }, { type: "project.trust" }];
+    { type: "settings.update" }, { type: "session.delete" }, { type: "session.resume" }, { type: "project.trust" }];
   for (const command of refused) assert.ok(phoneScopeViolation(command), JSON.stringify(command));
   const target = (action: Record<string, unknown>) => phoneGithubTarget({ type: "github.execute", action });
   assert.deepEqual(target({ kind: "git.push", remote: "origin" }), { remote: "origin" });
