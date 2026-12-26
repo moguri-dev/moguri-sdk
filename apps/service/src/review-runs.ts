@@ -297,7 +297,7 @@ export class ReviewRuns {
       const parsed = parseReviewResult(reply.text);
       if (!parsed.ok) throw Object.assign(new MoguriError("review_result", parsed.error, 502), { pending });
       signal.throwIfAborted();
-      const session = this.notes.session(run.sessionId), outcome = this.findings(session, run, bounded.diff, parsed.result);
+      const session = this.notes.session(run.sessionId), outcome = this.findings(session, run, bounded, parsed.result);
       this.host.commit([...pending, ...outcome.events, this.event("review.run_finished", session, { ...run, status: "finished", truncation, result: parsed.result,
         findings: outcome.notes.length - outcome.requirements, dropped: outcome.dropped, noteIds: outcome.notes.map((note) => note.id), usage: this.usage(usages), error: outcome.diagnostic,
         finishedAt: this.stamp() })]);
@@ -328,8 +328,8 @@ export class ReviewRuns {
   }
 
   /** Notes for the findings that match the diff, and for requirements the change misses that no finding covers. */
-  private findings(session: Session, run: ReviewRun, diff: string, result: ReviewResult) {
-    const files = parseReviewDiff(diff), notes: ReviewNote[] = [], events: EventInput[] = [];
+  private findings(session: Session, run: ReviewRun, input: ReviewInput, result: ReviewResult) {
+    const diff = input.diff, files = parseReviewDiff(diff), notes: ReviewNote[] = [], events: EventInput[] = [];
     let dropped = 0, requirements = 0, diagnostic: string | null = null;
     const add = (input: Pick<ReviewNote, "path" | "side" | "line" | "endLine" | "anchor" | "body" | "requirement" | "severity">): boolean => {
       try {
@@ -349,7 +349,8 @@ export class ReviewRuns {
         body: clip(`${finding.title}\n\n${finding.body}`.trim()) });
     }
     const covered = new Set(result.findings.flatMap((finding) => finding.requirement ? [finding.requirement] : []));
-    for (const requirement of result.requirements) {
+    // Without a work item there is nothing a requirement could quote, so none becomes a note.
+    for (const requirement of input.workItem ? result.requirements : []) {
       if (requirement.status !== "missing" && requirement.status !== "partly" || covered.has(requirement.text)) continue;
       if (add({ path: null, side: "new", line: 0, endLine: 0, anchor: { before: [], text: [], after: [] }, severity: requirement.status === "missing" ? "issue" : "suggestion",
         requirement: requirement.text, body: `The change ${requirement.status === "missing" ? "does not meet" : "only partly meets"} this requirement.${requirement.evidence ? `\n${requirement.evidence}` : ""}` })) requirements++;

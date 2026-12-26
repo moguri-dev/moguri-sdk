@@ -10,7 +10,7 @@ import {
   phoneQueryViolation, phoneScopeViolation,
   type ReviewDiffResponse, type ReviewInput, type ReviewPreview, type ReviewResult, type ReviewRun, type Snapshot,
 } from "../packages/protocol/src/index.ts";
-import { MoguriSdk } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, renderReviewDiff, reviewNotesSlash, reviewNotesSummary, slashCommands } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
 import { call, command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
@@ -285,15 +285,15 @@ test("a paired phone reads notes and results, adds, resolves and sends notes and
     assert.deepEqual([run.status, run.findings, run.dropped], ["finished", 1, 3]);
     const listed = await ok<{ notes: { id: string; author: { kind: string } }[]; runs: ReviewRun[] }>(await read({ type: "review.notes", sessionId }));
     assert.deepEqual(listed.runs.map((value) => [value.id, value.result?.requirements.length]), [[run.id, 2]], "the requirement checklist is readable");
-    assert.equal(listed.notes.length, 3);
+    assert.equal(listed.notes.length, 2);
     const snapshot = await ok<Snapshot>(await call(origin, "/phone/v1/snapshot", { token: device.token }));
-    assert.equal(snapshot.reviewNotes?.length, 3); assert.equal(snapshot.reviewRuns?.[0]?.id, run.id);
+    assert.equal(snapshot.reviewNotes?.length, 2); assert.equal(snapshot.reviewRuns?.[0]?.id, run.id);
 
     const before = fixture.requests.length;
     await ok(await send({ type: "review.notes.send", sessionId, noteIds: listed.notes.map((note) => note.id), delivery: "queue", expectedRevision: fixture.session().queueRevision }));
     await waitFor(() => !fixture.session().turnId && fixture.requests.length > before, ciTime(30_000));
     assert.ok(f.notes().every((note) => note.state === "sent"));
-    const prompts = fixture.session().messages.filter((message) => message.role === "user" && message.text.startsWith("Review notes on your change (3):"));
+    const prompts = fixture.session().messages.filter((message) => message.role === "user" && message.text.startsWith("Review notes on your change (2):"));
     assert.equal(prompts.length, 1, "the notes reach the agent as one prompt");
 
     const second = (await ok<{ id: string }>(await send(start))).id;
@@ -312,5 +312,55 @@ test("a paired phone reads notes and results, adds, resolves and sends notes and
     assert.equal(f.snapshot().settings.values.review?.model, fixture.modelId);
     assert.equal(phoneQueryViolation({ type: "review.notes", sessionId }), null);
     assert.equal(phoneScopeViolation({ type: "review.note.post", sessionId, noteId: added.id }), 'A paired phone cannot send "review.note.post". Use Moguri on your computer for that.');
+  } finally { await f.close(); }
+});
+
+test("the SDK and /review-notes list, add by path:line, send and run a review after its cost is shown", async () => {
+  const f = await reviewFixture(() => ({ text: JSON.stringify(REPLY) }));
+  const { fixture, sdk, sessionId } = f;
+  const slash = async (argument: string) => { const result = await reviewNotesSlash(sdk, sessionId, argument); return result.kind === "text" ? result.text : result.kind === "ok" ? result.message : ""; };
+  try {
+    assert.ok(slashCommands.some((command) => command.name === "review-notes")); assert.ok(slashCommands.some((command) => command.name === "review"), "/review is unchanged");
+    await fixture.configure();
+    assert.match(await slash(""), /^No review notes\. Use \/review-notes add PATH:LINE TEXT/);
+    assert.match(await slash("add src/generated.ts:7-8 Generated: count only defined entries."), /Added a note on src\/generated\.ts:7-8\. The agent sees it only after \/review-notes send\./);
+    await assert.rejects(() => slash("add src/generated.ts Generated note without a line."), /PATH:LINE TEXT/);
+    await assert.rejects(() => slash("add src/absent.ts:1 Generated."), /absent\.ts/);
+    const [note] = sdk.review.notes(sessionId);
+    assert.deepEqual([note!.path, note!.line, note!.endLine, note!.side, note!.anchor.text], ["src/generated.ts", 7, 8, "new", SOURCE.slice(6, 8)]);
+    assert.match(await slash("list"), new RegExp(`^${note!.id.slice(0, 8)} \\[open\\] src/generated\\.ts:7-8: Generated: count only defined entries\\.$`));
+    assert.match(await slash(`resolve ${note!.id.slice(0, 8)}`), /Resolved the note on src\/generated\.ts:7-8\./);
+    assert.match(await slash("list"), /1 resolved note not shown\./);
+    await assert.rejects(() => sdk.review.send(sessionId), /no open review notes to send/);
+    await slash(`reopen ${note!.id}`);
+    await sdk.review.edit(sessionId, note!.id, "Generated: count only defined entries, please.", "issue");
+    const view = renderReviewDiff((await sdk.review.diff(sessionId)).diff, sdk.review.notes(sessionId)).find((file) => file.file.path === "src/generated.ts")!;
+    assert.deepEqual(view.rows.filter((row) => row.notes.length).map((row) => [row.line.new, row.notes[0]!.id]), [[8, note!.id]], "a note is drawn under the last line of its range");
+
+    assert.match(await slash("run"), /by no model \(set review\.model in Settings first\)[\s\S]*Nothing can start until a review model is chosen\./);
+    await f.setModel(fixture.modelId);
+    const shown = await slash("run");
+    assert.match(shown, /^Review of this session's change by /); assert.match(shown, /1 request, about \d+ tokens, /);
+    assert.match(shown, /No work item is linked, so requirements will not be checked\./); assert.match(shown, /Its findings are advice, not an approval\./);
+    const confirm = /To start it: \/review-notes run (confirm [a-f0-9]{12})$/.exec(shown)![1]!;
+    assert.equal(f.reviews.length, 0, "showing the cost calls no model");
+    await assert.rejects(() => slash("run confirm 00000000"), /changed since that preview/);
+    await assert.rejects(() => slash("run now"), /Use \/review-notes \[list\|add/);
+    assert.match(await slash(`run ${confirm}`), /The review started on /);
+    const run = await f.ended(sdk.review.runs(sessionId)[0]!.id);
+    await waitFor(() => sdk.review.run(run.id)?.status === "finished" && sdk.review.notes(sessionId).length === 2);
+    const listed = await slash("list");
+    assert.match(listed, /\[open\] src\/generated\.ts:3 issue: Generated: unchecked sum/); assert.doesNotMatch(listed, /does not meet this requirement/, "no work item, so no requirement becomes a note");
+    assert.match(listed, new RegExp(`Review ${run.id.slice(0, 8)} by .*: 1 finding, 3 dropped for not matching the diff`)); assert.match(listed, /Requirements:\n  met: Totals handle an empty list\n  missing: Counts ignore undefined entries/);
+    assert.equal(reviewNotesSummary(sdk.review.notes(sessionId), sdk.review.runs(sessionId)), listed);
+    await assert.rejects(() => slash("stop"), /No review of this session is running\./);
+
+    const before = fixture.requests.length;
+    assert.equal(await slash("send"), "Sent 2 review notes to the agent as one prompt.");
+    await waitFor(() => !fixture.session().turnId && fixture.requests.length > before, ciTime(30_000));
+    assert.equal(fixture.session().messages.filter((message) => message.role === "user" && message.text.startsWith("Review notes on your change (2):")).length, 1);
+    await waitFor(() => sdk.review.notes(sessionId).every((value) => value.state === "sent"));
+    await sdk.review.remove(sessionId, note!.id); await waitFor(() => sdk.review.notes(sessionId).length === 1);
+    await assert.rejects(() => sdk.review.fromPullRequest(sessionId, "checks"), /no linked pull request/);
   } finally { await f.close(); }
 });

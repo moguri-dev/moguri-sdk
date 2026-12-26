@@ -20,6 +20,7 @@ import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
 import { createWatchesApi } from "./watches.ts";
+import { createReviewApi } from "./review.ts";
 import { createSessionGroupsApi } from "./session-groups.ts";
 import { createGitApi } from "./git.ts";
 import { createLinearWorkflowApi } from "./linear.ts";
@@ -50,6 +51,7 @@ export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from
 export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabels, groupSlash, groupStopOutcomeLabels, groupStopToken, sessionGroupStopReview, sessionGroupSummary, type SessionGroupsApi } from "./session-groups.ts";
 export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
+export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
@@ -197,6 +199,8 @@ export class MoguriSdk extends TransportClient {
   readonly personas = createPersonasApi(this);
   /** What sessions wait for: CI, a workflow run, a release or a time (D103). */
   readonly watches = createWatchesApi(this);
+  /** Review notes and the review agent (protocol 142, D126). */
+  readonly review = createReviewApi(this);
   /** Session group overview and reviewed Stop group (D84). */
   readonly sessionGroups = createSessionGroupsApi(this);
   readonly git = createGitApi(this);
