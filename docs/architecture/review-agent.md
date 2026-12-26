@@ -1,9 +1,9 @@
 # Review notes and the independent review agent
 
-**Status: proposed design, not implemented.** Tracks
-[moguri-dev/moguri#127](https://github.com/moguri-dev/moguri/issues/127). It
-needs a new decision (proposed number D126). Nothing here changes current
-behavior.
+**Status: design accepted on 2026-12-26, not implemented yet.** Tracks
+[moguri-dev/moguri#127](https://github.com/moguri-dev/moguri/issues/127). Its
+decision is recorded in `decisions.md` with the first phase that ships. Nothing
+here changes current behavior.
 
 Two parts that ship in this order:
 
@@ -292,16 +292,15 @@ Generated repositories, fake model replies and a fake GitHub only.
 - Hidden desktop end-to-end: annotate, send, the agent receives the message.
 - Migration from the previous protocol and refusal of an older build.
 
-## Decisions needed from review
+## Decisions taken
 
 1. The reviewer is a direct, tool-less model request, not a harness agent.
    This is what makes "no session data" provable, and it means Claude Agent,
-   Codex Agent and the ACP agents cannot be the reviewer. The alternative, a
-   harness in a clean checkout with read-only tools, can explore the
-   repository but can also read anything on disk, including Moguri's state.
-2. Full text of changed files is included, bounded at 256 KiB. Without it the
-   reviewer sees only hunks and misses context; with it the cost per run is
-   higher.
+   Codex Agent and the ACP agents cannot be the reviewer. A harness in a clean
+   checkout with read-only tools was rejected: it could explore the
+   repository, but also read anything on disk, including Moguri's state.
+2. The full text of changed files is included, bounded at 256 KiB, so the
+   reviewer sees more than hunks.
 3. Work item comments are included only from members of the repository.
-4. Findings that do not match the diff are dropped, not shown as unanchored.
+4. Findings that do not match the diff are dropped and counted, not shown.
 5. No automatic review in the first release.

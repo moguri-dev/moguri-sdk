@@ -1,10 +1,10 @@
 # External sessions: watch and steer agents started outside Moguri
 
-**Status: proposed design, not implemented.** Tracks
-[moguri-dev/moguri#176](https://github.com/moguri-dev/moguri/issues/176). It
-needs a new decision (proposed number D125) before any code, because D36 covers
-only harness processes that Moguri starts and owns. Nothing here changes current
-behavior.
+**Status: design accepted on 2026-12-26, not implemented yet.** Tracks
+[moguri-dev/moguri#176](https://github.com/moguri-dev/moguri/issues/176). Its
+decision is recorded in `decisions.md` with the first phase that ships, because
+D36 covers only harness processes that Moguri starts and owns. Nothing here
+changes current behavior.
 
 Scope of this document: Claude Code sessions started in a terminal or as Claude
 Code background sessions, seen and steered from the desktop, the TUI and a
@@ -190,10 +190,9 @@ The `PermissionRequest` hook call stays open while the user decides.
   card from before a restart can never answer a later request.
 - No "remember" option. Lasting rules belong to Claude Code's own settings.
 
-Open question for review: 25 seconds is short for someone answering on a
-phone, and a longer wait also delays the terminal prompt for someone sitting
-at the computer. Moguri cannot tell which of the two is the case, so the
-proposal is one setting, 25 seconds by default.
+The wait is one setting, 25 seconds by default. It is short for someone
+answering on a phone, and a longer wait delays the terminal prompt for someone
+at the computer. Moguri cannot tell which is the case, so the user chooses.
 
 ### Steering
 
@@ -284,13 +283,14 @@ user settings file: the tests use a temporary home.
   today), Codex and ACP agents (no live observation surface found), budgets,
   Kupo and Autopilot for external sessions, and any remembered permission.
 
-## Decisions needed from review
+## Decisions taken
 
-1. One fixed loopback port for the hook listener, chosen at opt-in. The
-   alternative is a small relay command the hook runs, which finds the current
-   port itself: no fixed port, but one more program on the user's PATH.
-2. Approval wait of 25 seconds by default, user adjustable.
-3. The phone can answer approvals, send notes and prompts and stop background
-   sessions, but cannot install the hook or take a session over.
-4. Activity is stored as bounded summaries; the transcript is read from Claude
+1. The hook listener uses one fixed loopback port, chosen at opt-in, and its
+   own token that can only post hook events. A relay command on the user's
+   PATH was rejected: one more program to install, update and remove.
+2. A permission request waits 25 seconds for Moguri by default, then the
+   terminal prompt takes over. The user can change the wait.
+3. The phone can answer approvals, send notes and prompts, and stop background
+   sessions. It cannot install the hook or take a session over.
+4. Activity is stored as bounded summaries. The transcript is read from Claude
    Code's file on demand and never copied.
