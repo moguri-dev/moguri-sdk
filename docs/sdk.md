@@ -560,6 +560,79 @@ older than 24 hours. `formatClock`, `formatDayTime`, `formatUpcoming` and
 `clockHours(settings.values)`. `parseTimer("tomorrow at 9 check it", now, zone)`
 reads typed times. See [waits, timers and the clock](architecture/session-waits.md).
 
+### Review notes and the review agent (D126, protocol 142)
+
+Review notes are comments on lines of a session's change. Moguri keeps them
+and the agent sees them only when they are sent, as one prompt. The review
+agent is one direct model request over the change, its files, the linked work
+item and the repository's rules. It never sees the chat, and its findings
+become notes. See [the design](architecture/review-agent.md) and
+[D126](architecture/decisions.md#d126-review-notes-and-the-independent-review-agent).
+
+| Method | Command or read | Use |
+|---|---|---|
+| `sdk.review.notes(sessionId)`, `runs(sessionId)`, `run(runId)` | snapshot `reviewNotes`, `reviewRuns` | Notes and recent runs as last received |
+| `sdk.review.list(sessionId)` | `review.notes` | `{ notes, runs }` after re-anchoring open notes on the current files |
+| `sdk.review.diff(sessionId, paths?)` | `session.review_diff` | The change from the merge base to the working tree: `target`, `files`, `diff`, `overLimit`. Over 512 KiB it returns no diff until `paths` picks files |
+| `sdk.review.add(sessionId, { target, path, line, endLine?, side?, body, severity?, requirement? })` | `review.note.add` | A note on lines of the diff. The service records the lines' text as the anchor |
+| `sdk.review.edit`, `resolve(sessionId, noteId, resolved?)`, `remove` | `review.note.edit`, `review.note.resolve`, `review.note.remove` | Change, resolve or reopen, delete |
+| `sdk.review.send(sessionId, noteIds?, delivery?)` | `review.notes.send` | Sends the notes (default: every open one) as one prompt, queued or as a steer, at the session's queue revision |
+| `sdk.review.fromPullRequest(sessionId, "checks" \| "threads")` | `review.notes.from_pr` | Notes from failed checks or unresolved review threads of the linked pull request. Read only |
+| `sdk.review.preview(sessionId, target?, paths?)` | `review.run.preview` | `ReviewPreview`: sizes, what is missing or left out, the model, estimated tokens and cost, `inputDigest`. Calls no model |
+| `sdk.review.start(sessionId, preview, paths?)` | `review.run.start` | Starts the previewed review with `confirmCost: true`. A changed input is refused (`review_input_changed`) |
+| `sdk.review.stop(runId)` | `review.run.stop` | The run ends as `stopped`, with no findings |
+
+Shapes (`packages/protocol/src/review.ts`):
+
+- `ReviewNote`: `id`, `sessionId`, `target`, `path` (null for a note on the
+  work item or a failed check), `side` (`old` or `new`), `line`, `endLine`,
+  `anchor { before, text, after }`, `body`, `author` (`user`, `review-agent`
+  with `runId`, `pull-request-check`, `pull-request-thread`), `requirement`,
+  `severity` (`blocker`, `issue`, `suggestion` or null), `state` (`open`,
+  `sent`, `resolved`, `outdated`), `sentMessageId`, `githubCommentId`,
+  `createdAt`, `updatedAt`.
+- `ReviewInput`: `diff`, `files [{ path, text }]`, `workItem { title, body,
+  comments [{ author, body }] } | null`, `repositoryRules [{ path, text }]`.
+- `ReviewResult`: `summary`, `requirements [{ text, status, evidence }]` with
+  status `met`, `partly`, `missing` or `cannot-tell`, and `findings [{ path,
+  line, endLine, side, severity, title, body, requirement, quote }]`.
+- `ReviewRun`: `id`, `sessionId`, `target`, `status` (`running`, `finished`,
+  `stopped`, `failed`, `interrupted`), `modelId`, `providerId`, `inputDigest`,
+  `inputBytes`, `truncation { omittedFiles, workItemBytes, rulesBytes }`,
+  `result`, `findings`, `dropped`, `noteIds`, `usage`, `error`, `startedAt`,
+  `finishedAt`.
+
+Rules a client can rely on:
+
+- The reviewer's model is the `review.model` setting (default none). Without
+  it a start fails with `review_model_missing`; an agent harness or Kupo is
+  refused when the setting is saved (`review_model`).
+- A review never starts by itself. Show the preview, then start it.
+- `finished` means the answer was valid, not that the change is good. Show
+  findings as advice and "No findings" never as an approval.
+  `dropped` counts findings that did not match the diff.
+- A malformed answer ends the run as `failed` with `error` and no notes.
+- A run is counted against the session's budget and refused with the budget's
+  own error before any model call.
+- After a service restart a running review is `interrupted`.
+
+Pure helpers for drawing notes on a diff, with no service call:
+`parseReviewDiff(diff)`, `renderReviewDiff(diff, notes)` (per file: rows with
+the notes that end on each line, plus `detached` notes whose lines the diff no
+longer shows), `reviewNotesByLine(notes, path, side)`,
+`reviewNotesOutsideDiff(diff, notes)`, `reviewDiffSide`, `reviewAnchor`,
+`reviewAnchorFromDiff`, `reanchorReviewNote`, `reviewNoteLocation(note)`,
+`formatReviewNotes(notes)` (the prompt text), `reviewDiffFromPatch`,
+`parseReviewResult`, `reviewFindingMismatch`, `boundReviewInput`,
+`reviewInputBytes`, and from the SDK `reviewNotesSummary(notes, runs)`,
+`reviewRunLine(run)` and `reviewPreviewSummary(preview)`.
+
+`/review-notes` (`reviewNotesSlash(sdk, sessionId, argument)`) is the same from
+a prompt line: `list`, `add PATH:LINE[-END] TEXT`, `resolve ID`, `reopen ID`,
+`remove ID`, `send [steer]`, `checks`, `threads`, `run [pr]` (shows the size
+and cost), `run [pr] confirm DIGEST` (starts it) and `stop`. `/review` is
+unchanged: it asks the session's own agent to review and fix.
+
 ### Phone gateway (protocol 127)
 
 `application.phone.status()`, `configure(changes, expectedRevision)`, `pair()`

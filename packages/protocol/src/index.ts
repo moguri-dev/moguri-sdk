@@ -159,7 +159,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 141 (D125): `HarnessLimit.automatic` and `session.limit.continue_at_reset`; a phone may dismiss an interruption and send that choice. */
 /** D125: `settings.favoriteModels` and `models.favorite.set`, which a phone may send too. */
 /** D125: `controls.ultracode`, `ModelInfo.ultracode` and the queueable `/ultracode` control for Claude Agent chats. */
-export const PROTOCOL_VERSION = 141;
+/** Protocol 142 (D126): review notes (`review.note.*`, `review.notes.send`, `review.notes.from_pr`, `session.review_diff`) and the review agent (`review.run.*`, the `review.model` setting, budget role `review`). */
+export const PROTOCOL_VERSION = 142;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */

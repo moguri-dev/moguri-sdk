@@ -43,7 +43,7 @@ test("protocol 141 adds its marker without touching history", async () => {
   const raw = (sql: string) => { const db = new DatabaseSync(path); try { db.exec(sql); } finally { db.close(); } };
   let store: EventStore | undefined = new EventStore(path, key, "generated-key-id");
   try {
-    assert.equal(PROTOCOL_VERSION, 141);
+    assert.ok(PROTOCOL_VERSION >= 141);
     const rows = store.db.prepare("SELECT * FROM events ORDER BY seq").all(); store.close(); store = undefined;
     raw(`DELETE FROM retention_metadata WHERE id='${resetStarsUltracodeSchemaMarker}'; PRAGMA user_version=140;`);
     store = new EventStore(path, key, "generated-key-id");
