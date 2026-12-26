@@ -76,6 +76,8 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `session.delete` | Needs `confirm: true` and the session's exact `expectedRevision`, so a client asks first (protocol 140, D124). `children` and `confirmRunning` as on the computer. `skipCleanup` is refused: a phone never skips the project's cleanup script. |
 | `session.interruption.dismiss`, `session.limit.continue_at_reset` | As on the computer (protocol 141, D125): forget an interruption, or save the chat's own choice to continue when its usage limit resets (`automatic`). Any other field is refused. |
 | `models.favorite.set` | Star or unstar one model ID at the settings' exact `expectedRevision` (protocol 141, D125). It is the only settings write a phone may send: a star changes no permission, no default and no model's availability. Any other field is refused. |
+| `review.note.add`, `review.note.resolve`, `review.notes.send` | Review notes of one session (protocol 142, D126): add a note on a line of its change, resolve or reopen one, and send chosen notes to the agent as one prompt at the exact queue revision. `review.note.edit`, `review.note.remove` and `review.notes.from_pr` are refused, and so is any other field. |
+| `review.run.start`, `review.run.stop` | Start the review agent on the session's change or stop its run (protocol 142, D126). A start needs `confirmCost: true` and the `expectedDigest` of a `review.run.preview`, so the phone shows the size and the estimated cost first. The reviewer's model is the computer's `review.model` setting; a phone cannot choose it. Any other field is refused. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
@@ -297,6 +299,23 @@ service has no picture or input stream of it, only the agent's own tools, and
 those act under the agent's grant for one session. Showing it on a phone needs a
 new desktop feature with its own consent: streamed frames of pages that may be
 signed in, and input from outside the computer.
+
+## Review notes and the review agent (protocol 142, D126)
+
+The snapshot a phone reads carries `reviewNotes` and `reviewRuns`, so notes,
+the requirement checklist and the findings of the last runs need no extra
+read. Three reads are in scope (`PHONE_REVIEW_QUERY_TYPES`) and none needs the
+`terminals` switch:
+
+| Read | Use |
+|---|---|
+| `review.notes` | One session's notes and runs, after re-anchoring its open notes on the current files |
+| `session.review_diff` | The session's change against its base branch, to show a note on its line and to pick a line for a new one |
+| `review.run.preview` | What a review would send (sizes, missing parts, the files left out), its model and estimated cost, and the `inputDigest` a start must repeat. It calls no model |
+
+The commands are in "Phone command scope". A phone never sets `review.model`,
+never posts a note to GitHub, and a review it starts is counted against the
+session's budget like one started on the computer.
 
 ## Notifications (protocols 132 and 134, D99 and D109)
 

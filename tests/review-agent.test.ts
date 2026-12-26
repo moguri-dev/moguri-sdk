@@ -7,11 +7,13 @@ import { envelope } from "../apps/service/src/controller.ts";
 import { startService } from "../apps/service/src/server.ts";
 import {
   REVIEW_LIMITS, boundReviewInput, isRecord, parseReviewDiff, parseReviewResult, reviewFindingMismatch,
-  type ReviewInput, type ReviewResult, type ReviewRun,
+  phoneQueryViolation, phoneScopeViolation,
+  type ReviewDiffResponse, type ReviewInput, type ReviewPreview, type ReviewResult, type ReviewRun, type Snapshot,
 } from "../packages/protocol/src/index.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { initializeGeneratedRepository } from "./fixtures/git-project.ts";
+import { call, command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 const SOURCE = ["export function generatedTotal(values: number[]): number {", "  let total = 0;", "  for (const value of values) total += value;", "  return total;", "}", "",
@@ -255,5 +257,60 @@ test("a change whose files do not fit is reviewed in two requests and the files 
     assert.ok(pick!.includes("generated-first.txt (") && pick!.includes("Choose the files") && !pick!.includes("<file path"));
     assert.ok(review!.includes("<file path=\\\"generated-second.txt\\\">") && review!.includes("<file path=\\\"src/generated.ts\\\">") && !review!.includes("<file path=\\\"generated-first.txt\\\">"));
     assert.equal(f.snapshot().budgetEntries.filter((entry) => entry.turnId === run.id && entry.status === "settled").length, 2);
+  } finally { await f.close(); }
+});
+
+test("a paired phone reads notes and results, adds, resolves and sends notes and starts a review, and nothing more", async () => {
+  const f = await reviewFixture((_request, review) => review === 1 ? { text: JSON.stringify(REPLY) } : { hold: true });
+  const { fixture, sdk, sessionId } = f;
+  try {
+    await fixture.configure(); await f.setModel(fixture.modelId);
+    const origin = await enable(sdk), device = await pair(sdk, origin);
+    const send = (value: Record<string, unknown>) => command(origin, device.token, value), read = (value: Record<string, unknown>) => query(origin, device.token, value);
+    const ok = async <T>(response: Response) => { assert.equal(response.status, 200, await response.clone().text()); return await response.json() as T; };
+    const refused = async (response: Response, label: string) => assert.deepEqual([response.status, await errorCode(response)], [403, "phone_scope"], label);
+
+    const diff = await ok<ReviewDiffResponse>(await read({ type: "session.review_diff", sessionId }));
+    assert.ok(diff.files.some((file) => file.path === "src/generated.ts"));
+    const added = await ok<{ id: string }>(await send({ type: "review.note.add", sessionId, target: diff.target, path: "src/generated.ts", side: "new", line: 8, endLine: 8, body: "Generated phone note." }));
+    await ok(await send({ type: "review.note.resolve", sessionId, noteId: added.id })); assert.equal(f.notes()[0]!.state, "resolved");
+    await ok(await send({ type: "review.note.resolve", sessionId, noteId: added.id, resolved: false })); assert.equal(f.notes()[0]!.state, "open");
+
+    const preview = await ok<ReviewPreview>(await read({ type: "review.run.preview", sessionId, target: "local" }));
+    assert.equal(preview.modelId, fixture.modelId);
+    const start = { type: "review.run.start", sessionId, target: "local", expectedDigest: preview.inputDigest, confirmCost: true };
+    await refused(await send({ ...start, confirmCost: false }), "a start without the confirmed cost");
+    await refused(await send({ ...start, modelId: fixture.modelId }), "a start that names a model");
+    const run = await f.ended((await ok<{ id: string }>(await send(start))).id);
+    assert.deepEqual([run.status, run.findings, run.dropped], ["finished", 1, 3]);
+    const listed = await ok<{ notes: { id: string; author: { kind: string } }[]; runs: ReviewRun[] }>(await read({ type: "review.notes", sessionId }));
+    assert.deepEqual(listed.runs.map((value) => [value.id, value.result?.requirements.length]), [[run.id, 2]], "the requirement checklist is readable");
+    assert.equal(listed.notes.length, 3);
+    const snapshot = await ok<Snapshot>(await call(origin, "/phone/v1/snapshot", { token: device.token }));
+    assert.equal(snapshot.reviewNotes?.length, 3); assert.equal(snapshot.reviewRuns?.[0]?.id, run.id);
+
+    const before = fixture.requests.length;
+    await ok(await send({ type: "review.notes.send", sessionId, noteIds: listed.notes.map((note) => note.id), delivery: "queue", expectedRevision: fixture.session().queueRevision }));
+    await waitFor(() => !fixture.session().turnId && fixture.requests.length > before, ciTime(30_000));
+    assert.ok(f.notes().every((note) => note.state === "sent"));
+    const prompts = fixture.session().messages.filter((message) => message.role === "user" && message.text.startsWith("Review notes on your change (3):"));
+    assert.equal(prompts.length, 1, "the notes reach the agent as one prompt");
+
+    const second = (await ok<{ id: string }>(await send(start))).id;
+    await waitFor(() => f.reviews.length === 2);
+    await ok(await send({ type: "review.run.stop", runId: second }));
+    assert.equal((await f.ended(second)).status, "stopped");
+
+    for (const value of [{ type: "review.note.edit", sessionId, noteId: added.id, body: "Generated edit." }, { type: "review.note.remove", sessionId, noteId: added.id },
+      { type: "review.notes.from_pr", sessionId, source: "checks" }, { type: "review.run.stop", runId: second, generated: 1 },
+      { type: "review.note.add", sessionId, target: diff.target, path: "src/generated.ts", side: "new", line: 8, endLine: 8, body: "Generated.", author: { kind: "review-agent", runId: run.id } },
+      { type: "review.notes.send", sessionId, noteIds: [added.id], delivery: "queue", expectedRevision: 0, client: "generated" },
+      { type: "settings.update", settings: { ...f.snapshot().settings.values, review: { model: null } }, expectedRevision: f.snapshot().settings.revision, acknowledgePromptRisk: false }]) {
+      await refused(await send(value), JSON.stringify(value).slice(0, 80));
+    }
+    await refused(await read({ type: "roundup.read", sessionId }), "a read outside the phone's list");
+    assert.equal(f.snapshot().settings.values.review?.model, fixture.modelId);
+    assert.equal(phoneQueryViolation({ type: "review.notes", sessionId }), null);
+    assert.equal(phoneScopeViolation({ type: "review.note.post", sessionId, noteId: added.id }), 'A paired phone cannot send "review.note.post". Use Moguri on your computer for that.');
   } finally { await f.close(); }
 });

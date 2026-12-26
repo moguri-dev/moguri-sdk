@@ -597,6 +597,13 @@ Protocol 137 (D113) widens the scope in three ways:
   `session.interruption.dismiss`, `session.limit.continue_at_reset` and
   `models.favorite.set` (`PHONE_CHOICE_COMMAND_TYPES`), with only their own
   fields.
+- **Review notes and the review agent (protocol 142, D126).**
+  `review.note.add`, `review.note.resolve`, `review.notes.send`,
+  `review.run.start` and `review.run.stop` (`PHONE_REVIEW_COMMAND_TYPES`) with
+  only their own fields, and the reads `review.notes`, `session.review_diff`
+  and `review.run.preview` (`PHONE_REVIEW_QUERY_TYPES`). Editing or removing a
+  note, notes from a pull request and the `review.model` setting stay on the
+  computer.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
 - **Versions.** The snapshot a phone reads carries
