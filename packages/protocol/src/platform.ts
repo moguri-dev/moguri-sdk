@@ -327,6 +327,8 @@ export const SettingsSchema = object({
   prAutomation: Type.Optional(PrAutomationSettingsSchema),
   /** Protocol 118 (D64). The user's guided PR tour prompt for every repository without its own override. Absent means the default prompt. */
   prTour: Type.Optional(object({ prompt: Type.String({ maxLength: 8000 }) })),
+  /** Protocol 142 (D126). The model the review agent runs on. Absent or null means none was chosen, so a review asks first. Agent harnesses and Kupo are refused. */
+  review: Type.Optional(object({ model: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]) })),
   /**
    * Protocol 112. `acceptScannerRisk` lets an agent's own "safe" script assessment stand even when deterministic download/exec indicators
    * matched. Absent or false means only the actual user's force (or explicit approval) can run such a script.
@@ -428,7 +430,7 @@ const section = Type.Union([
   Type.Literal("decisions"),
   Type.Literal("guidance"), Type.Literal("shortcuts"), Type.Literal("lifecycle"), Type.Literal("integrations"),
   Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("prTour"), Type.Literal("scriptReview"),
-  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("favoriteModels"), Type.Literal("video"),
+  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("favoriteModels"), Type.Literal("video"), Type.Literal("review"),
 ]);
 export const PlatformCommandSchema = Type.Union([
   OtlpCommandSchema,

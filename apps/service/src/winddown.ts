@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
-  ModelRoleSchema, MoguriError, parse, projectWinddown, successfulRoleEntry, WinddownDocumentSchema, WinddownCommitDocumentSchema, type CommandResult,
+  MoguriError, parse, projectWinddown, successfulRoleEntry, TURN_MODEL_ROLES, WinddownDocumentSchema, WinddownCommitDocumentSchema, type CommandResult,
   type Controls, type EventInput, type Project, type RetainedArtifact, type Session, type Snapshot, type StoredEvent, type Usage, type WinddownCommand,
   type WinddownDocument, type WinddownMetadata, type WinddownQuery, type WinddownRecord, type WinddownResponse,
   type OwnedModelTransport,
@@ -114,10 +114,10 @@ export class Winddowns {
     const calls = this.host.snapshot().budgetEntries.filter((entry) => entry.sessionId === record.sessionId && entry.turnId === record.turnId && entry.role !== "checkpoint");
     if (calls.some((entry) => entry.status !== "settled" || entry.reportedTokens === null || entry.outputTokens === null || entry.outputTokens === undefined ||
       !Number.isSafeInteger(entry.reportedTokens) || !Number.isSafeInteger(entry.outputTokens) || entry.outputLimitViolation)) throw new MoguriError("winddown_unknown", "Ordinary work has unknown or output-violating accounting. Its full hold remains; no extra finishing model was admitted.", 409);
-    const byRole = ModelRoleSchema.anyOf.map((role) => {
-      const entries = calls.filter((entry) => entry.role === role.const), knownTokens = entries.reduce((sum, entry) => sum + entry.reportedTokens!, 0);
+    const byRole = TURN_MODEL_ROLES.map((role) => {
+      const entries = calls.filter((entry) => entry.role === role), knownTokens = entries.reduce((sum, entry) => sum + entry.reportedTokens!, 0);
       if (!Number.isSafeInteger(knownTokens)) throw new MoguriError("winddown_metadata", "Canonical reported token aggregation exceeds safe precision. No rounded or zero-valued summary.");
-      return { role: role.const, calls: entries.length, knownTokens, unknownCalls: 0 };
+      return { role, calls: entries.length, knownTokens, unknownCalls: 0 };
     });
     const origin = record.version === 1 ? { version: 1 as const, env: "Local" as const } : { version: 2 as const, env: record.env };
     return { ...origin, turnId: record.turnId, purpose: "budget-wind-down", taskDigest: document.taskDigest, calls: calls.length,

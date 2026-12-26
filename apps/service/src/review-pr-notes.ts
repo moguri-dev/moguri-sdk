@@ -26,15 +26,12 @@ const tail = (text: string, limit: number) => {
 export class ReviewPullRequest {
   constructor(private readonly host: ReviewGithubHost) {}
 
-  /** The session's linked pull request at its current head. */
-  async target(session: Session, signal: AbortSignal): Promise<{ target: Extract<ReviewTarget, { kind: "pull-request" }>; pull: GithubItem; read: ReviewPullRequestReader }> {
-    const url = sessionPullRequestUrl(session, this.host.snapshot()), match = url ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)$/.exec(url) : null;
-    if (!match || !session.projectId) throw new MoguriError("review_pr_missing", "This session has no linked pull request. Link one first; nothing was read.", 409);
-    if (session.controls.env !== "Local") throw new MoguriError("review_env", "The linked pull request is read from a Local project session. Nothing was read.", 409);
+  /** A reader of one repository under the session's project scope and the project's own GitHub account. */
+  async repository(session: Session, repository: string, signal: AbortSignal): Promise<{ read: ReviewPullRequestReader }> {
+    if (!session.projectId || session.controls.env !== "Local") throw new MoguriError("review_env", "GitHub is read from a Local project session. Nothing was read.", 409);
     const scope: GithubScope = { env: "Local", projectId: session.projectId, sessionId: session.id };
     const project = await this.host.github({ type: "github.project", scope }, signal);
     if (project.type !== "github.project") throw new MoguriError("github_response", "GitHub's project read changed type. Nothing was adopted.", 502);
-    const repository = match[1]!, number = Number(match[2]);
     const read: ReviewPullRequestReader = async (input, pages = MAX_PAGES) => {
       const items: GithubItem[] = [];
       for (let page = 1; page <= pages; page++) {
@@ -45,6 +42,13 @@ export class ReviewPullRequest {
       }
       throw new MoguriError("github_limit", "This pull request has more entries than a review reads. Nothing was shown as complete.", 409);
     };
+    return { read };
+  }
+  /** The session's linked pull request at its current head. */
+  async target(session: Session, signal: AbortSignal): Promise<{ target: Extract<ReviewTarget, { kind: "pull-request" }>; pull: GithubItem; read: ReviewPullRequestReader }> {
+    const url = sessionPullRequestUrl(session, this.host.snapshot()), match = url ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)$/.exec(url) : null;
+    if (!match) throw new MoguriError("review_pr_missing", "This session has no linked pull request. Link one first; nothing was read.", 409);
+    const repository = match[1]!, number = Number(match[2]), { read } = await this.repository(session, repository, signal);
     const pull = (await read({ resource: "pull", number }, 1))[0];
     if (!pull?.headSha || pull.number !== number) throw new MoguriError("github_head", "GitHub did not return this pull request's head. Nothing was adopted.", 409);
     return { target: { kind: "pull-request", repository, number, headSha: pull.headSha }, pull, read };

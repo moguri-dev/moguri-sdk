@@ -32,6 +32,7 @@ import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/plat
 import { SessionWatchRuntime } from "./session-watches.ts";
 import { ReviewNotes } from "./review-notes.ts";
 import { ReviewPrNotes, ReviewPullRequest } from "./review-pr-notes.ts";
+import { ReviewRuns } from "./review-runs.ts";
 import { isReviewCommand, type ReviewCommand, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { systemTimeZone } from "./system-time-zone.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
@@ -352,6 +353,7 @@ export class ControlPlane extends EventEmitter {
   private readonly reviewNotes: ReviewNotes;
   private readonly reviewPullRequest: ReviewPullRequest;
   private readonly reviewPrNotes: ReviewPrNotes;
+  private readonly reviewRuns: ReviewRuns;
   private readonly automations: AutomationRuntime;
   private readonly roundups: DependencyRoundupRuntime;
   private readonly personas: PersonaRuntime;
@@ -737,6 +739,12 @@ export class ControlPlane extends EventEmitter {
     });
     this.reviewPullRequest = new ReviewPullRequest({ snapshot: () => this.snapshot(), github: (query, signal) => this.platform.github.query(query, signal) });
     this.reviewPrNotes = new ReviewPrNotes(this.reviewNotes, this.reviewPullRequest);
+    this.reviewRuns = new ReviewRuns({
+      snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(),
+      models: () => this.provider.state.models, prepare: (modelId, signal) => this.provider.prepare(modelId, signal), budgets: this.platform.budgets,
+      putBlob: (content) => this.store.putBlob(content), checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
+      closing: () => this.shuttingDown,
+    }, this.reviewNotes, this.reviewPullRequest);
     this.roundups = new DependencyRoundupRuntime({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), finish: (id, hash) => this.commandFinish(id, hash),
       now: () => this.intake.clock.now(), myWork: () => this.platform.myWork,
@@ -951,6 +959,8 @@ export class ControlPlane extends EventEmitter {
     if (interruptedRoundups.length) this.commit(interruptedRoundups);
     const interruptedPersonas = this.personas.recover();
     if (interruptedPersonas.length) this.commit(interruptedPersonas);
+    const interruptedReviews = this.reviewRuns.recover();
+    if (interruptedReviews.length) this.commit(interruptedReviews);
     this.projectWork.recover();
     const interruptedStages = this.sandboxWorkspaces.recover();
     if (interruptedStages.length) this.commit(interruptedStages);
@@ -5067,13 +5077,11 @@ export class ControlPlane extends EventEmitter {
   }
   private async reviewCommand(command: ReviewCommand, finish: WorkspaceFinish, signal: AbortSignal): Promise<CommandResult> {
     if (command.type === "review.notes.from_pr") return this.reviewPrNotes.build(this.reviewNotes.session(command.sessionId), command.source, finish, signal);
-    if (command.type === "review.run.start" || command.type === "review.run.stop") {
-      throw new MoguriError("review_unavailable", "This service cannot run that review command yet. Nothing was changed.", 409);
-    }
+    if (command.type === "review.run.start" || command.type === "review.run.stop") return this.reviewRuns.execute(command, finish, signal);
     return this.reviewNotes.execute(command, finish, signal);
   }
   private async reviewQuery(query: ReviewQuery, signal: AbortSignal): Promise<ReviewResponse> {
-    if (query.type === "review.run.preview") throw new MoguriError("review_unavailable", "This service cannot preview a review yet. Nothing was read.", 409);
+    if (query.type === "review.run.preview") return this.reviewRuns.preview(query.sessionId, query.target, query.paths, signal);
     return this.reviewNotes.query(query, signal);
   }
   /** Review notes travel as one ordinary prompt: queued for the next turn or, like a composer steer, into the running one. */
@@ -9803,7 +9811,7 @@ export class ControlPlane extends EventEmitter {
     this.platform.sessions.terminals.beginClose();
     this.providerStartupAbort.abort();
     for (const preparation of this.groupPreparations.values()) preparation.abort();
-    this.intake.close(); this.watches.close();
+    this.intake.close(); this.watches.close(); this.reviewRuns.close();
     const commands = this.queuedCommands.close();
     const candidateCleanup = this.candidateCleanup.close();
     const admissions = [...this.nativeAdmissions.values(), ...this.checkpointAdmissions.values()];

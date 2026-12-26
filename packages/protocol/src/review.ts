@@ -428,13 +428,15 @@ export const reviewInputBytes = (input: ReviewInput): ReviewInputBytes => {
 };
 /**
  * Brings a reviewer input inside its bounds and records what that cost. A diff over its bound is refused: the user picks files instead.
- * Files stay whole: those with the largest part of the change come first and the ones that do not fit are named, not cut. A work item
- * or rules over their bound are cut at it, comments last.
+ * Files stay whole: `preferred` ones come first, in that order, then those with the largest part of the change, and the ones that do
+ * not fit are named, not cut. A work item or rules over their bound are cut at it, comments last.
  */
-export function boundReviewInput(input: ReviewInput): { input: ReviewInput; truncation: ReviewTruncation; bytes: ReviewInputBytes } {
+export function boundReviewInput(input: ReviewInput, preferred: readonly string[] = []): { input: ReviewInput; truncation: ReviewTruncation; bytes: ReviewInputBytes } {
   if (bytes(input.diff) > REVIEW_LIMITS.diffBytes) throw new MoguriError("review_diff_limit", "This change is larger than 512 KiB of diff. Pick the files to review; nothing was cut silently.", 409);
   const weight = new Map(parseReviewDiff(input.diff).map((file) => [file.path, file.hunks.reduce((total, hunk) => total + hunk.lines.filter((line) => line.kind !== "context").length, 0)]));
-  const ordered = input.files.map((file, index) => ({ file, index })).sort((a, b) => (weight.get(b.file.path) ?? 0) - (weight.get(a.file.path) ?? 0) || a.index - b.index);
+  const rank = (file: string) => { const at = preferred.indexOf(file); return at < 0 ? preferred.length : at; };
+  const ordered = input.files.map((file, index) => ({ file, index })).sort((a, b) => rank(a.file.path) - rank(b.file.path) ||
+    (weight.get(b.file.path) ?? 0) - (weight.get(a.file.path) ?? 0) || a.index - b.index);
   const files: ReviewInput["files"] = [], omittedFiles: string[] = [];
   let used = 0;
   for (const { file } of ordered) {

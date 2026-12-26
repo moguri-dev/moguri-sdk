@@ -11,9 +11,13 @@ const revision = Type.Integer({ minimum: 0 });
 export const BUDGET_WARNING = "Budgets can interrupt a session mid-task. Usage reporting can lag, and a clean final commit is not guaranteed.";
 export const ModelRoleSchema = Type.Union([
   Type.Literal("solver"), Type.Literal("draft"), Type.Literal("side"), Type.Literal("subagent"), Type.Literal("router"), Type.Literal("critic"),
-  Type.Literal("revision"), Type.Literal("escalation"), Type.Literal("decision"), Type.Literal("steering"), Type.Literal("checkpoint"), Type.Literal("compaction"), Type.Literal("title"), Type.Literal("unknown"),
+  Type.Literal("revision"), Type.Literal("escalation"), Type.Literal("decision"), Type.Literal("steering"), Type.Literal("checkpoint"), Type.Literal("compaction"), Type.Literal("title"),
+  /** Protocol 142 (D126): the independent review agent. Its requests are never part of a chat transcript. */
+  Type.Literal("review"), Type.Literal("unknown"),
 ]);
 export type ModelRole = Static<typeof ModelRoleSchema>;
+/** The roles a chat turn's model calls can have. A review is its own job, so it is never part of a turn's aggregate. */
+export const TURN_MODEL_ROLES: readonly ModelRole[] = ModelRoleSchema.anyOf.map((role) => role.const).filter((role) => role !== "review");
 export const isModelRole = (value: unknown): value is ModelRole => Value.Check(ModelRoleSchema, value);
 const limits = { tokens: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000_000_000 })), usd: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 1_000_000_000 })) };
 export const BudgetLimitSchema = object({ ...limits, basis: Type.Literal("estimate") });

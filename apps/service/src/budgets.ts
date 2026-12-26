@@ -34,6 +34,16 @@ const category = (entries: BudgetEntry[], read: (entry: BudgetEntry) => number |
   return { total: known.length === entries.length ? total : null, known: total, unknown: entries.length - known.length };
 };
 const generative = (entry: BudgetEntry) => !["decision", "steering", "unknown"].includes(entry.role);
+/** A reservation after its request ended: settled with provider-reported usage, otherwise held as unknown. */
+function settledEntry(entry: BudgetEntry, usage: Usage): BudgetEntry {
+  const valid = reportedModelUsage(usage);
+  const reportedTokens = valid ? usage.totalTokens : null, estimatedUsdMicros = valid && entry.rate ? price(entry.rate, usage.totalTokens! - usage.outputTokens!, usage.outputTokens!, usage) : null;
+  return { ...entry, ...usageMetrics(usage), status: valid ? "settled" : "unknown", reportedTokens, estimatedUsdMicros, requestMs: usage.requestMs, outcome: usage.outcome,
+    outputLimitViolation: modelOutputExceeded(entry, usage),
+    diagnostic: valid ? entry.rate && estimatedUsdMicros === null ? "Reported tokens were retained, but their price exceeds safe numeric precision. USD accounting is unknown, never zero." :
+      usage.totalTokens! > (entry.reservedTokens ?? 0) ? "Provider-reported usage exceeded the estimate-based reservation. Actual usage was retained; further admission rechecks the cap." : null :
+      "Provider metering is missing/invalid. The complete reservation remains held, not refunded as zero." };
+}
 const usageMetrics = (usage?: Usage, reportedTokens?: number | null) => {
   const valid = usage !== undefined && reportedModelUsage(usage) && (reportedTokens === undefined || reportedTokens === usage.totalTokens);
   return {
@@ -372,6 +382,15 @@ export class BudgetRuntime {
         limit.usd !== undefined && (usd === null || usd > micros(limit.usd))) throw new MoguriError("budget_exhausted", "The latest cumulative policy is below actual/held usage. Reserved wind-down cannot override a stricter cap; work and its hold were preserved.", 409);
     }
   }
+  /**
+   * Settles a reservation whose request is not a chat step (the review agent): with the provider's usage when it reported one, otherwise
+   * held as unknown. Null when the entry is absent or already settled.
+   */
+  settle(stepId: string, usage: Usage | null, outcome: string, diagnostic: string): EventInput | null {
+    const snapshot = this.host.snapshot(), entry = snapshot.budgetEntries.find((entry) => entry.id === stepId);
+    if (!entry || entry.status !== "reserved") return null;
+    return recorded(usage ? settledEntry(entry, usage) : { ...entry, status: "unknown", outcome, diagnostic }, snapshot.profileId);
+  }
   estimated(usage: Usage): Usage {
     const entry = this.host.snapshot().budgetEntries.find((entry) => entry.id === usage.stepId);
     const cost = entry?.rate && reportedModelUsage(usage) ?
@@ -394,13 +413,7 @@ export class BudgetRuntime {
       if (event.event_type === "model.completed" || event.event_type === "model.late_usage") {
         const usage = event.payload.usage, entry = snapshot.budgetEntries.find((entry) => entry.id === usage.stepId);
         if (!entry) throw new MoguriError("budget_receipt", "This model completion has no owning accounting reservation. No free/duplicate charge was invented.", 409);
-        const valid = reportedModelUsage(usage);
-        const reportedTokens = valid ? usage.totalTokens : null, estimatedUsdMicros = valid && entry.rate ? price(entry.rate, usage.totalTokens! - usage.outputTokens!, usage.outputTokens!, usage) : null;
-        const outputLimitViolation = modelOutputExceeded(entry, usage);
-        updates.set(entry.id, { ...entry, ...usageMetrics(usage), status: valid ? "settled" : "unknown", reportedTokens, estimatedUsdMicros, requestMs: usage.requestMs, outcome: usage.outcome, outputLimitViolation,
-          diagnostic: valid ? entry.rate && estimatedUsdMicros === null ? "Reported tokens were retained, but their price exceeds safe numeric precision. USD accounting is unknown, never zero." :
-            usage.totalTokens! > (entry.reservedTokens ?? 0) ? "Provider-reported usage exceeded the estimate-based reservation. Actual usage was retained; further admission rechecks the cap." : null :
-            "Provider metering is missing/invalid. The complete reservation remains held, not refunded as zero." });
+        updates.set(entry.id, settledEntry(entry, usage));
       }
       if (event.event_type === "turn.finished") for (const entry of snapshot.budgetEntries.filter((entry) => entry.turnId === event.turn_id && entry.status === "reserved")) {
         if (!updates.has(entry.id)) updates.set(entry.id, { ...entry, status: "unknown", outcome: event.payload.outcome, diagnostic: "The turn ended without confirmed provider usage. Its reservation remains held; no replay or refund was inferred." });

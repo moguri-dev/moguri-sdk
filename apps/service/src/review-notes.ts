@@ -21,6 +21,9 @@ export interface ReviewNotesHost {
 }
 type NoteCommand = Extract<ReviewCommand, { type: "review.note.add" | "review.note.edit" | "review.note.resolve" | "review.note.remove" | "review.notes.send" }>;
 const FILE_BYTES = 4 * 1024 * 1024;
+/** A file that is absent, denied, binary or too large: a reason to treat it as not there, unlike any other failure. */
+export const unreadableFile = (error: unknown): boolean => error instanceof MoguriError ||
+  typeof error === "object" && error !== null && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
 export const reviewLines = (text: string): string[] => text.length ? text.replace(/\n$/, "").split("\n").map((line) => line.endsWith("\r") ? line.slice(0, -1) : line) : [];
 const order = (a: ReviewNote, b: ReviewNote) => (a.path === null ? 1 : 0) - (b.path === null ? 1 : 0) || (a.path ?? "").localeCompare(b.path ?? "") || a.line - b.line || a.createdAt.localeCompare(b.createdAt);
 
@@ -63,7 +66,7 @@ export class ReviewNotes {
       await assertFolderAccess(checkout.root, path, false, { denied: checkout.deniedFolders, readOnly: [] });
       return reviewLines((await readProjectFile(checkout.root, path, FILE_BYTES)).text);
     } catch (error) {
-      if (signal.aborted || !(error instanceof MoguriError)) throw error;
+      if (signal.aborted || !unreadableFile(error)) throw error;
       return null;
     }
   }

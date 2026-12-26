@@ -45,3 +45,29 @@ test("failed checks and unresolved review threads of the linked pull request bec
     assert.deepEqual(f.writes(), { issues: 0, pulls: 0 });
   } finally { await f.close(); }
 });
+
+test("a review of the linked pull request reads its patch, files at the head, and the issue with member comments only", async () => {
+  const f = await githubApplicationFixture();
+  const sessionId = f.sessionId, preview = () => f.sdk.query({ type: "review.run.preview", sessionId, target: "pull-request" });
+  try {
+    await assert.rejects(preview, /no linked pull request/);
+    await f.sdk.command({ type: "session.organize", sessionId, expectedRevision: f.session().revision, changes: { prUrl: "https://github.com/generated-owner/fixture/pull/11" } });
+    const head = f.workItem(11)!.head!.sha, bare = await preview();
+    assert.deepEqual(bare.target, { kind: "pull-request", repository: "generated-owner/fixture", number: 11, headSha: head });
+    assert.deepEqual(bare.missing, ["model", "work-item", "repository-rules"], "absent rules files are missing input, not an error");
+    const diff = "diff --git a/generated.ts b/generated.ts\n--- a/generated.ts\n+++ b/generated.ts\n@@ -1 +1 @@\n-old generated line\n+new generated line\n";
+    assert.deepEqual(bare.inputBytes, { diff: Buffer.byteLength(diff), files: Buffer.byteLength("new generated line\ngenerated second line\ngenerated third line\n"), workItem: 0, rules: 0,
+      total: Buffer.byteLength(diff) + 62 });
+    assert.equal(bare.modelId, null); assert.equal(bare.requests, 1);
+    await assert.rejects(() => f.sdk.query({ type: "review.run.preview", sessionId, target: "pull-request", paths: ["absent.ts"] }), /Not part of this pull request: absent\.ts/);
+
+    await f.sdk.command({ type: "session.organize", sessionId, expectedRevision: f.session().revision, changes: { workItemUrl: "https://github.com/generated-owner/fixture/issues/7" } });
+    const linked = await preview(), issue = f.workItem(7)!;
+    assert.deepEqual(linked.missing, ["model", "repository-rules"]);
+    assert.equal(linked.inputBytes.workItem, Buffer.byteLength(`${issue.title}\n${issue.body}\ngenerated-owner\nGenerated member comment: totals must stay exact.`),
+      "a comment by someone outside the repository is not part of the reviewer's input");
+    assert.notEqual(linked.inputDigest, bare.inputDigest);
+    assert.deepEqual(f.writes(), { issues: 0, pulls: 0 }); assert.equal(f.service.controller.snapshot().reviewRuns?.length ?? 0, 0);
+    await assert.rejects(() => f.sdk.command({ type: "review.run.start", sessionId, target: "pull-request", expectedDigest: linked.inputDigest, confirmCost: true }), /Choose the review agent's model first/);
+  } finally { await f.close(); }
+});

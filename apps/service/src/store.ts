@@ -190,6 +190,7 @@ function references(input: EventInput): string[] {
     case "repository.import_recorded": return [input.payload.batch.inputDigest, input.payload.batch.reviewDigest];
     case "chat.title_recorded": return [input.payload.title.inputDigest, input.payload.title.actualInputDigest, input.payload.title.resultDigest].filter((value): value is string => value !== null);
     case "model.request_bound": return [input.payload.inputDigest];
+    case "review.run_started": case "review.run_finished": return [input.payload.run.inputDigest];
     case "model.failure_recorded": return input.payload.failure.requestDigest ? [input.payload.failure.requestDigest] : [];
     case "prompt.schedule_recorded": return input.payload.prompt.attachments.flatMap(attachmentDigests);
     case "slash.command_recorded": return [input.payload.execution.inputDigest, input.payload.execution.resultDigest].filter((value): value is string => value !== null);

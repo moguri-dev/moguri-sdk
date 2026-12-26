@@ -112,6 +112,9 @@ export function validateSettings(settings: UserSettings): void {
   if ([settings.chatTitles?.modelId, settings.decisions.modelId, settings.winddown.modelId, settings.kupo.workflow === "auto" ? settings.kupo.decisionModelId : null].some((modelId) => agentHarnessOf(modelId))) {
     throw new MoguriError("agent_harness_model", "Agent harness models (Claude Agent, Codex Agent) run your installed CLI and cannot serve as a naming, decision or finishing model. Choose a Moguri model.");
   }
+  if (agentHarnessOf(settings.review?.model) || settings.review?.model === KUPO_MODEL_ID) {
+    throw new MoguriError("review_model", "The review agent is one direct request without tools, so an agent harness or Kupo cannot be the reviewer. Choose a hosted or local model.");
+  }
   if (settings.workspace?.worktreesFolder !== undefined && (!isAbsolute(settings.workspace.worktreesFolder) || /[\0\r\n]/.test(settings.workspace.worktreesFolder))) {
     throw new MoguriError("workspace_folder", "Choose an absolute worktrees folder without control characters, or clear it to use ~/.moguri/worktrees.");
   }
