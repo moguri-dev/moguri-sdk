@@ -19,6 +19,8 @@ export interface ArtifactLibraryHost {
   sessionRoot(session: Session): string | null;
 }
 interface ScanState { entries: number; truncated: boolean; files: Map<string, ArtifactFile> }
+/** The session that made a build output last changed at this time, or null when no session did. */
+type Owner = (modified: Date) => string | null;
 
 const within = (root: string, path: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 async function regularFile(path: string) {
@@ -28,7 +30,7 @@ async function regularFile(path: string) {
   });
   return metadata?.isFile() && !metadata.isSymbolicLink() ? metadata : null;
 }
-async function walk(root: string, directory: string, depth: number, sessionId: string | null, state: ScanState, signal: AbortSignal): Promise<void> {
+async function walk(root: string, directory: string, depth: number, owner: Owner, state: ScanState, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   if (state.truncated) return;
   if (depth > ARTIFACT_LIBRARY_LIMITS.depth) { state.truncated = true; return; }
@@ -46,18 +48,18 @@ async function walk(root: string, directory: string, depth: number, sessionId: s
       const bundle = bundles.find(([pattern]) => pattern.test(entry.name));
       if (bundle) {
         if (bundle[1]) {
-          const metadata = await lstat(path);
-          state.files.set(path, { path, relativePath, root, kind: bundle[1], bytes: 0, modifiedAt: metadata.mtime.toISOString(), sessionId, origin: "output" });
+          const metadata = await lstat(path), sessionId = owner(metadata.mtime);
+          if (sessionId) state.files.set(path, { path, relativePath, root, kind: bundle[1], bytes: 0, modifiedAt: metadata.mtime.toISOString(), sessionId, origin: "output" });
         }
         continue;
       }
-      await walk(root, path, depth + 1, sessionId, state, signal);
+      await walk(root, path, depth + 1, owner, state, signal);
       if (state.truncated) return;
     } else if (entry.isFile()) {
       const kind = artifactFileKind(entry.name);
       if (!kind || state.files.has(path)) continue;
-      const metadata = await regularFile(path);
-      if (metadata) state.files.set(path, { path, relativePath, root, kind, bytes: metadata.size, modifiedAt: metadata.mtime.toISOString(), sessionId, origin: "output" });
+      const metadata = await regularFile(path), sessionId = metadata ? owner(metadata.mtime) : null;
+      if (metadata && sessionId) state.files.set(path, { path, relativePath, root, kind, bytes: metadata.size, modifiedAt: metadata.mtime.toISOString(), sessionId, origin: "output" });
     }
   }
 }
@@ -89,8 +91,9 @@ async function outputFolders(root: string, state: ScanState): Promise<string[]> 
   return folders;
 }
 /**
- * Lists metadata (never content) for build outputs in the project checkout and its sessions' managed worktrees, plus files
- * that Local agents wrote with write_file/write_document/edit_document. Each file keeps its linked session when known.
+ * Lists metadata (never content) for what the project's Local sessions made: build outputs in a session's managed worktree, build
+ * outputs in the project checkout that changed while a session working there was active, and files an agent wrote with a write tool.
+ * A file no existing session made is not listed, so a deleted session's files leave the list with it.
  */
 export async function artifactLibrary(host: ArtifactLibraryHost, projectId: string | null, signal: AbortSignal): Promise<ArtifactLibrary> {
   const snapshot = host.snapshot(), project = projectId === null ? null : snapshot.projects.find((value) => value.id === projectId);
@@ -98,17 +101,22 @@ export async function artifactLibrary(host: ArtifactLibraryHost, projectId: stri
   const sessions = snapshot.sessions.filter((session) => session.projectId === projectId && !session.repositories && session.controls.env === "Local")
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const state: ScanState = { entries: 0, truncated: false, files: new Map() }, roots: ArtifactLibraryRoot[] = [];
-  const outputRoots: { path: string; sessionId: string | null }[] = project ? [{ path: project.path, sessionId: null }] : [];
+  // The checkout is shared, so a build output there belongs to the newest session working in it that was active when the file last changed.
+  const inCheckout = sessions.filter((session) => !session.workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const checkoutOwner: Owner = (modified) => { const time = modified.toISOString(); return inCheckout.find((session) => session.createdAt <= time && time <= session.updatedAt)?.id ?? null; };
+  const outputRoots: { path: string; sessionId: string | null; owner: Owner }[] = project && inCheckout.length ? [{ path: project.path, sessionId: null, owner: checkoutOwner }] : [];
+  // A worktree no session uses any more is left out: nothing in it was made by an existing session, and its folder may already be gone.
   for (const workspace of snapshot.managedWorkspaces.filter((value) => value.projectId === projectId && value.status === "ready")) {
-    outputRoots.push({ path: workspace.path, sessionId: sessions.find((session) => session.workspaceId === workspace.id)?.id ?? null });
+    const sessionId = sessions.find((session) => session.workspaceId === workspace.id)?.id;
+    if (sessionId) outputRoots.push({ path: workspace.path, sessionId, owner: () => sessionId });
   }
-  for (const root of outputRoots) {
+  for (const { owner, ...root } of outputRoots) {
     signal.throwIfAborted();
     const metadata = await lstat(root.path).catch(() => null);
     if (!metadata?.isDirectory()) { roots.push({ ...root, status: "missing", diagnostic: "This folder no longer exists. Nothing was listed from it." }); continue; }
     roots.push({ ...root, status: "scanned", diagnostic: null });
     for (const folder of await outputFolders(root.path, state)) {
-      await walk(root.path, folder, 1, root.sessionId, state, signal);
+      await walk(root.path, folder, 1, owner, state, signal);
       if (state.truncated) break;
     }
   }
@@ -122,7 +130,7 @@ export async function artifactLibrary(host: ArtifactLibraryHost, projectId: stri
     if (!root || await realpath(root).catch(() => null) !== root) continue;
     const written = new Set<string>();
     for (const message of session.messages) for (const call of message.toolCalls ?? []) {
-      const input = call.arguments.path;
+      const input = call.arguments.path ?? call.arguments.file_path ?? call.arguments.notebook_path;
       if (!writeTools.has(call.name) || typeof input !== "string" || isAbsolute(input) && !within(root, input)) continue;
       const path = resolve(root, input);
       if (!within(root, path) || path === root || isProtectedProjectPath(relative(root, path))) continue;

@@ -35,8 +35,8 @@ export type ArtifactLibraryResponse = { type: "artifacts.library"; library: Arti
 
 /** Folder names treated as build output when they sit at a root or one level below it (for example apps/desktop/dist). */
 export const ARTIFACT_OUTPUT_DIRECTORIES = ["dist", "out", "build", "release", "releases", "artifacts", "output", "outputs", "target", "publish", "bin", "exports"] as const;
-/** Agent tools whose `path` argument names a file the agent created or rewrote. */
-export const ARTIFACT_WRITE_TOOLS = ["write_file", "write_document", "edit_document"] as const;
+/** Tools that create or rewrite one file: Moguri's own name it in `path`, an agent harness's (Claude Code) in `file_path` or `notebook_path`. */
+export const ARTIFACT_WRITE_TOOLS = ["write_file", "write_document", "edit_document", "Write", "Edit", "MultiEdit", "NotebookEdit"] as const;
 export const ARTIFACT_LIBRARY_LIMITS = { files: 600, agentFiles: 300, entries: 20_000, depth: 6 } as const;
 const kinds: Record<string, ArtifactFileKind> = {};
 for (const [kind, extensions] of [

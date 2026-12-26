@@ -168,13 +168,21 @@ Tools; reading or deleting it changes nothing else.
 
 - **Output folders:** `dist`, `out`, `build`, `release(s)`, `artifacts`,
   `output(s)`, `target`, `publish`, `bin` and `exports` at a root or up to two
-  levels below it, in the project checkout (no linked session) and in every
-  ready managed worktree (linked to the session that owns it). Walks skip hidden
+  levels below it. In a ready managed worktree every such file belongs to the
+  session that uses the worktree. The project checkout is shared, so a file
+  there belongs to the newest session working in the checkout that was active
+  (between its creation and its last update) when the file last changed. A
+  file no existing session made is not listed, and a worktree no session uses
+  is neither scanned nor reported, so a deleted session's files leave the list
+  with it. A missing folder is reported only for a worktree a session still
+  uses. Walks skip hidden
   entries, symlinks, protected paths and dependency/cache folders, list
   `.app` bundles as one installer without descending, and stop at 6 levels,
   20,000 entries or 600 files (`truncated: true`).
 - **Agent-written files:** `path` arguments of `write_file`, `write_document`
-  and `edit_document` in Local single-project or project-free sessions,
+  and `edit_document`, and `file_path` or `notebook_path` of Claude Code's
+  `Write`, `Edit`, `MultiEdit` and `NotebookEdit`, in Local single-project or
+  project-free sessions,
   resolved inside that session's actual root and listed only if the file still
   exists. They keep the writing session.
 - Only installers, archives, images, documents and media are listed; source
@@ -182,7 +190,7 @@ Tools; reading or deleting it changes nothing else.
 
 The desktop combines the library with chat images (message attachments), links
 in user and assistant messages (`messageLinks`) and active retained documents,
-then filters by type and search. Every item links to its chat when known.
+then filters by type and search. Every library file links to its chat.
 **Scope.** The Project picker offers **All projects**, each project and
 **Chats without a project**. It opens on the current chat's or project's scope,
 or on All projects when neither is open. All projects is a desktop view over the
