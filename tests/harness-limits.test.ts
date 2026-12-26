@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { envelope } from "../apps/service/src/controller.ts";
 import { claudeLimit, codexLimit, harnessLimit, LIMIT_RESUME_MARGIN_MS } from "../apps/service/src/harness-limits.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { MoguriSdk, describePlanLimits, executeInterruptedCommand, sessionPlanLimits } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, describePlanLimits, executeInterruptedCommand, limitResetFor, limitResumeRefusal, sessionPlanLimits, type PlanSubscription, type Session } from "../packages/sdk/src/index.ts";
 import { waitFor } from "./fixture.ts";
 import { harnessFixture, type Harness } from "./fixtures/harness.ts";
 import { GeneratedIntakeClock } from "./fixtures/intake-clock.ts";
@@ -145,4 +145,83 @@ test("a pending continuation survives a service restart", { timeout: ciTime(120_
     await waitFor(() => { clock.advanceBy(5000); return session().status === "completed" && !session().interruption; }, 30_000);
     assert.equal((await fixture.prompts()).length, 2);
   } finally { await service?.close(); await fixture.close(); }
+});
+
+test("a chat's own continue-at-reset choice overrides the profile setting both ways", { timeout: ciTime(120_000) }, async () => {
+  const fixture = await limitFixture("claude stream-json"), { clock } = fixture;
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    const resetsAt = clock.now() + 2 * HOUR;
+    await fixture.limited(resetsAt); await sdk.refresh();
+    assert.equal(limitResetFor(fixture.service.controller.snapshot(), fixture.session(), clock.now()), new Date(resetsAt).toISOString());
+    await sdk.sessions.setContinueAtReset(fixture.sessionId, false);
+    assert.equal(fixture.session().interruption?.limit?.automatic, false);
+    const revision = fixture.session().revision;
+    await sdk.sessions.setContinueAtReset(fixture.sessionId, false);
+    assert.equal(fixture.session().revision, revision, "the same choice records nothing");
+    await sdk.refresh();
+    assert.match(await executeInterruptedCommand(sdk, "list"), /usage limit, which resets at/);
+    clock.advanceBy(3 * HOUR); await fixture.quiet(1);
+    assert.equal(fixture.session().interruption?.cause, "limit", "the profile setting is on, but this chat waits for the user");
+
+    assert.match(await executeInterruptedCommand(sdk, "limits ask"), /wait for you/);
+    await sdk.refresh();
+    assert.match(await executeInterruptedCommand(sdk, `at-reset ${fixture.sessionId}`), /continues by itself/);
+    assert.equal(fixture.session().interruption?.limit?.automatic, true);
+    clock.advanceBy(1);
+    await waitFor(() => fixture.session().status === "completed" && !fixture.session().interruption, 20_000);
+    assert.equal((await fixture.prompts()).length, 2, "the profile setting is off, but this chat continued");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("continue-at-reset is refused without a limit or a usable reset, and continueAllAtReset reports what it changed", { timeout: ciTime(120_000) }, async () => {
+  const fixture = await limitFixture("claude stream-json"), { controller } = fixture.service, { clock } = fixture;
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  let service: Awaited<ReturnType<typeof startService>> | undefined;
+  try {
+    await assert.rejects(() => sdk.sessions.setContinueAtReset(fixture.sessionId, true), /not waiting on a usage limit/);
+    assert.deepEqual(await sdk.sessions.continueAllAtReset(), { changed: [], skipped: [] });
+    await fixture.limited(clock.now() + HOUR, " overage"); await sdk.refresh();
+    await assert.rejects(() => sdk.sessions.setContinueAtReset(fixture.sessionId, true), /needs more credit or spend/);
+    assert.equal(fixture.session().interruption?.limit?.automatic, undefined, "a refused choice records nothing");
+    const skipped = await sdk.sessions.continueAllAtReset();
+    assert.deepEqual([skipped.changed, skipped.skipped.map((entry) => entry.sessionId)], [[], [fixture.sessionId]]);
+    assert.match(skipped.skipped[0]!.reason, /needs more credit or spend/);
+    await assert.rejects(() => executeInterruptedCommand(sdk, "at-reset"), /at-reset ID \[off\] or at-reset all/);
+    await assert.rejects(() => executeInterruptedCommand(sdk, "at-reset all off"), /at-reset ID \[off\] or at-reset all/);
+
+    await controller.dispatch(envelope({ type: "session.resume", sessionId: fixture.sessionId }));
+    await fixture.limited(); await sdk.refresh();
+    assert.match(await executeInterruptedCommand(sdk, "at-reset all"), /^1 chat will now continue/);
+    assert.equal(fixture.session().interruption?.limit?.automatic, true);
+    await sdk.refresh();
+    assert.deepEqual(await sdk.sessions.continueAllAtReset(), { changed: [], skipped: [] }, "a chat already on is left out");
+    assert.match(await executeInterruptedCommand(sdk, `at-reset ${fixture.sessionId} off`), /waits for you/);
+    clock.advanceBy(3 * HOUR); await fixture.quiet(2);
+    sdk.disconnect(); await fixture.service.close();
+    service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey, platform: fixture.platform, phone: { port: 0 } });
+    assert.equal(service.controller.snapshot().sessions.find((value) => value.id === fixture.sessionId)?.interruption?.limit?.automatic, false, "the choice survives a restart");
+    clock.advanceBy(HOUR); await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await fixture.prompts()).length, 2);
+  } finally { sdk.disconnect(); await service?.close(); await fixture.close(); }
+});
+
+test("limitResetFor names the latest reset still ahead that blocks the chat's harness", () => {
+  const now = Date.parse("2030-01-01T10:00:00.000Z"), at = (hours: number) => new Date(now + hours * HOUR).toISOString();
+  const window = (id: string, model: string | null, status: "allowed" | "rejected", resetsAt: string | null) => ({ id, model, minutes: 300, status, usedPercent: null, resetsAt, observedAt: at(0) });
+  const plan = (id: PlanSubscription["id"], windows: PlanSubscription["windows"]): PlanSubscription => ({ id, name: "Generated plan", plan: null, source: "generated", windows, refreshable: false, error: null });
+  const chat = (modelId: string | null, limit?: { resetsAt: string | null; resumeAt: string | null }): Pick<Session, "controls" | "interruption"> => ({
+    controls: { env: "Local", modelId, autonomy: "Manual", budget: { kind: "unlimited" } },
+    ...(limit ? { interruption: { cause: "limit", turnId: "generated-turn", queuedItemIds: [], at: at(0), limit: { harness: "claude-agent", ...limit } } } : {}) });
+  const planUsage = [plan("claude-agent", [window("five_hour", null, "rejected", at(2)), window("seven_day", null, "allowed", at(90)), window("seven_day_opus", "Opus", "rejected", at(50)),
+    window("generated-past", null, "rejected", at(-1)), window("generated-unknown", null, "rejected", null)]), plan("codex-agent", [window("codex:primary", null, "rejected", at(70))])];
+  assert.equal(limitResetFor({ planUsage }, chat("claude-agent.sonnet"), now), at(2), "another model's limit and another harness do not block this chat");
+  assert.equal(limitResetFor({ planUsage }, chat("claude-agent.opus"), now), at(50));
+  assert.equal(limitResetFor({ planUsage }, chat("claude-agent.sonnet", { resetsAt: at(5), resumeAt: null }), now), at(5), "the chat's own limit counts too");
+  assert.equal(limitResetFor({ planUsage }, chat("codex-agent.generated"), now), at(70));
+  assert.equal(limitResetFor({}, chat("claude-agent.sonnet", { resetsAt: at(-2), resumeAt: null }), now), null, "a reset already past blocks nothing");
+  for (const modelId of ["generated-hosted-model", null]) assert.equal(limitResetFor({ planUsage }, chat(modelId), now), null);
+  assert.equal(limitResumeRefusal({ harness: "claude-agent", resetsAt: at(1), resumeAt: at(1) }), null);
+  assert.match(limitResumeRefusal({ harness: "claude-agent", resetsAt: null, resumeAt: null })!, /reported no reset time/);
+  assert.match(limitResumeRefusal({ harness: "codex-agent", resetsAt: at(1), resumeAt: null })!, /credit or spend.*already passed.*unconfirmed/);
 });

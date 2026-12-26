@@ -26,6 +26,7 @@ import { AcpAgentSettingsSchema } from "./acp-agent.ts";
 import { HostedAccountCommandSchema, HostedDeviceIdSchema, HostedProviderOptionsSchema, HostedProvidersSettingSchema } from "./hosted-providers.ts";
 import type { ModelSelection } from "./model.ts";
 import { LocalEndpointSchema, ModelPreferencesSchema, ModelPreferenceCommandSchema } from "./providers.ts";
+import { MAX_FAVORITE_MODELS } from "./model-favorites.ts";
 import { InputCommandSchema, InputQuerySchema, type InputResponse } from "./inputs.ts";
 import { ProgressQuerySchema, type ProgressResponse } from "./progress.ts";
 import { GroupReadinessQuerySchema, type GroupReadinessResponse } from "./group-readiness.ts";
@@ -357,6 +358,11 @@ export const SettingsSchema = object({
   /** Protocol 132 (D99). Named session searches the user saved to reuse, such as `project: test state: error`. */
   savedFilters: Type.Optional(Type.Array(object({ id, name: Type.String({ minLength: 1, maxLength: 80 }), query: Type.String({ minLength: 1, maxLength: 2000 }) }), { maxItems: 100 })),
   /**
+   * Protocol 141 (D125). `ModelInfo.id` values the user starred, oldest first. One ID is one provider's offering, so the same model
+   * from two providers is starred separately. A star changes no permission and no model's availability.
+   */
+  favoriteModels: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: MAX_FAVORITE_MODELS, uniqueItems: true })),
+  /**
    * Protocol 132 (D99). How a video attachment reaches a model: frames sampled at `fps` (absent means 5) up to `maxFrames` (absent
    * means 120), and its audio track transcribed separately unless `transcribeAudio` is false.
    */
@@ -421,7 +427,7 @@ const section = Type.Union([
   Type.Literal("decisions"),
   Type.Literal("guidance"), Type.Literal("shortcuts"), Type.Literal("lifecycle"), Type.Literal("integrations"),
   Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("prTour"), Type.Literal("scriptReview"),
-  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("video"),
+  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("favoriteModels"), Type.Literal("video"),
 ]);
 export const PlatformCommandSchema = Type.Union([
   OtlpCommandSchema,

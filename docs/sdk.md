@@ -114,6 +114,8 @@ folder. A session may run `git worktree add` only to those same locations;
 any other target is denied. `settings.workspace.staleWorktreeDays` (default
 14) removes clean agent-made worktrees nothing touched for that long.
 `settings.savedFilters` stores named session searches.
+`settings.favoriteModels` stores starred model IDs (protocol 141, see
+`models.setFavorite`).
 
 `workspaces.reviewCleanup(projectId?)` lists the managed worktrees of one project
 or of all with a `state`: `ready`, `review` (its `reason` names ignored files that
@@ -406,6 +408,8 @@ and inspect its original receipt rather than sending a replacement.
 | `sessions.continueInterrupted(sessionId)` | Release the recorded waiting prompts and, when a turn was running, queue the continue workflow ahead of them. Rechecks policy, Env and model. |
 | `sessions.continueAllInterrupted()` | Continue each interrupted chat; returns `{ sessionId, error }` per chat so one failure doesn't stop the rest. |
 | `sessions.dismissInterruption(sessionId)` | Forget the record without continuing; held prompts stay held. |
+| `sessions.setContinueAtReset(sessionId, on)` | Protocol 141. The chat's own choice to continue when its usage limit resets (`session.limit.continue_at_reset`). It overrides `interactions.continueAfterLimit` both ways. Refused without a limit interruption (`limit_missing`), or when turning it on for a limit with no `resumeAt` (`limit_not_resumable`, with the reason). |
+| `sessions.continueAllAtReset()` | Protocol 141. Turns the choice on for every limited chat that has a `resumeAt`. Returns `{ changed: string[], skipped: { sessionId, reason }[] }`; a chat already on is in neither list. |
 
 `settings.interactions.continueInterrupted` (`ask` or `always`) controls
 whether the service continues interrupted chats automatically after a restart.
@@ -433,6 +437,17 @@ in the service's memory and refreshes with each report.
 such as `5h 42% · week 18%` for a harness chat with an unlimited budget, or null
 to show the budget as before; `describePlanLimits` formats one harness
 ([D92](architecture/decisions.md#d92-continue-after-a-harness-usage-limit-and-phone-chats)).
+
+Protocol 141 adds `interruption.limit.automatic`, the chat's own choice (absent
+follows the setting). `limitContinuesAtReset(limit, profileDefault)` says
+whether a limit continues by itself and `limitResumeRefusal(limit)` why it
+cannot. `limitResetFor(snapshot, session, now?)` returns the latest reset still
+ahead that blocks the chat's harness (ISO time or null), from the chat's own
+limit and the rejected `snapshot.planUsage` windows. Pass it to
+`scheduledPrompts.create` as an `at` timing to start new work when the limit
+resets. `/interrupted at-reset ID [off]` and `/interrupted at-reset all` are the
+slash forms
+([D125](architecture/decisions.md#d125-continue-at-reset-per-chat-starred-models-and-ultracode)).
 
 ### Plan usage (D104, protocol 134)
 
@@ -578,6 +593,10 @@ Protocol 137 (D113) widens the scope in three ways:
   `session.archive`, `session.restore`, `session.delete` and `session.continue`
   (`PHONE_LIFECYCLE_COMMAND_TYPES`) with the fields the computer's own dialogs
   send. `session.delete` needs `confirm: true`; `skipCleanup` is refused.
+- **Interruptions and stars (protocol 141, D125).**
+  `session.interruption.dismiss`, `session.limit.continue_at_reset` and
+  `models.favorite.set` (`PHONE_CHOICE_COMMAND_TYPES`), with only their own
+  fields.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
 - **Versions.** The snapshot a phone reads carries
@@ -676,6 +695,20 @@ SDK, CLI and actual TUI share `/thinking`,
 Thinking levels apply only to fixed models. Default clears only the selected
 override, and rejected/stale changes preserve
 the draft, history and original controls.
+
+Protocol 141 (D125) adds Ultracode for Claude Agent chats. `controls.ultracode`
+(optional boolean) turns on Claude Code's Ultracode setting, where Claude plans
+a workflow of many subagents for each substantive task and so uses more of the
+plan. `ModelInfo.ultracode` is `true` on the models that accept it (every
+Claude Agent alias); show the toggle only there.
+`sessions.ultracode(sessionId, on, expectedRevision?)` saves it through
+`session.configure`, `/ultracode on|off` is the slash form (no argument shows
+the state) and `commands.control(sessionId, "ultracode", "on")` queues it during
+a turn. `true` on any other model is refused (`ultracode_model`), choosing
+another model drops it, and `claudeAgentUltracode(modelId)` answers the same
+question without a snapshot. An installed Claude Code older than
+`ULTRACODE_CLAUDE_CODE_VERSION` (2.1.284) fails the turn with an update notice.
+See [agent harnesses](architecture/agent-harnesses.md#ultracode-protocol-141-d125).
 
 ```ts
 const sdk = await connectMoguri({ autoStart: false });
@@ -2581,7 +2614,7 @@ third-party apps, and `examples/starter` in the package is a runnable one.
 | `routing` | Actual mode/capability/profile readiness, revision-bound policy and original classifier/role/selected-response history. Explicit Single/Compound stays separate. Finite automatic work requires complete selected-boundary holds/finishing; unsupported image/effort/model combinations stay blocked. |
 | `workspaces` | Explicit Local create/discover/inspect/bind/remove/reconcile/wait and session-bound Git/files reads. Owned directory identity is not a process-containment claim. |
 | `terminal` | Exact Local/pinned-SSH PTY open/read/resize/input/close, one independent Local `openGlobal(root)` per profile, disclosed `defaultRoot()`, terminal/owner reconciliation and explicit inspection acknowledgements. Captured env/peer/root survives restart; input/resize bypass durable receipts. |
-| `slash` / `slashCommands` | One browser-safe low-level dispatcher/catalogue. Frontend text uses `commands.submit`, not eager `slash` dispatch. `commands.control(sessionId, name, argument)` queues one session control (`model`, `effort`, `context-window`, `model-settings`, `kupo-mode`, `env`, `autonomy`, `budget`) as its exact single-line slash command without touching the draft, so clients can change controls during a turn. Results are typed session/native-panel/copy/text actions, not client-owned domain state. |
+| `slash` / `slashCommands` | One browser-safe low-level dispatcher/catalogue. Frontend text uses `commands.submit`, not eager `slash` dispatch. `commands.control(sessionId, name, argument)` queues one session control (`model`, `effort`, `ultracode`, `context-window`, `model-settings`, `kupo-mode`, `env`, `autonomy`, `budget`) as its exact single-line slash command without touching the draft, so clients can change controls during a turn. Results are typed session/native-panel/copy/text actions, not client-owned domain state. |
 | `suggestions` | Local scoped preview, exact source digest and explicit generation consent. Analysis uses a normal cancellable/accounted metachat turn. |
 | `metachat` / `configuration` | Explicit settings chat, non-secret exact proposals, review and human risk/base-bound apply/reject. No model application or automatic enablement. |
 | `attention` | Shared Inbox list/read/delete; questions/approvals remain unresolved until an actual answer/decision, and deleting a notification never deletes its session. |
@@ -2984,6 +3017,24 @@ set, plus the synthetic Kupo entry with its actual readiness.
 `models.selectSource(apiModelId, concreteModelId, expectedRevision?)` use the
 current profile settings revision when omitted. Concurrent edits fail rather
 than overwrite another client.
+
+Protocol 141 (D125) adds starred models. `settings.favoriteModels` holds up to
+256 unique `ModelInfo.id` values, oldest first. One ID is one provider's
+offering, so the same model from two providers is starred separately.
+`models.setFavorite(modelId, favorite, expectedRevision?)` sends
+`models.favorite.set`. Starring needs an ID the profile offers now
+(`snapshot.provider.models` or any catalogue offering, also a disabled one);
+unstarring a stale ID always works, and repeating a choice records nothing. A
+star is a display preference: it never changes `permissionRevision`,
+invalidates an approval or makes a model selectable.
+
+`starredModelGroups(models, settings.favoriteModels, providerName?)` returns
+`{ starred, groups }` for a picker. `groups` has one entry per provider in
+first-seen order (`providerId`, `name`, `models`); a starred model is in
+`starred` and stays in its provider group. Every list keeps the order of
+`models`, so pass it a search result to keep the ranking. `providerName`
+receives `(providerId, model)` and labels the group; without it the label is
+the provider ID.
 
 Multiple offerings require one explicit selected source. Disabled models,
 providers and unselected offerings fail raw session selection and every new

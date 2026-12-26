@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeMcpServers, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeFlagSettings, claudeMcpServers, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
 import { ClaudeTurnInput } from "./claude-turn-input.ts";
 import { HarnessSessionServer, runSessionTool, stopSessionTools, type SessionToolCommand } from "./harness-session-server.ts";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -95,7 +95,9 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const input = Promise.withResolvers<void>(), turn = new ClaudeTurnInput(input.resolve);
   async function* prompt() { yield claudeUserMessage(start) as never; await input.promise; }
+  const settings = claudeFlagSettings(start);
   const session = query({ prompt: prompt(), options: {
+    ...(settings ? { settings } : {}),
     pathToClaudeCodeExecutable: start.executable, cwd: start.root, env: start.environment, model: start.model,
     permissionMode: start.readOnly ? "plan" : "default", settingSources: ["user", "project", "local"], disallowedTools: ["AskUserQuestion"],
     includePartialMessages: true, systemPrompt: { type: "preset", preset: "claude_code", append: start.appendSystemPrompt },

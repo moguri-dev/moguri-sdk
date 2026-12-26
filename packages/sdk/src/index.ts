@@ -1,5 +1,5 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
-import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
+import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
@@ -447,6 +447,21 @@ export class MoguriSdk extends TransportClient {
       return results;
     },
     dismissInterruption: (sessionId: string) => this.command({ type: "session.interruption.dismiss", sessionId }),
+    /** Protocol 141 (D125): this chat's own choice to continue by itself when its usage limit resets; it overrides `interactions.continueAfterLimit`. */
+    setContinueAtReset: (sessionId: string, automatic: boolean) => this.command({ type: "session.limit.continue_at_reset", sessionId, automatic }),
+    /** Turns continue-at-reset on for every chat a usage limit stopped. A chat whose limit cannot continue by itself is skipped with the reason; one already on is left out. */
+    continueAllAtReset: async () => {
+      const changed: string[] = [], skipped: { sessionId: string; reason: string }[] = [];
+      for (const session of interruptedSessions(this.getState().snapshot?.sessions ?? [])) {
+        const limit = session.interruption!.limit;
+        if (!limit || limit.automatic === true) continue;
+        const refusal = limitResumeRefusal(limit);
+        if (refusal) { skipped.push({ sessionId: session.id, reason: refusal }); continue; }
+        try { await this.command({ type: "session.limit.continue_at_reset", sessionId: session.id, automatic: true }); changed.push(session.id); }
+        catch (error) { skipped.push({ sessionId: session.id, reason: error instanceof Error ? error.message : "The choice could not be saved." }); }
+      }
+      return { changed, skipped };
+    },
     progress: (sessionId: string) => this.query({ type: "session.progress", sessionId }),
     create: (projectId: string | null = null, title?: string, overrides?: ControlDefaults, workspaceId?: string, workspaceMode?: ProjectSettings["repo"]["workspaceMode"]) =>
       this.command({ type: "session.create", projectId, ...(title !== undefined ? { title } : {}), ...(overrides ? { overrides } : {}), ...(workspaceId ? { workspaceId } : {}), ...(workspaceMode ? { workspaceMode } : {}) }),
@@ -519,6 +534,13 @@ export class MoguriSdk extends TransportClient {
       return this.sessions.configure(sessionId, { ...(keepPreference ? session.controls : controls), modelOptions }, expectedRevision,
         session.controls.modelId === null ? false : rememberModelSelection);
     },
+    /** Protocol 141 (D125): Claude Code's Ultracode setting for a Claude Agent chat (`controls.ultracode`). The service refuses `true` for any other model. */
+    ultracode: (sessionId: string, on: boolean, expectedRevision = this.sessionRevision(sessionId)) => {
+      const session = this.getState().snapshot?.sessions.find((session) => session.id === sessionId);
+      if (!session) throw new ClientError("session_missing", "Choose an existing session.");
+      const { ultracode: _, ...controls } = session.controls;
+      return this.sessions.configure(sessionId, on ? { ...controls, ultracode: true } : controls, expectedRevision);
+    },
     context: (sessionId: string) => this.query({ type: "session.context", sessionId }),
     organize: (sessionId: string, changes: SessionChanges, expectedRevision = this.sessionRevision(sessionId), confirmDetach?: true) =>
       this.command({ type: "session.organize", sessionId, changes, expectedRevision, ...(confirmDetach ? { confirmDetach } : {}) }),
@@ -570,6 +592,9 @@ export class MoguriSdk extends TransportClient {
     },
     setEnabled: (apiModelId: string, enabled: boolean, expectedRevision = this.settingsRevision()) =>
       this.command({ type: "models.model.set", apiModelId, enabled, expectedRevision }),
+    /** Protocol 141 (D125): star or unstar one model ID (one provider's offering) in `settings.favoriteModels`. It changes no permission or availability. */
+    setFavorite: (modelId: string, favorite: boolean, expectedRevision = this.settingsRevision()) =>
+      this.command({ type: "models.favorite.set", modelId, favorite, expectedRevision }),
     selectSource: (apiModelId: string, modelId: string, expectedRevision = this.settingsRevision()) =>
       this.command({ type: "models.source.select", apiModelId, modelId, expectedRevision }),
     setProviderEnabled: async (providerId: string, enabled: boolean, expectedRevision = this.settingsRevision()) => {

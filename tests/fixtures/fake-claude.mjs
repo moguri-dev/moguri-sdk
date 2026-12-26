@@ -10,7 +10,7 @@ import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
 if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")) })}\n`);
-if (args[0] === "--version") { process.stdout.write("2.1.325 (Claude Code)\n"); process.exit(0); }
+if (args[0] === "--version") { process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
 if (args[0] === "auth" && args[1] === "status") {
   const method = process.env.FAKE_CLAUDE_AUTH ?? "api_key";
   process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid", ...(method === "claude.ai" ? { subscriptionType: "max" } : {}) })}\n`);

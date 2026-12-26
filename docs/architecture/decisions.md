@@ -4266,3 +4266,95 @@ list and resuming interrupted work should not need the computer.
 - **Stored data.** Only the `phone_session_lifecycle_schema` marker. A store
   where a phone sent one of these commands cannot be relabelled as older. The
   TUI, phone client and desktop app need a release on protocol 140.
+
+## D125. Continue at reset per chat, starred models and Ultracode
+
+**Decision, 2026-12-26.** Three requests for the 0.37.0 clients share one
+protocol bump (141), so clients need one release, not three.
+
+### A chat's own choice to continue when its limit resets
+
+- **Before.** `settings.interactions.continueAfterLimit` was the only switch
+  (D92): every chat a usage limit stopped continued at `resumeAt`, or none did.
+  A failed turn could not offer the choice for that chat alone.
+- **Now.** `HarnessLimit.automatic` is the chat's own choice; absent follows the
+  setting. `session.limit.continue_at_reset { sessionId, automatic }` records the
+  same interruption again with only that field changed. It is refused when the
+  chat has no limit interruption, and when turning it on for a limit without
+  `resumeAt`; the message says why. SDK: `sessions.setContinueAtReset` and
+  `sessions.continueAllAtReset`.
+- **New work at reset.** `limitResetFor(snapshot, session)` gives the latest
+  reset still ahead that blocks the chat's harness. Clients pass it to the
+  existing `prompt.schedule` `at` timing. A second scheduler would duplicate
+  the scheduled-prompt list, its restart recovery and its cancellation.
+- **Not done.** Limit detection for other harnesses. ACP agents send no
+  `agent.limit`, and GitHub Copilot and ChatGPT failures carry no reset time.
+- **Phone.** `session.interruption.dismiss` and
+  `session.limit.continue_at_reset` join `session.continue` (D124) in the phone
+  scope. They start no work that Continue could not start and change no
+  permission.
+
+### Starred models
+
+- **Before.** The model picker had no favourites. `modelPreferences` holds
+  what a profile may use, so a change there bumps `permissionRevision` and
+  invalidates approvals.
+- **Now.** `settings.favoriteModels` holds up to 256 unique `ModelInfo.id`
+  values beside `savedFilters`, outside `modelPreferences`. `models.favorite.set
+  { modelId, favorite, expectedRevision }` reuses `settings.updated`. Starring
+  needs an ID the profile offers now; unstarring a stale ID always works. No
+  approval is invalidated and `permissionRevision` stays.
+- **Provider division.** A star is one `ModelInfo.id`, which is one provider's
+  offering. `starredModelGroups(models, favorites, providerName?)` returns the
+  starred models and every model under its provider; a starred model is in
+  both.
+- **Not done: selecting one upstream model from two providers at once.** Two
+  enabled providers that offer the same `apiModelId` still form one catalogue
+  entry, selectable only after `models.source.select` picks one source. Making
+  each offering selectable is not a contained change. `selectableModels` feeds
+  `snapshot.provider.models`, which admission, Kupo's pools and default-model
+  fallback all read as "one model per upstream ID". The rule
+  "duplicate upstream IDs require one explicit provider and disabling that
+  source never enables another offering" is tested in
+  `tests/model-availability.test.ts`, and that test would have to change. It
+  needs its own decision: how Kupo counts two sources of one model, which
+  source a disabled one falls back to (today: none), and what the single
+  `sources` choice then means. Models whose IDs differ per provider (a Copilot
+  model and a Claude Agent alias, for example) already show under both.
+- **Phone.** `models.favorite.set` is in the phone scope. It is the only
+  settings write a phone may send, because it changes no permission.
+
+### Ultracode for Claude Agent chats
+
+- **Before.** Moguri passed Claude Code no settings and no effort. A user could
+  turn Ultracode on only in their own Claude settings, for every session.
+- **Now.** `controls.ultracode` is a per-chat control beside `modelOptions`, and
+  `ModelInfo.ultracode` marks the models that accept it (every Claude Agent
+  alias). The start frame carries it and both transports send Claude Code one
+  settings object: `--settings {"ultracode":true}`, or the Agent SDK's
+  `settings` option. `/ultracode on|off`, the queueable `ultracode` control and
+  the phone control key reach it.
+- **Why a setting.** Anthropic documents Ultracode as a Claude Code setting,
+  not an effort level. The prompt keyword does not fire for input that is not
+  typed by a human, and `--effort ultracode` also forces `xhigh`. T3 Code sends
+  the setting too.
+- **Why a control and not a model option.** `ModelOptionsSchema` comes from
+  `@moguri-dev/decision` and harness chats clear their model options. A control
+  is carried by defaults, queued commands and the phone scope already.
+- **Refusals.** `true` on a model without the flag is refused, and choosing
+  another model drops the control. Claude Code below 2.1.284 fails the turn
+  with an update notice; the setting is never dropped silently.
+- **Not done.** Effort stays provider defined for Claude Agent models. Making
+  it selectable means giving them `thinkingLevels`, which Kupo's pools, effort
+  validation and the remembered model selection all read, and passing
+  `--effort` and the SDK's `effort` option.
+- **Cost.** Ultracode runs many subagents per request, so it reaches a plan
+  limit sooner. The help text says so. Moguri cannot cap it: Claude Code owns
+  its model calls (D25).
+
+### Stored data
+
+Only the `limit_reset_stars_ultracode_schema` marker. A store that holds a
+continue-at-reset choice, a starred model, an Ultracode control or default, or
+one of the new phone commands, cannot be relabelled as older. The TUI, phone client and desktop app need a release on
+protocol 141.

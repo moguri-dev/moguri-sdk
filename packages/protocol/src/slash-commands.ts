@@ -186,6 +186,7 @@ export const slashCommands = [
   { name: "models", description: "Choose a model or manage profile availability and its exact provider source", argument: "[catalogue|enable API_ID|disable API_ID|provider PROVIDER_ID enable|disable|source API_ID MODEL_ID]" },
   { name: "thinking", description: "Set this model's supported thinking effort, preserving its context window", argument: "LEVEL|default" },
   { name: "effort", description: "Set thinking effort; same as /thinking", argument: "LEVEL|default" },
+  { name: "ultracode", description: "Show or set Ultracode for a Claude Agent chat: Claude Code plans a workflow of many subagents for each task, which uses more of your plan", argument: "[on|off]" },
   { name: "context-window", description: "Set an exact working token ceiling or its supported min/half/max, preserving effort", argument: "TOKENS|min|half|max" },
   { name: "model-settings", description: "Inspect supported working windows or explicitly set model tuning", argument: "[reset|OPTIONS_JSON]" },
   { name: "model", description: "Explicitly select an available fixed model or Kupo", argument: "[EXACT_MODEL_ID]" },
@@ -227,7 +228,7 @@ export const tuiSlashCommands = [] = [
   { name: "otlp", description: "Review profile-owned metadata export; never sends model data", argument: "status|review INPUT_JSON|apply REVIEW_JSON confirm-reviewed|credential set|remove ENDPOINT NAME" },
   { name: "stainless", description: "Stainless browser status, compatibility check, or open this session's Local preview", argument: "status|check|open [URL]" },
   { name: "automations", description: "List waits, automations and runs, or enable, pause, run, stop or delete one", argument: "[list|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
-  { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask]" },
+  { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask|at-reset ID [off]|at-reset all]" },
 ] as const satisfies readonly { name: string; description: string; argument?: string }[];
 const builtinSlashNames: ReadonlyMap<string, string> = new Map([...tuiSlashCommands, ...slashCommands].flatMap((command) =>
   [command.name, ...("aliases" in command ? command.aliases : [])].map((name) => [name.toLowerCase(), command.name] as const)));
