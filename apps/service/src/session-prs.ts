@@ -18,7 +18,8 @@ interface Host {
 interface Root { projectId: string; workspaceId: string }
 const roots = (session: Session): Root[] => (session.repositories ?? [session]).flatMap(({ projectId, workspaceId }) => projectId && workspaceId ? [{ projectId, workspaceId }] : []);
 const relevant = new Set(["session.created", "session.organized", "session.pr_associated", "session.pr_detected", "session.pr_detached", "turn.finished", "session.workspace_bound", "session.deleted", "session.archived",
-  "session.restored", "workspace.saved", "change_set.saved", "project.configured", "project.relocated", "project.removed", "board.saved", "issue.saved"]);
+  "session.restored", "workspace.saved", "change_set.saved", "project.configured", "project.relocated", "project.removed", "board.saved", "issue.saved",
+  "github.operation_recorded"]);
 export const verifiedMergeAt = (link: PullRequestLink | null | undefined): string | null => link?.state === "merged" && !link.diagnostic ? link.checkedAt : null;
 /**
  * With `interactions.detachMergedPrs` on, the events that take a PR off every session that had it linked before this commit saw it merged (D110).
@@ -60,6 +61,8 @@ export class SessionPrObserver {
   /** Worktree id to the last detection attempt; a finished turn clears its session's, so a PR the agent just opened links at once. */
   private readonly detected = new Map<string, number>();
   private readonly attempted = new Map<string, { sessionId: string; scope: SessionPrScope; at: number; failures: number }>();
+  /** PRs to read at the next scan whatever their last read says: a GitHub write Moguri made in their project has just ended. */
+  private readonly due = new Set<string>();
   private timer?: ReturnType<typeof setInterval>;
   private queued = false;
   private closed = false;
@@ -83,9 +86,16 @@ export class SessionPrObserver {
     for (const event of events ?? []) if (event.event_type === "turn.finished") {
       const session = snapshot.sessions.find((value) => value.id === event.session_id);
       for (const root of session ? roots(session) : []) this.detected.delete(root.workspaceId);
+    } else if (event.event_type === "github.operation_recorded" && event.payload.operation.status !== "running") {
+      // A merge, a push or a review made here changes the PR at once; waiting for the next poll would show the old state for minutes.
+      const { projectId, originSessionId } = event.payload.operation;
+      for (const session of snapshot.sessions) {
+        if (session.id !== originSessionId && session.projectId !== projectId && !session.repositories?.some((value) => value.projectId === projectId)) continue;
+        for (const { scope } of targets(session, snapshot)) { const id = key(session.id, scope.url); this.due.add(id); this.attempted.delete(id); }
+      }
     }
     for (const [id, attempt] of this.attempted) {
-      if (!this.target(snapshot, attempt.sessionId, attempt.scope)) this.attempted.delete(id);
+      if (!this.target(snapshot, attempt.sessionId, attempt.scope)) { this.attempted.delete(id); this.due.delete(id); }
     }
     for (const value of this.active.values()) {
       const target = this.target(snapshot, value.sessionId, value.scope);
@@ -110,9 +120,9 @@ export class SessionPrObserver {
         if (!this.enabled(scope, snapshot)) continue;
         if (primary && snapshot.issues.some((issue) => issue.id === session.workItemId && issue.projectId === session.projectId && issue.pullRequest?.url === scope.url)) continue;
         if (previous && sameSessionPrScope(previous.scope, scope) && (previous.pullRequest.state === "merged" && !previous.pullRequest.diagnostic ||
-          previous.pullRequest.checkedAt && Date.now() - Date.parse(previous.pullRequest.checkedAt) < 120_000)) continue;
+          !this.due.has(id) && previous.pullRequest.checkedAt && Date.now() - Date.parse(previous.pullRequest.checkedAt) < 120_000)) continue;
         const abort = new AbortController(), owned = { sessionId: session.id, scope, abort };
-        this.active.set(id, owned);
+        this.active.set(id, owned); this.due.delete(id);
         const failures = attempted && sameSessionPrScope(attempted.scope, scope) ? attempted.failures : 0;
         this.attempted.set(id, { sessionId: session.id, scope, at: Date.now(), failures });
         void this.read(session, scope, abort.signal).then((ok) => {
@@ -225,7 +235,9 @@ export class SessionPrObserver {
       ok = false;
       const diagnostic = error instanceof MoguriError ? error.message : "The exact linked PR could not be verified. No alternate root or GitHub account was used.";
       console.error(`Session PR observation unavailable for ${scope.url} (${access}):`, error instanceof MoguriError ? `${error.code}: ${error.message}` : "session_pr_read");
-      link = { ...link, checkedAt: new Date().toISOString(), diagnostic };
+      // The last state GitHub reported stays on screen next to the reason it could not be checked again. A stale "ready to merge" does not.
+      const known = this.current(session.id, scope)?.previous, { readyToMerge: _stale, ...last } = known && sameSessionPrScope(known.scope, scope) ? known.pullRequest : link;
+      link = { ...last, checkedAt: new Date().toISOString(), diagnostic };
     }
     const target = cancelled.aborted ? null : this.current(session.id, scope);
     if (!target) return ok;
