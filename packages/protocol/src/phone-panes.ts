@@ -1,3 +1,4 @@
+import { PHONE_EXTERNAL_QUERY_TYPES } from "./external-sessions.ts";
 import { PR_ACTION_KINDS } from "./pr-actions.ts";
 
 /**
@@ -21,7 +22,7 @@ export const PHONE_SESSION_QUERY_TYPES = ["attachment.staged", "routing.options"
  * None needs the `terminals` switch.
  */
 export const PHONE_REVIEW_QUERY_TYPES = ["review.notes", "session.review_diff", "review.run.preview"] as const;
-export const PHONE_QUERY_TYPES = [...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES, ...PHONE_SESSION_QUERY_TYPES, ...PHONE_REVIEW_QUERY_TYPES] as const;
+export const PHONE_QUERY_TYPES = [...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES, ...PHONE_SESSION_QUERY_TYPES, ...PHONE_REVIEW_QUERY_TYPES, ...PHONE_EXTERNAL_QUERY_TYPES] as const;
 export type PhonePaneQueryType = (typeof PHONE_PANE_QUERY_TYPES)[number];
 /** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */
 export const PHONE_ACTIVITY_TOOL = "run_command";

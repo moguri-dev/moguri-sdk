@@ -163,6 +163,27 @@ export const externalSessionEventTypes = ["external.session_observed", "external
   "external.approval_expired", "external.note_queued", "external.note_withdrawn", "external.note_delivered", "external.prompt_sent", "external.stop_sent",
   "external.session_adopted", "external.hooks_recorded", "external.watch_reported"] as const;
 export type ExternalSessionEventType = (typeof externalSessionEventTypes)[number];
+/**
+ * What a paired phone may do with an external session: answer one permission request, queue or withdraw a note, send a prompt to a
+ * background session and stop one. Installing the hook, listing on demand and taking a session over stay on the computer.
+ */
+const PHONE_EXTERNAL_FIELDS = {
+  "external.approval.respond": ["requestId", "allow"],
+  "external.note.queue": ["id", "text"],
+  "external.note.withdraw": ["noteId"],
+  "external.prompt.send": ["id", "text"],
+  "external.stop": ["id"],
+} as const satisfies Record<string, readonly string[]>;
+export const PHONE_EXTERNAL_COMMAND_TYPES = Object.keys(PHONE_EXTERNAL_FIELDS) as (keyof typeof PHONE_EXTERNAL_FIELDS)[];
+/** What a phone may read beyond the snapshot. The hook preview holds the listener's token and is never among them. */
+export const PHONE_EXTERNAL_QUERY_TYPES = ["external.status", "external.activity", "external.transcript"] as const;
+/** Why a phone may not send this external session command, or null when it is in scope or not an external command. */
+export function phoneExternalViolation(command: { type: string } & Record<string, unknown>): string | null {
+  if (!command.type.startsWith("external.")) return null;
+  const fields = (PHONE_EXTERNAL_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
+  if (!fields) return "A paired phone can watch and steer an external session, but installing the hook and taking a session over are done on your computer.";
+  return Object.keys(command).some((key) => key !== "type" && !fields.includes(key)) ? "A paired phone can answer, note, prompt or stop an external session, but cannot add other fields." : null;
+}
 /** One event of the family without its profile; the service adds that when it commits. */
 export type ExternalSessionEvent = { [K in ExternalSessionEventType]: { event_type: K; payload: ExternalSessionEventPayloads[K] } }[ExternalSessionEventType];
 type ExternalEvent = ExternalSessionEvent;
@@ -170,6 +191,8 @@ const externalEventTypes = new Set<string>(externalSessionEventTypes);
 export const isExternalSessionEvent = <T extends { event_type: string }>(event: T): event is T & ExternalEvent => externalEventTypes.has(event.event_type);
 /** Any event of this family, or a settings value that only protocol 143 understands, pins a store to protocol 143 or later. */
 export const hasExternalSessionHistory = (event: { event_type: string; payload?: unknown }): boolean => externalEventTypes.has(event.event_type) ||
+  event.event_type === "application.phone_command_admitted" && typeof event.payload === "object" && event.payload !== null &&
+    (PHONE_EXTERNAL_COMMAND_TYPES as readonly unknown[]).includes((event.payload as { commandType?: unknown }).commandType) ||
   event.event_type === "settings.updated" && typeof event.payload === "object" && event.payload !== null &&
     (event.payload as { settings?: WithExternalSettings }).settings?.externalSessions !== undefined;
 

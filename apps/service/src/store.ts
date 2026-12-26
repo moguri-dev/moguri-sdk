@@ -1458,7 +1458,7 @@ export class EventStore {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
       }
       if (version >= 143) require(externalSessionsSchemaMarker, "External sessions");
-      if (version >= 4 && version < 143 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') LIKE 'external.%' OR json_extract(data,'$.event_type')='settings.updated' ORDER BY seq").iterate(), true, version < 10)
+      if (version >= 4 && version < 143 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') LIKE 'external.%' OR json_extract(data,'$.event_type') IN ('settings.updated','application.phone_command_admitted') ORDER BY seq").iterate(), true, version < 10)
         .some(hasExternalSessionHistory)) {
         throw new Error("External Claude Code sessions cannot become a pre-143 lineage. Original state was preserved.");
       }

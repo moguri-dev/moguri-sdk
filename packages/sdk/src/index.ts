@@ -1,6 +1,7 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
 import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, interruptedSessions, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
+import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import { modelProviderChoices } from "../../protocol/src/providers.ts";
 import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
@@ -52,6 +53,7 @@ export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabe
 export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
+export { executeExternalCommand, externalSummary } from "./external.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
@@ -305,6 +307,46 @@ export class MoguriSdk extends TransportClient {
       const record = this.getState().snapshot?.prAutomation?.find((value) => value.id === recordId);
       if (!record && expectedRevision === undefined) throw new ClientError("pr_automation_missing", "Choose an existing CI retry. Nothing was cancelled.");
       return this.command({ type: "pr_automation.cancel", recordId, expectedRevision: expectedRevision ?? record!.revision });
+    },
+  };
+  /**
+   * Claude Code sessions started outside Moguri (protocol 143, D127). Moguri watches and steers them but never owns them: no budget,
+   * queue, worktree or Moguri approval rule applies. `snapshot.external` holds the sessions, waiting requests and recent actions.
+   */
+  readonly external = {
+    list: () => this.getState().snapshot?.external?.sessions ?? [],
+    get: (id: string) => this.getState().snapshot?.external?.sessions.find((session) => session.id === id) ?? null,
+    /** Permission requests waiting for an answer, of one session or of all. */
+    approvals: (id?: string) => waitingExternalApprovals(this.getState().snapshot ?? {}, id),
+    /** What can be done with a session now, and why not; null when it is not listed. Pass `status` to count a listener that is down. */
+    actions: (id: string, options: { status?: Pick<ExternalStatus, "listener">; phone?: boolean } = {}) => {
+      const snapshot = this.getState().snapshot, session = snapshot?.external?.sessions.find((entry) => entry.id === id);
+      return snapshot && session ? externalSessionActions(session, externalActionContext(snapshot, options)) : null;
+    },
+    /** The watcher, the listener and the hook install as the service sees them. */
+    status: async () => (await this.query({ type: "external.status" })).status,
+    /** Recent activity of one session as bounded summaries, oldest first. */
+    activity: async (id: string, limit?: number) => (await this.query({ type: "external.activity", id, ...(limit ? { limit } : {}) })).activity,
+    /** The end of Claude Code's own transcript, read on demand and never stored by Moguri. */
+    transcript: async (id: string, limit?: number) => { const { entries, truncated } = await this.query({ type: "external.transcript", id, ...(limit ? { limit } : {}) }); return { entries, truncated }; },
+    /** Lists Claude Code's sessions now instead of at the next poll. */
+    refresh: () => this.command({ type: "external.refresh" }),
+    /** Answers one waiting permission request. Refused when it expired, was answered, or Claude Code stopped waiting. */
+    respond: (requestId: string, allow: boolean) => this.command({ type: "external.approval.respond", requestId, allow }),
+    /** Queues a note Claude reads when the session next stops or takes a prompt. The result's `id` is the note's. */
+    note: (id: string, text: string) => this.command({ type: "external.note.queue", id, text }),
+    withdrawNote: (noteId: string) => this.command({ type: "external.note.withdraw", noteId }),
+    /** Continues a Claude Code background session with a new prompt. A terminal session can't take one. */
+    prompt: (id: string, text: string) => this.command({ type: "external.prompt.send", id, text }),
+    /** Stops a Claude Code background session. */
+    stop: (id: string) => this.command({ type: "external.stop", id }),
+    /** Takes an idle session over into a new Moguri chat on the Claude Agent harness. Computer only. The result's `id` is the chat's. */
+    adopt: (id: string, options: { projectId?: string; modelId?: string } = {}) => this.command({ type: "external.adopt", id, ...options }),
+    hooks: {
+      /** The exact change to the user's Claude Code settings as a diff, and the digest that consents to it. */
+      preview: async (action: "install" | "remove") => (await this.query({ type: "external.hooks.preview", action })).preview,
+      install: (expectedDigest: string) => this.command({ type: "external.hooks.install", expectedDigest, acknowledge: true }),
+      remove: (expectedDigest: string) => this.command({ type: "external.hooks.remove", expectedDigest, acknowledge: true }),
     },
   };
   private async prepareHome(id: string): Promise<void> {

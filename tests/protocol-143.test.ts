@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { PROTOCOL_VERSION, defaultSettings, type EventInput } from "../packages/protocol/src/index.ts";
+import { GLOBAL_PROFILE_ID, PROTOCOL_VERSION, defaultSettings, type EventInput } from "../packages/protocol/src/index.ts";
 import { EventStore, externalSessionsSchemaMarker } from "../apps/service/src/store.ts";
 
 const at = "2030-01-01T10:00:00.000Z";
@@ -15,6 +15,8 @@ const lineages: Record<string, EventInput> = {
     source: { listed: true, hooked: false }, projectId: null, startedAt: at, lastSeenAt: at, transcriptPath: null } } },
   "a recorded hook install": { event_type: "external.hooks_recorded", profile_id: "default", payload: { hooks: { installed: true, settingsPath: "/generated/home/.claude/settings.json",
     port: 47_843, tokenDigest: "a".repeat(64), blockDigest: "b".repeat(64), fileDigest: "c".repeat(64), events: ["Stop"], at } } },
+  "a phone's answer to an external permission request": { event_type: "application.phone_command_admitted", profile_id: GLOBAL_PROFILE_ID,
+    payload: { deviceId: "generated-device", profileId: "default", commandId: "generated-command", commandDigest: "generated-digest", commandType: "external.approval.respond" } },
   "the external sessions setting": { event_type: "settings.updated", profile_id: "default", payload: { settings: { ...defaultSettings(), externalSessions: { enabled: true } }, revision: 1, permissionRevision: 0 } },
 };
 
