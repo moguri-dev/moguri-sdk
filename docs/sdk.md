@@ -571,7 +571,8 @@ Protocol 137 (D113) widens the scope in three ways:
   `rememberModelSelection`, `session.autonomy`, `session.yolo` and prompt text
   that is `/yolo`, `/autonomy`, `/approve` or a `/kupo` change
   (`phoneSlashViolation`) stay refused.
-  `modelsForEnv(snapshot.provider.models, env)` lists the selectable models;
+  `modelsForEnv(snapshot.provider.models, env)` lists the selectable models
+  and `searchModels(models, query)` filters them for a picker's search box;
   the reads `routing.options` and `routing.modes` cover a Kupo session.
 - **Archive, restore, delete, continue (protocol 140, D124).**
   `session.archive`, `session.restore`, `session.delete` and `session.continue`
@@ -4113,6 +4114,28 @@ loading before the two file reviews. TUI uses the same commands and
 metadata-only artifact editor. Limits and actual recovery/migration semantics
 are in [the generation contract](architecture/candidate-generations.md).
 No compound kupo, quality calibration, Remote generation or Sandbox is enabled.
+
+### Model search
+
+Every client's model picker filters with the same function, so a query finds
+the same models in the desktop app, the TUI and the phone client:
+
+```ts
+import { searchModels } from "@moguri-dev/sdk";
+
+const shown = searchModels(snapshot.provider.models, "opus copilot");
+const labelled = searchModels(models, query, (model) => providerLabel(model));
+```
+
+A model matches when every query word, in any order and ignoring case and
+accents, appears in its name, model ID, API model ID, provider, source
+(`GitHub Copilot`, a hosted provider's name, `local`, or an agent harness and
+its product such as `Claude Code`) or known AI lab. Results are ranked: a name
+that starts with a word, then a word that starts inside the name, then any
+other part of the name, then the other fields. Equal matches keep the order of
+the list, and a blank query returns the list unchanged. The optional third
+argument adds the label a client shows for the model's provider, such as a
+local endpoint's own name.
 
 ### Model context and thinking
 

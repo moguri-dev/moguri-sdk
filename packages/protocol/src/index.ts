@@ -9,6 +9,7 @@ export * from "./platform.ts";
 export * from "./build-info.ts";
 export * from "./model.ts";
 export * from "./search.ts";
+export * from "./model-search.ts";
 export * from "./pr-actions.ts";
 export * from "./pr-automation.ts";
 export * from "./pr-tour.ts";
