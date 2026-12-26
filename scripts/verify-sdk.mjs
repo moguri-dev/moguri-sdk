@@ -1834,8 +1834,31 @@ try {
           const settings=beta.settings.get();await beta.settings.update({...settings.values,localModels:[...settings.values.localModels,{id:"installed-choice",name:"Generated installed source",enabled:true,baseUrl:generatedModel.baseUrl+"/v1",auth:"none",models:[{id:generatedModel.id,name:"Generated installed duplicate",contextWindow:8192,maxTokens:128,imageInput:false}]}]},settings.revision);
           await beta.models.refresh();
           let group=beta.models.catalogue().models.find(model=>model.apiModelId===generatedModel.id);
-          assert.equal(group.offerings.length,2);assert.equal(group.sourceModelId,null);
+          assert.equal(group.offerings.length,2);
           const local=group.offerings.find(offering=>offering.model.source==="local").model;
+          if(PROTOCOL_VERSION>=141){
+            const selectable=()=>beta.getState().snapshot.provider.models.filter(model=>!model.synthetic).map(model=>model.id);
+            const pinned=()=>beta.getState().snapshot.sessions.find(session=>session.id===betaMetered.id).controls.modelId,previous=pinned();
+            try{
+              assert.equal(group.sourceModelId,generatedModel.id);assert.equal(group.diagnostic,null);
+              assert.equal(selectable().length,4);assert.ok(selectable().includes(local.id)&&selectable().includes(generatedModel.id));
+              await beta.models.selectSource(generatedModel.id,local.id);
+              assert.equal(beta.models.catalogue().models.find(model=>model.apiModelId===generatedModel.id).sourceModelId,local.id);
+              assert.ok(selectable().includes(local.id)&&selectable().includes(generatedModel.id));
+              await beta.slash(betaMetered.id,"/model "+local.id);assert.equal(pinned(),local.id);
+              await beta.models.setProviderEnabled(local.providerId,false);
+              group=beta.models.catalogue().models.find(model=>model.apiModelId===generatedModel.id);
+              assert.equal(group.sourceModelId,generatedModel.id);assert.equal(group.diagnostic,null);
+              assert.ok(selectable().includes(generatedModel.id)&&!selectable().includes(local.id));
+              assert.equal(pinned(),null);
+              await assert.rejects(()=>beta.slash(betaMetered.id,"/model "+local.id),/available|disabled/i);
+              await assert.rejects(()=>beta.models.selectSource(generatedModel.id,local.id),/Enable and refresh/i);
+              await beta.models.selectSource(generatedModel.id,generatedModel.id);
+              assert.equal(generatedRequests.length,before);
+              console.log("Installed protocol-141 SDK reduces 21 models to three, blocks disabled slash selection, offers both providers of one model, keeps the other usable when one provider is disabled and never moves a pinned chat to it, without inference.");
+            }finally{if(previous&&pinned()!==previous)await beta.slash(betaMetered.id,"/model "+previous);}
+          }else{
+          assert.equal(group.sourceModelId,null);
           await beta.models.selectSource(generatedModel.id,local.id);
           assert.ok(beta.getState().snapshot.provider.models.some(model=>model.id===local.id));
           assert.ok(!beta.getState().snapshot.provider.models.some(model=>model.id===generatedModel.id));
@@ -1846,6 +1869,7 @@ try {
           await beta.models.selectSource(generatedModel.id,generatedModel.id);
           assert.equal(generatedRequests.length,before);
           console.log("Installed protocol-70 SDK reduces 21 models to three, blocks disabled slash selection and enforces an exact retained provider source without fallback or inference.");
+          }
         }finally{betaProvider.state.models=savedModels;betaProvider.onChange();await beta.settings.update(savedSettings,beta.settings.get().revision);await beta.models.refresh();}
       }
       ${installedProtocol >= 82 ? `{
