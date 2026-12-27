@@ -410,7 +410,10 @@ class RemoteWorker implements WorkerConnection {
     channel.child.once("exit", (code, signal) => {
       clearTimeout(deadline); this.connectedValue = false;
       for (const value of this.pending.splice(0)) value.callback?.(new Error("Original owned SSH worker ended before its queued message was dispatched."));
-      this.events.emit("exit", code, signal);
+      // The process can exit before its last output is read, and that output holds the peer's final cleanup status.
+      let drained: ReturnType<typeof setTimeout> | undefined;
+      const ended = () => { clearTimeout(drained); channel.child.off("close", ended); this.events.emit("exit", code, signal); };
+      channel.child.once("close", ended); drained = setTimeout(ended, 2000);
     });
     channel.wire.once("close", () => channel.child.stdin.end());
     channel.wire.on("message", (raw) => {

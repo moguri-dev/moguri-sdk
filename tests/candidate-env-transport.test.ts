@@ -14,6 +14,8 @@ import type { BridgeStatus } from "../apps/service/src/remote-protocol.ts";
 import type { CandidateWorkerAction } from "../apps/service/src/candidate-worker-protocol.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { remoteHost } from "./fixtures/windows.ts";
+import type { ChildProcess } from "node:child_process";
+import type { WorkerConnection } from "../apps/service/src/worker-connection.ts";
 
 test("actual pinned rootless SSH worker authenticates candidate create/read/write receipts without a provider or Local fallback", { ...remoteHost, timeout: ciTime(60_000) }, async (t) => {
   const directory = resolve(".test-output", `candidate-transport-${randomUUID()}`);
@@ -38,7 +40,7 @@ test("actual pinned rootless SSH worker authenticates candidate create/read/writ
     launch: (id) => ({ kind: "Remote", execution: { id, sessionId, projectId, turnId: id, target: ssh.target,
       workspace: root, workerDigest: remote.readiness.workerDigest!, configDigest: frameDigest(ssh.target), createdAt: new Date().toISOString(),
       status: "launching", cancellation: "none", cleanup: "pending", diagnostic: null, lastSequence: 0, workerPid: null } }) };
-    let failResultAppend = false;
+    let failResultAppend = false, opened: (connection: WorkerConnection) => void = () => {};
     const transport = new CandidateTransports(store, { events: () => events, binding: async () => binding,
       commit: (inputs: EventInput[]) => {
         if (failResultAppend && inputs.some((event) => event.event_type === "candidate.transport_recorded" && event.payload.transport.resultDigest)) {
@@ -52,6 +54,7 @@ test("actual pinned rootless SSH worker authenticates candidate create/read/writ
         assert.equal(launch.kind, "Remote"); if (launch.kind !== "Remote") throw new Error("Generated wrong actual Env");
         let status: BridgeStatus | undefined;
         const connection = remote.launch(launch.execution, (value) => { status = value; observed(value); }, true);
+        opened(connection);
         const ended = new Promise<boolean>((resolve) => connection.events.once("exit", () => resolve(Boolean(status && ["completed", "stopped", "failed", "partial"].includes(status.status) && status.cleanup === "owned-worker-stopped"))));
         return { connection, clean: () => ended };
       },
@@ -95,5 +98,30 @@ test("actual pinned rootless SSH worker authenticates candidate create/read/writ
       await assert.rejects(() => call({ action: "write", candidateId: record.ownerId, phase: "stage", source: source.source, stage: clean.stage, patch }, "candidate", lostId), { code: "candidate_no_replay" });
       assert.equal(secrets.get(lostId), key); assert.deepEqual(await readFile(join(root, ".git/index")), index);
     });
-  } finally { await remote.close(); store.close(); await ssh.close(); await rm(directory, { recursive: true, force: true }); }
+    // The owned OpenSSH process behind the connection, which only a test may slow down or kill.
+    const sshChild = (connection: WorkerConnection) => (connection as unknown as { channel: { child: ChildProcess } }).channel.child;
+    await t.test("a read completes when the peer's last status is read only after the SSH process exited", async () => {
+      opened = (connection) => connection.events.on("message", (value) => {
+        if ((value as { kind: string }).kind !== "finished") return;
+        const child = sshChild(connection); child.stdout!.pause();
+        child.once("exit", () => setTimeout(() => child.stdout!.resume(), 50));
+      });
+      const operationId = randomUUID();
+      assert.equal((await call({ action: "source", paths: ["fixture.txt"] }, "read", operationId)).type, "source");
+      const record = transport.records().find((record) => record.id === operationId)!;
+      assert.equal(record.status, "completed"); assert.equal(record.cleanupConfirmed, true);
+    });
+    await t.test("shutdown does not wait for a dropped connection, and deletion stays blocked by its unconfirmed record", async () => {
+      opened = (connection) => connection.events.on("message", (value) => {
+        if ((value as { kind: string }).kind === "candidate.complete") sshChild(connection).kill("SIGKILL");
+      });
+      const operationId = randomUUID();
+      await assert.rejects(() => call({ action: "source", paths: ["fixture.txt"] }, "read", operationId));
+      const record = transport.records().find((record) => record.id === operationId)!;
+      assert.equal(record.status, "partial"); assert.equal(record.cleanupConfirmed, false);
+      assert.deepEqual(transport.activeSessionIds(), []);
+      await transport.close();
+      await assert.rejects(() => transport.settleSession(sessionId), { code: "candidate_cleanup_pending" });
+    });
+  } finally { await remote.close(); store.close(); await ssh.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });
