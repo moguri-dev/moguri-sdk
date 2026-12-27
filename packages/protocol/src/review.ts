@@ -6,6 +6,9 @@ import { MoguriError } from "./core.ts";
  * Protocol 142 (D126). Review notes on a diff and the independent review agent. A note is the user's, the reviewer's or a pull request
  * builder's remark on a file and line range of one diff. The reviewer sees only `ReviewInput`: never the session. See
  * docs/architecture/review-agent.md.
+ *
+ * Protocol 146 (D131). A review and its notes belong to a chat (`sessionId`) or, with no chat, to a pull request of a project's repository
+ * (`sessionId: null`, `projectId` and a pull request target).
  */
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
@@ -34,7 +37,9 @@ export const REVIEW_LIMITS = {
   summary: 1200, requirements: 30, findings: 40,
   /** Files one diff may list. */
   files: 1000,
-  /** Ended runs kept in the snapshot. */
+  /** Issues and cards one pull request review reads as its work item. */
+  workItems: 5,
+  /** Ended runs kept in the snapshot: this many of chats and this many of pull requests. */
   recentRuns: 30,
 } as const;
 
@@ -68,15 +73,19 @@ export const ReviewNoteAuthorSchema = Type.Union([
 export type ReviewNoteAuthor = Static<typeof ReviewNoteAuthorSchema>;
 const body = Type.String({ minLength: 1, maxLength: REVIEW_LIMITS.noteBody });
 const requirement = Type.String({ minLength: 1, maxLength: 2000 });
+/** Protocol 146 (D131): `projectId` is set exactly when `sessionId` is null, for a pull request without a chat. */
+const reviewOwner = { sessionId: nullable(id), projectId: Type.Optional(id) };
 export const ReviewNoteSchema = object({
-  id, sessionId: id, target: ReviewTargetSchema,
+  id, ...reviewOwner, target: ReviewTargetSchema,
   /** Null for a note on the work item or the change as a whole: a missing requirement, a failed check. Its lines are then 0. */
   path: nullable(path), side: ReviewSideSchema, line: count, endLine: count,
   /** The note's own lines and up to three on each side, used to find it again after the file changed. Empty text is never re-anchored. */
   anchor: ReviewAnchorSchema, body, author: ReviewNoteAuthorSchema, requirement: nullable(requirement), severity: nullable(ReviewSeveritySchema),
   /** `outdated` means the lines it was written on are gone or ambiguous. It is kept and shown, never dropped. */
   state: Type.Union([Type.Literal("open"), Type.Literal("sent"), Type.Literal("resolved"), Type.Literal("outdated")]),
-  sentMessageId: nullable(id), githubCommentId: nullable(count), createdAt: timestamp, updatedAt: timestamp,
+  sentMessageId: nullable(id),
+  /** Protocol 146 (D131): the chat a pull request's note was sent to. */
+  sentSessionId: Type.Optional(id), githubCommentId: nullable(count), createdAt: timestamp, updatedAt: timestamp,
 });
 export type ReviewNote = Static<typeof ReviewNoteSchema>;
 
@@ -96,6 +105,8 @@ export const ReviewTruncationSchema = object({
   omittedFiles: Type.Array(path, { maxItems: REVIEW_LIMITS.files }),
   /** Original bytes of a part that was cut at its bound, or null when it fit. */
   workItemBytes: nullable(count), rulesBytes: nullable(count),
+  /** Protocol 146 (D131): changed files GitHub shows no text diff for (binary, too large or only renamed). The reviewer did not see their change. */
+  unseenFiles: Type.Optional(Type.Array(path, { maxItems: REVIEW_LIMITS.files })),
 });
 export type ReviewTruncation = Static<typeof ReviewTruncationSchema>;
 export const ReviewInputBytesSchema = object({ diff: count, files: count, workItem: count, rules: count, total: count });
@@ -122,7 +133,7 @@ export const ReviewUsageSchema = object({
 });
 export type ReviewUsage = Static<typeof ReviewUsageSchema>;
 export const ReviewRunSchema = object({
-  id, sessionId: id, target: ReviewTargetSchema,
+  id, ...reviewOwner, target: ReviewTargetSchema,
   /** `stopped` was cancelled by the user; `interrupted` was running when the service stopped. Neither is ever shown as finished. */
   status: Type.Union([Type.Literal("running"), Type.Literal("finished"), Type.Literal("stopped"), Type.Literal("failed"), Type.Literal("interrupted")]),
   modelId: id, providerId: nullable(Type.String({ maxLength: 128 })),
@@ -143,7 +154,7 @@ export interface ReviewEventPayloads {
   "review.note_resolved": { note: ReviewNote };
   "review.note_removed": { noteId: string };
   /** The notes one queued or steered message carried. */
-  "review.notes_sent": { noteIds: string[]; messageId: string };
+  "review.notes_sent": { noteIds: string[]; messageId: string; /** Protocol 146 (D131): the chat, for notes of a pull request. */ sessionId?: string };
   "review.note_outdated": { noteId: string };
   /** The note's lines moved with an edit elsewhere in the file. An outdated note found again is open again. */
   "review.note_moved": { noteId: string; line: number; endLine: number };
@@ -153,6 +164,10 @@ export interface ReviewEventPayloads {
 export const reviewEventTypes = ["review.note_added", "review.note_edited", "review.note_resolved", "review.note_removed", "review.notes_sent",
   "review.note_outdated", "review.note_moved", "review.run_started", "review.run_finished"] as const satisfies readonly (keyof ReviewEventPayloads)[];
 
+const number = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+/** Protocol 146 (D131): a pull request of the project's own GitHub repository, with or without a chat. */
+const pullRequest = { projectId: id, pullRequest: number };
+const picked = Type.Optional(Type.Array(path, { minItems: 1, maxItems: REVIEW_LIMITS.files, uniqueItems: true }));
 const range = { path: nullable(path), side: ReviewSideSchema, line: count, endLine: count };
 export const ReviewCommandSchema = Type.Union([
   /** A local note's anchor is read from the file by the service. A pull request note carries the anchor of its patch (`reviewAnchorFromDiff`). */
@@ -171,10 +186,21 @@ export const ReviewCommandSchema = Type.Union([
   object({ type: Type.Literal("review.run.start"), sessionId: id, target: ReviewTargetKindSchema, expectedDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
     confirmCost: Type.Literal(true), paths: Type.Optional(Type.Array(path, { minItems: 1, maxItems: REVIEW_LIMITS.files, uniqueItems: true })) }),
   object({ type: Type.Literal("review.run.stop"), runId: id }),
+  /** Protocol 146 (D131): the same for a pull request. `expectedHeadSha` is the previewed head; a moved head is refused as `review_head_moved`. */
+  object({ type: Type.Literal("review.run.start"), ...pullRequest, expectedHeadSha: sha, expectedDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+    confirmCost: Type.Literal(true), paths: picked }),
+  object({ type: Type.Literal("review.note.resolve"), ...pullRequest, noteId: id, resolved: Type.Optional(Type.Boolean()) }),
+  object({ type: Type.Literal("review.note.remove"), ...pullRequest, noteId: id }),
+  /** `sessionId` is one of the chats `review.notes` lists in `pullRequest.send`, and `expectedRevision` its queue revision. */
+  object({ type: Type.Literal("review.notes.send"), ...pullRequest, sessionId: id, noteIds: Type.Array(id, { minItems: 1, maxItems: REVIEW_LIMITS.sendNotes, uniqueItems: true }),
+    delivery: Type.Union([Type.Literal("queue"), Type.Literal("steer")]), expectedRevision: count }),
 ]);
 export type ReviewCommand = Static<typeof ReviewCommandSchema>;
 const reviewCommands: readonly string[] = ["review.note.add", "review.note.edit", "review.note.resolve", "review.note.remove", "review.notes.send",
   "review.notes.from_pr", "review.run.start", "review.run.stop"];
+/** The commands on a pull request itself, whatever chats it has. */
+export type ReviewPullRequestCommand = Extract<ReviewCommand, { pullRequest: number }>;
+export const isReviewPullRequestCommand = (command: ReviewCommand): command is ReviewPullRequestCommand => "pullRequest" in command;
 export const isReviewCommand = (value: { type: string }): value is ReviewCommand => reviewCommands.includes(value.type);
 
 export const ReviewQuerySchema = Type.Union([
@@ -184,9 +210,16 @@ export const ReviewQuerySchema = Type.Union([
   object({ type: Type.Literal("session.review_diff"), sessionId: id, paths: Type.Optional(Type.Array(path, { minItems: 1, maxItems: REVIEW_LIMITS.files, uniqueItems: true })) }),
   object({ type: Type.Literal("review.run.preview"), sessionId: id, target: ReviewTargetKindSchema,
     paths: Type.Optional(Type.Array(path, { minItems: 1, maxItems: REVIEW_LIMITS.files, uniqueItems: true })) }),
+  /** Protocol 146 (D131): a pull request's notes and runs, after its head was checked on GitHub, and what can be done with them. */
+  object({ type: Type.Literal("review.notes"), ...pullRequest }),
+  /** The pull request's diff at its current head, the one its notes are anchored on. `paths` picks files when it is over the bound. */
+  object({ type: Type.Literal("review.diff"), ...pullRequest, paths: picked }),
+  object({ type: Type.Literal("review.run.preview"), ...pullRequest, paths: picked }),
 ]);
 export type ReviewQuery = Static<typeof ReviewQuerySchema>;
-export const isReviewQuery = (value: { type: string }): value is ReviewQuery => value.type === "review.notes" || value.type === "session.review_diff" || value.type === "review.run.preview";
+export type ReviewPullRequestQuery = Extract<ReviewQuery, { pullRequest: number }>;
+export const isReviewPullRequestQuery = (query: ReviewQuery): query is ReviewPullRequestQuery => "pullRequest" in query;
+export const isReviewQuery = (value: { type: string }): value is ReviewQuery => value.type === "review.notes" || value.type === "session.review_diff" || value.type === "review.run.preview" || value.type === "review.diff";
 
 export interface ReviewDiffEntry {
   path: string; status: "added" | "modified" | "deleted";
@@ -202,6 +235,22 @@ export interface ReviewDiffResponse {
   /** Empty when the change is over the bound and no files were picked: `overLimit` is then true and `files` lists every size. */
   diff: string; overLimit: boolean;
 }
+/** Protocol 146 (D131). The diff of a pull request at one head. A file GitHub shows no text diff for is `binary`. */
+export interface ReviewPullRequestDiffResponse {
+  type: "review.diff"; target: Extract<ReviewTarget, { kind: "pull-request" }>; files: ReviewDiffEntry[]; totalBytes: number;
+  diff: string; overLimit: boolean;
+}
+/** Protocol 146 (D131). A pull request as last read from GitHub, for a review that belongs to it. */
+export interface ReviewPullRequestState {
+  /** Null values and state `unknown` mean GitHub could not be read; `diagnostic` says why. Retained notes and runs stay readable. */
+  repository: string | null; number: number; state: "open" | "closed" | "merged" | "unknown"; draft: boolean;
+  headSha: string | null; headRef: string | null; baseRef: string | null;
+  /** The head repository when the pull request comes from a fork; `deleted` when that fork is gone. */
+  fork: string | null; diagnostic: string | null;
+  /** The chats its notes can be sent to, the one that owns its branch first. `reason` says why there is none. */
+  send: { sessionIds: string[]; reason: string | null };
+}
+export interface ReviewWorkItem { kind: "issue" | "card"; title: string; url: string | null }
 export interface ReviewPreview {
   type: "review.run.preview"; target: ReviewTarget;
   /** The `review.model` setting, or null while the user has not chosen one. */
@@ -211,25 +260,53 @@ export interface ReviewPreview {
   /** One request, or two when a first request picks which files it needs in full. */
   requests: 1 | 2;
   estimatedTokens: number | null; estimatedUsd: number | null;
+  /** Protocol 146 (D131), for a pull request's own review: its state, the linked work items it is checked against, and the links left out with the reason. */
+  pullRequest?: ReviewPullRequestState; workItems?: ReviewWorkItem[]; skippedWorkItems?: string[];
 }
-export type ReviewResponse = { type: "review.notes"; notes: ReviewNote[]; runs: ReviewRun[] } | ReviewDiffResponse | ReviewPreview;
+export interface ReviewNotesResponse { type: "review.notes"; notes: ReviewNote[]; runs: ReviewRun[]; /** Protocol 146 (D131). */ pullRequest?: ReviewPullRequestState }
+export type ReviewResponse = ReviewNotesResponse | ReviewDiffResponse | ReviewPullRequestDiffResponse | ReviewPreview;
+
+type ReviewOwned = Pick<ReviewNote, "sessionId" | "projectId" | "target">;
+const ownerValid = (value: ReviewOwned) => value.sessionId === null ? value.projectId !== undefined && value.target.kind === "pull-request" : value.projectId === undefined;
+/** Whether a note or run belongs to a pull request itself, not to a chat about it. */
+export const ownedByPullRequest = (value: ReviewOwned, projectId: string, pullRequest: number): boolean =>
+  value.sessionId === null && value.projectId === projectId && value.target.kind === "pull-request" && value.target.number === pullRequest;
+/** Whether an event was recorded by the owner of a note or run: its chat, or its project when it has none. */
+export const reviewEventOwner = (event: { session_id?: string | null; project_id?: string | null }, value: ReviewOwned): boolean =>
+  value.sessionId !== null ? event.session_id === value.sessionId : !event.session_id && event.project_id === value.projectId;
+/** Whether a run or note was made on another head than the pull request has now. */
+export const reviewOutdated = (value: Pick<ReviewNote, "target">, headSha: string | null): boolean =>
+  headSha !== null && value.target.kind === "pull-request" && value.target.headSha !== headSha;
+
+export interface IssueReference { repository: string; number: number }
+/** The issues a pull request's text closes, by GitHub's own keywords (`Fixes #12`, `closes owner/name#12` or an issue URL), outside code. */
+export function closingIssueReferences(text: string, repository: string): IssueReference[] {
+  const plain = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, " "), found = new Map<string, IssueReference>();
+  for (const match of plain.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100})\/issues\/|([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100})?#)([1-9]\d{0,9})\b/gi)) {
+    const reference = { repository: match[1] ?? match[2] ?? repository, number: Number(match[3]) };
+    found.set(`${reference.repository.toLowerCase()}#${reference.number}`, reference);
+  }
+  return [...found.values()];
+}
 
 export function projectReviewNote(note: ReviewNote): ReviewNote {
-  if (!Value.Check(ReviewNoteSchema, note) || note.endLine < note.line || (note.path === null) !== (note.line === 0) || note.path === null && note.endLine !== 0) {
-    throw new MoguriError("review_note_corrupt", "A review note lost its file or line range. State was preserved.", 409);
+  if (!Value.Check(ReviewNoteSchema, note) || !ownerValid(note) || note.endLine < note.line || (note.path === null) !== (note.line === 0) || note.path === null && note.endLine !== 0) {
+    throw new MoguriError("review_note_corrupt", "A review note lost its file, line range or owner. State was preserved.", 409);
   }
   return structuredClone(note);
 }
 export function projectReviewRun(previous: ReviewRun | undefined, run: ReviewRun): ReviewRun {
-  if (!Value.Check(ReviewRunSchema, run) || previous && (previous.status !== "running" || previous.sessionId !== run.sessionId || previous.inputDigest !== run.inputDigest ||
+  if (!Value.Check(ReviewRunSchema, run) || !ownerValid(run) || previous && (previous.status !== "running" || previous.sessionId !== run.sessionId || previous.projectId !== run.projectId || previous.inputDigest !== run.inputDigest ||
     previous.modelId !== run.modelId) || !previous && run.status !== "running") {
     throw new MoguriError("review_run_corrupt", "A review run changed its input, model or ended state. State was preserved.", 409);
   }
   return structuredClone(run);
 }
-/** Running runs and the latest ended ones, newest first. */
+/** Running runs and the latest ended ones, newest first. Runs of chats and of pull requests never push each other out. */
 export function recentReviewRuns(runs: ReviewRun[]): ReviewRun[] {
-  return [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id)).filter((run, index) => index < REVIEW_LIMITS.recentRuns || activeReviewRun(run));
+  const seen = { chat: 0, pullRequest: 0 };
+  return [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
+    .filter((run) => seen[run.sessionId === null ? "pullRequest" : "chat"]++ < REVIEW_LIMITS.recentRuns || activeReviewRun(run));
 }
 
 export interface ReviewDiffLine { kind: "context" | "add" | "delete"; old: number | null; new: number | null; text: string }
@@ -270,6 +347,9 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
   }
   return files.filter((value) => value.path);
 }
+/** One changed file as GitHub lists it, as a `git diff` entry, so one parser reads both. */
+export const reviewFileDiff = (file: string, state: string, patch: string): string =>
+  `diff --git a/${file} b/${file}\n${state === "added" ? "--- /dev/null" : `--- a/${file}`}\n${state === "removed" ? "+++ /dev/null" : `+++ b/${file}`}\n${patch.replace(/\n$/, "")}\n`;
 /** A pull request file's patch as a complete one-file diff, so one parser reads both. */
 export const reviewDiffFromPatch = (file: string, patch: string): string => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n${patch.replace(/\n$/, "")}\n`;
 /** The text of every line a diff shows on one side of a file, by line number. */

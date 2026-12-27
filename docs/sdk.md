@@ -646,7 +646,7 @@ Shapes (`packages/protocol/src/review.ts`):
   line, endLine, side, severity, title, body, requirement, quote }]`.
 - `ReviewRun`: `id`, `sessionId`, `target`, `status` (`running`, `finished`,
   `stopped`, `failed`, `interrupted`), `modelId`, `providerId`, `inputDigest`,
-  `inputBytes`, `truncation { omittedFiles, workItemBytes, rulesBytes }`,
+  `inputBytes`, `truncation { omittedFiles, workItemBytes, rulesBytes, unseenFiles? }`,
   `result`, `findings`, `dropped`, `noteIds`, `usage`, `error`, `startedAt`,
   `finishedAt`.
 
@@ -680,6 +680,29 @@ a prompt line: `list`, `add PATH:LINE[-END] TEXT`, `resolve ID`, `reopen ID`,
 `remove ID`, `send [steer]`, `checks`, `threads`, `run [pr]` (shows the size
 and cost), `run [pr] confirm DIGEST` (starts it) and `stop`. `/review` is
 unchanged: it asks the session's own agent to review and fix.
+
+#### Reviews of a pull request without a chat (D131, protocol 146)
+
+`sdk.review.pullRequest` reviews any open pull request of a project's own
+repository. Nothing of a chat is used and nothing is written to GitHub. Rules
+and refusals: [the contract](architecture/review-agent.md#reviews-of-a-pull-request-without-a-chat-protocol-146).
+
+| Method | Use |
+|---|---|
+| `notes(projectId, number)`, `runs(projectId, number)` | As last received in the snapshot, without a read |
+| `list(projectId, number)` | `{ notes, runs, pullRequest }` after reading the head: outdated notes are marked, and `pullRequest.send` lists the chats notes can go to or the reason there is none |
+| `diff(projectId, number, paths?)` | `target`, `files`, `diff`, `overLimit`, to draw notes with `renderReviewDiff` |
+| `preview(projectId, number, paths?)` | `ReviewPreview` with `pullRequest`, `workItems` and `skippedWorkItems`. Calls no model |
+| `start(projectId, number, preview, paths?)` | Starts it, with the same `paths` as the preview. `review_head_moved` when the pull request got new commits |
+| `resolve(projectId, number, noteId, resolved?)`, `remove(projectId, number, noteId)` | Resolve or reopen, delete |
+| `send(projectId, number, { sessionId?, noteIds?, delivery? })` | Default: every open note to the first chat of `pullRequest.send` |
+
+Stop a run with `sdk.review.stop(runId)`. `ReviewNote.sessionId` and
+`ReviewRun.sessionId` can now be null: such a record has `projectId`, and
+`ownedByPullRequest(value, projectId, number)` finds it. A sent note has
+`sentSessionId`. `reviewPullRequestLine(state)` is a one-line header and
+`reviewOutdated(value, headSha)` compares a note or run with the head.
+`/review-notes` stays about its chat.
 
 ### Phone gateway (protocol 127)
 
@@ -724,7 +747,8 @@ Protocol 137 (D113) widens the scope in three ways:
   only their own fields, and the reads `review.notes`, `session.review_diff`
   and `review.run.preview` (`PHONE_REVIEW_QUERY_TYPES`). Editing or removing a
   note, notes from a pull request and the `review.model` setting stay on the
-  computer.
+  computer. Protocol 146 (D131) allows the same by `projectId` and
+  `pullRequest`, with the read `review.diff`.
 - **Ask Moguri.** `session.create` with `projectId: null` and
   `reference: "moguri"`, the command behind `sessions.askMoguri()`.
 - **Versions.** The snapshot a phone reads carries

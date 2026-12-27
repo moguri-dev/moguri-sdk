@@ -54,7 +54,7 @@ export { formatElapsed, formatGroupTokens, formatGroupUsd, groupMemberStatusLabe
 export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
 export { accountsText, executeAccountsCommand, limitAlternativesText } from "./harness-accounts.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
-export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
+export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewPullRequestLine, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
 export { executeExternalCommand, externalSummary } from "./external.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
