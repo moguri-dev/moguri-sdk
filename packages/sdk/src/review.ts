@@ -27,7 +27,7 @@ export function createReviewApi(sdk: MoguriSdk) {
   return {
     /** The session's notes as last received, without a read. `list` also re-anchors open notes on the current files. */
     notes,
-    /** The session's recent review runs as last received, newest last. */
+    /** The session's recent review runs as last received, newest first. */
     runs,
     run: (runId: string) => snapshot()?.reviewRuns?.find((run) => run.id === runId) ?? null,
     list: (sessionId: string) => sdk.query({ type: "review.notes", sessionId }),
@@ -113,7 +113,7 @@ export function reviewRunLine(run: ReviewRun): string {
 }
 /** A readable list of a session's notes and its last review, shared by the TUI and CLI. A finished review is advice, never an approval. */
 export function reviewNotesSummary(notes: readonly ReviewNote[], runs: readonly ReviewRun[] = []): string {
-  const last = runs.at(-1), resolved = notes.filter((note) => note.state === "resolved").length;
+  const last = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0], resolved = notes.filter((note) => note.state === "resolved").length;
   const shown = notes.filter((note) => note.state !== "resolved").sort((a, b) => Number(a.path === null) - Number(b.path === null) || (a.path ?? "").localeCompare(b.path ?? "") ||
     a.line - b.line || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const lines = shown.map((note) => `${note.id.slice(0, 8)} [${note.state}] ${reviewNoteLocation(note)}${note.severity ? ` ${note.severity}` : ""}: ${firstLine(note.body)}`);

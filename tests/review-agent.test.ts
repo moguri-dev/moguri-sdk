@@ -353,6 +353,8 @@ test("the SDK and /review-notes list, add by path:line, send and run a review af
     assert.match(listed, /\[open\] src\/generated\.ts:3 issue: Generated: unchecked sum/); assert.doesNotMatch(listed, /does not meet this requirement/, "no work item, so no requirement becomes a note");
     assert.match(listed, new RegExp(`Review ${run.id.slice(0, 8)} by .*: 1 finding, 3 dropped for not matching the diff`)); assert.match(listed, /Requirements:\n  met: Totals handle an empty list\n  missing: Counts ignore undefined entries/);
     assert.equal(reviewNotesSummary(sdk.review.notes(sessionId), sdk.review.runs(sessionId)), listed);
+    const earlier = { ...run, id: "earlier-generated-run", startedAt: "2020-01-01T00:00:00.000Z" };
+    for (const runs of [[run, earlier], [earlier, run]]) assert.equal(reviewNotesSummary(sdk.review.notes(sessionId), runs), listed, "the summary shows the newest review in any order");
     await assert.rejects(() => slash("stop"), /No review of this session is running\./);
 
     const before = fixture.requests.length;
