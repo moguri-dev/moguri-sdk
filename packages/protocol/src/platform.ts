@@ -139,6 +139,7 @@ export * from "./extensions.ts";
 import { GithubCommandSchema, GithubQuerySchema, type GithubResponse, type GithubSnapshot } from "./github-workflows.ts";
 import { MyWorkCommandSchema, MyWorkQuerySchema, type MyWorkResponse, type MyWorkSnapshot } from "./my-work.ts";
 import { RoundupCommandSchema, RoundupQuerySchema, type RoundupResponse } from "./dependency-roundups.ts";
+import { ReviewQuerySchema, type ReviewResponse } from "./review.ts";
 export * from "./my-work.ts";
 import { LinearCommandSchema, LinearQuerySchema, type LinearResponse, type LinearSnapshot } from "./linear-workflows.ts";
 export * from "./github-workflows.ts";
@@ -326,6 +327,8 @@ export const SettingsSchema = object({
   prAutomation: Type.Optional(PrAutomationSettingsSchema),
   /** Protocol 118 (D64). The user's guided PR tour prompt for every repository without its own override. Absent means the default prompt. */
   prTour: Type.Optional(object({ prompt: Type.String({ maxLength: 8000 }) })),
+  /** Protocol 142 (D126). The model the review agent runs on. Absent or null means none was chosen, so a review asks first. Agent harnesses and Kupo are refused. */
+  review: Type.Optional(object({ model: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]) })),
   /**
    * Protocol 112. `acceptScannerRisk` lets an agent's own "safe" script assessment stand even when deterministic download/exec indicators
    * matched. Absent or false means only the actual user's force (or explicit approval) can run such a script.
@@ -427,7 +430,7 @@ const section = Type.Union([
   Type.Literal("decisions"),
   Type.Literal("guidance"), Type.Literal("shortcuts"), Type.Literal("lifecycle"), Type.Literal("integrations"),
   Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("prTour"), Type.Literal("scriptReview"),
-  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("favoriteModels"), Type.Literal("video"),
+  Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("favoriteModels"), Type.Literal("video"), Type.Literal("review"),
 ]);
 export const PlatformCommandSchema = Type.Union([
   OtlpCommandSchema,
@@ -570,6 +573,7 @@ export const QuerySchema = Type.Union([
   GithubQuerySchema,
   MyWorkQuerySchema,
   RoundupQuerySchema,
+  ReviewQuerySchema,
   LinearQuerySchema,
   ExtensionQuerySchema,
   KnowledgeQuerySchema,
@@ -688,6 +692,9 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   personas: import("./personas.ts").Persona[];
   /** Recent persona runs (every active run included), also after their persona is deleted. */
   personaRuns: import("./personas.ts").PersonaRun[];
+  /** Protocol 142 (D126): review notes of live sessions, and their review runs (running ones and the latest ended ones). */
+  reviewNotes?: import("./review.ts").ReviewNote[];
+  reviewRuns?: import("./review.ts").ReviewRun[];
   modelFailures: import("./model-recovery.ts").ModelFailure[];
   modelRecoveryCycle: import("./model-recovery.ts").RecoveryCycle | null;
   coordinationLinks: CoordinationLink[];
@@ -744,7 +751,7 @@ export interface VoiceStatus {
   transcribeReady?: boolean;
 }
 export type SandboxStatus = SandboxReadiness;
-export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedCommandResponse | MyWorkResponse | RoundupResponse
+export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedCommandResponse | MyWorkResponse | RoundupResponse | ReviewResponse
   | CandidateWorkspaceResponse
   | RepositoryImportResponse
   | WorkspaceFolderResponse

@@ -7,7 +7,7 @@ import * as vec from "sqlite-vec";
 import { Value } from "typebox/value";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../../packages/protocol/src/milestone-models.ts";
 import { hasGithubPrCiHistory } from "../../../packages/protocol/src/github-workflows.ts";
-import { PHONE_CHOICE_COMMAND_TYPES, PHONE_LIFECYCLE_COMMAND_TYPES } from "../../../packages/protocol/src/phone-gateway.ts";
+import { PHONE_CHOICE_COMMAND_TYPES, PHONE_LIFECYCLE_COMMAND_TYPES, PHONE_REVIEW_COMMAND_TYPES } from "../../../packages/protocol/src/phone-gateway.ts";
 import { hasMyWorkHistory } from "../../../packages/protocol/src/my-work.ts";
 import { hasBackgroundServiceHistory, PHONE_SESSION_COMMAND_TYPES } from "../../../packages/protocol/src/application.ts";
 import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } from "../../../packages/protocol/src/script-reviews.ts";
@@ -106,6 +106,8 @@ export const singleEventPayloadSchemaMarker = "single_event_payload_schema";
 export const inboxTriageSchemaMarker = "inbox_triage_schema";
 /** Protocol 140 marker (D124): a paired phone may archive, restore, delete and continue a session. */
 export const phoneSessionLifecycleSchemaMarker = "phone_session_lifecycle_schema";
+/** Protocol 142 marker (D126): review notes and the review agent. */
+export const reviewNotesSchemaMarker = "review_notes_schema";
 /** Protocol 141 marker (D125): a chat's own continue-at-reset choice, starred models and Ultracode for Claude Agent chats. */
 export const resetStarsUltracodeSchemaMarker = "limit_reset_stars_ultracode_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
@@ -190,6 +192,7 @@ function references(input: EventInput): string[] {
     case "repository.import_recorded": return [input.payload.batch.inputDigest, input.payload.batch.reviewDigest];
     case "chat.title_recorded": return [input.payload.title.inputDigest, input.payload.title.actualInputDigest, input.payload.title.resultDigest].filter((value): value is string => value !== null);
     case "model.request_bound": return [input.payload.inputDigest];
+    case "review.run_started": case "review.run_finished": return [input.payload.run.inputDigest];
     case "model.failure_recorded": return input.payload.failure.requestDigest ? [input.payload.failure.requestDigest] : [];
     case "prompt.schedule_recorded": return input.payload.prompt.attachments.flatMap(attachmentDigests);
     case "slash.command_recorded": return [input.payload.execution.inputDigest, input.payload.execution.resultDigest].filter((value): value is string => value !== null);
@@ -1027,6 +1030,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=141; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 142 (D126) only adds events, commands and an optional setting; no stored row changes.
+      if (version < 142) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(reviewNotesSchemaMarker);
+          this.db.exec("PRAGMA user_version=142; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1434,6 +1445,14 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 142) require(reviewNotesSchemaMarker, "Review notes");
+      if (version >= 4 && version < 142 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') LIKE 'review.%' LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','settings.updated','budget.recorded') ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_REVIEW_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
+            event.event_type === "settings.updated" && event.payload.settings.review !== undefined ||
+            event.event_type === "budget.recorded" && event.payload.entry.role === "review"))) {
+        throw new Error("Review notes, review runs, a review model or review commands a phone sent cannot become a pre-142 lineage. Original state was preserved.");
       }
       if (version >= 141) require(resetStarsUltracodeSchemaMarker, "Limit reset, starred model and Ultracode");
       if (version >= 4 && version < 141 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','session.interruption_recorded','settings.updated','session.created','session.configured','project.configured','global.controls_changed') ORDER BY seq").iterate(), true, version < 10)

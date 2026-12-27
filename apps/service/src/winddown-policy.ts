@@ -1,6 +1,6 @@
 import type { Message } from "@earendil-works/pi-ai";
 import {
-  KUPO_MODEL_ID, modelContextWindows, ModelRoleSchema, MoguriError, parse, WinddownMetadataSchema, WinddownSettingsSchema,
+  KUPO_MODEL_ID, modelContextWindows, MoguriError, parse, TURN_MODEL_ROLES, WinddownMetadataSchema, WinddownSettingsSchema,
   type Controls, type ModelInfo, type WinddownMetadata,
 } from "../../../packages/protocol/src/index.ts";
 import { estimateModelContext, validateContextSize } from "./model-controls.ts";
@@ -23,7 +23,7 @@ export function winddownCapability(value: unknown, models: ModelInfo[], env: Con
   const maximum = Number.MAX_SAFE_INTEGER;
   const boundary = env === "Local" ? { version: 1 as const, env } : { version: 2 as const, env };
   const worst: WinddownMetadata = { ...boundary, turnId: "x".repeat(128), purpose: "budget-wind-down", taskDigest: "0".repeat(64),
-    calls: maximum, callSetDigest: "0".repeat(64), byRole: ModelRoleSchema.anyOf.map((role) => ({ role: role.const, calls: maximum, knownTokens: maximum, unknownCalls: maximum })),
+    calls: maximum, callSetDigest: "0".repeat(64), byRole: TURN_MODEL_ROLES.map((role) => ({ role, calls: maximum, knownTokens: maximum, unknownCalls: maximum })),
     basis: "canonical-aggregate-only-no-history-or-code" };
   const context = winddownContext(worst); validateContextSize(context);
   const inputBound = estimateModelContext({ systemPrompt: WINDDOWN_PROMPT, messages: context, tools: [] }), window = modelContextWindows(model).values[0] ?? 0;

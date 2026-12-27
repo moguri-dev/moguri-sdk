@@ -443,6 +443,8 @@ export const GithubItemSchema = object({
   headBranch: Type.Optional(Type.Union([Type.Literal("exists"), Type.Literal("deleted"), Type.Literal("unknown")])),
   nodeId: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   path: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })), line: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Protocol 142 (D126). A comment author's relation to the repository as GitHub reports it (OWNER, MEMBER, COLLABORATOR, ...). */
+  authorAssociation: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
   additions: Type.Optional(count), deletions: Type.Optional(count), patch: Type.Optional(nullableText(512 * 1024)),
   steps: Type.Optional(Type.Array(object({ name: Type.String({ maxLength: 2048 }), status: Type.String({ maxLength: 100 }), conclusion: nullableText(100) }), { maxItems: 1000 })),
   readyToMerge: Type.Optional(Type.Boolean()), mergeState: Type.Optional(nullableText(100)),

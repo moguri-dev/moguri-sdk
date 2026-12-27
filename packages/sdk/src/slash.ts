@@ -21,6 +21,7 @@ import { myWorkSlash } from "./my-work-slash.ts";
 import { roundupsSlash } from "./roundups.ts";
 import { personasSlash } from "./personas.ts";
 import { clockSlash, timerSlash, waitsSlash } from "./watches.ts";
+import { reviewNotesSlash } from "./review.ts";
 import { groupSlash } from "./session-groups.ts";
 import { phoneSlash } from "./phone.ts";
 import { checkpointSlash } from "./checkpoint-slash.ts";
@@ -290,6 +291,7 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "roundups": return roundupsSlash(sdk, command.argument, client);
     case "personas": return personasSlash(sdk, command.argument);
     case "waits": return waitsSlash(sdk, session.id, command.argument);
+    case "review-notes": return reviewNotesSlash(sdk, session.id, command.argument);
     case "timer": return timerSlash(sdk, session.id, command.argument);
     case "clock": return clockSlash(sdk, command.argument);
     case "group": return groupSlash(sdk, session.groupId, command.argument);

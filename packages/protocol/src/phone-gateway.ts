@@ -62,6 +62,19 @@ const PHONE_CHOICE_FIELDS = {
 export const PHONE_CHOICE_COMMAND_TYPES = Object.keys(PHONE_CHOICE_FIELDS) as (keyof typeof PHONE_CHOICE_FIELDS)[];
 
 /**
+ * Protocol 142 (D126): review notes and the review agent. A phone adds, resolves and sends notes and starts or stops a review, each a
+ * choice the user makes in that session. Editing or removing a note and building notes from a pull request stay on the computer.
+ */
+const PHONE_REVIEW_FIELDS = {
+  "review.note.add": ["sessionId", "target", "path", "side", "line", "endLine", "body", "severity", "requirement", "anchor"],
+  "review.note.resolve": ["sessionId", "noteId", "resolved"],
+  "review.notes.send": ["sessionId", "noteIds", "delivery", "expectedRevision"],
+  "review.run.start": ["sessionId", "target", "expectedDigest", "confirmCost", "paths"],
+  "review.run.stop": ["runId"],
+} as const satisfies Record<string, readonly string[]>;
+export const PHONE_REVIEW_COMMAND_TYPES = Object.keys(PHONE_REVIEW_FIELDS) as (keyof typeof PHONE_REVIEW_FIELDS)[];
+
+/**
  * Commands a paired phone may send, matching the mobile client's `src/gateway/scope.ts`. The gateway refuses every other command,
  * `approval.respond` with `remember`, `queue.add` with `client`, prompt text `phoneSlashViolation` refuses, and `session.create`
  * with anything beyond `projectId`, the `overrides` of `phoneOverridesViolation` and, for a free chat, `reference: "moguri"`
@@ -73,6 +86,7 @@ export const PHONE_COMMAND_TYPES = [
   "terminal.open", "terminal.close",
   ...PHONE_LIFECYCLE_COMMAND_TYPES,
   ...PHONE_CHOICE_COMMAND_TYPES,
+  ...PHONE_REVIEW_COMMAND_TYPES,
   ...PHONE_SESSION_COMMAND_TYPES,
   ...PHONE_PANE_COMMAND_TYPES,
 ] as const;
@@ -143,6 +157,11 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   const choice = (PHONE_CHOICE_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
   if (choice && Object.keys(command).some((key) => key !== "type" && !choice.includes(key))) {
     return "A paired phone can dismiss an interruption, choose whether a chat continues when its limit resets and star a model, but cannot add other fields.";
+  }
+  const review = (PHONE_REVIEW_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
+  if (review) {
+    if (Object.keys(command).some((key) => key !== "type" && !review.includes(key))) return "A paired phone can add, resolve and send review notes and start or stop a review, but cannot add other fields.";
+    if (command.type === "review.run.start" && command.confirmCost !== true) return "A paired phone starts a review only after you confirm its cost.";
   }
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
   return phonePaneCommandViolation(command);

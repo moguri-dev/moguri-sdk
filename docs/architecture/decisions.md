@@ -4392,3 +4392,66 @@ Only the `limit_reset_stars_ultracode_schema` marker. A store that holds a
 continue-at-reset choice, a starred model, an Ultracode control or default, or
 one of the new phone commands, cannot be relabelled as older. The TUI, phone client and desktop app need a release on
 protocol 141.
+
+## D126. Review notes and the independent review agent
+
+**Decision, 2026-12-26.** Moguri keeps review notes on the lines of a
+session's change and can run a reviewer that never sees the session. Design:
+[review-agent.md](review-agent.md). Protocol 142.
+
+### Review notes
+
+- A `ReviewNote` belongs to one session and one target (the local diff from
+  the merge base to the working tree, or the linked pull request at a head).
+  It is anchored to a file, a line range and the text of those lines.
+- A note whose lines moved follows them (`review.note_moved`). A note whose
+  lines are gone is kept and marked `outdated`, never dropped.
+- Notes reach the agent only through `review.notes.send`: one prompt through
+  the session's normal send and queue path. Nothing sends a note by itself.
+- `review.notes.from_pr` builds notes from the failed checks and the
+  unresolved review threads of the linked pull request. It only reads GitHub.
+  Their text is marked as not written by the user when sent.
+
+### The review agent
+
+- A review is one direct model request without tools, built by the pure
+  function `buildReviewRequest(ReviewInput)`. `ReviewInput` holds the diff
+  (512 KiB), the changed files (256 KiB), the work item with member comments
+  (64 KiB) and the repository's rules (32 KiB). The function takes nothing
+  else, so no chat, tool output, plan, note, memory or other session can
+  reach the reviewer. The system prompt is fixed and holds no platform prompt,
+  persona, instruction or skill.
+- Over a bound the input is cut by rule and the cut is recorded on the run: a
+  diff over its bound is refused so the user picks files; files stay whole and
+  the ones that do not fit are named, after a first request lets the reviewer
+  pick which it needs; a work item or rules over their bound are cut at it.
+- The `review.model` setting names the reviewer. It has no default, and an
+  agent harness or Kupo is refused. A missing or unavailable model is an
+  error; no other model is used.
+- No review starts by itself. `review.run.start` needs `confirmCost: true` and
+  the `expectedDigest` of a `review.run.preview`, so the user sees the size
+  and the estimated cost of exactly what is sent.
+- The answer must be one JSON object that passes the `ReviewResult` schema. A
+  malformed answer fails the run with the reason and nothing is stored as
+  findings. A finding whose path, lines or quote do not match the diff is
+  dropped and counted. The rest become notes; they are advice, never an
+  approval.
+- A run is counted against the session's budget (role `review`) and is refused
+  before any model call when the budget does not cover it. It records its
+  model, token use and the digest of its retained input. It can be stopped.
+  After a restart a running review is recorded as `interrupted` with its
+  reservation held; it is never resumed or replayed.
+
+### Phone
+
+A paired phone reads notes, runs and the diff, adds, resolves and sends notes,
+and starts or stops a review. Editing or removing a note, notes from a pull
+request and `review.model` stay on the computer.
+
+### Stored data
+
+Only the `review_notes_schema` marker. A store that holds a review note, a
+review run, a review model or one of the new phone commands cannot be
+relabelled as older. The TUI, phone client and desktop app need a release on
+protocol 142.
+

@@ -1,9 +1,12 @@
 # Review notes and the independent review agent
 
-**Status: design accepted on 2026-12-26, not implemented yet.** Tracks
-[moguri-dev/moguri#127](https://github.com/moguri-dev/moguri/issues/127). Its
-decision is recorded in `decisions.md` with the first phase that ships. Nothing
-here changes current behavior.
+**Status: phases 1 to 3 are built in the SDK and service on protocol 142
+([D126](decisions.md#d126-review-notes-and-the-independent-review-agent)):
+notes, pull request builders, the review agent, the phone scope, the SDK
+methods and `/review-notes`. The desktop, TUI and phone screens and phase 4
+are not built.** Tracks
+[moguri-dev/moguri#127](https://github.com/moguri-dev/moguri/issues/127).
+"As built" at the end lists where the code differs from this design.
 
 Two parts that ship in this order:
 
@@ -304,3 +307,32 @@ Generated repositories, fake model replies and a fake GitHub only.
 3. Work item comments are included only from members of the repository.
 4. Findings that do not match the diff are dropped and counted, not shown.
 5. No automatic review in the first release.
+
+## As built (protocol 142)
+
+Where the code differs from the text above, the code is what clients get:
+
+- **Events carry whole records.** `review.note_added`, `review.note_edited`
+  and `review.note_resolved` carry `{ note }`; `review.run_started` and
+  `review.run_finished` carry `{ run }` (a `ReviewRun`). There is one more
+  event, `review.note_moved { noteId, line, endLine }`, for a note whose lines
+  moved; `review.note_outdated` marks one whose lines are gone.
+- **Note authors** also include `pull-request-check` and
+  `pull-request-thread`, so text that came from GitHub is always told apart
+  from the user's and is sent as untrusted.
+- **A note without a file** has `path: null` and line 0: a missed requirement
+  and a failed check.
+- **The preview is a read** (`review.run.preview` is a query), so it never
+  writes an event.
+- **No `model.*` events for a review.** They would put the request in the
+  chat transcript. The request is counted by budget entries with role
+  `review` whose turn ID is the run's ID, and the run records its own usage.
+- **Local sessions only.** A review reads the checkout or GitHub from a Local
+  project session; Remote and Sandbox sessions are refused (`review_env`).
+- **Check notes** quote the check's annotations and failed step names, not a
+  log tail. **Thread notes** carry the thread's last comment.
+- **A local work item** (a board card) has no comments. A GitHub issue gives
+  its body and the comments of owners, members and collaborators.
+- **`review.note.post` is not built.**
+- **A run started with no work item** makes no requirement notes, whatever the
+  reviewer answers.

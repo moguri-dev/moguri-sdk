@@ -30,6 +30,10 @@ import { agentConfigHome, mainInstructionContext } from "./project-policy.ts";
 import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
 import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { SessionWatchRuntime } from "./session-watches.ts";
+import { ReviewNotes } from "./review-notes.ts";
+import { ReviewPrNotes, ReviewPullRequest } from "./review-pr-notes.ts";
+import { ReviewRuns } from "./review-runs.ts";
+import { isReviewCommand, type ReviewCommand, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { systemTimeZone } from "./system-time-zone.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
@@ -346,6 +350,10 @@ export class ControlPlane extends EventEmitter {
   readonly projectWork: ProjectWorkRuntime;
   private readonly groupPrs: GroupPullRequests;
   private readonly watches: SessionWatchRuntime;
+  private readonly reviewNotes: ReviewNotes;
+  private readonly reviewPullRequest: ReviewPullRequest;
+  private readonly reviewPrNotes: ReviewPrNotes;
+  private readonly reviewRuns: ReviewRuns;
   private readonly automations: AutomationRuntime;
   private readonly roundups: DependencyRoundupRuntime;
   private readonly personas: PersonaRuntime;
@@ -554,6 +562,7 @@ export class ControlPlane extends EventEmitter {
       toolingQuery: (query) => this.toolingQuery(query),
       kanbanQuery: (query) => this.projectWork.query(query),
       roundupQuery: (query) => this.roundups.query(query),
+      reviewQuery: (query, signal) => this.reviewQuery(query, signal),
       lifecycleFollowUp: (sessionId, facts, extra) => this.lifecycleFollowUp(sessionId, facts, extra),
       kanbanCommand: (command, finish) => this.projectWork.execute(command, finish),
       coordinationQuery: (query) => this.coordination.query(query),
@@ -723,6 +732,19 @@ export class ControlPlane extends EventEmitter {
       scopes: (session, signal) => this.platform.githubCheckouts(session, signal), followUp: (session, watch) => this.watchFollowUp(session, watch),
       startScript: (session, watch) => this.startTimerScript(session, watch), wake: () => this.intake.changed(), closed: () => this.shuttingDown,
     });
+    this.reviewNotes = new ReviewNotes({
+      snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(),
+      checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
+      send: (session, text, delivery, finish, events) => this.sendReviewNotes(session, text, delivery, finish, events),
+    });
+    this.reviewPullRequest = new ReviewPullRequest({ snapshot: () => this.snapshot(), github: (query, signal) => this.platform.github.query(query, signal) });
+    this.reviewPrNotes = new ReviewPrNotes(this.reviewNotes, this.reviewPullRequest);
+    this.reviewRuns = new ReviewRuns({
+      snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(),
+      models: () => this.provider.state.models, prepare: (modelId, signal) => this.provider.prepare(modelId, signal), budgets: this.platform.budgets,
+      putBlob: (content) => this.store.putBlob(content), checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
+      closing: () => this.shuttingDown,
+    }, this.reviewNotes, this.reviewPullRequest);
     this.roundups = new DependencyRoundupRuntime({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), finish: (id, hash) => this.commandFinish(id, hash),
       now: () => this.intake.clock.now(), myWork: () => this.platform.myWork,
@@ -937,6 +959,8 @@ export class ControlPlane extends EventEmitter {
     if (interruptedRoundups.length) this.commit(interruptedRoundups);
     const interruptedPersonas = this.personas.recover();
     if (interruptedPersonas.length) this.commit(interruptedPersonas);
+    const interruptedReviews = this.reviewRuns.recover();
+    if (interruptedReviews.length) this.commit(interruptedReviews);
     this.projectWork.recover();
     const interruptedStages = this.sandboxWorkspaces.recover();
     if (interruptedStages.length) this.commit(interruptedStages);
@@ -5051,6 +5075,26 @@ export class ControlPlane extends EventEmitter {
     if (!source) throw new MoguriError("command_continuation", "The original queued continuation text is invalid. No draft or model was substituted.", 409);
     return this.projectWork.start(session, chosen, source, { guard });
   }
+  private async reviewCommand(command: ReviewCommand, finish: WorkspaceFinish, signal: AbortSignal): Promise<CommandResult> {
+    if (command.type === "review.notes.from_pr") return this.reviewPrNotes.build(this.reviewNotes.session(command.sessionId), command.source, finish, signal);
+    if (command.type === "review.run.start" || command.type === "review.run.stop") return this.reviewRuns.execute(command, finish, signal);
+    return this.reviewNotes.execute(command, finish, signal);
+  }
+  private async reviewQuery(query: ReviewQuery, signal: AbortSignal): Promise<ReviewResponse> {
+    if (query.type === "review.run.preview") return this.reviewRuns.preview(query.sessionId, query.target, query.paths, signal);
+    return this.reviewNotes.query(query, signal);
+  }
+  /** Review notes travel as one ordinary prompt: queued for the next turn or, like a composer steer, into the running one. */
+  private sendReviewNotes(session: Session, text: string, delivery: "queue" | "steer", finish: WorkspaceFinish, events: (messageId: string) => EventInput[]): CommandResult {
+    const withNotes: WorkspaceFinish = (queued, result, forget) => {
+      const item = queued.find((event) => event.event_type === "queue.enqueued");
+      if (item?.event_type !== "queue.enqueued") throw new MoguriError("review_send", "The notes were not queued as one prompt. Nothing was sent.", 409);
+      return finish([...queued, ...events(item.payload.item.id)], result, forget);
+    };
+    withNotes.intent = finish.intent; withNotes.ownerId = finish.ownerId;
+    const harness = delivery === "steer" && agentHarnessOf(session.controls.modelId) !== null;
+    return this.enqueuePrompt(session, { text: harness ? harnessSteerText(text) : text, attachments: [] }, harness ? "interrupt" : delivery, false, false, withNotes);
+  }
   private async perform(raw: unknown, owner?: CommandOwner, automaticApproval = false): Promise<CommandResult> {
     owner?.guard();
     if (this.shuttingDown) throw new MoguriError("shutting_down", "Moguri is shutting down. The draft was not sent.", 503);
@@ -5300,6 +5344,7 @@ export class ControlPlane extends EventEmitter {
       return this.scheduleCommand(command, finish);
     }
     if (isWatchCommand(command)) return this.watches.execute(command, finish);
+    if (isReviewCommand(command)) return this.reviewCommand(command, finish, owner?.signal ?? AbortSignal.timeout(30_000));
     if (isAutomationCommand(command)) return this.automations.execute(command, finish);
     if (isRoundupCommand(command)) return this.roundups.execute(command, finish);
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);
@@ -9766,7 +9811,7 @@ export class ControlPlane extends EventEmitter {
     this.platform.sessions.terminals.beginClose();
     this.providerStartupAbort.abort();
     for (const preparation of this.groupPreparations.values()) preparation.abort();
-    this.intake.close(); this.watches.close();
+    this.intake.close(); this.watches.close(); this.reviewRuns.close();
     const commands = this.queuedCommands.close();
     const candidateCleanup = this.candidateCleanup.close();
     const admissions = [...this.nativeAdmissions.values(), ...this.checkpointAdmissions.values()];

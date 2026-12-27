@@ -89,6 +89,8 @@ export const slashCommands = [
   { name: "continue-work", description: "Choose for this request: work from Kanban or send the exact prompt to the model", argument: "[CARD_ID]" },
   { name: "prices", description: "Inspect provider API-equivalent references, or explicitly refresh public pricing without inference", argument: "[refresh [anthropic|openai|google|xai]]" },
   { name: "review", description: "Investigate and fix current changes, or the project when clean, within existing policy", argument: "[PROMPT]" },
+  { name: "review-notes", description: "Note lines of this chat's change, send the notes to the agent as one prompt, or run the review agent on the change",
+    argument: "[list|add PATH:LINE[-END] TEXT|resolve ID|reopen ID|remove ID|send [steer]|checks|threads|run [pr]|run [pr] confirm DIGEST|stop]" },
   { name: "security", description: "Investigate and fix reachable security weaknesses within existing authority", argument: "[PROMPT]" },
   { name: "performance", description: "Measure and improve current-code performance without changing outcomes", argument: "[PROMPT]" },
   { name: "debug", description: "Debug current code and the session-owned app/logs, using approved DAP when available", argument: "[PROMPT]" },

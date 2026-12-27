@@ -1,6 +1,7 @@
-import { MoguriError, type SessionWorkspaceResponse } from "../../../packages/protocol/src/index.ts";
+import { MoguriError, REVIEW_LIMITS, type ReviewDiffEntry, type SessionWorkspaceResponse } from "../../../packages/protocol/src/index.ts";
 import { realpath } from "node:fs/promises";
-import { isProtectedProjectPath } from "./files.ts";
+import { isUtf8 } from "node:buffer";
+import { isProtectedProjectPath, readRegularFile, scopedPath } from "./files.ts";
 import { assertFolderName, validateProjectPath } from "./project-policy.ts";
 import { runProgram } from "./program.ts";
 import { isolatedGitConfig, NO_HOOKS } from "./git-isolation.ts";
@@ -87,6 +88,18 @@ export async function readBranchHead(root: string, signal: AbortSignal): Promise
   const branch = (await read(["branch", "--show-current"])).trim(), head = (await read(["rev-parse", "HEAD"])).trim(), repository = await githubRepository(read);
   return branch && /^[a-f0-9]{40}$/.test(head) && repository ? { repository: repository.slice("https://github.com/".length), branch, head } : null;
 }
+/** Whether Git state of this path may be shown: not a protected path and not inside a denied folder. */
+function readablePath(name: string, policy: { deniedFolders: string[] }): boolean {
+  try {
+    validateProjectPath(name);
+    if (isProtectedProjectPath(name)) return false;
+    assertFolderName(name, false, { denied: policy.deniedFolders, readOnly: [] });
+    return true;
+  } catch (error) {
+    if (!(error instanceof MoguriError && ["path_denied", "folder_denied"].includes(error.code))) throw error;
+    return false;
+  }
+}
 export async function readWorkspaceGit(root: string, policy: { deniedFolders: string[] }, includeDiff: boolean, signal: AbortSignal, checkoutFilters?: string[]): Promise<Extract<SessionWorkspaceResponse, { type: "project.git" }>> {
   const filters = checkoutFilters ?? await gitReadFilters(root, signal), read = (args: string[]) => git(root, args, signal, filters);
   const top = (await read(["rev-parse", "--path-format=absolute", "--show-toplevel"])).replace(/\n$/, "");
@@ -97,17 +110,72 @@ export async function readWorkspaceGit(root: string, policy: { deniedFolders: st
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!, code = entry.slice(0, 2), name = entry.slice(3);
     if (code.includes("R") || code.includes("C")) index++;
-    try {
-      validateProjectPath(name);
-      if (isProtectedProjectPath(name)) continue;
-      assertFolderName(name, false, { denied: policy.deniedFolders, readOnly: [] });
-      allowed.push({ name, code });
-    } catch (error) {
-      if (!(error instanceof MoguriError && ["path_denied", "folder_denied"].includes(error.code))) throw error;
-    }
+    if (readablePath(name, policy)) allowed.push({ name, code });
   }
   const repository = await githubRepository(read);
   const tracked = allowed.filter((entry) => entry.code !== "??").map((entry) => entry.name);
   const diff = includeDiff && tracked.length ? await read(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", ...tracked]) : "";
   return { type: "project.git", branch, repository, status: allowed.map((entry) => `${entry.code} ${entry.name}`).join("\n"), diff };
+}
+
+export interface ReviewDiffRead { base: string; baseRef: string; files: (Omit<ReviewDiffEntry, "included"> & { diff: string })[] }
+const overLimit = (error: unknown) => error instanceof MoguriError && error.code === "program_partial" && error.message.includes("Output limit exceeded");
+/**
+ * The checkout's change against the merge base of HEAD and the first of `baseRefs` that names a commit: committed, staged and unstaged edits of tracked files, and
+ * untracked text files as additions. One diff per file, so a caller can bound the whole and let the user pick files.
+ */
+export async function readReviewDiff(root: string, policy: { deniedFolders: string[] }, baseRefs: readonly string[], signal: AbortSignal, checkoutFilters?: string[]): Promise<ReviewDiffRead> {
+  const filters = checkoutFilters ?? await gitReadFilters(root, signal), read = (args: string[]) => git(root, args, signal, filters);
+  const top = (await read(["rev-parse", "--path-format=absolute", "--show-toplevel"])).replace(/\n$/, "");
+  if (await realpath(top) !== await realpath(root)) throw new MoguriError("workspace_git_root", "Git's working tree does not match the approved workspace. No diff was read from another root.", 409);
+  let base = "", baseRef = "";
+  for (const candidate of baseRefs) {
+    try { base = (await read(["merge-base", "HEAD", (await read(["rev-parse", "--verify", "--end-of-options", `${candidate}^{commit}`])).trim()])).trim(); baseRef = candidate; break; }
+    catch (error) { if (signal.aborted || !(error instanceof MoguriError)) throw error; }
+  }
+  if (!baseRef) throw new MoguriError("review_base", `This checkout has no merge base with ${baseRefs.join(" or ")}. Set the project's main branch; no other base was guessed.`, 409);
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) throw new MoguriError("review_base", "Git returned no exact merge base. No diff was read.", 409);
+  const names = (await read(["diff", "--name-status", "-z", "--no-renames", base, "--"])).split("\0").filter(Boolean);
+  const tracked: { path: string; status: ReviewDiffEntry["status"] }[] = [];
+  for (let index = 0; index + 1 < names.length; index += 2) {
+    const code = names[index]!, path = names[index + 1]!;
+    if (readablePath(path, policy)) tracked.push({ path, status: code.startsWith("A") ? "added" : code.startsWith("D") ? "deleted" : "modified" });
+  }
+  const untracked = (await read(["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter((path) => path && readablePath(path, policy));
+  if (tracked.length + untracked.length > REVIEW_LIMITS.files) throw new MoguriError("review_diff_files", `This change touches more than ${REVIEW_LIMITS.files} files. Commit or split it first; no part of it was shown as the whole.`, 409);
+  const files: ReviewDiffRead["files"] = [];
+  for (const { path, status } of tracked) {
+    signal.throwIfAborted();
+    let diff = "", bytes = REVIEW_LIMITS.diffBytes + 1;
+    try { diff = await read(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, "--", path]); bytes = Buffer.byteLength(diff); }
+    catch (error) { if (!overLimit(error)) throw error; }
+    files.push({ path, status, bytes, binary: /^Binary files .* differ$/m.test(diff), untracked: false, diff });
+  }
+  for (const path of untracked) {
+    signal.throwIfAborted();
+    let content: Buffer | null = null;
+    try { content = await readRegularFile(await scopedPath(root, path), REVIEW_LIMITS.diffBytes); }
+    catch (error) { if (!(error instanceof MoguriError)) throw error; }
+    const header = `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n`;
+    if (!content) { files.push({ path, status: "added", bytes: REVIEW_LIMITS.diffBytes + 1, binary: false, untracked: true, diff: "" }); continue; }
+    if (content.includes(0) || !isUtf8(content)) {
+      const diff = `diff --git a/${path} b/${path}\nnew file mode 100644\nBinary files /dev/null and b/${path} differ\n`;
+      files.push({ path, status: "added", bytes: Buffer.byteLength(diff), binary: true, untracked: true, diff }); continue;
+    }
+    const text = content.toString("utf8"), lines = text.length ? text.replace(/\n$/, "").split("\n") : [];
+    const diff = lines.length ? `${header}@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n${text.endsWith("\n") ? "" : "\\ No newline at end of file\n"}` : header;
+    files.push({ path, status: "added", bytes: Buffer.byteLength(diff), binary: false, untracked: true, diff });
+  }
+  return { base, baseRef, files: files.sort((a, b) => a.path.localeCompare(b.path)) };
+}
+/** One file's text at a commit, or null when it is not there, is binary or is larger than `maxBytes`. */
+export async function readGitFile(root: string, commit: string, path: string, signal: AbortSignal, checkoutFilters?: string[]): Promise<string | null> {
+  const filters = checkoutFilters ?? await gitReadFilters(root, signal);
+  try {
+    const text = await git(root, ["show", "--no-color", "--no-ext-diff", "--no-textconv", `${commit}:${path}`], signal, filters);
+    return text.includes("\0") ? null : text;
+  } catch (error) {
+    if (signal.aborted || !(error instanceof MoguriError)) throw error;
+    return null;
+  }
 }

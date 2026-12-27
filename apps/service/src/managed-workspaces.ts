@@ -406,6 +406,16 @@ export class ManagedWorkspaces {
     if (!session.workspaceId && !session.repositories) assertProjectFolder(project);
     return { root: project.path, settings: this.settings().values(project.id), project };
   }
+  /** The Local checkout a review reads: its root, the folders it may not show and what its change is measured against. */
+  async reviewCheckout(session: Session, signal: AbortSignal): Promise<{ root: string; deniedFolders: string[]; baseRefs: string[]; filters: string[] }> {
+    if (session.controls.env !== "Local") throw new MoguriError("review_env", "Review notes and the review diff read a Local checkout. This session runs elsewhere, so nothing was read.", 409);
+    if (session.repositories || homeWorkspace(session) || !session.projectId) throw new MoguriError("review_scope", "Review notes need a session with one project checkout.", 409);
+    const project = this.project(session);
+    if (!session.workspaceId) assertProjectFolder(project);
+    const main = this.settings().configuration(project.id).values.repo.mainBranch;
+    return { root: project.path, deniedFolders: this.settings().values(project.id).deniedFolders,
+      baseRefs: [main, ...(session.workspaceId ? [this.workspace(session.workspaceId).baseCommit] : [])], filters: await this.filters(project, signal) };
+  }
   roots(session: Pick<Session, "projectId" | "workspaceId" | "repositories" | "homeRoot"> & Partial<Pick<Session, "controls">>): string[] {
     return session.repositories ? session.repositories.map((repository) => repository.root.root) : session.projectId ? [this.project(session).path] :
       session.homeRoot && session.controls?.env === "Local" ? [session.homeRoot.root] : [];
