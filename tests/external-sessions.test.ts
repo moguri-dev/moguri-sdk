@@ -666,6 +666,8 @@ test("a prompt and a stop reach a background session through Claude Code's own c
     await fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish);
     assert.deepEqual((await commands()).at(-1)?.args, ["stop", "7c5dcf5d"]);
     assert.deepEqual([fixture.external().actions[0]?.kind, fixture.external().actions[0]?.status, fixture.external().actions[0]?.exitCode], ["stop", "exited", 0]);
+    // Every action starts its own refresh. It has to settle first, or the poll below joins it and sees the old list.
+    await fixture.runtime.poll();
     await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home, state: "stopped", pid: undefined, status: undefined }]);
     await fixture.runtime.poll();
     assert.equal(actions(background.id).stop.reason, "This session is not running.");
@@ -673,6 +675,7 @@ test("a prompt and a stop reach a background session through Claude Code's own c
     await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home, id: "generated-missing" }]);
     await fixture.runtime.poll();
     await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish), /Claude Code refused \(exit 1\): No background session with that id/);
+    await fixture.runtime.poll();
     await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home, id: "--all" }]);
     await fixture.runtime.poll();
     await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: background.id }, fixture.finish), /will not pass to a command/);

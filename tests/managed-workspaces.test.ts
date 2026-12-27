@@ -56,7 +56,7 @@ test("the same SDK binds worker/files/diff/plan/attachments to an isolated workt
     assert.equal(await readFile(join(workspace.path, "AGENTS.md"), "utf8"), "Generated instructions for this isolated worktree.");
     await assert.rejects(() => readFile(join(fixture.project, "AGENTS.md")), /ENOENT/);
     await fixture.sdk.sessions.delete(session().id, true);
-    assert.equal((await fixture.sdk.plans.artifact(plan.id!)).text, "Generated isolated retained plan.");
+    await assert.rejects(() => fixture.sdk.plans.artifact(plan.id!), /missing|deleted|outside/);
     assert.equal((await fixture.sdk.workspaces.inspect(workspace.id)).inspection.workspace.status, "ready");
     assert.equal(await readFile(join(fixture.project, "unrelated.txt"), "utf8"), "Generated user edit remains in the base checkout.");
   } finally { await fixture.close(); }

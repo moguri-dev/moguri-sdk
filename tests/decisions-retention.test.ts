@@ -32,7 +32,7 @@ test("decision requests, actual role inputs/results, actor and charges export in
   } finally { await f.close(); }
 });
 
-test("an independently retained automated answer keeps canonical original decision evidence and its non-user actor after both report and source deletion", { timeout: ciTime(15000) }, async () => {
+test("a retained automated answer keeps canonical original decision evidence and its non-user actor after report deletion, and goes with its chat", { timeout: ciTime(15000) }, async () => {
   const f = await setupDecisions({ advice: { replyText: JSON.stringify({ answers: { action: { type: "choice", choice: "option1", confidence: 0.98,
     probabilities: { option0: 0.01, option1: 0.98, askUser: 0.01 } } } }) } });
   try {
@@ -45,16 +45,19 @@ test("an independently retained automated answer keeps canonical original decisi
     const source = artifact.sources.find((source) => source.actor === "decision-provider");
     assert.ok(source?.decisionOrigin); assert.equal(source.decisionOrigin.decisionId, record.id); assert.equal(source.decisionOrigin.stepId, record.stepId);
     const raw = (await f.sdk.decisions.read(record.id)).result;
-    await f.sdk.artifacts.delete(record.id, 0, true); await f.sdk.sessions.delete(f.sessionId, true);
+    await f.sdk.artifacts.delete(record.id, 0, true);
     await assert.rejects(f.sdk.decisions.read(record.id), { code: "decision_missing" });
     const retained = await f.sdk.artifacts.read(artifact.id); assert.equal(retained.artifact.sources.at(-1)?.actor, "decision-provider");
     const exported = JSON.parse((await f.sdk.artifacts.export(artifact.id)).export.text);
     assert.equal(exported.schemaVersion, 9); assert.ok(exported.documents[0].decisionEvidence[0].results.some((entry: { digest: string; text: string }) => entry.digest === record.resultDigest && entry.text === raw));
+    assert.equal(f.service.store.blob(source.decisionOrigin.resultDigest), raw);
+    assert.ok(f.service.store.blob(source.decisionOrigin.inputDigest).includes('"technical-choice"'));
+    await f.sdk.sessions.delete(f.sessionId, true);
+    await assert.rejects(() => f.sdk.artifacts.read(artifact.id), /missing|deleted|outside/);
     const path = f.service.store.path; f.sdk.disconnect(); await f.service.close(); const reopened = new EventStore(path, f.retentionKey);
     try {
-      assert.equal(reopened.blob(source.decisionOrigin.resultDigest), raw);
-      assert.ok(reopened.blob(source.decisionOrigin.inputDigest).includes('"technical-choice"'));
-      assert.equal(projectEvents(reopened.events()).artifacts.find((entry) => entry.id === artifact.id)?.sources.at(-1)?.actor, "decision-provider");
+      for (const hash of [source.decisionOrigin.resultDigest, source.decisionOrigin.inputDigest]) assert.throws(() => reopened.blob(hash), /Missing or deleted/);
+      assert.equal(projectEvents(reopened.events()).artifacts.some((entry) => entry.id === artifact.id), false);
     } finally { reopened.close(); }
   } finally { await f.close(); }
 });

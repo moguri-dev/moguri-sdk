@@ -69,11 +69,11 @@ test("another actual session writer remains owned and cannot be cancelled or ove
   } finally { sdk.disconnect(); await f.close(); }
 });
 
-test("encrypted pruning and permanent session deletion preserve active context, independent artifacts, backups and spent accounting", async () => {
+test("encrypted pruning and permanent session deletion preserve active context, backups and spent accounting, and delete the chat's notes", async () => {
   const { f, sdk, checkpoint } = await workspaceFixture();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined, current: MoguriSdk | undefined;
   try {
-    const artifact = await sdk.artifacts.create(f.sessionId, { kind: "research-note", name: "Generated independent output", text: "Generated output survives session retention." });
+    const artifact = await sdk.artifacts.create(f.sessionId, { kind: "research-note", name: "Generated chat output", text: "Generated output of the chat." });
     const { preview } = await sdk.checkpoints.preview(f.sessionId, checkpoint.id, "workspace");
     const restored = await sdk.checkpoints.apply(f.sessionId, checkpoint.id, "workspace", preview.digest);
     const backup = (await sdk.checkpoints.inspect(f.sessionId, restored.id!)).record.files[0]!.backup!;
@@ -90,7 +90,7 @@ test("encrypted pruning and permanent session deletion preserve active context, 
     assert.equal((await current.checkpoints.list(f.sessionId)).rewinds[0]?.status, "completed");
     const owner = current.getState().snapshot!.sessions.find((session) => session.id === f.sessionId)!;
     await current.sessions.delete(owner.id, true, owner.revision);
-    assert.equal((await current.artifacts.read(artifact.id!)).text, "Generated output survives session retention.");
+    await assert.rejects(() => current!.artifacts.read(artifact.id!), /missing|deleted|outside/);
     assert.deepEqual(restarted.controller.snapshot().budgetEntries, budget); assert.equal(f.requests.length, calls);
     assert.equal(await readFile(backup, "utf8"), "Generated owned change.\n");
     assert.equal(restarted.controller.snapshot().checkpoints.length, 0);

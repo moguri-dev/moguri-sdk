@@ -7,8 +7,9 @@ contracts, not their frozen qualification or ordinary artifact guarantees.
 Candidates and fixed-model generation proposals belong to their canonical
 originating session. Permanently deleting that session, manually or through
 archived-session expiry, deletes their records and proposal compartments.
-Archiving alone does not delete them. Ordinary artifacts and independently
-retained role/compound reports keep their existing lifecycle.
+Archiving alone does not delete them. The session's ordinary artifacts are
+deleted with it (D129). Independently retained role/compound reports keep
+their existing lifecycle.
 
 Reuse Node.js, TypeBox, React, Electron, OpenTUI and maintained pi-ai (MIT),
 the existing SQLite/AES-GCM retention store, capability jobs, owned worker,

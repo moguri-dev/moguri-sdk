@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { listedArtifacts } from "../../../packages/protocol/src/artifacts.ts";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -108,7 +109,9 @@ export class ProfileRuntime {
   }
   async snapshot(id: string) {
     const control = await this.control(id);
-    return { ...control.snapshot(), profile: this.profile(id), profileCatalogRevision: this.global.lastSequence(), globalBudgetPolicy: this.catalog().globalBudget, globalBudgetSequence: this.initial.globalBudgetSequence() };
+    const snapshot = control.snapshot();
+    // Records of owned work outlive their chat as evidence; a client lists none of them for a chat that is gone.
+    return { ...snapshot, artifacts: listedArtifacts(snapshot), profile: this.profile(id), profileCatalogRevision: this.global.lastSequence(), globalBudgetPolicy: this.catalog().globalBudget, globalBudgetSequence: this.initial.globalBudgetSequence() };
   }
   async initialize(): Promise<ControlPlane> {
     if (!this.catalog().profiles.length) {

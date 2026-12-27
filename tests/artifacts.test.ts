@@ -11,7 +11,7 @@ import { setupFixture } from "./fixture.ts";
 import { assertCurrentSchema, writeLegacyState } from "./fixtures/legacy-state.ts";
 import { saveArtifactExport } from "../packages/sdk/src/node.ts";
 
-test("typed artifacts retain independent content revisions, optimistic edits and grants after origin deletion", async () => {
+test("typed artifacts keep content revisions and optimistic edits, and origin deletion removes them and their grants", async () => {
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const kinds: ArtifactKind[] = ["plan", "decision", "answer", "research-note", "report"], created: string[] = [];
@@ -24,15 +24,21 @@ test("typed artifacts retain independent content revisions, optimistic edits and
     assert.equal(history.revisions[0]?.revision, 1); assert.equal(history.nextOffset, 1);
     await sdk.artifacts.update(created[0]!, { status: "archived" }, 1);
     assert.equal((await sdk.artifacts.read(created[0]!)).artifact.status, "archived");
-    await sdk.sessions.delete(fixture.sessionId, true);
-    const standalone = await sdk.artifacts.create(null, { kind: "research-note", name: "Generated standalone profile note", text: "Generated without any conversation." });
-    assert.equal((await sdk.artifacts.read(standalone.id!)).artifact.originSessionId, null);
-    assert.equal(fixture.service.controller.snapshot().sessions.length, 0);
     assert.equal((await sdk.artifacts.read(created[1]!)).artifact.kind, "decision");
     await sdk.artifacts.delete(created[1]!, 0, true);
     await assert.rejects(() => sdk.artifacts.read(created[1]!), /missing|deleted|outside/);
     assert.equal((await sdk.artifacts.read(created[2]!)).text, "Generated shared independent artifact content.");
-    assert.equal(Number(fixture.service.store.db.prepare("SELECT count(*) AS count FROM retention_keys WHERE scope=?").get(`profile/default/artifact/${created[1]}`)?.count), 0);
+    const before = await sdk.artifacts.create(null, { kind: "research-note", name: "Generated earlier profile note", text: "Generated without any conversation, before." });
+    await sdk.sessions.delete(fixture.sessionId, true);
+    const standalone = await sdk.artifacts.create(null, { kind: "research-note", name: "Generated standalone profile note", text: "Generated without any conversation." });
+    assert.equal((await sdk.artifacts.read(standalone.id!)).artifact.originSessionId, null);
+    assert.equal((await sdk.artifacts.read(before.id!)).text, "Generated without any conversation, before.");
+    assert.equal(fixture.service.controller.snapshot().sessions.length, 0);
+    for (const id of created) {
+      await assert.rejects(() => sdk.artifacts.read(id), /missing|deleted|outside/);
+      assert.equal(Number(fixture.service.store.db.prepare("SELECT count(*) AS count FROM retention_keys WHERE scope=?").get(`profile/default/artifact/${id}`)?.count), 0);
+    }
+    assert.deepEqual(sdk.getState().snapshot!.artifacts.map((artifact) => artifact.id).sort(), [before.id!, standalone.id!].sort());
     assert.equal((await readFile(fixture.service.store.path)).includes(Buffer.from("Generated shared independent artifact content.")), false);
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
@@ -69,9 +75,10 @@ test("exact canonical source promotion preserves model versus user provenance, n
     await sdk.artifacts.update(model.id!, { text: "Generated human revision of model advice." }, 0);
     const revised = (await sdk.artifacts.read(model.id!)).artifact;
     assert.equal(revised.sources[0]?.actor, "model"); assert.equal(revised.edited, true);
-    await sdk.sessions.delete(session.id, true);
     assert.equal((await sdk.artifacts.read(model.id!, 0)).text, preview.text);
     assert.equal((await sdk.artifacts.read(question.id!)).artifact.sources[0]?.actor, "user");
+    await sdk.sessions.delete(session.id, true);
+    for (const id of [model.id!, question.id!]) await assert.rejects(() => sdk.artifacts.read(id), /missing|deleted|outside/);
     const general = await sdk.sessions.create(null);
     await assert.rejects(() => sdk.artifacts.source(general.id!, "message", assistant.id), /canonical completed/);
     const artifact = await sdk.artifacts.create(general.id!, { kind: "research-note", name: "Generated project-free note", text: "Generated root-free content." });

@@ -15,7 +15,7 @@ const prUrl = (number = 7) => `https://github.com/generated/project/pull/${numbe
 const prResponse = (number = 7, merged = false) => ({ number, html_url: prUrl(number), state: "closed", draft: false, merged,
   merged_at: merged ? "2026-01-01T00:00:00Z" : null });
 
-test("deleting the canonical origin removes applied candidates and their grants, not the applying session, ordinary artifacts or code", { timeout: ciTime(30_000) }, async () => {
+test("deleting the canonical origin removes applied candidates, the chat's own notes and their grants, not the applying session or code", { timeout: ciTime(30_000) }, async () => {
   const f = await candidateApiFixture();
   try {
     const staged = await f.stage(), id = staged.candidate.id;
@@ -30,7 +30,8 @@ test("deleting the canonical origin removes applied candidates and their grants,
     assert.equal(f.sdk.getState().snapshot!.artifacts.some((artifact) => artifact.id === id), false);
     assert.equal(f.sdk.getState().snapshot!.jobs.some((job) => job.candidate?.candidateId === id), false);
     assert.equal(f.sdk.getState().snapshot!.sessions.some((session) => session.id === applying.id), true);
-    assert.equal((await f.sdk.artifacts.read(ordinary.id!)).text, "Generated independent content.");
+    await assert.rejects(() => f.sdk.artifacts.read(ordinary.id!), /missing|deleted|outside/);
+    assert.equal(f.service.store.db.prepare("SELECT scope FROM retention_keys WHERE scope=?").get(`profile/default/artifact/${ordinary.id}`), undefined);
     for (const hash of [applied.candidate.documentDigest, applied.candidate.stageResultDigest!, applied.candidate.applyResultDigest!]) {
       assert.throws(() => f.service.store.blob(hash), /Missing or deleted/);
     }
