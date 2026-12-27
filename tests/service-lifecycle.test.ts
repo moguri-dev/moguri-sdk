@@ -13,7 +13,7 @@ import { startService } from "../apps/service/src/server.ts";
 import { processMayExist } from "../packages/client/src/process-exists.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
-import { letOthersIn } from "./fixtures/access.ts";
+import { letOthersIn, removeGenerated } from "./fixtures/access.ts";
 
 /** The generated service writes its owner just after it is published, which is when its clients return. */
 async function startupOwners(directory: string): Promise<{ pid: number }[]> {
@@ -51,7 +51,7 @@ async function lifecycleFixture(options: {
   await writeFile(join(directory, "service.lock"), JSON.stringify({ pid: process.pid }), { mode: 0o600 });
   return { directory, connection, actions, close: async () => {
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(directory, { recursive: true, force: true });
+    await removeGenerated(directory);
   } };
 }
 
@@ -71,7 +71,7 @@ test("stopping an absent service is idempotent and does not create or erase stat
     await writeFile(retained, "Generated saved work must survive an already-stopped service.\n");
     await stopMoguriService(stateDir, { preserveTerminals: true });
     assert.equal(await readFile(retained, "utf8"), "Generated saved work must survive an already-stopped service.\n");
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });
 
 test("a missing registry with a retained writer lock is unconfirmed, not an already-stopped service", async () => {
@@ -82,7 +82,7 @@ test("a missing registry with a retained writer lock is unconfirmed, not an alre
     await assert.rejects(() => stopMoguriService(directory, { preserveTerminals: true }), /registry.*missing.*writer lock|writer lock.*unconfirmed/i);
     assert.equal(await readFile(path, "utf8"), original);
     await assert.rejects(() => lstat(join(directory, "service.log")), { code: "ENOENT" });
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });
 
 test("a healthy authenticated service with missing registry is never replaced or stopped through its PID", async () => {
@@ -285,7 +285,7 @@ test("concurrent stale-lock startup clients publish only one recovered writer", 
       if (!failed) throw cleanup;
       console.error("Generated stale-lock cleanup also failed:", cleanup);
     } finally {
-      await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await removeGenerated(directory);
     }
   }
 });
@@ -307,7 +307,7 @@ test("a startup launch that reaches the writer lock after its adopted owner stop
     for (const name of ["service.lock", "service.lock.recovery", "connection.json"]) await assert.rejects(() => lstat(join(directory, name)), { code: "ENOENT" });
     assert.match(await readFile(join(directory, "service.log"), "utf8"), /launch was requested for an earlier startup state/);
   } finally {
-    try { await stopMoguriService(directory); } finally { await rm(directory, { recursive: true, force: true }); }
+    try { await stopMoguriService(directory); } finally { await removeGenerated(directory); }
   }
 });
 
@@ -339,7 +339,7 @@ test("an early-exited child retaining its own lock reports cleanup unconfirmed p
     assert.equal((await readFile(join(directory, "service.log"), "utf8")).match(/Generated startup failed/g)?.length, 1);
     await assert.rejects(() => stopMoguriService(directory, { preserveTerminals: true }), /writer lock or recovery claim remains/);
     assert.equal(await readFile(join(directory, "service.lock"), "utf8"), lock);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeGenerated(directory); }
 });
 
 test("corrupt, non-private and symlinked connection metadata cannot become permission to launch or stop another owner", async () => {
