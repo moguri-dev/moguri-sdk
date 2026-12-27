@@ -31,7 +31,8 @@ export const ClaudeWorkerStartSchema = Type.Object({
   root: Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }),
   /** Empty only when the user sent images without text. */
   prompt: Type.String({ maxLength: 1024 * 1024 }),
-  model: Type.String({ minLength: 1, maxLength: 64 }),
+  /** An alias, or an exact version passed to Claude Code unchanged (D130). */
+  model: Type.String({ minLength: 1, maxLength: 128 }),
   nativeSessionId: Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }),
   resume: Type.Boolean(),
   /** D127: start as a copy of this earlier native session (`--resume <id> --fork-session`). Claude Code assigns the copy's ID. */

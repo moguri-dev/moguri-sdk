@@ -9,6 +9,7 @@ import { Value } from "typebox/value";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../../packages/protocol/src/milestone-models.ts";
 import { hasGithubPrCiHistory } from "../../../packages/protocol/src/github-workflows.ts";
 import { PHONE_CHOICE_COMMAND_TYPES, PHONE_LIFECYCLE_COMMAND_TYPES, PHONE_REVIEW_COMMAND_TYPES } from "../../../packages/protocol/src/phone-gateway.ts";
+import { claudeAgentPinnedModel } from "../../../packages/protocol/src/claude-agent.ts";
 import { PHONE_ACCOUNT_COMMAND_TYPES } from "../../../packages/protocol/src/harness-accounts.ts";
 import { hasMyWorkHistory } from "../../../packages/protocol/src/my-work.ts";
 import { hasBackgroundServiceHistory, PHONE_SESSION_COMMAND_TYPES } from "../../../packages/protocol/src/application.ts";
@@ -115,6 +116,8 @@ export const resetStarsUltracodeSchemaMarker = "limit_reset_stars_ultracode_sche
 /** Protocol 143 marker (D127): external Claude Code sessions. */
 export const externalSessionsSchemaMarker = "external_sessions_schema";
 export const harnessAccountsSchemaMarker = "harness_accounts_schema";
+/** Protocol 145 marker (D130): exact Claude Code versions as models, and the automatic Claude Code update setting. */
+export const claudeModelListSchemaMarker = "claude_model_list_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1059,6 +1062,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=144; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 145 (D130) only adds model IDs, an optional setting and a command; no stored row changes.
+      if (version < 145) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(claudeModelListSchemaMarker);
+          this.db.exec("PRAGMA user_version=145; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1466,6 +1477,17 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 145) require(claudeModelListSchemaMarker, "Claude model list");
+      if (version >= 4 && version < 145 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('settings.updated','session.created','session.configured','project.configured','global.controls_changed','model.selection_remembered','agent.session_bound') ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "settings.updated" && (event.payload.settings.claudeAgent?.autoUpdate !== undefined ||
+            Boolean(claudeAgentPinnedModel(event.payload.settings.startup?.global?.modelId) || claudeAgentPinnedModel(event.payload.settings.startup?.profile?.modelId))) ||
+          (event.event_type === "session.created" || event.event_type === "session.configured") && claudeAgentPinnedModel(event.payload.controls.modelId) !== null ||
+          event.event_type === "project.configured" && claudeAgentPinnedModel(event.payload.configuration.values?.defaults?.modelId) !== null ||
+          event.event_type === "global.controls_changed" && claudeAgentPinnedModel(event.payload.values.modelId) !== null ||
+          event.event_type === "model.selection_remembered" && claudeAgentPinnedModel(event.payload.selection?.modelId) !== null ||
+          event.event_type === "agent.session_bound" && claudeAgentPinnedModel(event.payload.binding.modelId) !== null)) {
+        throw new Error("Exact Claude Code model versions or the automatic Claude Code update setting cannot become a pre-145 lineage. Original state was preserved.");
       }
       if (version >= 144) require(harnessAccountsSchemaMarker, "Harness account");
       if (version >= 4 && version < 144 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='harness.accounts_changed' LIMIT 1").get() ||

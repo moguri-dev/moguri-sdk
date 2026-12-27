@@ -117,6 +117,10 @@ providers. pi-ai would send any key containing `sk-ant-oat` as a Claude
 subscription OAuth token with Claude Code identity headers, so Moguri refuses such
 keys before storage.
 
+The newest version of each family comes first. Older ones and dated snapshots
+have `ModelInfo.older`, so a picker can put them under "More models" (protocol
+145, D130).
+
 ### OpenAI API and ChatGPT account
 
 These are separate providers with separate credential slots, so API billing and

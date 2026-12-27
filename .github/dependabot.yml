@@ -1,0 +1,12 @@
+# Only the two packages that decide which Claude models the bundled code knows (D130). See docs/releasing.md for what each PR needs.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: daily
+    allow:
+      - dependency-name: "@anthropic-ai/claude-agent-sdk"
+      - dependency-name: "@earendil-works/pi-ai"
+    commit-message:
+      prefix: chore

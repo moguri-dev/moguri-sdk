@@ -472,6 +472,27 @@ threshold. `/usage` refreshes and prints the report in the TUI and desktop;
 `/usage warn PERCENT` sets the threshold
 ([D104](architecture/decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
+### Claude Code models and updates (D130, protocol 145)
+
+Claude Agent's models come from the installed Claude Code
+([contract](architecture/agent-harnesses.md#model-list-protocol-145-d130)).
+
+| Surface | Contract |
+| --- | --- |
+| `ModelInfo.family`, `.older`, `.resolvedModel` | The model family, whether a newer version of it is offered, and the exact model an alias runs now. The Anthropic API provider sets the first two. |
+| `splitOlderModels(models)` | `{ latest, older }` for a picker: show `latest`, and `older` under "More models". Works on the whole list, one provider group or a search result, and keeps the order. |
+| `claudeAgentPinnedModel(modelId)` | The exact version an ID pins, or null for an alias. `claudeAgentModelName` returns the name for both. |
+| `models.claudeInstallation()` | `ClaudeInstallation` or null: `version`, `latest`, `channel`, `outdated`, `models` (`reported` or `aliases`) with `modelsDiagnostic`, and `update` (`command`, `available`, `reason`, `running`, `last`). Also `installation` on the `claude-agent` entry of `catalogue().providers`. |
+| `claudeUpdateNotice(installation)` | One line to show, or null. |
+| `models.updateClaude({ confirmNoSessions? })` | Starts the update and returns. `claudeInstallation().update.running` and `.last` (`updated`, `current` or `failed` with `error`) then follow. |
+| `models.setClaudeAutoUpdate(enabled)` | Saves `settings.claudeAgent.autoUpdate`. Off by default. |
+
+Choose a model as before, with its `id`. Errors to show as they are:
+`claude_agent_model` (the exact version is no longer offered),
+`claude_update_busy` (a Claude session runs), `claude_update_running` and
+`claude_update_unavailable`. After `claude_update_unlisted`, ask whether every
+Claude Code session is closed and repeat with `confirmNoSessions: true`.
+
 ### Harness accounts (D128, protocol 144)
 
 Several accounts of one agent in a profile, each with its own usage
@@ -807,7 +828,7 @@ Protocol 141 (D125) adds Ultracode for Claude Agent chats. `controls.ultracode`
 (optional boolean) turns on Claude Code's Ultracode setting, where Claude plans
 a workflow of many subagents for each substantive task and so uses more of the
 plan. `ModelInfo.ultracode` is `true` on the models that accept it (every
-Claude Agent alias); show the toggle only there.
+Claude Agent model); show the toggle only there.
 `sessions.ultracode(sessionId, on, expectedRevision?)` saves it through
 `session.configure`, `/ultracode on|off` is the slash form (no argument shows
 the state) and `commands.control(sessionId, "ultracode", "on")` queues it during

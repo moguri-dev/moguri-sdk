@@ -7,7 +7,7 @@ import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type 
 import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
-import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentAlias, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { claudeAgentModelId, externalActionContext, externalSessionActions, externalSessionTitle, type ExternalAdoptCommand } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
@@ -456,7 +456,9 @@ export class ControlPlane extends EventEmitter {
       switchSession: (command, finish) => this.switchLimitedSession(command, finish),
       now: () => platformOptions.intakeClock?.now() ?? Date.now(), changed: () => { if (!this.shuttingDown) this.emit("change", []); },
     });
-    this.claudeAgent = new ClaudeAgentProvider(() => this.projection.settings.values.claudeAgent, { ...platformOptions.claudeAgent, account: () => this.accounts.environment("claude-agent") });
+    this.claudeAgent = new ClaudeAgentProvider(() => this.projection.settings.values.claudeAgent, { ...platformOptions.claudeAgent, account: () => this.accounts.environment("claude-agent"),
+      accounts: () => (this.projection.harnessAccountState?.accounts ?? []).filter((account) => account.harness === "claude-agent").map((account) => this.accounts.environment("claude-agent", account.id)),
+      running: () => [...this.runs.values()].some((run) => run.agent?.harness === "claude-agent" && !run.done) });
     this.codexAgent = new CodexAgentProvider(() => this.projection.settings.values.codexAgent, { ...platformOptions.codexAgent, account: () => this.accounts.environment("codex-agent") });
     this.acpAgents = Object.fromEntries(ACP_HARNESSES.map((harness) => [harness,
       new AcpAgentProvider(harness, () => this.projection.settings.values[ACP_AGENT_SPECS[harness].settingsKey], platformOptions.acpAgents?.[harness])])) as Record<AcpHarness, AcpAgentProvider>;
@@ -2285,8 +2287,8 @@ export class ControlPlane extends EventEmitter {
     if (!available || !projectId || !external.nativeId) throw new MoguriError("external_unavailable", reason ?? "This session can't be taken over.", 409);
     if (this.adopting.has(external.id)) throw new MoguriError("external_busy", "Moguri is already taking this session over.", 409);
     this.projectRequired(projectId);
-    const preferred = this.startup(projectId).controls.modelId, modelId = command.modelId ?? (claudeAgentAlias(preferred) ? preferred! : claudeAgentModelId("sonnet"));
-    if (!claudeAgentAlias(modelId)) throw new MoguriError("external_adopt_model", "A session taken over from Claude Code continues on a Claude Agent model. Choose one of those.", 400);
+    const preferred = this.startup(projectId).controls.modelId, modelId = command.modelId ?? (claudeAgentModelName(preferred) ? preferred! : claudeAgentModelId("sonnet"));
+    if (!claudeAgentModelName(modelId)) throw new MoguriError("external_adopt_model", "A session taken over from Claude Code continues on a Claude Agent model. Choose one of those.", 400);
     const nativeSessionId = external.nativeId;
     this.adopting.add(external.id);
     try {
@@ -2439,8 +2441,10 @@ export class ControlPlane extends EventEmitter {
     // A default stored as an upstream model ID names no provider, so it means the preferred source (D125).
     const preferred = named && resolved.defaults.sources.modelId !== "session" && !agentHarnessOf(named) ? preferredModelSource(this.provider.state.catalogue, models, named) : null;
     if (preferred && preferred.id !== named) resolved.controls.modelId = preferred.id;
+    // An older version picked for one chat never becomes the model of new ones (D130).
+    const older = new Set(models.filter((model) => model.older).map((model) => model.id));
     return fallbackUnavailableDefaultModel(resolved, (modelId) => Boolean(agentHarnessOf(modelId)) || offered.has(modelId),
-      this.projection.sessions.filter((session) => session.kind === "agent"));
+      this.projection.sessions.filter((session) => session.kind === "agent" && !claudeAgentPinnedModel(session.controls.modelId) && !older.has(session.controls.modelId ?? "")));
   }
   private session(id: string): Session {
     const session = this.projection.sessions.find((session) => session.id === id);
@@ -5031,7 +5035,7 @@ export class ControlPlane extends EventEmitter {
     }
     const listed = this.snapshot().provider.models.find((model) => model.id === controls.modelId);
     if (requireModel || !listed) {
-      if (harness === "claude-agent") { this.claudeAgent.ready(); return; }
+      if (harness === "claude-agent") { this.claudeAgent.ready(); this.claudeAgent.requireModel(controls.modelId); return; }
       if (isAcpHarness(harness)) {
         const model = acpAgentModelName(harness, listed);
         if (model === null || !this.acpAgents[harness].ready().models.some((entry) => entry.model === model)) {
@@ -5427,6 +5431,7 @@ export class ControlPlane extends EventEmitter {
     if (isRoundupCommand(command)) return this.roundups.execute(command, finish);
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);
     if (isHarnessAccountCommand(command)) return this.accounts.execute(command, finish);
+    if (command.type === "harness.update") { await this.claudeAgent.startUpdate({ confirmNoSessions: command.confirmNoSessions === true }); return finish([]); }
     if (command.type === "session.side.prompt") return this.askSide(command, finish, owner);
     if (command.type === "session.spawn.prompt") return this.spawnPrompt(command, finish, owner);
     if (command.type === "session.project.spawn") {
@@ -7220,8 +7225,10 @@ export class ControlPlane extends EventEmitter {
         const forkFrom = !prior && !current.agentSession ? current.adoptedFrom?.nativeSessionId : undefined;
         expected = forkFrom ? null : { nativeSessionId, resumed: Boolean(prior) };
         const naming = this.harnessTitleInput(current, turnId), images = this.agentImages(current, turnId);
-        start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, environment: { ...readiness.environment, ...push }, root,
-          prompt: this.agentPrompt(current, turnId, Boolean(prior) || Boolean(forkFrom), harness), model: claudeAgentAlias(current.controls.modelId)!, nativeSessionId, resume: Boolean(prior), readOnly, ...offered,
+        start = { kind: "claude.start", transport: readiness.settings.transport, executable: readiness.executable, root,
+          // D130: a pinned version is never swapped for one the account can use; Claude Code reports the error instead.
+          environment: { ...readiness.environment, ...push, ...(claudeAgentPinnedModel(current.controls.modelId) ? { CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: "1" } : {}) },
+          prompt: this.agentPrompt(current, turnId, Boolean(prior) || Boolean(forkFrom), harness), model: claudeAgentModelName(current.controls.modelId)!, nativeSessionId, resume: Boolean(prior), readOnly, ...offered,
           ...(forkFrom ? { forkFrom } : {}),
           ...claudeStartUltracode(current.controls, readiness.version), ...(images.length ? { images } : {}), ...(scratch ? { extraRoots: [scratch] } : {}),
           appendSystemPrompt: `${MOGURI_CLAUDE_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024), ...(naming ? { title: { prompt: naming, systemPrompt: CHAT_TITLE_PROMPT } } : {}) };

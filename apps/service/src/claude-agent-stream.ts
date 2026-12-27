@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MOGURI_HARNESS_WORK_RULES, type AgentWorkerMessage, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
+import { CLAUDE_AGENT_MODELS } from "../../../packages/protocol/src/claude-agent.ts";
+import { sameClaudeModel } from "../../../packages/protocol/src/claude-models.ts";
 import { claudeLimit, claudePlanWindow, type HarnessLimitReport } from "./harness-limits.ts";
 import type { SessionToolCommand } from "./harness-session-server.ts";
 import { HARNESS_SESSION_SERVER, HARNESS_TOOL_TIMEOUT_MS } from "./harness-session-tools.ts";
@@ -25,8 +27,14 @@ export const claudeMcpServers = (tools: SessionToolCommand) => ({ [HARNESS_SESSI
 /**
  * Claude Code settings Moguri passes for one turn, on top of the user's own settings files, or null for none. Both transports send this
  * one object (`--settings` and the SDK's `settings` option), so a later setting joins it and never adds a second argument.
+ * D130: a pinned version clears the user's fallback models, so another model never answers in its place.
  */
-export const claudeFlagSettings = (start: Pick<ClaudeWorkerStart, "ultracode">): { ultracode: true } | null => start.ultracode ? { ultracode: true } : null;
+export function claudeFlagSettings(start: Pick<ClaudeWorkerStart, "ultracode" | "model">): { ultracode?: true; fallbackModel?: string[] } | null {
+  const settings = { ...(start.ultracode ? { ultracode: true as const } : {}), ...(claudePinned(start.model) ? { fallbackModel: [] } : {}) };
+  return Object.keys(settings).length ? settings : null;
+}
+/** The version the user pinned, or null for an alias, which Claude Code resolves. */
+export const claudePinned = (model: string): string | null => CLAUDE_AGENT_MODELS.some((entry) => entry.alias === model) ? null : model;
 export function claudeStreamArgs(start: ClaudeWorkerStart, tools: SessionToolCommand | null = null): string[] {
   const settings = claudeFlagSettings(start);
   return ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--include-partial-messages",
@@ -105,7 +113,14 @@ export class ClaudeStreamNormalizer {
   private mainModel: string | null = null;
   private nativeSessionId: string | null;
   /** `forkFrom` set: the session is a copy of that one and Claude Code names it, so the first init decides the ID. */
-  constructor(nativeSessionId: string, private readonly emit: (message: AgentWorkerMessage) => void, private readonly forkFrom?: string) { this.nativeSessionId = forkFrom ? null : nativeSessionId; }
+  constructor(nativeSessionId: string, private readonly emit: (message: AgentWorkerMessage) => void, private readonly forkFrom?: string,
+    private readonly pinned: string | null = null) { this.nativeSessionId = forkFrom ? null : nativeSessionId; }
+  /** D130: the turn ends when Claude Code reports another version than the pinned one. Its own placeholder names prove nothing. */
+  private requirePinned(model: unknown): void {
+    if (this.pinned && typeof model === "string" && !sameClaudeModel(this.pinned, model)) {
+      throw new Error(`Claude Code used ${model.slice(0, 128)} instead of ${this.pinned}, so Moguri stopped the turn. Choose another Claude Agent model for this chat.`);
+    }
+  }
   stepFor(toolUseId: string): string | null { return this.toolSteps.get(toolUseId) ?? this.lastStep; }
   private begin(messageId: string, model: string | null) {
     let step = this.steps.get(messageId);
@@ -135,6 +150,7 @@ export class ClaudeStreamNormalizer {
         this.nativeSessionId = raw.session_id;
       }
       if (raw.session_id !== this.nativeSessionId) throw new Error("Claude Code started a different native session than Moguri bound. No session was adopted.");
+      this.requirePinned(raw.model);
       // Claude Code repeats init for internal follow-up turns (for example after a background task ends); the binding is already adopted.
       if (this.initialized) return;
       this.initialized = true;
@@ -149,6 +165,7 @@ export class ClaudeStreamNormalizer {
     }
     if (raw.type === "stream_event" && !subagent && isObject(raw.event)) {
       const event = raw.event;
+      if (event.type === "message_start" && isObject(event.message)) this.requirePinned(event.message.model);
       if (event.type === "message_start" && isObject(event.message) && typeof event.message.id === "string") {
         this.begin(event.message.id, typeof event.message.model === "string" ? event.message.model : null);
       } else if (event.type === "content_block_delta" && isObject(event.delta) && event.delta.type === "text_delta" &&
@@ -159,6 +176,7 @@ export class ClaudeStreamNormalizer {
       return;
     }
     if (raw.type === "assistant" && !subagent && isObject(raw.message) && Array.isArray(raw.message.content)) {
+      this.requirePinned(raw.message.model);
       const message = raw.message, id = typeof message.id === "string" ? message.id : randomUUID();
       const step = this.begin(id, typeof message.model === "string" ? message.model : null);
       this.limitReply = raw.error === "rate_limit";
@@ -198,6 +216,7 @@ export class ClaudeStreamNormalizer {
 
 /** Arguments for the separate naming call: print mode, the same model, no tools, no saved Claude Code session. */
 export const claudeTitleArgs = (start: ClaudeWorkerStart & { title: NonNullable<ClaudeWorkerStart["title"]> }) => ["-p", "--model", start.model,
+  ...(claudePinned(start.model) ? ["--settings", JSON.stringify({ fallbackModel: [] })] : []),
   "--output-format", "json", "--max-turns", "1", "--tools", "", "--no-session-persistence", "--system-prompt", start.title.systemPrompt];
 /** Reads Claude Code's print-mode JSON result into a bounded title and its usage. Returns null when no valid title came back. */
 export function claudeTitleResult(output: string): { title: string; inputTokens: number | null; outputTokens: number | null; harnessEstimatedUsd: number | null } | null {

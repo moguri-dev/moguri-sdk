@@ -1,10 +1,10 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
-import { UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, accountUsageRows, interruptedSessions, limitAlternatives, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
+import { CLAUDE_AGENT_PROVIDER_ID, defaultClaudeAgentSettings, UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, accountUsageRows, interruptedSessions, limitAlternatives, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import { modelProviderChoices } from "../../protocol/src/providers.ts";
-import type { DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
+import type { ClaudeInstallation, DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
 import type { AccountHarness } from "../../protocol/src/harness-accounts.ts";
@@ -694,6 +694,20 @@ export class MoguriSdk extends TransportClient {
       return result;
     },
     refresh: () => this.command({ type: "provider.refresh" }),
+    /** Protocol 145 (D130): the installed Claude Code: version, newest release, whether it can be updated here, and the last update. Null while Claude Agent is off or not checked. */
+    claudeInstallation: (): ClaudeInstallation | null => this.models.catalogue().providers.find((provider) => provider.id === CLAUDE_AGENT_PROVIDER_ID)?.installation ?? null,
+    /**
+     * D130: starts the update of the installed Claude Code with its own updater and returns; `claudeInstallation().update` then shows progress and
+     * the result, and the model list is read again. Refused while a Claude session runs. After a `claude_update_unlisted` error, ask the
+     * user whether every Claude Code session is closed and pass `confirmNoSessions: true`.
+     */
+    updateClaude: (options: { confirmNoSessions?: true } = {}) => this.command({ type: "harness.update", harness: "claude-agent", ...options }),
+    /** D130: whether Moguri updates an outdated Claude Code by itself while no Claude session runs. Off by default. */
+    setClaudeAutoUpdate: (enabled: boolean) => {
+      const settings = this.settings.get();
+      if (!settings) throw new ClientError("settings_unavailable", "Reconnect this profile before changing this setting.");
+      return this.settings.update({ ...settings.values, claudeAgent: { ...(settings.values.claudeAgent ?? defaultClaudeAgentSettings()), autoUpdate: enabled } }, settings.revision);
+    },
     /** D104: asks the agents and accounts that can answer without a model call for their plan limits; the snapshot's `planUsage` then updates. At most one read a minute. */
     refreshPlanUsage: () => this.command({ type: "plan.usage.refresh" }),
     evidence: (modelId: string) => this.query({ type: "model.evidence", modelId }),

@@ -91,7 +91,9 @@ import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSc
 export * from "./group-readiness.ts";
 export * from "./group-work.ts";
 export * from "./agent-harness.ts";
+import { HarnessUpdateCommandSchema } from "./claude-agent.ts";
 export * from "./claude-agent.ts";
+export * from "./claude-models.ts";
 export * from "./codex-agent.ts";
 export * from "./acp-agent.ts";
 export * from "./hosted-providers.ts";
@@ -166,7 +168,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 142 (D126): review notes (`review.note.*`, `review.notes.send`, `review.notes.from_pr`, `session.review_diff`) and the review agent (`review.run.*`, the `review.model` setting, budget role `review`). */
 /** Protocol 143 (D127): external Claude Code sessions: `snapshot.external`, the `external.*` events, commands and queries, and `settings.externalSessions`. */
 /** Protocol 144 (D128): several accounts per agent harness (`harness.account.*`, `Snapshot.harnessAccounts`), plan usage per account (`Snapshot.planUsageAccounts`) and `session.limit.switch`. */
-export const PROTOCOL_VERSION = 144;
+/** Protocol 145 (D130): the installed Claude Code's own model list, exact `claude-agent.<model>` IDs, `ModelInfo.family`, `older` and `resolvedModel`, `ModelProvider.installation`, `harness.update` and `settings.claudeAgent.autoUpdate`. */
+export const PROTOCOL_VERSION = 145;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -249,6 +252,7 @@ export const CommandSchema = object({
     object({ type: Type.Literal("provider.refresh") }),
     PlanUsageCommandSchema,
     HarnessAccountCommandSchema,
+    HarnessUpdateCommandSchema,
     object({ type: Type.Literal("policy.set"), allowedEnvs: Type.Array(Type.Union([Type.Literal("Local"), Type.Literal("Sandbox"), Type.Literal("Remote")]), { minItems: 1, uniqueItems: true }) }),
     PlatformCommandSchema,
   ]),
@@ -466,7 +470,7 @@ export interface Session {
   /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
   agentContext?: AgentContext;
 }
-export interface ModelInfo { id: string; name: string; contextWindow: number; supportedContextWindows?: number[]; imageInput: boolean; toolInput?: boolean; /** Protocol 141 (D125): the model accepts `controls.ultracode` (Claude Agent models). */ ultracode?: boolean; thinkingLevels?: ThinkingEffort[]; kupoThinkingLevels?: ThinkingEffort[]; kupoThinkingMinimumOutput?: Partial<Record<ThinkingEffort, number>>; providerId?: string; source?: "copilot" | "local" | "hosted" | "claude-agent" | "codex-agent" | "antigravity-agent" | "gemini-agent"; apiModelId?: string; maxTokens?: number; environments?: Controls["env"][]; synthetic?: boolean; endpointBoundary?: "loopback" | "network" }
+export interface ModelInfo { id: string; name: string; contextWindow: number; supportedContextWindows?: number[]; imageInput: boolean; toolInput?: boolean; /** Protocol 141 (D125): the model accepts `controls.ultracode` (Claude Agent models). */ ultracode?: boolean; /** Protocol 145 (D130): the model family, such as `opus`; set for Claude Agent and Anthropic API models. */ family?: string; /** Protocol 145 (D130): a newer version of this family is offered; pickers put it under "More models". */ older?: boolean; /** Protocol 145 (D130): the exact model Claude Code says this choice runs now. */ resolvedModel?: string; thinkingLevels?: ThinkingEffort[]; kupoThinkingLevels?: ThinkingEffort[]; kupoThinkingMinimumOutput?: Partial<Record<ThinkingEffort, number>>; providerId?: string; source?: "copilot" | "local" | "hosted" | "claude-agent" | "codex-agent" | "antigravity-agent" | "gemini-agent"; apiModelId?: string; maxTokens?: number; environments?: Controls["env"][]; synthetic?: boolean; endpointBoundary?: "loopback" | "network" }
 export interface ProviderState {
   status: "disconnected" | "connecting" | "connected" | "error";
   models: ModelInfo[];

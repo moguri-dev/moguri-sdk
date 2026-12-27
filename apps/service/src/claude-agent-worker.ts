@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { Value } from "typebox/value";
 import { AgentApprovalReplySchema, type AgentApprovalReply, type ClaudeWorkerStart } from "./agent-harness-protocol.ts";
 import { failPending, HarnessProcess, request, send, serveWorker, type Outcome } from "./agent-worker-runtime.ts";
-import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeFlagSettings, claudeMcpServers, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
+import { CLAUDE_HOOK_ID, CLAUDE_PERMISSION_PROMPTS, ClaudeStreamNormalizer, claudeFlagSettings, claudeMcpServers, claudePinned, claudeStreamArgs, claudeTitleArgs, claudeTitleResult, claudeUserMessage, preToolUseAsk } from "./claude-agent-stream.ts";
 import { ClaudeTurnInput } from "./claude-turn-input.ts";
 import { HarnessSessionServer, runSessionTool, stopSessionTools, type SessionToolCommand } from "./harness-session-server.ts";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -144,7 +144,7 @@ function nameChat(start: ClaudeWorkerStart): Promise<void> {
   });
 }
 async function run(start: ClaudeWorkerStart): Promise<void> {
-  const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send, start.forkFrom);
+  const normalizer = new ClaudeStreamNormalizer(start.nativeSessionId, send, start.forkFrom, claudePinned(start.model));
   let outcome: Outcome = "failed", diagnostic: string | null = null;
   // The chat is renamed before Claude Code starts on the request; a slow naming call keeps running alongside the turn.
   const naming = nameChat(start);

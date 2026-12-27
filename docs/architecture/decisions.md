@@ -4581,3 +4581,35 @@ the list with no chat to open. The user decided that a chat owns what it saved.
   Existing `artifact.deleted` events and grant removal are reused.
 - **Rejected.** Keeping the notes and labelling them "chat removed": the user
   asked for one rule, that a deleted chat leaves nothing of its own behind.
+
+## D130. Claude Code's own model list, and keeping Claude Code up to date
+
+Protocol 145 ([contract](agent-harnesses.md#model-list-protocol-145-d130)).
+Until now Claude Agent offered four fixed aliases without a version.
+
+- **Source.** The list is the `models` of the installed Claude Code's
+  `initialize` answer. The service reads it itself, once for both transports, so
+  it needs no Agent SDK and no second path.
+- **Identity.** Alias IDs do not change. An exact version is
+  `claude-agent.<name>`, so stored choices need no migration and the name reaches
+  Claude Code unchanged.
+- **Grouping.** `ModelInfo.family` and `ModelInfo.older`, set for Claude Agent and
+  the Anthropic API. `splitOlderModels` gives clients the main list and "More
+  models". Only names that parse as a Claude version are grouped.
+- **Never by itself.** A new chat uses an older version only when the user saved
+  or remembered it. The fallback for a missing default skips older versions.
+- **Never a substitute.** A pinned version that is gone fails before the turn.
+  Fallbacks are turned off, and a reported mismatch ends the turn. The check needs
+  Claude Code's first answer, so a call on the wrong model may already have begun
+  when the turn stops.
+- **Updates.** The install's own updater only. Installs that need administrator
+  rights show the command. Off by default, refused while a session runs.
+- **Bundled packages.** `.github/dependabot.yml` opens update PRs for
+  `@anthropic-ai/claude-agent-sdk` and `@earendil-works/pi-ai` only. A person
+  reviews and merges them.
+- **Phone.** It reads the list and installation and chooses a model. It may not
+  send `harness.update` or change the automatic setting.
+- **Stored data.** The `claude_model_list_schema` marker; no new event. A store
+  that holds an exact version or `autoUpdate` cannot be relabelled as older.
+- **Rejected.** Keeping a version table in Moguri: it would be wrong whenever
+  Claude Code or the account changes.

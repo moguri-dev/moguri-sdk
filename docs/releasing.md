@@ -16,6 +16,13 @@ and the package are public; a public package cannot be made private again.
   durable schema change bumps it, because clients reuse a healthy service only
   when protocols match.
 
+## Update PRs for Claude models
+
+[Dependabot](../.github/dependabot.yml) opens PRs for `@anthropic-ai/claude-agent-sdk`
+and `@earendil-works/pi-ai` (the Anthropic catalogue) and nothing else. Before
+merging one, add prices for its new models in the same PR and update the version
+in `docs/third-party.md`. Merging ships a release like any other merge.
+
 ## Steps
 
 Every merge to `main` ships a release

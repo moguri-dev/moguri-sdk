@@ -12,6 +12,7 @@ import {
   type ExternalWatchReport, type ListedClaudeSession, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { claudeCliEnvironment, resolveClaudeExecutable, type ClaudeAgentOptions } from "./claude-agent.ts";
+import { claudeInstallUpdating } from "./claude-update.ts";
 import {
   claudeSettingsLocation, ensureHookToken, hookBlockDigest, hookPreview, hookUrl, managedHookRefusal, planHookInstall, planHookRemoval, readClaudeSettings, readHookBackup,
   readHookToken, removeHookBackup, removeHookToken, writeClaudeSettings, writeHookBackup, type HookPlan, type SettingsFile,
@@ -482,6 +483,7 @@ export class ExternalSessions {
     this.executable ??= await resolveClaudeExecutable(this.settings().claudeAgent ?? defaultClaudeAgentSettings(), this.options.claude, environment).catch(() => null);
     const executable = this.executable;
     if (!executable) throw new MoguriError("external_no_claude", "Claude Code was not found on this computer. Nothing was sent.", 409);
+    if (kind === "prompt" && claudeInstallUpdating(executable)) throw new MoguriError("claude_update_running", "Claude Code is being updated. Try again when the update has finished. Nothing was sent.", 409);
     const type = kind === "prompt" ? "external.prompt_sent" as const : "external.stop_sent" as const;
     const action: ExternalAction = { id: randomUUID(), kind, externalSessionId: session.id, preview, status: "started", exitCode: null, copied: false, diagnostic: null, startedAt: this.iso(), endedAt: null };
     this.acting.add(session.id);
