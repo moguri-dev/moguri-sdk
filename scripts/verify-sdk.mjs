@@ -1497,7 +1497,7 @@ try {
       assert.equal((await sdk.voice.status()).voice.runtimeReady,true);
       assert.equal((await sdk.voice.status()).voice.modelReady,false);
       await deleteWithReviewedChildren(sdk,s.id);
-      assert.equal((await sdk.plans.artifact(artifact.id)).text,"Generated external retained plan.");
+      await assert.rejects(()=>sdk.plans.artifact(artifact.id),/missing|deleted|outside/);
       assert.equal(sdk.getState().snapshot.sessions.find(v=>v.id===side.id).parentSessionId,undefined);
       const artifactFolder=await sdk.projects.folder("Generated external artifact folder");
       const retained=await sdk.artifacts.create(null,{projectId:p.id,kind:"decision",name:"Generated independent project decision",text:"Generated first decision.",folderId:artifactFolder.id,workItemId:ticket.id});
