@@ -44,6 +44,7 @@ import { DashboardQuerySchema, type DashboardResponse } from "./dashboard.ts";
 import { AnalyticsQuerySchema, type AnalyticsResponse } from "./analytics.ts";
 import { SessionLifecycleSettingsSchema } from "./session-lifecycle.ts";
 import { ClockHoursSchema } from "./local-clock.ts";
+import { ExternalAdoptCommandSchema, ExternalSessionCommandSchema, ExternalSessionQuerySchema, ExternalSessionsSettingsSchema, type ExternalSessionResponse, type ExternalSnapshot } from "./external-sessions.ts";
 import { PrAutomationCommandSchema, PrAutomationSettingsSchema, type PrAutomationRecord } from "./pr-automation.ts";
 export * from "./skill-gateway.ts";
 export * from "./skill-list.ts";
@@ -323,6 +324,8 @@ export const SettingsSchema = object({
   /** `branchPrefix` goes in front of branch names Moguri generates, such as "yourname/". `pushMethod` (protocol 134, D108) is how agents push; absent means SSH. */
   git: Type.Optional(object({ branchPrefix: Type.Optional(Type.String({ maxLength: 60, pattern: BRANCH_PREFIX_PATTERN })), pushMethod: Type.Optional(GitPushMethodSchema) })),
   wrapUp: Type.Optional(SessionLifecycleSettingsSchema),
+  /** Protocol 143 (D127): watching Claude Code sessions started outside Moguri. Absent means off. */
+  externalSessions: Type.Optional(ExternalSessionsSettingsSchema),
   /** Protocol 113 pull request automation defaults. Absent means both flags are off. */
   prAutomation: Type.Optional(PrAutomationSettingsSchema),
   /** Protocol 118 (D64). The user's guided PR tour prompt for every repository without its own override. Absent means the default prompt. */
@@ -429,7 +432,7 @@ const section = Type.Union([
   Type.Literal("winddown"),
   Type.Literal("decisions"),
   Type.Literal("guidance"), Type.Literal("shortcuts"), Type.Literal("lifecycle"), Type.Literal("integrations"),
-  Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("prTour"), Type.Literal("scriptReview"),
+  Type.Literal("claudeAgent"), Type.Literal("codexAgent"), Type.Literal("antigravityAgent"), Type.Literal("geminiAgent"), Type.Literal("git"), Type.Literal("wrapUp"), Type.Literal("prAutomation"), Type.Literal("externalSessions"), Type.Literal("prTour"), Type.Literal("scriptReview"),
   Type.Literal("automations"), Type.Literal("onboarding"), Type.Literal("user"), Type.Literal("workspace"), Type.Literal("savedFilters"), Type.Literal("favoriteModels"), Type.Literal("video"), Type.Literal("review"),
 ]);
 export const PlatformCommandSchema = Type.Union([
@@ -439,6 +442,8 @@ export const PlatformCommandSchema = Type.Union([
   RepositoryImportCommandSchema,
   WorkspaceFolderCommandSchema,
   PrAutomationCommandSchema,
+  ExternalSessionCommandSchema,
+  ExternalAdoptCommandSchema,
   SessionControlsCommandSchema,
   SessionGroupCommandSchema,
   ScriptReviewCommandSchema,
@@ -529,6 +534,7 @@ export const QuerySchema = Type.Union([
   CandidateWorkspaceQuerySchema,
   RepositoryImportQuerySchema,
   WorkspaceFolderQuerySchema,
+  ExternalSessionQuerySchema,
   SessionControlsQuerySchema,
   SessionGroupQuerySchema,
   object({ type: Type.Literal("routing.modes"), sessionId: id }),
@@ -675,6 +681,8 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   rewinds: RewindRecord[];
   repositoryImports: RepositoryImportBatch[];
   workspaceFolders: WorkspaceFolder[];
+  /** Protocol 143 (D127): Claude Code sessions started outside Moguri, their open permission requests and the hook install record. */
+  external?: ExternalSnapshot;
   /** Protocol 113 CI retry and conflict resolution records for existing sessions. */
   prAutomation?: PrAutomationRecord[];
   scheduledPrompts: import("./scheduled-prompts.ts").ScheduledPrompt[];
@@ -755,6 +763,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | CandidateWorkspaceResponse
   | RepositoryImportResponse
   | WorkspaceFolderResponse
+  | ExternalSessionResponse
   | { type: "routing.modes"; modes: import("./kupo-modes.ts").KupoModeAvailability[] }
   | KupoDecisionModelsResponse
   | KupoOptionsResponse

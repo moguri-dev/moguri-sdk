@@ -4663,3 +4663,91 @@ The TUI's **Ctrl+G** exposes shared settings. Its JSON editor includes all
 sections and rejects stale revisions. **Ctrl+Enter** explicitly acknowledges
 prompt risk and saves; **Ctrl+R** restores; **Esc** discards that local editor.
 See [setup](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md) for terminal commands, dictation and supported limitations.
+
+## External Claude Code sessions (protocol 143, D127)
+
+Moguri can watch and steer Claude Code sessions that were started outside it,
+in a terminal or as Claude Code background sessions. They are observed, never
+owned: no budget, queue, worktree or Moguri approval rule applies. Contract,
+security notes and what is not possible:
+[external sessions](architecture/external-sessions.md).
+
+**Setting.** `settings.externalSessions`, off by default:
+
+| Field | Meaning |
+|---|---|
+| `enabled` | Lists sessions with `claude agents --json --all`. Off starts no process and listens on nothing; turning it off also takes Moguri's hook out of the user's Claude Code settings. |
+| `approvalWaitSeconds` | How long a permission request waits for an answer in Moguri: 5 to 120, default 25. Then Claude Code asks in its terminal. |
+| `hookPort` | The loopback port of the hook listener, default 47843. A taken port is reported; no other is tried. |
+
+**Snapshot.** `snapshot.external` is `{ sessions, approvals, actions, hooks, watch }`.
+
+```ts
+interface ExternalSession {
+  id: string;                    // Moguri's id, stable across restarts
+  agent: "claude-code";
+  nativeId: string | null;       // Claude Code's session id
+  shortId: string | null;        // a background session's short id
+  cwd: string;
+  name: string | null;
+  state: "working" | "waiting" | "idle" | "done" | "failed" | "stopped" | "gone";
+  waitingFor: string | null;     // e.g. "permission prompt"
+  background: boolean;           // a Claude Code background session
+  source: { listed: boolean; hooked: boolean };
+  projectId: string | null;      // the Moguri project that contains cwd
+  startedAt: string | null;
+  firstSeenAt: string; lastSeenAt: string;
+  lastActivityAt: string | null;
+  summary: string | null;        // the latest activity as one short line
+  transcriptPath: string | null; // Claude Code's file, read on demand only
+  notes: { id: string; externalSessionId: string; text: string; queuedAt: string }[];
+  adoptedSessionId: string | null;
+  revision: number;
+}
+```
+
+`approvals` are `ExternalApproval` (`id`, `externalSessionId`, `tool`,
+`preview`, `requestedAt`, `expiresAt`, `status`: `waiting`, `allowed`, `denied`
+or `expired`, `expiry`, `closedAt`), waiting ones first. `actions` are the
+recent prompts and stops (`ExternalAction`: `kind`, `status`: `started`,
+`exited` or `unconfirmed`, `exitCode`, `copied`, `diagnostic`). `hooks` is the
+install record with digests only. `watch` says whether the listing works. A
+chat created by a take-over has `Session.adoptedFrom`.
+
+**SDK.** `sdk.external`:
+
+| Method | Command or query | Notes |
+|---|---|---|
+| `list()`, `get(id)`, `approvals(id?)` | snapshot | |
+| `actions(id, { status?, phone? })` | pure | `externalSessionActions`: what is possible and why not. |
+| `status()` | `external.status` | Watcher, listener (`off`, `listening`, `port-taken`, `token-missing`, `failed`), hook record, wait, dropped counts. |
+| `activity(id, limit?)` | `external.activity` | Bounded summaries, oldest first: `kind`, `tool`, `preview`, `outcome`. |
+| `transcript(id, limit?)` | `external.transcript` | The end of Claude Code's own transcript. Never stored. |
+| `refresh()` | `external.refresh` | Lists now. |
+| `respond(requestId, allow)` | `external.approval.respond` | Refused when answered (`external_approval_answered`), expired (`external_approval_expired`) or unknown. |
+| `note(id, text)`, `withdrawNote(noteId)` | `external.note.queue`, `external.note.withdraw` | Needs the hook. Read at the session's next stop or prompt. At most 10 waiting, 8 KiB each. |
+| `prompt(id, text)` | `external.prompt.send` | Background sessions only: `claude --resume <id> --bg`. Never replayed. |
+| `stop(id)` | `external.stop` | Background sessions only: `claude stop <id>`. |
+| `adopt(id, { projectId?, modelId? })` | `external.adopt` | Computer only. A new Claude Agent chat whose first turn continues a copy (`--fork-session`). Only when the session is not working or waiting and its folder is in a project. |
+| `hooks.preview(action)` | `external.hooks.preview` | `{ settingsPath, port, digest, diff, changes, events, warnings }`. The diff holds the listener token: show it on the computer only. |
+| `hooks.install(digest)`, `hooks.remove(digest)` | `external.hooks.install`, `external.hooks.remove` | `digest` is the preview's. A file that changed since is refused (`external_hooks_changed`); an entry someone edited is left alone (`external_hooks_edited`). |
+
+**Helpers** (pure, from `@moguri-dev/sdk`): `externalSessionActions`,
+`externalActionContext`, `EXTERNAL_ACTIONS`, `externalStateLabel`,
+`externalStatusLine`, `externalSessionTitle`, `externalKindLabel`,
+`externalApprovalStatusLabel`, `waitingExternalApprovals`,
+`sortExternalSessions`, `EXTERNAL_UNMETERED_NOTICE`, `externalSummary`,
+`parseClaudeAgents`, `listedSessionState`, `externalProjectMatch`,
+`PHONE_EXTERNAL_COMMAND_TYPES`, `PHONE_EXTERNAL_QUERY_TYPES`,
+`phoneExternalViolation`, `EXTERNAL_LIMITS`, `EXTERNAL_HOOK_EVENTS`.
+
+**Slash command.** `executeExternalCommand(sdk, argument)` is the shared
+`/external` helper: `list`, `show ID`, `allow REQUEST`, `deny REQUEST`,
+`note ID TEXT`, `prompt ID TEXT`, `stop ID`, `adopt ID`, `refresh`, `on`,
+`off`, `hook status`, `hook install [DIGEST]`, `hook remove [DIGEST]`. A hook
+change without a digest prints the diff and the command that consents to it.
+
+**Events:** see the
+[event catalog](architecture/event-catalog.md#external-sessions-protocol-143-d127).
+**Phone:** see the
+[phone gateway](architecture/phone-gateway.md#external-sessions-protocol-143-d127).

@@ -12,6 +12,8 @@ export * from "./search.ts";
 export * from "./model-search.ts";
 export * from "./pr-actions.ts";
 export * from "./pr-automation.ts";
+export * from "./external-sessions.ts";
+import { applyExternalEvent, createExternalProjection, externalSessionEventTypes, externalSnapshot, isExternalSessionEvent, type ExternalSessionEventPayloads } from "./external-sessions.ts";
 export * from "./pr-tour.ts";
 export * from "./markdown.ts";
 import { stripMarkdownComments } from "./markdown.ts";
@@ -160,7 +162,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** D125: `settings.favoriteModels` and `models.favorite.set`, which a phone may send too. */
 /** D125: `controls.ultracode`, `ModelInfo.ultracode` and the queueable `/ultracode` control for Claude Agent chats. */
 /** Protocol 142 (D126): review notes (`review.note.*`, `review.notes.send`, `review.notes.from_pr`, `session.review_diff`) and the review agent (`review.run.*`, the `review.model` setting, budget role `review`). */
-export const PROTOCOL_VERSION = 142;
+/** Protocol 143 (D127): external Claude Code sessions: `snapshot.external`, the `external.*` events, commands and queries, and `settings.externalSessions`. */
+export const PROTOCOL_VERSION = 143;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -454,6 +457,8 @@ export interface Session {
   activeCompactionId?: string | null;
   activeRewindId?: string | null;
   agentSession?: AgentSessionBinding;
+  /** Protocol 143 (D127): this chat took over an external Claude Code session; its first turn resumes a fork of that conversation. */
+  adoptedFrom?: { agent: "claude-code"; externalSessionId: string; nativeSessionId: string };
   /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
   agentContext?: AgentContext;
 }
@@ -502,7 +507,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads {
+export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -767,6 +772,7 @@ export const eventTypes: readonly EventType[] = [
   ...prAutomationEventTypes,
   "session.group_stop_requested", "session.group_stop_recorded",
   ...phoneGatewayEventTypes,
+  ...externalSessionEventTypes,
 ];
 
 const validOperationEntry = checkedOnce(OperationEntrySchema);
@@ -857,6 +863,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const repositoryImports = new Map<string, RepositoryImportBatch>();
   const workspaceFolders = new Map<string, WorkspaceFolder>();
   const prAutomation = new Map<string, PrAutomationRecord>();
+  const external = createExternalProjection();
   const candidateWorkspaces = new Map<string, CandidateWorkspace>();
   const candidateTransports = new Map<string, CandidateTransportRecord>();
   const runtimeReviews = new Map<string, ModelRuntimeReviewRecord>();
@@ -1870,6 +1877,9 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       workspaceFolders.set(folder.id, projectWorkspaceFolder(workspaceFolders.get(folder.id), folder));
     }
     if (event.event_type === "workspace_folder.removed") workspaceFolders.delete(event.payload.folderId);
+    if (isExternalSessionEvent(event)) {
+      applyExternalEvent(external, event, (sessionId, from) => { const adopted = sessions.get(sessionId); if (adopted) adopted.adoptedFrom = { agent: "claude-code", ...from }; });
+    }
     if (event.event_type === "pr_automation.recorded") {
       const record = event.payload.record;
       prAutomation.set(record.id, projectPrAutomationRecord(prAutomation.get(record.id), record, event));
@@ -2916,6 +2926,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   return { projects: [...projects.values()], sessions: [...sessions.values()], chatTitles: [...chatTitles.values()].filter((title) => sessions.has(title.sessionId)), policy, blockedProjects: [...blockedProjects], blockedSessions: [...blockedSessions], blockedWorkspaces: [...blockedWorkspaces],
     coordinationLinks: [...coordinationLinks.values()].filter((link) => sessions.has(link.parentId) && sessions.has(link.childId)),
     coordinationMessages: [...coordinationMessages.values()].filter((message) => sessions.has(message.toSessionId)),
+    external: externalSnapshot(external),
     settings, lastModelSelection, scheduledPrompts: [...scheduledPrompts.values()].filter((prompt) => sessions.has(prompt.sessionId)),
     watches: recentWatches([...watches.values()].filter((watch) => sessions.has(watch.sessionId))),
     automations: [...automations.values()].filter((automation) => automation.status !== "deleted"),

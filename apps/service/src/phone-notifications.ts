@@ -1,4 +1,4 @@
-import { attentionDescription, attentionSnoozed, phoneNotificationKind, type Attention, type PhoneNotification, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { attentionDescription, attentionSnoozed, externalSessionTitle, phoneNotificationKind, type Attention, type PhoneNotification, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 
 const TITLE_LIMIT = 100, BODY_LIMIT = 240, REPLAY_LIMIT = 50, REPLAY_AGE_MS = 24 * 60 * 60_000;
 
@@ -14,6 +14,7 @@ export const plainPreview = (markdown: string) => bounded(markdown.replace(/```[
   .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "").replace(/(\*\*|__|`)/g, ""), BODY_LIMIT);
 
 const stoppedId = (sessionId: string) => `stopped:${sessionId}`;
+const externalId = (requestId: string) => `external:${requestId}`;
 
 function content(snapshot: Snapshot, sessionId: string | null, text: string): Pick<PhoneNotification, "title" | "body"> {
   if (!snapshot.settings.values.notifications.previewContent) return {};
@@ -43,6 +44,15 @@ export function phoneNotices(snapshot: Snapshot, events: readonly StoredEvent[])
     } else if (event.event_type === "attention.cleared" || event.event_type === "attention.acknowledged" || event.event_type === "attention.deleted" ||
       event.event_type === "attention.snoozed") {
       notices.push({ seq: event.seq, dismiss: event.payload.attentionIds });
+    } else if (event.event_type === "external.approval_requested") {
+      // D127: an external session's permission request needs the user like a Moguri approval; the tool and its preview follow the preview setting.
+      const approval = snapshot.external?.approvals.find((entry) => entry.id === event.payload.approval.id), session = snapshot.external?.sessions.find((entry) => entry.id === approval?.externalSessionId);
+      if (approval?.status !== "waiting" || !session) continue;
+      const body = plainPreview([approval.tool, approval.preview].filter(Boolean).join(": "));
+      notices.push({ seq: event.seq, notification: { id: externalId(approval.id), kind: "needs-input", sessionId: null, externalSessionId: session.id, at: approval.requestedAt,
+        ...(snapshot.settings.values.notifications.previewContent ? { title: bounded(externalSessionTitle(session), TITLE_LIMIT), ...(body ? { body } : {}) } : {}) } });
+    } else if (event.event_type === "external.approval_answered" || event.event_type === "external.approval_expired") {
+      notices.push({ seq: event.seq, dismiss: [externalId(event.payload.requestId)] });
     } else if (event.event_type === "turn.started" && event.session_id) {
       notices.push({ seq: event.seq, dismiss: [stoppedId(event.session_id)] });
     } else if (event.event_type === "turn.finished" && event.payload.outcome === "stopped" && event.session_id) {

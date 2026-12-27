@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { prWorkflowItem } from "../../../packages/protocol/src/pr-actions.ts";
 import { hasPrAutomationHistory } from "../../../packages/protocol/src/pr-automation.ts";
+import { hasExternalSessionHistory } from "../../../packages/protocol/src/external-sessions.ts";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import * as vec from "sqlite-vec";
@@ -110,6 +111,8 @@ export const phoneSessionLifecycleSchemaMarker = "phone_session_lifecycle_schema
 export const reviewNotesSchemaMarker = "review_notes_schema";
 /** Protocol 141 marker (D125): a chat's own continue-at-reset choice, starred models and Ultracode for Claude Agent chats. */
 export const resetStarsUltracodeSchemaMarker = "limit_reset_stars_ultracode_schema";
+/** Protocol 143 marker (D127): external Claude Code sessions. */
+export const externalSessionsSchemaMarker = "external_sessions_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1038,6 +1041,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=142; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 143 (D127) adds the external session events and an optional setting; no stored row changes. A 141 store upgrades directly.
+      if (version < 143) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(externalSessionsSchemaMarker);
+          this.db.exec("PRAGMA user_version=143; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1445,6 +1456,11 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 143) require(externalSessionsSchemaMarker, "External sessions");
+      if (version >= 4 && version < 143 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') LIKE 'external.%' OR json_extract(data,'$.event_type') IN ('settings.updated','application.phone_command_admitted') ORDER BY seq").iterate(), true, version < 10)
+        .some(hasExternalSessionHistory)) {
+        throw new Error("External Claude Code sessions cannot become a pre-143 lineage. Original state was preserved.");
       }
       if (version >= 142) require(reviewNotesSchemaMarker, "Review notes");
       if (version >= 4 && version < 142 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') LIKE 'review.%' LIMIT 1").get() ||

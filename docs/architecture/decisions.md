@@ -4455,3 +4455,45 @@ review run, a review model or one of the new phone commands cannot be
 relabelled as older. The TUI, phone client and desktop app need a release on
 protocol 142.
 
+## D127. Claude Code sessions started outside Moguri are watched and steered, never owned
+
+**Decision, 2026-12-26.** Protocol 143. Contract and status:
+[external sessions](external-sessions.md). D36 keeps covering only the harness
+processes Moguri starts; this decision adds a second, weaker relation to an
+agent process.
+
+- **Observed, not owned.** `snapshot.external` lists Claude Code sessions that
+  Moguri did not start. No budget, queue, worktree, Kupo, Autopilot or Moguri
+  approval rule applies to them, and Moguri never records one of their tool
+  calls as approved, completed or stopped unless it decided it or saw the
+  confirmation.
+- **Off by default.** `settings.externalSessions.enabled` turns on a watcher
+  that runs `claude agents --json --all`. Off means no process is started and
+  nothing listens.
+- **The hook is the user's file.** Live activity, approvals and notes need an
+  `http` hook in the user's Claude Code settings. Moguri shows the exact diff,
+  binds consent to a digest of the file as it is and as it would be written,
+  refuses a file that changed since, and removes only what it wrote. This is
+  the one place the service writes a user file outside its own state.
+- **A listener that can approve nothing by itself.** One fixed loopback port,
+  its own token, no CORS, no route that answers an approval. An answer comes
+  only through the authenticated service API and is written to the one hook
+  call that asked.
+- **The user decides.** Scripts, plugins, policy, Autopilot and Kupo never
+  answer an external permission request. A request nobody answers within the
+  wait (25 seconds by default) gets no decision, so Claude Code asks in its
+  own terminal.
+- **Moguri's own runs are marked.** The Claude Agent harness sets
+  `MANAGED_BY_MOGURI=1`, which the hook sends as a header, and the listener
+  also drops every session id Moguri bound. The variable does not start with
+  `MOGURI_`: the harness environment is rebuilt from an allowlist and carries
+  no `MOGURI_*` variable, and that stays true.
+- **Take over makes a copy.** `external.adopt` starts a Claude Agent chat with
+  `--resume <id> --fork-session`. The external session's history is untouched.
+- **Phone.** A phone may answer one request, queue or withdraw a note, send a
+  prompt to a background session and stop one. It may not install the hook,
+  read the hook preview (it holds the token) or take a session over.
+- **Stored data.** Only the `external_sessions_schema` marker. A store that
+  holds an external event, the setting, or one of the phone's external
+  commands cannot be relabelled older than protocol 143. A store at 141
+  upgrades directly; the marker of protocol 142 is not required.

@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
 import {
-  CLAUDE_AGENT_MODELS, CLAUDE_AGENT_PROVIDER_ID, claudeAgentModelInfo, defaultClaudeAgentSettings, isRecord, MoguriError, ULTRACODE_CLAUDE_CODE_VERSION,
+  CLAUDE_AGENT_MODELS, CLAUDE_AGENT_PROVIDER_ID, claudeAgentModelInfo, defaultClaudeAgentSettings, isRecord, MoguriError, MOGURI_HARNESS_VARIABLE, ULTRACODE_CLAUDE_CODE_VERSION,
   type AgentAuthMethod, type ClaudeAgentSettings, type Controls, type ModelOffering, type ModelProvider, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
 import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
@@ -50,7 +50,10 @@ export function harnessEnvironment(base: NodeJS.ProcessEnv, executable: string, 
 function currentAccount(): string | undefined {
   try { return userInfo().username || undefined; } catch { return undefined; }
 }
-export const claudeAgentEnvironment = (base: NodeJS.ProcessEnv, executable: string) => harnessEnvironment(base, executable, passthrough);
+/** The environment of a `claude` command Moguri runs on the user's behalf without owning a session: listing, stopping, a background prompt. */
+export const claudeCliEnvironment = (base: NodeJS.ProcessEnv, executable: string) => harnessEnvironment(base, executable, passthrough);
+/** D127: Moguri's own Claude Code runs carry a marker, so the user's hook for external sessions skips them. */
+export const claudeAgentEnvironment = (base: NodeJS.ProcessEnv, executable: string): Record<string, string> => ({ ...claudeCliEnvironment(base, executable), [MOGURI_HARNESS_VARIABLE]: "1" });
 export async function executableFile(path: string): Promise<string | null> {
   try {
     await access(path, constants.X_OK);

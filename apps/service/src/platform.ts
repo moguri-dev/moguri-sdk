@@ -136,6 +136,8 @@ import { currentBranch, LifecycleFollowUps } from "./session-wrap-up.ts";
 import { readBranchHead } from "./project-git.ts";
 import { githubCiTransport, PrAutomationRuntime, type CiRetryTransport } from "./pr-automation.ts";
 import { isPrAutomationCommand } from "../../../packages/protocol/src/pr-automation.ts";
+import { ExternalSessions, type ExternalSessionsOptions } from "./external-sessions.ts";
+import { isExternalSessionCommand, isExternalSessionQuery } from "../../../packages/protocol/src/external-sessions.ts";
 import { prStatus } from "../../../packages/protocol/src/pr-actions.ts";
 import { sessionPrScope, sessionPullRequestUrls } from "../../../packages/protocol/src/session-status.ts";
 import { defaultProjectConfiguration } from "../../../packages/protocol/src/sessions.ts";
@@ -296,6 +298,8 @@ export interface PlatformOptions extends WorkspaceOptions, SessionWorkspaceOptio
   toolSuggestionPollMs?: number;
   /** Fix broken CI's GitHub and GitHub Status access; tests supply generated responses. */
   prAutomation?: { transport?: CiRetryTransport };
+  /** D127. Where external Claude Code sessions are looked for; tests pass a temporary home and short intervals. */
+  external?: ExternalSessionsOptions;
   /** Moguri's virtual disk for new session worktrees, shared by every profile (D47). */
   virtualDisk?: import("./managed-workspaces.ts").WorkspaceVolume;
   /** Default folder for `home` worktrees (D99); absent keeps them in the profile state folder unless Settings names a folder. */
@@ -355,6 +359,7 @@ export class PlatformRuntime {
   private readonly dashboardHistory: DashboardHistory;
   readonly followUps: LifecycleFollowUps;
   readonly prAutomation: PrAutomationRuntime;
+  readonly external: ExternalSessions;
   readonly repositories: RepositoryTelemetry;
   readonly repositoryImports: RepositoryImports;
   readonly workspaceFolders: WorkspaceFolders;
@@ -547,6 +552,8 @@ export class PlatformRuntime {
       snapshot: () => this.snapshot(), events: () => host.events(), commit: (events) => this.host.commit(events),
       root: (session) => this.managed.filesystem(session).root,
     }, options.prAutomation?.transport ?? githubCiTransport({ program: options.integrations?.program, fetch: options.integrations?.fetch }));
+    this.external = new ExternalSessions({ snapshot: () => this.snapshot(), events: () => host.events(), commit: (events) => this.host.commit(events) }, stateDir,
+      { ...options.external, claude: options.external?.claude ?? options.claudeAgent });
     this.followUps = new LifecycleFollowUps({
       snapshot: () => this.snapshot(), events: () => host.events(),
       activity: async (link, access, root, signal) => this.workspace.integrations.pullRequestActivity(link, access, root, signal),
@@ -914,6 +921,7 @@ export class PlatformRuntime {
     this.workspaceFolders.start();
     this.analytics.start();
     this.prAutomation.reconcile();
+    this.external.start();
     this.followUps.start();
     this.toolSuggestions.start();
     await this.sessions.recover();
@@ -1092,6 +1100,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isRepositoryImportQuery(query)) return this.repositoryImports.query(query, signal);
     if (query.type === "profile.import.preview") return this.host.profileImportPreview(query.sourceProfileId, signal ?? AbortSignal.timeout(30_000));
     if (isWorkspaceFolderQuery(query)) return this.workspaceFolders.query(query, signal);
+    if (isExternalSessionQuery(query)) return this.external.query(query);
     if (query.type === "session.pr_status") return { type: query.type, status: await this.pullRequestStatus(query.sessionId, query.url, signal) };
     if (query.type === "session.wait.preview" || query.type === "sessions.bulk.preview") {
       if (!this.host.sessionControlsQuery) throw new MoguriError("session_controls_authority", "The authoritative session controls are unavailable. No client-only operation was substituted.", 409);
@@ -1641,6 +1650,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
   async execute(command: PlatformCommand, finish: PlatformHost["finish"]): Promise<CommandResult> {
     if (command.type === "model.runtime.review") throw new MoguriError("model_readiness_user_authority",
       "Runtime executable review requires the actual-user controller command and canonical receipt, not a script/plugin delegate.", 403);
+    if (command.type === "external.adopt") throw new MoguriError("external_adopt_authority", "Taking an external session over requires the authoritative controller. Nothing was created.", 403);
     if (command.type === "session.group.stop") throw new MoguriError("session_group_authority", "Stop group requires the authoritative controller and the actual user's review. No script/plugin delegate was used.", 403);
     if (command.type === "session.wait" || command.type === "session.wait.cancel" || command.type === "sessions.bulk") {
       throw new MoguriError("session_controls_authority", "Session waits and whole-set lifecycle actions require the authoritative controller. No partial client operation was substituted.", 409);
@@ -1713,6 +1723,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isRepositoryImportCommand(command)) return this.repositoryImports.execute(command, finish);
     if (isWorkspaceFolderCommand(command)) return this.workspaceFolders.execute(command, finish);
     if (isPrAutomationCommand(command)) return this.prAutomation.cancel(command, finish);
+    if (isExternalSessionCommand(command)) return this.external.execute(command, finish);
     if (isGithubCommand(command)) return this.github.execute(command, finish);
     if (isMyWorkCommand(command)) return this.myWork.execute(command, finish);
     if (isLinearCommand(command)) return this.linear.execute(command, finish);
@@ -1849,7 +1860,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
         if (command.type === "settings.reset") {
           const sharedGlobal = snapshot.settings.values.startup.global;
           const defaults = defaultSettings();
-          if (command.section === "all") { Object.assign(settings, defaults); delete settings.modelPreferences; delete settings.claudeAgent; delete settings.codexAgent; delete settings.antigravityAgent; delete settings.geminiAgent; delete settings.git; delete settings.wrapUp; delete settings.prAutomation; delete settings.prTour; delete settings.review; delete settings.compaction; delete settings.scriptReview; delete settings.automations; delete settings.skillSwitches; }
+          if (command.section === "all") { Object.assign(settings, defaults); delete settings.modelPreferences; delete settings.claudeAgent; delete settings.codexAgent; delete settings.antigravityAgent; delete settings.geminiAgent; delete settings.git; delete settings.wrapUp; delete settings.prAutomation; delete settings.externalSessions; delete settings.prTour; delete settings.review; delete settings.compaction; delete settings.scriptReview; delete settings.automations; delete settings.skillSwitches; }
           else Object.assign(settings, { [command.section]: defaults[command.section] });
           if (this.host.sharedGlobals) settings.startup.global = sharedGlobal;
         }
@@ -2277,6 +2288,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     this.followUps.close();
     this.toolSuggestions.close();
     this.prAutomation.close();
+    await this.external.close();
     const jobs = [...this.active.values()];
     for (const job of jobs) job.abort.abort();
     const settled = await Promise.allSettled([checkpoints, this.inputs.close(), this.candidateEnvs.close(), this.sessions.close(options), this.gateway.close(), ...jobs.map((job) => job.done)]);
