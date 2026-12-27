@@ -55,6 +55,10 @@ const sharedRoot = (modules = ["packages/sdk/src/index.ts", "packages/protocol/s
 const bundle = (options) => build({ ...options, metafile: true });
 const nodeBuild = { bundle: true, platform: "node", format: "esm", target: "node26", packages: "external", define, plugins: [cacheImports, nodeSdkImports] };
 const workerImageBuild = { ...nodeBuild, plugins: [...nodeBuild.plugins, inlineDecision] };
+// Packages with native binaries, which must load from node_modules.
+const nativePackages = ["@napi-rs/keyring", "sqlite-vec"];
+// Lets CommonJS packages inside an ES module bundle call require().
+const requireBanner = { js: "import { createRequire as __moguriCreateRequire } from 'node:module'; const require = __moguriCreateRequire(import.meta.url);" };
 const bundled = await Promise.all([
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/main.ts"], outfile: "dist/service.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/update-installer.ts"], outfile: "dist/update-installer.mjs", packages: "bundle" }),
@@ -68,11 +72,13 @@ const bundled = await Promise.all([
   bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/mcp-worker.ts"], outfile: "dist/mcp-worker.mjs" }),
   // The Claude Agent SDK is a pinned devDependency bundled here; its optional bundled Claude binaries are stubbed out and never shipped.
   bundle({ entryPoints: ["apps/service/src/claude-agent-worker.ts"], outfile: "dist/claude-agent-worker.mjs", bundle: true, platform: "node", format: "esm", target: "node26", packages: "bundle",
-    banner: { js: "import { createRequire as __moguriCreateRequire } from 'node:module'; const require = __moguriCreateRequire(import.meta.url);" } }),
+    banner: requireBanner }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/harness-mcp.ts"], outfile: "dist/harness-mcp.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/codex-agent-worker.ts"], outfile: "dist/codex-agent-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/acp-agent-worker.ts"], outfile: "dist/acp-agent-worker.mjs" }),
-  bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/remote-bridge.ts"], outfile: "dist/remote-bridge.mjs" }),
+  // Every SSH command starts this bridge anew, so its packages are inlined: loading them as separate files took most of the start.
+  bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/remote-bridge.ts"], outfile: "dist/remote-bridge.mjs", packages: "bundle",
+    external: nativePackages, banner: requireBanner }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/terminal-broker.ts"], outfile: "dist/terminal-broker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/terminal-bridge.ts"], outfile: "dist/terminal-bridge.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/document-worker.ts"], outfile: "dist/document-worker.mjs" }),
