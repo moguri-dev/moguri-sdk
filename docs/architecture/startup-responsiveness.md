@@ -137,6 +137,16 @@ draft/cache/owner reconciliation, gameplay, Kupo rejection and actual wire
 effort, fixed-model tuning, keyboard skill toggles, partial batch failure,
 scope isolation and persisted reload.
 
+### SSH bridge start
+
+Every SSH command starts `dist/remote-bridge.mjs` in a new Node process on the
+host. Until 2026-12-27 it loaded its packages from `node_modules`, 1,818 files
+in all, which took most of the start. The build now inlines them and leaves only
+the native `@napi-rs/keyring` and `sqlite-vec` outside: one start went from 224
+to 101 ms, and from 270 to 120 ms of CPU (Apple silicon, warm disk). The client
+and the bridge must still be the same build. `tests/remote-bridge-bundle.test.ts`
+fails when another package stays outside the bundle.
+
 ### Measured startup bottleneck
 
 The simplified bootstrap alone left complete retained-history startup near its
