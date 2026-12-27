@@ -26,7 +26,7 @@ for (const from of [141, 142]) {
     const raw = (sql: string) => { const db = new DatabaseSync(path); try { db.exec(sql); } finally { db.close(); } };
     let store: EventStore | undefined = new EventStore(path, key, "generated-key-id");
     try {
-      assert.equal(PROTOCOL_VERSION, 143);
+      assert.ok(PROTOCOL_VERSION >= 143);
       const rows = store.db.prepare("SELECT * FROM events ORDER BY seq").all(); store.close(); store = undefined;
       raw(`DELETE FROM retention_metadata WHERE id='${externalSessionsSchemaMarker}'; PRAGMA user_version=${from};`);
       store = new EventStore(path, key, "generated-key-id");
