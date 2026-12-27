@@ -368,7 +368,8 @@ number) in place of `sessionId`.
 - **Change and files:** the pull request's files at its exact head SHA. At most
   the 100 largest changes are read in full; the 256 KiB bound applies after that.
   A file over 96 KiB is not read (the existing GitHub read bound). Every file
-  left out is in `truncation.omittedFiles`. A changed file for which GitHub
+  left out, also one the user did not pick with `paths`, is in
+  `truncation.omittedFiles`. A changed file for which GitHub
   shows no text diff (binary, too large or only renamed) is in
   `truncation.unseenFiles`, and the reviewer is told that its change is missing.
 - **Work item:** the project's board cards whose pull request is this one, and

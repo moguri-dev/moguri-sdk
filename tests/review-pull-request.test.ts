@@ -25,7 +25,7 @@ const text = (value: string) => ({ type: "file", encoding: "base64", content: Bu
 async function pullFixture(reviewer: (request: Record<string, unknown>, review: number) => { text?: string; hold?: boolean } = () => ({ text: JSON.stringify(REPLY) }), respond?: (path: string) => unknown) {
   const retentionKey = randomBytes(32);
   const reviews: Record<string, unknown>[] = [];
-  const model = await fixtureProvider({ respond: (request) => { if (!isReviewer(request)) return { text: `Generated reply ${M.reply}.` }; reviews.push(request); return reviewer(request, reviews.length); } });
+  const model = await fixtureProvider({ respond: (request) => { if (!isReviewer(request)) return JSON.stringify(request).includes("Generated held work") ? { hold: true } : { text: `Generated reply ${M.reply}.` }; reviews.push(request); return reviewer(request, reviews.length); } });
   const f = await githubApplicationFixture({ provider: model.provider, retentionKey, ...(respond ? { respond } : {}) });
   const { sdk, projectId } = f, snapshot = () => f.service.controller.snapshot();
   const setModel = async () => { const current = snapshot().settings; await sdk.settings.update({ ...current.values, review: { model: model.modelId } }, current.revision); };
@@ -118,6 +118,21 @@ test("nothing of a chat linked to the pull request reaches the reviewer, and its
   } finally { await p.close(); }
 });
 
+test("findings of a pull request can steer the running turn of its chat", async () => {
+  const p = await pullFixture(), chat = () => p.snapshot().sessions.find((value) => value.id === p.f.sessionId)!;
+  try {
+    await p.setModel(); await p.link(); await p.review();
+    await p.sdk.sessions.configure(p.f.sessionId, { ...chat().controls, modelId: p.model.modelId }, chat().revision);
+    await p.sdk.command({ type: "draft.save", sessionId: p.f.sessionId, expectedRevision: chat().draft.revision, text: "Generated held work", attachments: [] });
+    await p.sdk.command({ type: "message.send", sessionId: p.f.sessionId, expectedRevision: chat().draft.revision, delivery: "queue" });
+    await waitFor(() => chat().turnId && p.model.requests.some((request) => JSON.stringify(request).includes("Generated held work")), ciTime(20_000));
+    await waitFor(() => p.sdk.getState().snapshot?.sessions.find((value) => value.id === p.f.sessionId)?.queueRevision === chat().queueRevision);
+    await p.sdk.review.pullRequest.send(p.projectId, PULL, { delivery: "steer" });
+    assert.deepEqual(chat().queue.map((item) => [item.delivery, item.text.startsWith("Review notes on your change (1):")]), [["steer", true]]);
+    assert.deepEqual((await p.list()).notes.map((note) => note.state), ["sent"]);
+  } finally { await p.close(); }
+});
+
 test("a moved head refuses the start, marks notes outdated and brings them back with the head", async () => {
   const p = await pullFixture();
   const { sdk, projectId, f } = p;
@@ -164,25 +179,27 @@ test("what a large pull request leaves out is named, and linked work items that 
   let patch = 0;
   const files = () => [big("generated.ts"), big("large-a.ts"), big("large-b.ts"), big("large-c.ts"), { filename: "generated.png", status: "added" }, ...(patch ? [{ filename: "huge.ts", status: "added", patch: `@@ -0,0 +1,${patch} @@\n${"+generated\n".repeat(patch).trimEnd()}` }] : [])];
   const p = await pullFixture((_request, review) => ({ text: JSON.stringify(review === 1 ? { files: ["generated.ts"] } : { ...REPLY, requirements: [] }) }),
-    (path) => path.startsWith(`${REPO}/pulls/${PULL}/files?`) ? files() : new RegExp(`^${REPO}/contents/(generated|large-.)\\.ts`).test(path) ? text("generated line\n".repeat(5_500)) : path === `${REPO}/issues/404` ? null : undefined);
+    (path) => path.startsWith(`${REPO}/pulls/${PULL}/files?`) ? files() : new RegExp(`^${REPO}/contents/(generated|large-.)\\.ts`).test(path) ? text("generated line\n".repeat(5_500)) : path === `${REPO}/issues/404` ? null :
+      path === "repos/generated-owner/other/issues/5" ? { ...issue(5, "Generated issue of a sibling repository."), html_url: "https://github.com/generated-owner/other/issues/5" } : path.startsWith("repos/generated-owner/other/issues/5/comments") ? [] : undefined);
   const { sdk, projectId } = p;
   try {
-    await p.setModel(); p.describe("Fixes #7, fixes #11, fixes #404, fixes stranger/private#3");
+    await p.setModel(); p.describe("Fixes #7, fixes #11, fixes #404, fixes stranger/private#3, resolves generated-owner/other#5");
     const card = await sdk.issues.create(projectId, { title: "Generated board card", body: "Generated card text.", kind: "feature", phaseId: "backlog", pullRequestUrl: `https://github.com/generated-owner/fixture/pull/${PULL}` });
     assert.ok(card.id);
     const preview = await p.preview();
-    assert.deepEqual(preview.workItems!.map((item) => [item.kind, item.title]), [["card", "Generated board card"], ["issue", "Generated issue"]]);
+    assert.deepEqual(preview.workItems!.map((item) => [item.kind, item.title]), [["card", "Generated board card"], ["issue", "Generated issue"], ["issue", "Generated totals"]]);
     assert.deepEqual(preview.skippedWorkItems!.map((line) => line.split(":")[0]), ["generated-owner/fixture#11", "generated-owner/fixture#404", "stranger/private#3"]);
     assert.ok(!p.f.calls.some((call) => call.path.includes("stranger/")), "another owner's repository is never asked for");
     assert.deepEqual([preview.requests, preview.truncation.omittedFiles, preview.truncation.unseenFiles], [2, ["large-c.ts"], ["generated.png"]]);
-    assert.match(reviewPreviewSummary(preview), /Not sent in full, over the size bound: large-c\.ts\.\nNot reviewed, GitHub shows no text diff: generated\.png\./);
+    assert.match(reviewPreviewSummary(preview), /Left out or not sent in full: large-c\.ts\.\nNot reviewed, GitHub shows no text diff: generated\.png\./);
     const run = await p.review();
     assert.deepEqual([run.status, run.truncation.omittedFiles, run.truncation.unseenFiles, run.usage?.requests], ["finished", ["large-c.ts"], ["generated.png"], 2]); assert.match(reviewRunLine(run), /1 file without a text diff not reviewed, 1 file left out/);
-    const sent = JSON.stringify(p.reviews[1]); for (const expected of ["Generated card text.", "Generated **issue body**.", "GitHub shows no text diff for this file"]) assert.ok(sent.includes(expected), expected);
+    const sent = JSON.stringify(p.reviews[1]); for (const expected of ["Generated card text.", "Generated issue of a sibling repository.", "Generated **issue body**.", "GitHub shows no text diff for this file"]) assert.ok(sent.includes(expected), expected);
 
     patch = 60_000; await assert.rejects(p.preview, (error: { code?: string }) => error.code === "review_diff_limit");
     const diff = await sdk.review.pullRequest.diff(projectId, PULL); assert.deepEqual([diff.overLimit, diff.diff, diff.files.length], [true, "", 6]); assert.ok(diff.totalBytes > REVIEW_LIMITS.diffBytes);
-    assert.deepEqual((await p.preview(["generated.ts"])).truncation.omittedFiles, []); await assert.rejects(() => p.preview(["absent.ts"]), /Not part of this pull request: absent\.ts/);
+    const paths = ["generated.ts"], picked = await p.preview(paths); assert.deepEqual(picked.truncation.omittedFiles, ["large-a.ts", "large-b.ts", "large-c.ts", "generated.png", "huge.ts"]);
+    await p.ended((await sdk.review.pullRequest.start(projectId, PULL, picked, paths)).id!); assert.match(JSON.stringify(p.reviews[2]), /b\/huge\.ts\\nThe change of this file was left out of this review/, "the reviewer knows which files it does not see"); await assert.rejects(() => p.preview(["absent.ts"]), /Not part of this pull request: absent\.ts/);
   } finally { await p.close(); }
 });
 

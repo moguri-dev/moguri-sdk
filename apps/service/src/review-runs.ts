@@ -12,7 +12,7 @@ import { assertFolderAccess } from "./project-policy.ts";
 import type { PreparedModel } from "./provider.ts";
 import { ownership, unreadableFile, type ReviewCheckout, type ReviewNotes, type ReviewOwner } from "./review-notes.ts";
 import type { ReviewPullRequest, ReviewPullRequestReader } from "./review-pr-notes.ts";
-import { changedFileDiff, changedFileEntry, readChangedFiles, readIssueWorkItem, type PullRequestReviews, type PullRequestWorkItem } from "./review-pull-requests.ts";
+import { changedFileDiff, changedFileEntry, leftOutFileEntry, readChangedFiles, readIssueWorkItem, type PullRequestReviews, type PullRequestWorkItem } from "./review-pull-requests.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { digest } from "./store.ts";
 import { streamWorkerModel } from "./worker-model.ts";
@@ -97,6 +97,8 @@ export interface ReviewRunsHost {
   putBlob(content: string): string;
   checkout(session: Session, signal: AbortSignal): Promise<ReviewCheckout>;
   closing(): boolean;
+  /** The project is being removed: nothing new may start in it. */
+  removing(projectId: string): boolean;
 }
 interface Gathered { target: ReviewTarget; input: ReviewInput; oversize: string[];
   /** Only for a review that belongs to a pull request (D131). */
@@ -169,10 +171,11 @@ export class ReviewRuns {
     const own = owner.id === null ? { owner, ...await this.reviews.open(owner, signal) } : null;
     if (own && expectedHeadSha && own.target.headSha !== expectedHeadSha) throw new MoguriError("review_head_moved", HEAD_MOVED, 409);
     const { target, read } = own ?? await this.pullRequest.target(owner as Session, signal);
-    const changed = await readChangedFiles(target, read, paths).catch((error: unknown) => {
+    const { changed: all, picked: changed } = await readChangedFiles(target, read, paths).catch((error: unknown) => {
       throw own && error instanceof MoguriError && error.code === "github_head" ? new MoguriError("review_head_moved", HEAD_MOVED, 409) : error;
     });
-    const diff = changed.map(own ? changedFileEntry : changedFileDiff).join("");
+    const left = own ? all.filter((file) => !changed.includes(file)) : [];
+    const diff = [...changed.map(own ? changedFileEntry : changedFileDiff), ...left.map(leftOutFileEntry)].join("");
     if (Buffer.byteLength(diff) > REVIEW_LIMITS.diffBytes) throw new MoguriError("review_diff_limit", "This pull request is larger than 512 KiB of diff. Pick the files to review; nothing was cut silently.", 409);
     if (!changed.some((file) => file.patch)) throw new MoguriError("review_empty", "This pull request has no text change to review.", 409);
     const content = async (path: string, ref: string): Promise<string | null> => {
@@ -191,7 +194,7 @@ export class ReviewRuns {
       const batch = wanted.slice(index, index + PARALLEL_READS), texts = await Promise.all(batch.map((path) => content(path, target.headSha)));
       batch.forEach((path, at) => keep(path, texts[at]!));
     }
-    oversize.push(...readable.slice(wanted.length));
+    oversize.push(...readable.slice(wanted.length), ...left.map((file) => file.path!));
     // The rules of a pull request on its own come from its base branch: a fork must not write the rules it is reviewed against.
     const rulesRef = own?.pull.base || target.headSha;
     for (const path of RULE_FILES) { const text = await content(path, rulesRef); if (text?.trim()) repositoryRules.push({ path, text }); }
@@ -257,6 +260,7 @@ export class ReviewRuns {
     signal.throwIfAborted();
     const current = subject.owner.id === null ? this.notes.pullRequest(subject.owner.projectId, subject.owner.pullRequest) : this.notes.session(subject.owner.id), id = randomUUID(), stepId = randomUUID();
     idle();
+    if (current.id === null && this.host.removing(current.projectId)) throw new MoguriError("workspace_removing", "This project is being removed. The review did not start.", 409);
     const first = this.admit(current, id, stepId, model, prepared, plan.first);
     const run: ReviewRun = { id, ...ownership(current), target: plan.target, status: "running", modelId: model.id, providerId: model.providerId ?? prepared.model.provider,
       inputDigest: this.host.putBlob(plan.retained), inputBytes: plan.bytes, truncation: plan.truncation, result: null, findings: 0, dropped: 0, noteIds: [], usage: null, error: null,

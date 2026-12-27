@@ -767,7 +767,7 @@ export class ControlPlane extends EventEmitter {
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(),
       models: () => this.provider.state.models, prepare: (modelId, signal) => this.provider.prepare(modelId, signal), budgets: this.platform.budgets,
       putBlob: (content) => this.store.putBlob(content), checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
-      closing: () => this.shuttingDown,
+      closing: () => this.shuttingDown, removing: (projectId) => this.deletingProjects.has(projectId),
     }, this.reviewNotes, this.reviewPullRequest, this.pullRequestReviews);
     this.roundups = new DependencyRoundupRuntime({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), finish: (id, hash) => this.commandFinish(id, hash),

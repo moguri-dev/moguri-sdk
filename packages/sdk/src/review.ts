@@ -140,7 +140,7 @@ export function reviewPreviewSummary(preview: ReviewPreview): string {
     ...(preview.missing.includes("work-item") ? ["No work item is linked, so requirements will not be checked."] : []),
     ...(preview.skippedWorkItems?.length ? [`Linked but not read: ${preview.skippedWorkItems.join(" ")}`] : []),
     ...(preview.missing.includes("repository-rules") ? ["The repository has no AGENTS.md or CONTRIBUTING.md to review against."] : []),
-    ...(left.length ? [`Not sent in full, over the size bound: ${names(left)}.`] : []),
+    ...(left.length ? [`Left out or not sent in full: ${names(left)}.`] : []),
     ...(unseen.length ? [`Not reviewed, GitHub shows no text diff: ${names(unseen)}.`] : []),
     ...(preview.truncation.workItemBytes !== null ? ["The work item is over its bound and will be cut."] : []),
     ...(preview.truncation.rulesBytes !== null ? ["The repository rules are over their bound and will be cut."] : []),

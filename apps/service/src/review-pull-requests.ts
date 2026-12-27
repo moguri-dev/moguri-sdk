@@ -9,6 +9,7 @@ import type { WorkspaceFinish } from "./session-workspace.ts";
 
 const MEMBERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const UNSEEN = "GitHub shows no text diff for this file: it is binary, too large or only renamed. Its change is not part of this review.";
+const LEFT_OUT = "The change of this file was left out of this review. Do not assume that it is missing.";
 const pullRequestUrl = (repository: string, number: number) => `https://github.com/${repository}/pull/${number}`.toLowerCase();
 
 /** An issue of GitHub as a work item: its text and the comments of the repository's own members. */
@@ -18,16 +19,19 @@ export async function readIssueWorkItem(read: ReviewPullRequestReader, number: n
   const comments = (await read({ resource: "comments", number })).filter((comment) => MEMBERS.has(comment.authorAssociation ?? ""));
   return { item: { title: issue.title, body: issue.body, comments: comments.map((comment) => ({ author: comment.author ?? "member", body: comment.body })) }, url: issue.url };
 }
-/** The changed files of a pull request at one head, only the picked ones when `paths` is given. */
-export async function readChangedFiles(target: ProjectPullRequest["target"], read: ReviewPullRequestReader, paths: readonly string[] | undefined): Promise<GithubItem[]> {
-  const changed = (await read({ resource: "files", number: target.number, headSha: target.headSha })).filter((file) => file.path && (!paths || paths.includes(file.path)));
+/** The changed files of a pull request at one head: all of them, and the picked ones when `paths` is given. */
+export async function readChangedFiles(target: ProjectPullRequest["target"], read: ReviewPullRequestReader, paths: readonly string[] | undefined): Promise<{ changed: GithubItem[]; picked: GithubItem[] }> {
+  const changed = (await read({ resource: "files", number: target.number, headSha: target.headSha })).filter((file) => file.path);
   const unknown = paths?.filter((path) => !changed.some((file) => file.path === path)) ?? [];
   if (unknown.length) throw new MoguriError("review_diff_path", `Not part of this pull request: ${unknown.slice(0, 5).join(", ")}. Nothing was substituted.`, 409);
-  return changed;
+  return { changed, picked: paths ? changed.filter((file) => paths.includes(file.path!)) : changed };
 }
 export const changedFileDiff = (file: GithubItem): string => file.patch ? reviewFileDiff(file.path!, file.state, file.patch) : "";
 /** The same, with a line that names a file whose change GitHub does not show, so neither the user nor the reviewer takes it for reviewed. */
 export const changedFileEntry = (file: GithubItem): string => changedFileDiff(file) || `diff --git a/${file.path} b/${file.path}\n${UNSEEN}\n`;
+
+/** Names a file the user did not pick, so the reviewer does not report its change as missing. */
+export const leftOutFileEntry = (file: GithubItem): string => `diff --git a/${file.path} b/${file.path}\n${LEFT_OUT}\n`;
 
 /** What a pull request's review is checked against: its cards and the issues its text closes. Nothing of a chat is a source. */
 export interface PullRequestWorkItem { workItem: ReviewInput["workItem"]; items: ReviewWorkItem[]; skipped: string[] }
@@ -101,10 +105,8 @@ export class PullRequestReviews {
     return { type: "review.notes", notes: this.notes.notes(owner), runs: this.notes.runs(owner), pullRequest: state };
   }
   private async diff(owner: PullRequestOwner, paths: readonly string[] | undefined, signal: AbortSignal): Promise<ReviewPullRequestDiffResponse> {
-    const { target, read } = await this.pullRequest.ofProject(owner.projectId, owner.pullRequest, signal), files = await readChangedFiles(target, read, undefined);
-    const unknown = paths?.filter((path) => !files.some((file) => file.path === path)) ?? [];
-    if (unknown.length) throw new MoguriError("review_diff_path", `Not part of this pull request: ${unknown.slice(0, 5).join(", ")}. Nothing was substituted.`, 409);
-    const entries = files.map((file) => ({ file, diff: changedFileEntry(file), picked: !paths || paths.includes(file.path!) }));
+    const { target, read } = await this.pullRequest.ofProject(owner.projectId, owner.pullRequest, signal), files = await readChangedFiles(target, read, paths);
+    const entries = files.changed.map((file) => ({ file, diff: changedFileEntry(file), picked: files.picked.includes(file) }));
     const size = (values: typeof entries) => values.reduce((total, value) => total + Buffer.byteLength(value.diff), 0), overLimit = size(entries.filter((entry) => entry.picked)) > REVIEW_LIMITS.diffBytes;
     if (paths && overLimit) throw new MoguriError("review_diff_limit", "The picked files are still larger than 512 KiB of diff. Pick fewer files; nothing was cut silently.", 409);
     return { type: "review.diff", target, totalBytes: size(entries), overLimit, diff: overLimit ? "" : entries.filter((entry) => entry.picked).map((entry) => entry.diff).join(""),
