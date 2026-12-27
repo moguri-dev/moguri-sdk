@@ -65,13 +65,73 @@ user's consent to run their installed executable. Discovery then:
    (`subscriptionType`). Email and organization are discarded. Exit 1 or `none`
    means not signed in.
 
+4. Reads the account's model list (below).
+
 Probes start no session, MCP server, hook or model call. They have a 10-second
-deadline and kill their own process group on timeout. Sonnet, Opus, Fable and
-Haiku aliases (`claude-agent.sonnet` and so on) become selectable only after a
-successful probe against the current settings. Each alias is passed to
-`claude --model` unchanged, so it resolves to the account's current model of
-that tier (`fable` is Fable 5.2 on the Anthropic API). An account or Claude
-Code version without Fable reports Claude Code's own error for that turn.
+deadline and kill their own process group on timeout. Models become selectable
+only after a successful probe against the current settings.
+
+### Model list (protocol 145, D130)
+
+`readClaudeModels` starts the installed `claude` in stream-json mode, sends one
+`initialize` control request, takes `models` from the answer and ends the
+process. No prompt is sent, so there is no model call and no saved session.
+`CLAUDE_CODE_SAFE_MODE=1`, `disableAllHooks`, `--strict-mcp-config`, `--tools ""`
+and `--no-session-persistence` keep hooks, plugins, MCP servers and session files
+out. Hooks an administrator enforces through managed settings are Claude Code's
+own rule and can still apply. The user's own settings are read, because
+`availableModels` and similar settings change the list. A project's own
+`availableModels` is not seen.
+
+- **When.** On every refresh, at start, after an account change and after an
+  update. The list belongs to the selected account.
+- **Aliases.** `claude-agent.sonnet`, `.opus`, `.fable` and `.haiku` stay as they
+  were: the alias is passed to `claude --model`, so it follows the newest
+  version. Its name shows the version it runs now ("Claude Agent / Opus 5.6")
+  and `resolvedModel` the exact name. A family the list has nothing for is not
+  offered, but its ID stays valid.
+- **Exact versions.** `claude-agent.<name>` is passed unchanged. One with a newer
+  version in its family has `older: true`.
+- **Pinned and gone.** A turn on an exact version the last list does not have is
+  refused (`claude_agent_model`) before anything starts. While it runs, Claude
+  Code's model fallbacks are off (`CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK`,
+  empty `fallbackModel`), and the turn ends with an error if Claude Code reports
+  another version.
+- **No list.** An old Claude Code, a timeout or an answer that cannot be read
+  leaves exactly the four aliases; `installation.modelsDiagnostic` says why.
+
+### Updating Claude Code (protocol 145, D130)
+
+The provider's `installation` holds the installed version and the newest release
+of its channel, read from
+`https://downloads.claude.ai/claude-code-releases/<latest|stable>`. The request
+carries nothing about the user. It is not made when `DISABLE_UPDATES` or
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
+
+The install type comes from where the resolved executable lies:
+
+| Install | Moguri runs | Channel |
+| --- | --- | --- |
+| Native installer, npm | `claude update` | `autoUpdatesChannel` in the user's settings |
+| Homebrew cask `claude-code` | `brew upgrade --cask claude-code` | stable |
+| Homebrew cask `claude-code@latest` | `brew upgrade --cask claude-code@latest` | latest |
+| WinGet | `winget upgrade Anthropic.ClaudeCode` | latest |
+| apt, dnf, apk | nothing: needs administrator rights, the command is shown | `autoUpdatesChannel` |
+| Anything else (pnpm, a custom launcher) | nothing, with the reason | |
+
+`harness.update` starts it and returns; the snapshot then shows progress and the
+result. It is refused while a Claude Agent turn runs in any open profile or
+`claude agents --json` lists a running session, for any account. When Claude Code
+cannot list its sessions, the user has to confirm that none runs
+(`confirmNoSessions`). No Claude Agent turn starts during an update. Success is
+judged by the version Claude Code reports afterwards, not by the updater's exit
+code alone. A failure keeps the end of the updater's output. The version and
+models are then read again in every profile on that install. An updater still
+running when Moguri quits is left to finish.
+
+`settings.claudeAgent.autoUpdate` is off by default. When on, an outdated Claude
+Code is updated after a check (every refresh and every 6 hours), with the same
+refusals. A release that failed is not tried again until Moguri restarts.
 
 ## Turn lifecycle
 
@@ -544,7 +604,9 @@ process-group cleanup, hard denials over the script exception, unapproved
 results, allowed and denied sandbox network prompts followed by archive, resume safety, transcript handoff, pasted text, missing sign-in and the
 108 migration.
 
-`tests/claude-ultracode.test.ts` covers Ultracode: the settings argument with
+`tests/claude-models.test.ts` and `tests/claude-model-list.test.ts` cover the model
+list, pinned versions and updates with a generated `claude` whose list, version
+and updater change. `tests/claude-ultracode.test.ts` covers Ultracode: the settings argument with
 and without it on both transports, the start frame from the chat's controls,
 the version floor, refusal on other models, `/ultracode`, the queued control and
 the phone control key. No real Claude Code session runs in any test.

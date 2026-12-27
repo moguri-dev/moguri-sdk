@@ -7,7 +7,7 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { hostedModelId, hostedSecretId } from "../apps/service/src/hosted-providers.ts";
 import { localModelId } from "../apps/service/src/model-registry.ts";
-import { MoguriSdk, type LocalEndpoint } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, splitOlderModels, type LocalEndpoint } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
 const mac = { timeout: ciTime(60_000) };
@@ -87,6 +87,9 @@ test("hosted API keys stay in the secret backend, list provider models, stream t
     await sdk.models.hosted.setKey("anthropic", anthropicKey);
     const claudeId = hostedModelId("anthropic", anthropicModel.id);
     await waitFor(() => sdk.getState().snapshot?.provider.models.some((model) => model.id === claudeId), 15_000);
+    const { latest, older } = splitOlderModels(sdk.getState().snapshot!.provider.models.filter((model) => model.providerId === "anthropic"));
+    assert.equal(new Set(latest.map((model) => model.family)).size, latest.length, "one current model per family");
+    assert.ok(older.some((model) => model.id === claudeId && model.family === "sonnet"));
     await sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelId: claudeId });
     await fixture.send("Generated Anthropic request.");
     const claude = await fixture.terminal();

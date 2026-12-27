@@ -12,7 +12,7 @@ import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
 import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import {
-  hostedOptionsRequired, hostedProvider, isRecord, MoguriError, type AzureOptions, type BedrockOptions, type HostedAccountState, type HostedAuthMethod, type HostedProviderId,
+  claudeModelFamilies, latestModelsFirst, hostedOptionsRequired, hostedProvider, isRecord, MoguriError, type AzureOptions, type BedrockOptions, type HostedAccountState, type HostedAuthMethod, type HostedProviderId,
   type HostedProviderOptions, type ModelInfo, type ModelOffering, type ModelProvider,
 } from "../../../packages/protocol/src/index.ts";
 import type { SecretVault } from "./gateway.ts";
@@ -145,7 +145,10 @@ export class HostedAccount {
   offerings(enabled: boolean): ModelOffering[] {
     const available = enabled && this.status === "connected";
     // Pay-per-use catalogues declare real API prices; subscription accounts are not billed per token.
-    return this.catalog.map((model): ModelOffering => ({ available, model: this.info(model),
+    // Protocol 145 (D130): Anthropic's own catalogue lists exact versions, so the newest of each family comes first and the others are marked.
+    const families = this.id === "anthropic" ? claudeModelFamilies(this.catalog.map((model) => model.id)) : null;
+    const place = (model: Model<Api>) => { const found = families?.get(model.id); return found ? { family: found.family, ...(found.older ? { older: true } : {}) } : {}; };
+    return (families ? latestModelsFirst(this.catalog, (model) => model.id) : this.catalog).map((model): ModelOffering => ({ available, model: { ...this.info(model), ...place(model) },
       ...(!this.definition.subscription && model.cost && [model.cost.input, model.cost.output].every((value) => Number.isFinite(value) && value >= 0) ?
         { price: { inputUsdPerMillion: model.cost.input, outputUsdPerMillion: model.cost.output, basis: "provider-declared" as const } } : {}) }));
   }

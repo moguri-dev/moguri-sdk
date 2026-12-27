@@ -29,7 +29,7 @@ test("protocol 144 adds its marker straight from 141 without touching history", 
   const generated = await generatedStore();
   let store: EventStore | undefined = generated.open();
   try {
-    assert.equal(PROTOCOL_VERSION, 144);
+    assert.ok(PROTOCOL_VERSION >= 144);
     assert.equal(harnessAccountsSchemaMarker, HARNESS_ACCOUNTS_SCHEMA);
     assert.ok(PHONE_ACCOUNT_COMMAND_TYPES.every((type) => PHONE_COMMAND_TYPES.includes(type)));
     const version = () => store!.db.prepare("PRAGMA user_version").get()?.user_version;
@@ -38,21 +38,21 @@ test("protocol 144 adds its marker straight from 141 without touching history", 
     // A protocol 141 store: no 144 marker, and none of the markers protocols 142 and 143 add.
     generated.raw(`DELETE FROM retention_metadata WHERE id='${harnessAccountsSchemaMarker}'; PRAGMA user_version=141;`);
     store = generated.open();
-    assert.deepEqual([version(), marker(harnessAccountsSchemaMarker), marker(resetStarsUltracodeSchemaMarker)], [144, "1", "1"]);
+    assert.deepEqual([version(), marker(harnessAccountsSchemaMarker), marker(resetStarsUltracodeSchemaMarker)], [PROTOCOL_VERSION, "1", "1"]);
     assert.deepEqual(store.db.prepare("SELECT * FROM events ORDER BY seq").all(), rows);
     store.close(); store = undefined;
     // A store another branch already moved to 142 or 143 takes the same step.
     for (const earlier of [142, 143]) {
       generated.raw(`DELETE FROM retention_metadata WHERE id='${harnessAccountsSchemaMarker}'; PRAGMA user_version=${earlier};`);
       store = generated.open();
-      assert.deepEqual([version(), marker(harnessAccountsSchemaMarker)], [144, "1"], `from ${earlier}`);
+      assert.deepEqual([version(), marker(harnessAccountsSchemaMarker)], [PROTOCOL_VERSION, "1"], `from ${earlier}`);
       store.close(); store = undefined;
     }
     generated.raw(`DELETE FROM retention_metadata WHERE id='${harnessAccountsSchemaMarker}'`);
     assert.throws(() => generated.open(), /Harness account schema marker/);
     generated.raw("PRAGMA user_version=141");
     store = generated.open();
-    assert.equal(version(), 144, "a store without protocol 144 history upgrades again");
+    assert.equal(version(), PROTOCOL_VERSION, "a store without protocol 144 history upgrades again");
   } finally { store?.close(); await rm(generated.directory, { recursive: true, force: true }); }
 });
 

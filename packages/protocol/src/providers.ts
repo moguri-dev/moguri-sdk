@@ -3,6 +3,7 @@ import type { ModelInfo } from "./index.ts";
 import { MoguriError } from "./core.ts";
 import { LocalRuntimeConfigurationSchema, ModelRequirementsSchema } from "./model-readiness.ts";
 import type { HostedAccountState } from "./hosted-providers.ts";
+import type { ClaudeInstallation } from "./claude-agent.ts";
 import { type ModelPrice } from "@moguri-dev/decision/shared";
 export type { ModelPrice };
 
@@ -59,6 +60,8 @@ export interface ProviderConnection {
 export interface ModelProvider extends ProviderConnection {
   enabled: boolean; scope: "copilot" | "local" | "remote" | "agent" | "hosted"; endpointId: string | null;
   account?: HostedAccountState;
+  /** Protocol 145 (D130): the installed Claude Code, on the Claude Agent provider once it was checked. */
+  installation?: ClaudeInstallation;
 }
 export interface ModelOffering {
   model: ModelInfo; available: boolean; price?: ModelPrice;

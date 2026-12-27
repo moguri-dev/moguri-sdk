@@ -169,7 +169,7 @@ for (const transport of ["stream-json", "sdk"] as const) {
       const second = await waitFor(() => { const current = fixture.session(); return current.messages.some((message) => message.text.startsWith("Generated Claude reply: generated follow-up")) && !current.turnId ? current : false; }, 20_000);
       assert.equal(second.status, "completed");
       assert.equal(second.agentSession?.nativeSessionId, binding.nativeSessionId); assert.equal(second.agentSession?.resumed, true);
-      const launches = (await readJsonLines<{ args?: string[]; env?: string[] }>(fixture.log)).filter((entry) => entry.args && entry.args[0] !== "--version" && entry.args[0] !== "auth");
+      const launches = (await readJsonLines<{ args?: string[]; env?: string[] }>(fixture.log)).filter((entry) => entry.args && entry.args[0] !== "--version" && entry.args[0] !== "auth" && !entry.args.includes("--strict-mcp-config"));
       assert.equal(launches.length, 2);
       assert.equal(argument(launches[0]!.args!, "--session-id"), binding.nativeSessionId);
       assert.equal(argument(launches[1]!.args!, "--resume"), binding.nativeSessionId);

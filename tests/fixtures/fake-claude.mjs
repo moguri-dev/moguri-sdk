@@ -9,6 +9,16 @@ import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
+// D130: a file a test may change at any time: { version, models, list: "hang" | "exit" | "error", uses: { asked: reported }, update: { code, output, hang, set } }.
+const stateFile = process.env.FAKE_CLAUDE_STATE, state = stateFile ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
+if (log && (args[0] === "update" || args.includes("--strict-mcp-config"))) appendFileSync(log, `${JSON.stringify({ claude: args[0] === "update" ? "update" : "models", pid: process.pid, safeMode: process.env.CLAUDE_CODE_SAFE_MODE ?? null })}\n`);
+if (args[0] === "update") {
+  const { code = 0, output = "", set = {}, hang = false, delayMs = 0 } = state.update ?? {};
+  await new Promise((resolve) => setTimeout(resolve, hang ? 60_000 : delayMs));
+  if (output) process.stderr.write(`${output}\n`);
+  writeFileSync(stateFile, JSON.stringify({ ...state, ...set }));
+  process.exit(code);
+}
 // A generated account: CLAUDE_CONFIG_DIR names its folder, and `auth login` leaves a generated marker there instead of a credential.
 const configDir = process.env.CLAUDE_CONFIG_DIR, account = configDir ? { configDir } : {}, marker = configDir ? join(configDir, "generated-sign-in.json") : null;
 if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")), managed: process.env.MANAGED_BY_MOGURI ?? null, ...account })}\n`);
@@ -35,7 +45,7 @@ if (args[0] === "agents") {
     process.stdout.write("backgrounded \u00b7 7c5dcf5d\n"); process.exit(0);
   }
 } else
-if (args[0] === "--version") { process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
+if (args[0] === "--version") { process.stdout.write(`${state.version ?? process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
 if (args[0] === "auth" && args[1] === "status") {
   const signedIn = marker ? existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : { authMethod: "none" } : null;
   const method = signedIn?.authMethod ?? process.env.FAKE_CLAUDE_AUTH ?? "api_key";
@@ -55,7 +65,7 @@ if (args[0] === "-p") {
 const option = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1); };
 // A fork is a copy under an ID Claude Code chooses.
 const sessionId = args.includes("--fork-session") ? randomUUID() : option("--resume") ?? option("--session-id") ?? "00000000-0000-4000-8000-000000000000";
-const model = option("--model") ?? "sonnet";
+const asked = option("--model") ?? "sonnet", model = state.uses?.[asked] ?? asked;
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const pending = new Map();
 let counter = 0, hookIds = [], interrupted = false, closed = false, watching = false, cost = 0;
@@ -225,7 +235,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.type === "control_request") {
     if (message.request.subtype === "initialize") {
       hookIds = (message.request.hooks?.PreToolUse ?? []).flatMap((matcher) => matcher.hookCallbackIds ?? []);
-      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [], models: [], account: {} } } });
+      const reading = args.includes("--strict-mcp-config") ? state.list : undefined;
+      if (reading === "hang") return;
+      if (reading === "exit") process.exit(4);
+      if (reading === "error") { write({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "generated list failure" } }); return; }
+      const models = (configDir && state.accounts?.[basename(configDir)]) || state.models || [];
+      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [], models, account: {} } } });
     } else if (message.request.subtype === "interrupt") {
       interrupted = true;
       write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
