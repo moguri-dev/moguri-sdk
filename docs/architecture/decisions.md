@@ -4554,3 +4554,30 @@ Protocol 144 ([contract](harness-accounts.md)).
 - **Not done.** Starting the sign-in from Moguri, a second GitHub Copilot
   sign-in, Gemini CLI accounts, and reading a Claude account's limits without
   a turn (Claude Code offers no such read).
+
+## D129. A deleted chat's artifacts are deleted with it
+
+Until now an artifact saved from a chat outlived the chat: the note stayed in
+the list with no chat to open. The user decided that a chat owns what it saved.
+
+- **Rule.** Deleting a chat permanently deletes every artifact it saved, with
+  all revisions and stored text: manual and promoted notes, plan saves and
+  retained question answers. The deletion events and the forgotten encryption
+  grants are part of the same commit as the chat's deletion.
+- **Every path.** Single delete, bulk delete and archived retention
+  (`retention.deleteArchived`) behave the same. Automatic expiry therefore
+  deletes notes without a prompt; the setting's description says so.
+- **Kept.** Artifacts made without a chat, artifacts of other chats, and
+  artifacts the user chose to retain when removing a project.
+- **Records of owned work.** Candidate generations, role sequences, compound
+  workflows, wind-down checkpoints, decision reports, native runs and
+  publications share their ID with an artifact and are accounting evidence.
+  They are not deleted here and stay readable by ID. The snapshot a client
+  receives no longer lists one in `artifacts` once its chat is gone.
+- **Past deletions.** At start the service deletes artifacts left behind by
+  chats deleted earlier. This is permanent and happens on the first start
+  after the upgrade. A failed removal is logged and retried at the next start.
+- **Stored data.** No new event, schema or migration, and no protocol change.
+  Existing `artifact.deleted` events and grant removal are reused.
+- **Rejected.** Keeping the notes and labelling them "chat removed": the user
+  asked for one rule, that a deleted chat leaves nothing of its own behind.

@@ -138,7 +138,7 @@ test("an old completed save stop cannot cancel a newer exact Remote plan operati
   } finally { await f.close(); }
 });
 
-test("the shared plan save creates exact Remote bytes and an independent boundary-bound artifact without a model or Local fallback", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
+test("the shared plan save creates exact Remote bytes and a boundary-bound artifact that goes with its chat, without a model or Local fallback", { ...remoteHost, timeout: ciTime(20_000) }, async () => {
   const f = await setupPlan();
   try {
     const before = await f.sdk.plans.read(f.sessionId), text = "Generated explicit Remote user plan.\n";
@@ -158,7 +158,7 @@ test("the shared plan save creates exact Remote bytes and an independent boundar
     assert.equal(saves[0]?.fileOutcome, "written"); assert.equal(saves[0]?.artifactId, result.id);
     assert.ok(saves[0]?.executionId);
     await f.sdk.sessions.delete(f.sessionId, true);
-    assert.equal((await f.sdk.artifacts.read(result.id!)).text, text);
+    await assert.rejects(() => f.sdk.artifacts.read(result.id!), /missing|deleted|outside/);
     assert.equal(f.requests.length, 0);
   } finally { await f.close(); }
 });

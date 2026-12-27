@@ -145,7 +145,7 @@ test("project reordering is atomic with exact folder membership and optimistic r
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("optional Porto reads only generated inventory, and plan saves retain digest-checked artifacts", async () => {
+test("optional Porto reads only generated inventory, and plan saves keep digest-checked artifacts until their chat is deleted", async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -161,7 +161,7 @@ test("optional Porto reads only generated inventory, and plan saves retain diges
     await assert.rejects(() => sdk.plans.save(fixture.sessionId, "Generated conflicting plan.", plan.digest), /changed since/);
     assert.equal((await sdk.plans.artifact(artifact.id!)).text, "Generated digest-checked plan.");
     await sdk.sessions.delete(fixture.sessionId, true);
-    assert.equal((await sdk.plans.artifact(artifact.id!)).text, "Generated digest-checked plan.");
+    await assert.rejects(() => sdk.plans.artifact(artifact.id!), /missing|deleted|outside/);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 

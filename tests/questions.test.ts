@@ -38,7 +38,8 @@ test("a real typed question routes without redundant approval and atomically ret
     assert.deepEqual(sdk.settings.get()!.values.permissions.tools, []);
     await sdk.sessions.delete(session.id, true);
     assert.equal(sdk.getState().snapshot!.questions.length, 0);
-    assert.match((await sdk.artifacts.read(artifact.id)).text, /Choose a generated fixture approach/);
+    await assert.rejects(() => sdk.artifacts.read(artifact.id), /missing|deleted|outside/);
+    assert.equal(sdk.getState().snapshot!.artifacts.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 test("choice-only validation and concurrent actual user answers cannot invent or overwrite an answer", native, async () => {

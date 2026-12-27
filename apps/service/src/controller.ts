@@ -1056,6 +1056,7 @@ export class ControlPlane extends EventEmitter {
     });
     await this.sandboxSetup.initialize();
     await this.candidateCleanup.recover();
+    this.removeDeletedSessionArtifacts();
     this.platform.telemetryExport.start(this.projection.telemetryExport);
     this.candidateCleanup.start();
     this.personas.start();
@@ -1307,6 +1308,17 @@ export class ControlPlane extends EventEmitter {
     if (events.length) {
       try { this.commit(events); }
       catch (error) { console.error("Streamed text could not be retained; the completed response still records the full text:", error instanceof MoguriError ? error.code : "assistant_delta"); }
+    }
+  }
+  /** Chats deleted before their artifacts went with them left those behind; each start removes what remains. */
+  private removeDeletedSessionArtifacts(): void {
+    try {
+      const orphans = this.platform.artifacts.sessionRemoval();
+      if (!orphans.events.length) return;
+      this.commit(orphans.events, undefined, { artifacts: orphans.forget });
+      console.log(`Removed ${orphans.forget.length} artifact${orphans.forget.length === 1 ? "" : "s"} of chats deleted earlier.`);
+    } catch (error) {
+      console.error("Artifacts of deleted chats could not be removed; they stay until the next service start:", error instanceof MoguriError ? `${error.code}: ${error.message}` : error);
     }
   }
   private commit(events: EventInput[], receipt?: { id: string; digest: string; result: CommandResult }, forget?: ForgetRequest): void {
@@ -3584,8 +3596,10 @@ export class ControlPlane extends EventEmitter {
         return { event_type: "session.deleted" as const, profile_id: this.profileId, project_id: current.projectId,
           payload: { deletedSessionId: current.id, usage: current.usage } };
       });
-      const artifacts = [...new Set(completed.flatMap((cleanup) => cleanup.forget.artifacts ?? []))];
-      const result = finish([...detach, ...completed.flatMap((cleanup) => cleanup.events), ...deletionEvents],
+      const candidateArtifacts = completed.flatMap((cleanup) => cleanup.forget.artifacts ?? []);
+      const made = this.platform.artifacts.sessionRemoval(targets.map((target) => target.id));
+      const artifacts = [...new Set([...candidateArtifacts, ...made.forget])];
+      const result = finish([...detach, ...completed.flatMap((cleanup) => cleanup.events), ...made.events, ...deletionEvents],
         { id: resultId }, { ...(artifacts.length ? { artifacts } : {}), sessions: targets.map((target) => target.id) });
       for (const target of targets) this.paused.delete(target.id);
       return result;

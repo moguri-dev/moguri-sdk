@@ -99,19 +99,21 @@ test("side context runs in parallel without edit authority and explicit nested s
     assert.equal(sdk.getState().snapshot!.sessions.find((session) => session.id === nested.id)?.pinned, true);
   } finally { sdk.disconnect(); await fixture.close(); }
 });
-test("session deletion destroys its retained payloads but preserves project artifacts and never deletes repository files", async () => {
+test("session deletion destroys its retained payloads and its saved plan, keeps project notes made without a chat and never deletes repository files", async () => {
   const fixture = await setupFixture();
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const projectId = fixture.session().projectId;
     await mkdir(join(fixture.project, "docs"));
-    await writeFile(join(fixture.project, "docs", "plan.md"), "Generated independently retained plan.");
+    await writeFile(join(fixture.project, "docs", "plan.md"), "Generated plan saved by the chat.");
     const artifact = await sdk.plans.capture(fixture.sessionId);
+    const projectNote = await sdk.artifacts.create(null, { kind: "research-note", name: "Generated project note", text: "Generated project note made without a chat.", projectId });
     await sdk.command({ type: "draft.save", sessionId: fixture.sessionId, expectedRevision: 0, text: "Generated uniquely deleted draft value", attachments: [] });
     const rawBefore = Number(fixture.service.store.db.prepare("SELECT count(*) AS total FROM events").get()?.total);
     await sdk.sessions.delete(fixture.sessionId, true);
     assert.equal(sdk.getState().snapshot!.sessions.length, 0);
-    assert.equal((await sdk.plans.artifact(artifact.id!)).text, "Generated independently retained plan.");
+    await assert.rejects(() => sdk.plans.artifact(artifact.id!), /missing|deleted|outside/);
+    assert.equal((await sdk.artifacts.read(projectNote.id!)).text, "Generated project note made without a chat.");
     assert.equal(JSON.stringify(fixture.service.controller.events(0)).includes("Generated uniquely deleted draft value"), false);
     assert.ok(Number(fixture.service.store.db.prepare("SELECT count(*) AS total FROM events").get()?.total) > rawBefore);
     assert.throws(() => fixture.service.store.db.exec("DELETE FROM events"), /append-only/);
@@ -119,7 +121,7 @@ test("session deletion destroys its retained payloads but preserves project arti
     const removal = (await sdk.artifacts.projectPreview(projectId)).preview;
     await sdk.projects.remove(projectId, true, 0, { action: "delete", expectedDigest: removal.digest });
     assert.equal(sdk.getState().snapshot!.projects.length, 0);
-    await assert.rejects(() => sdk.plans.artifact(artifact.id!), /outside|missing/);
+    await assert.rejects(() => sdk.artifacts.read(projectNote.id!), /outside|missing/);
     assert.equal(existsSync(join(fixture.project, "docs", "plan.md")), true);
   } finally { sdk.disconnect(); await fixture.close(); }
 });

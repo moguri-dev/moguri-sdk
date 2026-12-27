@@ -1,6 +1,7 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import type { CapabilityJob } from "./platform.ts";
+import type { Snapshot } from "./index.ts";
 
 const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 const id = Type.String({ minLength: 1, maxLength: 128 });
@@ -24,6 +25,18 @@ export interface RetainedArtifact {
   revision: number; status: "active" | "archived"; createdAt: string; updatedAt: string;
   origin: "manual" | "message" | "tool" | "file" | "question" | "checkpoint"; edited: boolean; sources: ArtifactSource[];
   questionId?: string;
+}
+type OwnedWork = Pick<Snapshot, "candidates" | "candidateGenerations" | "roleSequences" | "compoundWorkflows" | "winddowns" | "decisions" | "sandboxExecutions" | "sandboxPublications">;
+/** IDs of artifacts that are the record of owned work (a candidate, generation, role sequence, workflow, checkpoint, decision, native run or publication), not a saved note. */
+export const ownedWorkArtifactIds = (snapshot: OwnedWork): Set<string> => new Set([snapshot.candidates, snapshot.candidateGenerations, snapshot.roleSequences,
+  snapshot.compoundWorkflows, snapshot.winddowns, snapshot.decisions, snapshot.sandboxExecutions ?? [], snapshot.sandboxPublications ?? []].flatMap((records) => records.map((record) => record.id)));
+/**
+ * The artifacts a client lists. A chat's saved notes are deleted with the chat. The record of owned work outlives its chat
+ * as accounting evidence, still readable by ID, but it is not listed once that chat is gone.
+ */
+export function listedArtifacts(snapshot: OwnedWork & Pick<Snapshot, "artifacts" | "sessions">): RetainedArtifact[] {
+  const owned = ownedWorkArtifactIds(snapshot), sessions = new Set(snapshot.sessions.map((session) => session.id));
+  return snapshot.artifacts.filter((artifact) => artifact.originSessionId === null || sessions.has(artifact.originSessionId) || !owned.has(artifact.id));
 }
 export const legacyArtifact = (artifact: LegacyRetainedArtifact, eventId: string): RetainedArtifact => ({
   ...artifact, workspaceId: artifact.workspaceId ?? null, folderId: null, workItemId: null, kind: "plan", revision: 0, status: "active",

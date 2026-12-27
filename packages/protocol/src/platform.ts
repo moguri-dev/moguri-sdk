@@ -284,6 +284,7 @@ export const SettingsSchema = object({
   sandbox: SandboxSchema,
   sandboxManagement: Type.Optional(SandboxManagementSchema),
   retention: object({
+    /** Permanently delete sessions archived for `afterDays`, without a prompt. Every artifact such a session saved is deleted with it. */
     deleteArchived: Type.Boolean(), afterDays: Type.Integer({ minimum: 1, maximum: 3650 }),
     archiveCompleted: Type.Optional(Type.Boolean()), archiveAfterDays: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
     /** Archive sessions whose pull request merged, counted from when Moguri first saw the merge. */

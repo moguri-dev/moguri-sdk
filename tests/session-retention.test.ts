@@ -69,14 +69,14 @@ test("retention transaction rollback never leaves cached keys for rolled-back sc
   } finally { store.close(); }
 });
 
-test("archived cleanup is off by default, preserves independent artifacts and survives restart", async () => {
+test("archived cleanup is off by default, deletes the expired chat's notes with it and survives restart", async () => {
   const fixture = await setupFixture({ platform: { now: () => Date.now() + 40 * 86400_000 } });
   let sdk = await new MoguriSdk(fixture.service.connection).ready();
   let restarted: Awaited<ReturnType<typeof startService>> | undefined;
   try {
     const projectId = fixture.session().projectId;
     await mkdir(join(fixture.project, "docs"));
-    await writeFile(join(fixture.project, "docs", "plan.md"), "Generated retained artifact.");
+    await writeFile(join(fixture.project, "docs", "plan.md"), "Generated plan saved by the chat.");
     const artifact = await sdk.plans.capture(fixture.sessionId);
     await sdk.command({ type: "session.archive", sessionId: fixture.sessionId });
     assert.equal((await fixture.service.controller.platform.sessions.retention()).deleted, 0);
@@ -85,17 +85,18 @@ test("archived cleanup is off by default, preserves independent artifacts and su
     assert.equal((await fixture.service.controller.platform.sessions.retention()).deleted, 1);
     await sdk.refresh();
     assert.equal(sdk.getState().snapshot!.sessions.length, 0);
-    assert.equal((await sdk.plans.artifact(artifact.id!)).text, "Generated retained artifact.");
+    await assert.rejects(() => sdk.plans.artifact(artifact.id!), /missing|deleted|outside/);
+    assert.equal(sdk.getState().snapshot!.artifacts.length, 0);
     sdk.disconnect(); await fixture.service.close();
     restarted = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey });
     sdk = await new MoguriSdk(restarted.connection).ready();
     assert.equal(sdk.getState().snapshot!.sessions.length, 0);
-    assert.equal((await sdk.plans.artifact(artifact.id!)).text, "Generated retained artifact.");
+    await assert.rejects(() => sdk.plans.artifact(artifact.id!), /missing|deleted|outside/);
     const configuration = await sdk.projects.configuration(projectId);
     const artifacts = (await sdk.artifacts.projectPreview(projectId)).preview;
     await sdk.projects.remove(projectId, true, configuration.configuration.revision, { action: "delete", expectedDigest: artifacts.digest });
     await assert.rejects(() => sdk.plans.artifact(artifact.id!), /outside|missing/);
-    assert.equal(await readFile(join(fixture.project, "docs", "plan.md"), "utf8"), "Generated retained artifact.");
+    assert.equal(await readFile(join(fixture.project, "docs", "plan.md"), "utf8"), "Generated plan saved by the chat.");
   } finally { sdk.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 

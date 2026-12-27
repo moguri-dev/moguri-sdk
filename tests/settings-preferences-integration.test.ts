@@ -98,12 +98,12 @@ test("global and project templates enter the actual SDK prompt with explicit ove
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
-test("automatic archive and delete use distinct canonical seven-day ages and retain independent content", async (context) => {
+test("automatic archive and delete use distinct canonical seven-day ages, and expiry deletes the chat's notes but keeps its accounting", async (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
   const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     await fixture.configure(); await fixture.send("Generated completion for explicit retention."); await fixture.terminal();
-    const artifact = await sdk.artifacts.create(fixture.sessionId, { kind: "decision", name: "Generated independent retention", text: "Generated survives session retention." });
+    const artifact = await sdk.artifacts.create(fixture.sessionId, { kind: "decision", name: "Generated chat decision", text: "Generated note of the expiring chat." });
     const settings = sdk.settings.get()!;
     await sdk.settings.update({ ...settings.values, retention: { archiveCompleted: true, archiveAfterDays: 7, deleteArchived: true, afterDays: 7 } }, settings.revision);
     context.mock.timers.tick(7 * 86_400_000 - 1);
@@ -119,7 +119,7 @@ test("automatic archive and delete use distinct canonical seven-day ages and ret
     assert.equal((await fixture.service.controller.platform.sessions.retention()).deleted, 1);
     await sdk.refresh();
     assert.equal(sdk.getState().snapshot!.sessions.length, 0);
-    assert.equal((await sdk.artifacts.read(artifact.id!)).text, "Generated survives session retention.");
+    await assert.rejects(() => sdk.artifacts.read(artifact.id!), /missing|deleted|outside/);
     assert.equal(sdk.getState().snapshot!.budgetEntries.length, 1);
   } finally { sdk.disconnect(); await fixture.close(); context.mock.timers.reset(); }
 });

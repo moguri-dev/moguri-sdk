@@ -45,7 +45,7 @@ test("immutable profile controllers isolate real model turns, drafts, artifacts,
     await first.dispatch(envelope({ type: "session.delete", sessionId: a.id!, expectedRevision: first.snapshot().sessions[0]!.revision, confirm: true }));
     assert.equal(second.snapshot().sessions[0]?.id, b.id);
     assert.equal(second.platform.budgets.status(b.id!).totals.reportedTokens, 42);
-    assert.equal((await first.platform.query({ type: "artifact.read", artifactId: artifact.id! })).type, "artifact.read");
+    await assert.rejects(() => first.platform.query({ type: "artifact.read", artifactId: artifact.id! }), /missing|deleted/);
   } finally {
     await first.close(); await second.close(); alpha.close(); beta.close();
     await providerA.close(); await providerB.close(); await rm(directory, { recursive: true, force: true });

@@ -196,7 +196,7 @@ API, but retain their distinct execution/backup/publication boundaries.
 `inspect`, `stop` and `acknowledge` bind the original operation and exact
 inspection digest; partial work never becomes completed through acknowledgement.
 `prune` and `pruneCapture` revoke only reviewed snapshot compartments, preserving
-history witnesses, actual filesystem backups, independent artifacts and costs.
+history witnesses, actual filesystem backups, artifacts and costs.
 Restart never fabricates old captures or replays tools/model calls.
 See [CLI/TUI/desktop usage](https://github.com/moguri-dev/moguri/blob/main/docs/setup.md#local-skill-admission-and-per-turn-rewind).
 
@@ -2705,7 +2705,7 @@ third-party apps, and `examples/starter` in the package is a runnable one.
 | `prompts` / `DraftEditor` | Copy queued/sent text, revisioned editing and explicit held release. `send("queue", true)` returns the admitted queue ID without starting work. |
 | `commands` | Service-owned slash intake through `submit`; archived `restore` preserves its saved draft. `read/claim/choose/complete` bind original input, root and private client ownership. `attach` supplies real UI handlers; `detachAll` awaits teardown without replay. |
 | `plans` | Digest-checked Local/Remote plan read/save and independent snapshots. Remote writes require the reviewed binding and an owned no-model operation; actual saves/info/exact-stop expose partial/recovery outcomes without replay. |
-| `artifacts` | Independent typed text documents, exact source preview/promotion, revisions, optimistic edits/archive/delete and reviewed project retain/export/delete. No automatic instruction or memory promotion. |
+| `artifacts` | Typed text documents owned by the session that saved them (deleted with it) or by a project/profile, exact source preview/promotion, revisions, optimistic edits/archive/delete and reviewed project retain/export/delete. No automatic instruction or memory promotion. |
 | `candidates` | Model-free Local preview/stage/read/wait and separately reviewed apply/reject/stop; optional one-call fixed-model generation has its own cost/source review, actual draft ledger/provenance and retained wait/stop. Neither generation nor staging approves application or Git publication. |
 | `roleSequences` | Read exact independently retained role intent, original input and one selected raw role input/result; never start a model, grant acceptance or resume partial work. |
 | `compound` | Exact selected-Env source/cost preview/start/read, actual-user stage/test review/deny and exact stop. Local roles remain root-less; non-Local roles retain their actual rooted peer/native parent and zero model tools. Runtime/physical qualification still gates admission. `lineageDraft` is an unpersisted source claim, never provider inspection, quality or permission. Source application stays separate in `candidates`. |
@@ -3852,14 +3852,20 @@ not an implicit effect of reading settings. Inspect its terminal result:
 partial or cancelled publication is not success.
 
 Artifacts are independently encrypted in project/profile scope.
-`plans.save`/`capture` retain a plan snapshot with unknown file authorship;
-`plans.artifact` remains readable after session deletion. Source-session
-deletion requires confirmation and an observed session revision.
+`plans.save`/`capture` retain a plan snapshot with unknown file authorship.
+Deleting a session permanently deletes every artifact that session saved, with
+all revisions and stored text: manual and promoted notes, plan saves and
+retained question answers. `plans.artifact` and `artifacts.read` then reject
+those IDs. See [Artifacts of a deleted session](#artifacts-of-a-deleted-session).
+Source-session deletion requires confirmation and an observed session revision.
 Project removal refuses retained managed worktrees; remove them explicitly first.
 It requires a reviewed artifact choice before forgetting project content/derived indexes and project
 MCP credentials, never source files, external PRs or shared caches/models.
 Archived retention is opt-in `settings.values.retention`; `retention.run`
-honors that policy. Production retention uses the explicit OS-keychain backend;
+honors that policy. With `retention.deleteArchived` on, an archived session
+older than `retention.afterDays` is deleted without a prompt, and its saved
+artifacts are deleted with it, the same as a manual deletion. A client that
+shows this setting must say so. Production retention uses the explicit OS-keychain backend;
 generated embedders/tests may inject a 32-byte `retentionKey`, never hardcode a
 real key or silently derive one from a path.
 
@@ -3889,6 +3895,30 @@ Archive is `update(id, {status: "archived"}, observedRevision)`; restore uses
 `active`. `delete(id, observedRevision, true)` forgets that artifact's grants
 and all revisions, not other copies or source files. Reads/history reject deleted
 IDs even when another artifact contains identical text.
+
+#### Artifacts of a deleted session
+
+An artifact belongs to the session that saved it (`originSessionId`).
+`sessions.delete`, a bulk delete and archived retention all delete the
+session's artifacts in the same commit: the `artifact.deleted` events, the
+revisions and the encryption grants go together, so the text cannot be read
+again. This covers manual notes, promoted messages and tool results, plan
+saves and retained question answers. It cannot be undone.
+
+What is kept:
+
+- Artifacts made with `create(null, ...)`, which have no session.
+- Artifacts of other sessions, including sessions of the same project.
+- Artifacts retained by an explicit `projects.remove` choice of `retain`.
+- Records of owned work, which share their ID with an artifact: candidate
+  generations, role sequences, compound workflows, wind-down checkpoints,
+  decision reports, native runs and publications. They stay stored as
+  accounting evidence under their own rules and can still be read by ID, but
+  `snapshot.artifacts` no longer lists one once its session is gone.
+
+When the service starts it removes artifacts left behind by sessions deleted
+before this rule existed. If that removal fails, the error is logged, the
+artifacts stay and the next start tries again.
 
 `projectPreview(projectId)` binds the exact current set to a digest.
 `projects.remove(projectId, true, observedRevision, choice)` accepts
@@ -3939,8 +3969,9 @@ Question routing respects explicit tool denials but does not ask for redundant
 permission to ask a clarification. Worker cancellation stays non-blocking;
 stop/restart cancels pending questions without manufacturing an answer.
 `settings.values.artifacts.retainAnswers` defaults true as requested.
-Answer event, independent artifact with model-question/user-answer sources,
+Answer event, an artifact with model-question/user-answer sources,
 draft clearing and command receipt commit together; failure rolls back all.
+The retained answer belongs to its session and is deleted with it.
 Disabling retention preserves canonical source events until their session
 retention applies. Model/delegated-decision answers require their own future
 policy/call provenance, never this actual-user endpoint.

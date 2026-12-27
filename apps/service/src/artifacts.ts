@@ -9,6 +9,7 @@ import {
   type ProjectArtifactPreview, type RetainedArtifact, type Session, type Snapshot, type StoredEvent, type ArtifactMaterializationPreview, type ArtifactMaterialization,
   type ArtifactMaterializeOptions, type CapabilityJob, type Project, type CandidatePatch, type SandboxPublication,
 } from "../../../packages/protocol/src/index.ts";
+import { ownedWorkArtifactIds } from "../../../packages/protocol/src/artifacts.ts";
 import { digest, EventStore } from "./store.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import type { ProjectService } from "./project-service.ts";
@@ -199,6 +200,20 @@ export class ArtifactRuntime {
       ...(sequence ? { roleSequenceIntent: { commandId: sequence.commandId, commandDigest: sequence.commandDigest } } : {}),
       ...(compound ? { compoundIntent: { commandId: compound.commandId, commandDigest: compound.commandDigest } } : {}),
       ...(decision ? { decisionIntent: { sessionId: decision.sessionId, turnId: decision.turnId, sourceDigest: decision.sourceDigest } } : {}) } }];
+  }
+  /**
+   * The saved notes that chats made, for chats being deleted now (`sessionIds`) or, without it, for every chat deleted
+   * earlier. An artifact made without a chat is never returned. Neither is the record of owned work (a candidate, a
+   * generation, a role sequence, a workflow, a checkpoint, a decision, a native run or publication): candidate cleanup
+   * and the owners' own retention rules decide those.
+   */
+  sessionRemoval(sessionIds?: readonly string[]): { events: EventInput[]; forget: string[] } {
+    const deleted = new Set(sessionIds ?? this.host.events().flatMap((event) => event.event_type === "session.deleted" ? [event.payload.deletedSessionId] : []));
+    if (!deleted.size) return { events: [], forget: [] };
+    const snapshot = this.host.snapshot();
+    const owned = ownedWorkArtifactIds(snapshot);
+    const forget = snapshot.artifacts.filter((artifact) => artifact.originSessionId !== null && deleted.has(artifact.originSessionId) && !owned.has(artifact.id)).map((artifact) => artifact.id);
+    return { events: forget.flatMap((id) => this.deleted(id)), forget };
   }
   deleteCandidates(ids: string[]): EventInput[] {
     const snapshot = this.host.snapshot();
