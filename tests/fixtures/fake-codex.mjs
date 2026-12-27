@@ -1,6 +1,6 @@
 // Generated Codex stand-in for Moguri tests. It speaks the `codex app-server` JSON-RPC protocol only;
 // it never contacts OpenAI, reads credentials or runs a model.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -10,9 +10,17 @@ import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CODEX_LOG;
 const record = (value) => { if (log) appendFileSync(log, `${JSON.stringify(value)}\n`); };
-record({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI") || key === "GITHUB_TOKEN") });
+// A generated account: CODEX_HOME names its folder, and `login` leaves a generated marker there instead of a credential.
+const codexHome = process.env.CODEX_HOME, account = codexHome ? { codexHome } : {}, marker = codexHome ? join(codexHome, "generated-sign-in.json") : null;
+record({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI") || key === "GITHUB_TOKEN"), ...account });
+if (args[0] === "login") {
+  if (!marker) { process.stderr.write("generated fake codex signs in only to an account folder\n"); process.exit(2); }
+  writeFileSync(marker, JSON.stringify({ planType: process.env.FAKE_CODEX_PLAN ?? "pro", usedPercent: Number(process.env.FAKE_CODEX_USED ?? 20) }));
+  process.exit(0);
+}
 if (args[0] !== "app-server") { process.stderr.write("generated fake codex only serves app-server\n"); process.exit(2); }
-const auth = process.env.FAKE_CODEX_AUTH ?? "chatgpt";
+const signedIn = marker ? existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : null : { planType: "plus", usedPercent: 50 };
+const auth = signedIn ? process.env.FAKE_CODEX_AUTH ?? "chatgpt" : "none";
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const waiting = new Map();
 let counter = 0, threadId = null, turnId = null, interrupted = null, servers = {}, resetsAt = null;
@@ -109,7 +117,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   if (id === undefined) return;
   if (method === "initialize") write({ id, result: { userAgent: "codex_cli_rs/0.163.0 (Generated; arm64) moguri/test", codexHome: join(process.env.HOME ?? process.cwd(), ".codex"), platformFamily: "unix", platformOs: "macos" } });
   else if (method === "account/read") write({ id, result: auth === "none" ? { account: null, requiresOpenaiAuth: true } :
-    { account: auth === "apiKey" ? { type: "apiKey" } : { type: "chatgpt", email: "generated@example.invalid", planType: "plus" }, requiresOpenaiAuth: true } });
+    { account: auth === "apiKey" ? { type: "apiKey" } : { type: "chatgpt", email: "generated@example.invalid", planType: signedIn.planType }, requiresOpenaiAuth: true } });
   else if (method === "model/list") write({ id, result: params.cursor === "page-2" ?
     { data: [{ id: "gpt-generated-mini", model: "gpt-generated-mini", displayName: "GPT Generated Mini", description: "", hidden: false, isDefault: false }], nextCursor: null } :
     { data: [{ id: "gpt-generated", model: "gpt-generated", displayName: "GPT Generated", description: "", hidden: false, isDefault: true, inputModalities: ["text"] },
@@ -121,7 +129,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     write({ id, result: { thread: { id: threadId }, model: params.model } });
   } else if (method === "turn/start") {
     const text = params.input?.[0]?.text ?? "";
-    record({ method, prompt: text, sandboxPolicy: params.sandboxPolicy, approvalPolicy: params.approvalPolicy });
+    record({ method, prompt: text, sandboxPolicy: params.sandboxPolicy, approvalPolicy: params.approvalPolicy, ...account });
     turnId = `turn_${++counter}`;
     write({ id, result: { turn: { id: turnId, status: "inProgress" } } });
     // Moguri leads a prompt with its local clock and, after an interrupted turn, who ended it.
@@ -131,8 +139,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     const status = await scenario(request);
     notify("turn/completed", { turn: { id: turnId, status, ...(status === "failed" ? { error: { message: "generated upstream failure" } } : {}) } });
   } else if (method === "account/rateLimits/read" && value.params === undefined) {
-    record({ method });
-    if (resetsAt === null) write({ id, result: { ordinaryUsageAllowed: true, rateLimits: { limitId: "codex", limitName: null, planType: "plus", primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1_900_500_000 } },
+    record({ method, ...account });
+    if (resetsAt === null) write({ id, result: { ordinaryUsageAllowed: true, rateLimits: { limitId: "codex", limitName: null, planType: signedIn.planType, primary: { usedPercent: signedIn.usedPercent, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1_900_500_000 } },
       rateLimitsByLimitId: { codex: { limitId: "codex", primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1_900_000_000 } },
         generated_mini: { limitId: "generated_mini", limitName: "GPT Generated Mini", primary: { usedPercent: 95, windowDurationMins: 10080, resetsAt: 1_900_500_000 }, secondary: null } } } });
     else write({ id, result: { ordinaryUsageAllowed: false, rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 },

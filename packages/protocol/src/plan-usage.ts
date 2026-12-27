@@ -32,6 +32,13 @@ export interface PlanSubscription {
   refreshable: boolean;
   /** Why the latest read failed; earlier values stay, with their age. */
   error: string | null;
+  /** Protocol 144 (D128): the harness account these values belong to. Absent on a subscription without accounts (ChatGPT). */
+  accountId?: string;
+  accountLabel?: string;
+  /** When a value for this account was last read, or null when none was. */
+  checkedAt?: string | null;
+  /** How the latest value was read: reported during a turn, or read on a refresh or the schedule. Null when nothing was read. */
+  readBy?: "turn" | "refresh" | null;
 }
 export const PlanUsageCommandSchema = Type.Object({ type: Type.Literal("plan.usage.refresh") }, { additionalProperties: false });
 export type PlanUsageCommand = Static<typeof PlanUsageCommandSchema>;

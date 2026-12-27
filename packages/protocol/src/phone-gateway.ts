@@ -3,6 +3,7 @@ import type { Attention } from "./engagement.ts";
 import { phoneOverridesViolation, phoneSlashViolation } from "./phone-controls.ts";
 import { phonePaneCommandViolation } from "./phone-panes.ts";
 import { PHONE_EXTERNAL_COMMAND_TYPES, phoneExternalViolation } from "./external-sessions.ts";
+import { PHONE_ACCOUNT_COMMAND_TYPES, phoneAccountCommandViolation } from "./harness-accounts.ts";
 
 /**
  * Protocol 127 (D86). The phone gateway: a second loopback listener, off by default, that a paired phone reaches through
@@ -91,6 +92,7 @@ export const PHONE_COMMAND_TYPES = [
   ...PHONE_SESSION_COMMAND_TYPES,
   ...PHONE_PANE_COMMAND_TYPES,
   ...PHONE_EXTERNAL_COMMAND_TYPES,
+  ...PHONE_ACCOUNT_COMMAND_TYPES,
 ] as const;
 /** Protocol 132 (D99): commands that need the gateway's `terminals` switch, which is off by default. */
 export const PHONE_TERMINAL_COMMAND_TYPES: readonly string[] = ["terminal.open", "terminal.close"];
@@ -168,7 +170,7 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
     if (command.type === "review.run.start" && command.confirmCost !== true) return "A paired phone starts a review only after you confirm its cost.";
   }
   if (command.type === "terminal.open" && (command.root !== undefined || command.scriptId !== undefined)) return "A paired phone can open a terminal in the session's folder, but cannot choose another folder or a script.";
-  return phoneExternalViolation(command) ?? phonePaneCommandViolation(command);
+  return phoneExternalViolation(command) ?? phoneAccountCommandViolation(command) ?? phonePaneCommandViolation(command);
 }
 
 const login = Type.String({ minLength: 3, maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+$" });

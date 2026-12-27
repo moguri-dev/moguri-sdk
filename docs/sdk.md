@@ -472,6 +472,33 @@ threshold. `/usage` refreshes and prints the report in the TUI and desktop;
 `/usage warn PERCENT` sets the threshold
 ([D104](architecture/decisions.md#d104-plan-usage-comes-from-each-agents-own-supported-report)).
 
+### Harness accounts (D128, protocol 144)
+
+Several accounts of one agent in a profile, each with its own usage
+([contract](architecture/harness-accounts.md)). Claude Agent and Codex Agent
+support it; the other harnesses have one account and say why in
+`HARNESS_ACCOUNT_SUPPORT[harness].reason`.
+
+| Surface | Contract |
+|---|---|
+| `snapshot.harnessAccounts` / `sdk.accounts.view()` | `{ revision, harnesses[] }`; each harness has `multiple`, `reason`, `activeAccountId` and `accounts[]` (`id`, `label`, `kind`, `signedIn`, `identity`, `active`, `checkedAt`, `diagnostic`, `signIn?`). |
+| `sdk.accounts.add(harness, label)` | Creates an empty Moguri-owned folder and returns the account `id`. Moguri never signs in: show the account's `signIn { command, variable, directory }` for the user to run. |
+| `sdk.accounts.rename(harness, accountId, label)` | Also names the default account. |
+| `sdk.accounts.select(harness, accountId)` | The account new turns use. A running turn keeps its account. |
+| `sdk.accounts.remove(harness, accountId, confirmAccountId)` | Deletes that account's folder only. Refused for the default, the selected account and an account a running turn uses. |
+| `sdk.accounts.refresh(harness?)` | Reads sign-in states again; no model call. |
+| `sdk.accounts.usageRows(now?)` / `accountUsageRows(snapshot, now?, threshold?)` | One row per account: `label`, `usage`, `summary`, `warnings`, `source`, `checkedAt`. |
+| `snapshot.planUsageAccounts` / `accountPlanUsage(snapshot, harness, accountId)` | Usage per harness and account with `accountId`, `accountLabel`, `checkedAt` and `readBy`. `snapshot.planUsage` stays the selected account's entry. |
+| `sdk.sessions.limitAlternatives(sessionId)` / `limitAlternatives(snapshot, session, now?)` | For a chat stopped at a usage limit: `accounts[]` and `models[]`, each with `offered` and a `reason` when not. Null otherwise. Nothing is selected. |
+| `sdk.sessions.switchLimit(sessionId, { kind: "account", accountId } \| { kind: "model", modelId })` | Continues the chat on an offered alternative. An account alternative selects that account for the harness. |
+
+Other helpers: `harnessAccountLabel`, `supportsSeveralAccounts`,
+`limitAlternativeFor`, `planBlockingWindows`, `accountsText` and
+`limitAlternativesText`. Slash forms: `/usage accounts`,
+`/usage account add|rename|use|remove|refresh`, `/interrupted alternatives ID`
+and `/interrupted switch ID account|model VALUE`. With several accounts,
+`/usage` prints one block per account with its name and last read time.
+
 ### Automations (protocol 115)
 
 | Surface | Contract |

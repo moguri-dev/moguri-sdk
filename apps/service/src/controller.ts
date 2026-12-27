@@ -21,6 +21,8 @@ import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harness
 import { harnessLimit, type HarnessLimitReport } from "./harness-limits.ts";
 import { describeHarnessLimit, limitContinuesAtReset, limitResumeRefusal } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { PlanUsage } from "./plan-usage.ts";
+import { HarnessAccounts } from "./harness-accounts.ts";
+import { DEFAULT_ACCOUNT_ID, isHarnessAccountCommand, limitAlternativeFor, limitAlternatives, type HarnessAccountCommand } from "../../../packages/protocol/src/harness-accounts.ts";
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
@@ -266,6 +268,8 @@ interface Run {
   };
   /** An external harness (Claude Code, Codex) owns model calls and tools; Moguri owns approvals, records and cancellation. */
   agent?: { harness: AgentHarness; root: string; readOnly: boolean; binding: AgentSessionBinding | null; template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">;
+    /** D128: the harness account this turn started on; it keeps it until it ends. */
+    accountId: string;
     expected: { nativeSessionId: string; resumed: boolean } | null; processStepId: string; pid?: number; steps: Set<string>; unapproved?: true; hosted?: Set<string>; limit?: HarnessLimitReport };
 }
 export interface ProfileHooks {
@@ -383,6 +387,7 @@ export class ControlPlane extends EventEmitter {
   private readonly agentWorkerPaths: Record<AgentHarness, string>;
   private limitsReady = false;
   private readonly planUsage: PlanUsage;
+  readonly accounts: HarnessAccounts;
   private readonly limitAttempts = new Set<string>();
   readonly remote: RemoteRuntime;
   readonly sandbox: SandboxRuntime;
@@ -439,8 +444,20 @@ export class ControlPlane extends EventEmitter {
         return this.remote.catalog(endpoint.baseUrl, header?.startsWith("Bearer ") ? header.slice(7) : null, init?.signal ?? AbortSignal.timeout(5000));
       },
     });
-    this.claudeAgent = new ClaudeAgentProvider(() => this.projection.settings.values.claudeAgent, platformOptions.claudeAgent);
-    this.codexAgent = new CodexAgentProvider(() => this.projection.settings.values.codexAgent, platformOptions.codexAgent);
+    this.accounts = new HarnessAccounts({
+      profileId: this.profileId, stateDir: platformOptions.stateDir ?? dirname(store.path), state: () => this.projection.harnessAccountState,
+      providers: () => this.provider?.state.catalogue?.providers ?? [],
+      installation: (harness) => (harness === "claude-agent" ? this.claudeAgent : this.codexAgent).installation(),
+      activePlan: (harness) => harness === "claude-agent" ? this.claudeAgent.readiness?.plan ?? null : harness === "codex-agent" ? this.planUsage.plan(harness, this.accounts.active(harness)) : null,
+      running: (harness, accountId) => [...this.runs.values()].some((run) => run.agent?.harness === harness && run.agent.accountId === accountId && !run.done),
+      selected: async (harness) => {
+        if (harness === "claude-agent") await this.claudeAgent.refresh(); else if (harness === "codex-agent") await this.codexAgent.refresh();
+      },
+      switchSession: (command, finish) => this.switchLimitedSession(command, finish),
+      now: () => platformOptions.intakeClock?.now() ?? Date.now(), changed: () => { if (!this.shuttingDown) this.emit("change", []); },
+    });
+    this.claudeAgent = new ClaudeAgentProvider(() => this.projection.settings.values.claudeAgent, { ...platformOptions.claudeAgent, account: () => this.accounts.environment("claude-agent") });
+    this.codexAgent = new CodexAgentProvider(() => this.projection.settings.values.codexAgent, { ...platformOptions.codexAgent, account: () => this.accounts.environment("codex-agent") });
     this.acpAgents = Object.fromEntries(ACP_HARNESSES.map((harness) => [harness,
       new AcpAgentProvider(harness, () => this.projection.settings.values[ACP_AGENT_SPECS[harness].settingsKey], platformOptions.acpAgents?.[harness])])) as Record<AcpHarness, AcpAgentProvider>;
     const worker = (name: string) => fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? `./${name}.ts` : `./${name}.mjs`, import.meta.url));
@@ -467,7 +484,7 @@ export class ControlPlane extends EventEmitter {
         return environments;
       },
     });
-    this.planUsage = new PlanUsage({ providers: () => this.provider.state.catalogue?.providers ?? [], claude: this.claudeAgent, codex: this.codexAgent, acp: this.acpAgents,
+    this.planUsage = new PlanUsage({ providers: () => this.provider.state.catalogue?.providers ?? [], claude: this.claudeAgent, codex: this.codexAgent, acp: this.acpAgents, accounts: this.accounts,
       now: () => this.intake.clock.now(), changed: () => { if (!this.shuttingDown) this.emit("change", []); } });
     this.coordination = new SessionCoordination({
       profileId: this.profileId, snapshot: () => this.snapshot(), events: () => this.events(0),
@@ -1044,11 +1061,13 @@ export class ControlPlane extends EventEmitter {
     this.personas.start();
     this.intake.start();
     this.platform.checkpoints.ready();
-    void this.providerStartup.then(() => { this.limitsReady = true; this.autoContinueInterrupted(); this.intake.changed(); });
+    void this.providerStartup.then(() => { this.limitsReady = true; this.autoContinueInterrupted(); this.intake.changed(); void this.accounts.refresh(); });
+    this.planUsage.schedule();
     queueMicrotask(() => this.pumpAll());
   }
   snapshot(): Snapshot {
     const routing = this.routingAvailability(), planUsage = this.planUsage.snapshot(), limits = harnessPlanLimits(planUsage);
+    const harnessAccounts = this.accounts.view(), planUsageAccounts = this.planUsage.accountSnapshot();
     const snapshot: Snapshot = {
       protocolVersion: PROTOCOL_VERSION, seq: this.history.at(-1)?.seq ?? 0, profileId: this.profileId, sessionTelemetry: {},
       ...this.projection, provider: { ...this.provider.state, models: [...this.provider.state.models, routing.model] }, routingDiagnostics: routing.diagnostics, routingCapabilities: routing.capabilities,
@@ -1059,6 +1078,7 @@ export class ControlPlane extends EventEmitter {
         { env: "Remote", ready: this.remote.readiness.ready && this.remote.readiness.configDigest === frameDigest(this.projection.settings.values.remote), reason: this.remote.readiness.diagnostic },
       ],
       ...(limits.length ? { harnessPlanLimits: limits } : {}), ...(planUsage.length ? { planUsage } : {}),
+      ...(harnessAccounts.harnesses.length ? { harnessAccounts } : {}), ...(planUsageAccounts.length ? { planUsageAccounts } : {}),
     };
     return { ...snapshot, sessionTelemetry: this.retainedTelemetry.snapshot(snapshot, this.history, this.profileHooks?.globalBudget()) };
   }
@@ -2302,6 +2322,26 @@ export class ControlPlane extends EventEmitter {
     this.paused.delete(session.id);
     this.pumpAll();
     return result;
+  }
+  /**
+   * D128. Continues a chat that stopped at a usage limit on the account or model the user picked from `limitAlternatives`. An account
+   * becomes the harness's selected account, as `harness.account.select` would make it; a model changes this chat's model only.
+   */
+  private async switchLimitedSession(command: Extract<HarnessAccountCommand, { type: "session.limit.switch" }>, finish: WorkspaceFinish): Promise<CommandResult> {
+    const session = this.session(command.sessionId);
+    if (session.turnId || this.runs.has(session.id) || this.externalRuns.has(session.id)) throw new MoguriError("session_busy", "This chat is already running again.", 409);
+    const chosen = limitAlternativeFor(limitAlternatives(this.snapshot(), session, this.intake.clock.now()), command.alternative);
+    const committed: WorkspaceFinish = (events, result = {}) => { this.commit(events); return result; };
+    if (chosen.kind === "account") await this.accounts.select(chosen.harness, chosen.accountId, committed);
+    else {
+      const model = this.snapshot().provider.models.find((entry) => entry.id === chosen.modelId);
+      if (!model) throw new MoguriError("limit_alternative_missing", "This model is no longer offered. Nothing was changed.", 404);
+      let controls = selectModelControls(session.controls, model);
+      if (agentHarnessOf(controls.modelId) && controls.modelOptions) { const { modelOptions: _, ...owned } = controls; controls = owned; }
+      this.available(controls, false, session, true);
+      this.commit([this.event(session, "session.configured", { controls })]);
+    }
+    return this.continueInterrupted(this.session(command.sessionId), finish);
   }
   /** True when every unresolved failed or partial turn blocking this chat's workspace is the interrupted turn itself. */
   private blockedOnlyBy(session: Session, turnId: string): boolean {
@@ -5372,6 +5412,7 @@ export class ControlPlane extends EventEmitter {
     if (isAutomationCommand(command)) return this.automations.execute(command, finish);
     if (isRoundupCommand(command)) return this.roundups.execute(command, finish);
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);
+    if (isHarnessAccountCommand(command)) return this.accounts.execute(command, finish);
     if (command.type === "session.side.prompt") return this.askSide(command, finish, owner);
     if (command.type === "session.spawn.prompt") return this.spawnPrompt(command, finish, owner);
     if (command.type === "session.project.spawn") {
@@ -7143,7 +7184,10 @@ export class ControlPlane extends EventEmitter {
       this.agentHarnessAvailable(harness, current.controls, true, current);
       const root = current.groupRoot ? this.platform.managed.groupRoot(current) : current.projectId ? this.platform.managed.project(current).path : homeWorkspace(current) ? current.homeRoot!.root : null;
       if (!root) throw new MoguriError("agent_harness_root", `${name} needs a project or this chat's bound Home folder as its working directory. Nothing was started.`, 409);
-      const prior = current.agentSession?.harness === harness && current.agentSession.root === root && this.agentResumable(current, current.agentSession, turnId) ? current.agentSession : undefined;
+      // D128: a native session lives in its account's own directory, so another account starts a new one from the transcript.
+      const accountId = this.turnAccount(current, harness), account = accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId };
+      const prior = current.agentSession?.harness === harness && current.agentSession.root === root && (current.agentSession.accountId ?? DEFAULT_ACCOUNT_ID) === accountId &&
+        this.agentResumable(current, current.agentSession, turnId) ? current.agentSession : undefined;
       const readOnly = current.mode === "read-only" || current.readOnly === true;
       const instructions = this.projection.settings.values.instructions.trim();
       const scratch = !readOnly && this.scratchEnabled(current) ? ensureSessionScratch(current.id) : null;
@@ -7156,8 +7200,8 @@ export class ControlPlane extends EventEmitter {
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       const push = this.harnessPushEnvironment(current, root), offered = { ...(isAskMoguriSession(current) ? { askMoguri: true as const } : {}), ...(this.groupPrsOffered(current) ? { group: true as const } : {}) };
       if (harness === "claude-agent") {
-        const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
-        template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
+        const readiness = this.claudeAgent.ready(this.accounts.environment(harness, accountId)), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
+        template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root, ...account };
         // D127: the first turn of a taken-over chat starts as a copy of the external session; Claude Code names the copy.
         const forkFrom = !prior && !current.agentSession ? current.adoptedFrom?.nativeSessionId : undefined;
         expected = forkFrom ? null : { nativeSessionId, resumed: Boolean(prior) };
@@ -7171,14 +7215,14 @@ export class ControlPlane extends EventEmitter {
         const readiness = this.acpAgents[harness].ready(), model = acpAgentModelName(harness, this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
         // Load an earlier native session only when the installed agent offers session loading; otherwise a new session gets the transcript.
         const resumable = prior && readiness.loadSession ? prior : undefined;
-        template = { harness, modelId: current.controls.modelId!, transport: "acp", executable: { path: readiness.executable, version: readiness.version }, authMethod: "unknown", root };
+        template = { harness, modelId: current.controls.modelId!, transport: "acp", executable: { path: readiness.executable, version: readiness.version }, authMethod: "unknown", root, ...account };
         expected = resumable ? { nativeSessionId: resumable.nativeSessionId, resumed: true } : null;
         start = { kind: "acp.start", harness, executable: readiness.executable, args: [...ACP_AGENT_SPECS[harness].args], environment: { ...readiness.environment, ...push }, root,
           prompt: this.agentPrompt(current, turnId, Boolean(resumable), harness), model, sessionId: resumable?.nativeSessionId ?? null, readOnly, ...offered, clientVersion: ACP_CLIENT_VERSION,
           instructions: `${MOGURI_ACP_INSTRUCTIONS}${guidance}`.slice(0, 16 * 1024) };
       } else {
         const readiness = this.codexAgent.ready(), model = codexAgentModelName(this.snapshot().provider.models.find((entry) => entry.id === current.controls.modelId))!;
-        template = { harness, modelId: current.controls.modelId!, transport: "app-server", executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root };
+        template = { harness, modelId: current.controls.modelId!, transport: "app-server", executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root, ...account };
         expected = prior ? { nativeSessionId: prior.nativeSessionId, resumed: true } : null;
         const writableRoots = readOnly ? [] : this.gitWritableRoots(current);
         start = { kind: "codex.start", executable: readiness.executable, environment: { ...readiness.environment, ...push }, root, prompt: this.agentPrompt(current, turnId, Boolean(prior), harness),
@@ -7189,7 +7233,7 @@ export class ControlPlane extends EventEmitter {
       const child = localWorker(this.agentWorkerPaths[harness], turnId);
       const run: Run = { sessionId: current.id, turnId, child, root, abort: new AbortController(), calls: new Map(), granted: new Set(), scopedReadPolicies: new Map(),
         inFlight: false, chain: Promise.resolve(), done: false, stderr: "", declaredTools: new Set(),
-        agent: { harness, root, readOnly, binding: null, template, expected, processStepId: `${harness}-process:${turnId}`, steps: new Set() } };
+        agent: { harness, root, readOnly, binding: null, template, accountId, expected, processStepId: `${harness}-process:${turnId}`, steps: new Set() } };
       owned = run;
       this.runs.set(current.id, run);
       child.events.on("stderr", (data) => { run.stderr = (run.stderr + data).slice(-4096); });
@@ -7302,7 +7346,7 @@ export class ControlPlane extends EventEmitter {
         this.commit([this.event(session, "agent.compacted", { harness: agent.harness, nativeSessionId: agent.binding!.nativeSessionId, trigger: message.trigger, preTokens: message.preTokens })]);
         return;
       case "agent.limit": agent.limit = { resetsAt: message.resetsAt, resumable: message.resumable }; return;
-      case "agent.plan_usage": this.planUsage.record(agent.harness, message); return;
+      case "agent.plan_usage": this.planUsage.record(agent.harness, message, false, agent.accountId); return;
       case "finished":
         if (agent.pid) this.commit([this.event(session, "process.ended", { callId: agent.processStepId, pid: agent.pid, outcome: message.outcome === "partial" ? "partial" : "completed" }, agent.processStepId)]);
         this.finishRun(run, agent.unapproved ? "partial" : message.outcome, agent.unapproved ?
@@ -7310,6 +7354,23 @@ export class ControlPlane extends EventEmitter {
         this.agentReply(run, { kind: "reply", requestId: message.requestId, value: { accepted: true } });
         return;
     }
+  }
+  /**
+   * D128: the account a new turn of this chat runs on: the selected one. A chat taken over from an external Claude Code session (D127)
+   * stays on the default account, whose folder holds that session and its copy, until the user selects an account after the takeover.
+   */
+  private turnAccount(session: Session, harness: AgentHarness): string {
+    const active = this.accounts.active(harness);
+    if (active === DEFAULT_ACCOUNT_ID || harness !== "claude-agent" || !session.adoptedFrom) return active;
+    const created = this.history.find((event) => event.event_type === "session.created" && event.session_id === session.id)?.seq ?? 0;
+    const selected = this.history.findLast((event) => event.profile_id === this.profileId && event.event_type === "harness.accounts_changed" &&
+      event.payload.change.kind === "selected" && event.payload.change.harness === harness)?.seq ?? 0;
+    return selected > created ? active : DEFAULT_ACCOUNT_ID;
+  }
+  /** D128: the account variable of the turn running in this chat, which may no longer be the selected account. */
+  private runAccountEnvironment(sessionId: string): Record<string, string> | undefined {
+    const agent = this.runs.get(sessionId)?.agent;
+    return agent ? this.accounts.environment(agent.harness, agent.accountId) : undefined;
   }
   private agentCallStep(session: Session, callId: string, run: Run): string {
     return session.messages.findLast((entry) => entry.role === "assistant" && entry.toolCalls?.some((call) => call.id === callId))?.id ?? run.stepId ?? run.agent!.processStepId;
@@ -7351,7 +7412,7 @@ export class ControlPlane extends EventEmitter {
     if (hostTool && isAskMoguriTool(hostTool)) return isAskMoguriSession(session) ? { decision: "allow", actor: "policy", reason: "Reads redacted facts about Moguri itself." } :
       { decision: "deny", actor: "policy", reason: "Only an Ask Moguri chat can use this tool." };
     if (readOnly && !policy.readOnly(call.name)) return { decision: "deny", actor: "policy", reason: `This Moguri session is read-only. ${name} may only read, search and plan.` };
-    if (harness === "claude-agent" && nativeSessionId && claudeOwnOutputRead(call, this.claudeAgent.ownOutputDirectories(nativeSessionId, root))) {
+    if (harness === "claude-agent" && nativeSessionId && claudeOwnOutputRead(call, this.claudeAgent.ownOutputDirectories(nativeSessionId, root, this.runAccountEnvironment(session.id)))) {
       return { decision: "allow", actor: "policy", ruleId: `harness-output:${nativeSessionId}`, reason: `${name} may read its own task output and tool results for this session.` };
     }
     if (harness === "claude-agent" && call.name === "ExitPlanMode") return { decision: "ask", reason: "Review Claude's plan before it continues." };
@@ -9858,7 +9919,7 @@ export class ControlPlane extends EventEmitter {
     const preparations = this.sandboxWorkspaces.close();
     const setup = this.sandboxSetup.close();
     const native = this.sandbox.close();
-    const local = await Promise.allSettled([commands, candidateCleanup, preparations, setup, ...admissions.map((admission) => admission.done), this.recoveryRoundWork, this.historyAudit, this.planUsage.close(), this.provider.close(), this.providerStartup, this.platform.close(options)]);
+    const local = await Promise.allSettled([commands, candidateCleanup, preparations, setup, ...admissions.map((admission) => admission.done), this.recoveryRoundWork, this.historyAudit, this.planUsage.close(), this.accounts.close(), this.provider.close(), this.providerStartup, this.platform.close(options)]);
     const deadline = Date.now() + 6000;
     while ((this.runs.size || this.externalEffects.size || this.projection.sessions.some((session) => this.decisions.owns(session.id))) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     const stopped = await Promise.allSettled([this.remote.close(), native]);

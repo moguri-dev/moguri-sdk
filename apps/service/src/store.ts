@@ -9,6 +9,7 @@ import { Value } from "typebox/value";
 import { hasMilestoneCandidateHistory, hasMilestoneModelHistory } from "../../../packages/protocol/src/milestone-models.ts";
 import { hasGithubPrCiHistory } from "../../../packages/protocol/src/github-workflows.ts";
 import { PHONE_CHOICE_COMMAND_TYPES, PHONE_LIFECYCLE_COMMAND_TYPES, PHONE_REVIEW_COMMAND_TYPES } from "../../../packages/protocol/src/phone-gateway.ts";
+import { PHONE_ACCOUNT_COMMAND_TYPES } from "../../../packages/protocol/src/harness-accounts.ts";
 import { hasMyWorkHistory } from "../../../packages/protocol/src/my-work.ts";
 import { hasBackgroundServiceHistory, PHONE_SESSION_COMMAND_TYPES } from "../../../packages/protocol/src/application.ts";
 import { hasScriptInboxHistory, hasNativeScriptHistory, NATIVE_SCRIPT_SCHEMA } from "../../../packages/protocol/src/script-reviews.ts";
@@ -113,6 +114,7 @@ export const reviewNotesSchemaMarker = "review_notes_schema";
 export const resetStarsUltracodeSchemaMarker = "limit_reset_stars_ultracode_schema";
 /** Protocol 143 marker (D127): external Claude Code sessions. */
 export const externalSessionsSchemaMarker = "external_sessions_schema";
+export const harnessAccountsSchemaMarker = "harness_accounts_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1049,6 +1051,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=143; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 144 (D128) only adds an event, optional fields and commands; no stored row changes.
+      if (version < 144) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(harnessAccountsSchemaMarker);
+          this.db.exec("PRAGMA user_version=144; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1456,6 +1466,13 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 144) require(harnessAccountsSchemaMarker, "Harness account");
+      if (version >= 4 && version < 144 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='harness.accounts_changed' LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('application.phone_command_admitted','agent.session_bound') ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "application.phone_command_admitted" && (PHONE_ACCOUNT_COMMAND_TYPES as readonly string[]).includes(event.payload.commandType) ||
+            event.event_type === "agent.session_bound" && event.payload.binding.accountId !== undefined))) {
+        throw new Error("Harness accounts, turns that ran on one or a phone's limit alternative cannot become a pre-144 lineage. Original state was preserved.");
       }
       if (version >= 143) require(externalSessionsSchemaMarker, "External sessions");
       if (version >= 4 && version < 143 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') LIKE 'external.%' OR json_extract(data,'$.event_type') IN ('settings.updated','application.phone_command_admitted') ORDER BY seq").iterate(), true, version < 10)

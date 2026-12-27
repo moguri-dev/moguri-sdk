@@ -1,8 +1,9 @@
 import { ClientError } from "../../client/src/index.ts";
 import { describeInterruption, interruptedSessions, type Session } from "../../protocol/src/index.ts";
+import { executeLimitSwitchCommand } from "./harness-accounts.ts";
 import type { MoguriSdk } from "./index.ts";
 
-const usage = "Use /interrupted list, continue ID, continue all, dismiss ID, always, ask, limits auto|ask, at-reset ID [off] or at-reset all.";
+const usage = "Use /interrupted list, continue ID, continue all, dismiss ID, always, ask, limits auto|ask, at-reset ID [off] or at-reset all. For another account or model at a usage limit: alternatives ID, then switch ID account|model VALUE.";
 const sessionTitle = (session: Session) => session.titleSource === "factory" ? "New session" : session.title;
 /** A readable list of chats a quit, restart, crash or usage limit interrupted, shared by the TUI and CLI. */
 export function interruptedSummary(sessions: readonly Session[], always: boolean, afterLimit = true): string {
@@ -11,13 +12,14 @@ export function interruptedSummary(sessions: readonly Session[], always: boolean
   return [`${interrupted.length} interrupted chat${interrupted.length === 1 ? "" : "s"}:`,
     ...interrupted.map((session) => `${session.id.slice(0, 8)} ${sessionTitle(session)}: ${describeInterruption(session.interruption!, afterLimit)}`),
     "Use /interrupted continue ID, continue all, dismiss ID, or always to continue all automatically after future restarts.",
-    ...(interrupted.some((session) => session.interruption!.limit) ? ["For a usage limit, continue ID tries now and dismiss ID stops the automatic continuation. at-reset ID [off] is one chat's own choice, at-reset all turns it on for every limited chat, and limits auto|ask sets the default for every chat."] : [])].join("\n");
+    ...(interrupted.some((session) => session.interruption!.limit) ? ["For a usage limit, continue ID tries now and dismiss ID stops the automatic continuation. at-reset ID [off] is one chat's own choice, at-reset all turns it on for every limited chat, and limits auto|ask sets the default for every chat. alternatives ID lists other accounts and models; switch ID account|model VALUE continues on the one you pick."] : [])].join("\n");
 }
 /** Shared `/interrupted` and `moguri interrupted` handling: list, continue ID|all, dismiss ID, always, ask, limits auto|ask, at-reset ID [off]|all. */
 export async function executeInterruptedCommand(sdk: MoguriSdk, argument: string): Promise<string> {
   const [action = "list", target, ...rest] = argument.trim().split(/\s+/).filter(Boolean);
   const sessions = sdk.getState().snapshot?.sessions ?? [], settings = sdk.settings.get();
   const interactions = settings?.values.interactions;
+  if (action === "alternatives" || action === "switch") return executeLimitSwitchCommand(sdk, action, target, rest);
   const off = action === "at-reset" && target !== "all" && rest.length === 1 && rest[0] === "off";
   if (rest.length && !off) throw new ClientError("interrupted_command", usage);
   if (action === "list" && !target) return interruptedSummary(sessions, interactions?.continueInterrupted === "always", interactions?.continueAfterLimit !== false);

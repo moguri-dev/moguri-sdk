@@ -4505,3 +4505,52 @@ agent process.
   holds an external event, the setting, or one of the phone's external
   commands cannot be relabelled older than protocol 143. A store at 141
   upgrades directly; the marker of protocol 142 is not required.
+
+## D128. Several accounts per agent harness, usage per account
+
+Protocol 144 ([contract](harness-accounts.md)).
+
+- **Before.** A profile used whatever account each harness was signed in to.
+  Using a second account meant signing out, and plan usage showed one account.
+- **Now.** A profile keeps named accounts per harness. Each is an empty,
+  private folder in the profile's own state that the harness signs in to by
+  itself, reached through the harness's documented variable:
+  `CLAUDE_CONFIG_DIR` for Claude Code and `CODEX_HOME` for Codex. The usual
+  location is the `default` account and is never touched.
+- **Why a folder and a variable.** It is the only way both vendors document.
+  Moguri reads no credential file and copies none, so switching cannot leak a
+  credential into another profile, and removing an account deletes only
+  Moguri's own folder.
+- **Single-account harnesses.** Antigravity CLI and Gemini CLI document no way
+  to keep a second sign-in apart, and Moguri's own GitHub Copilot sign-in has
+  one secret-backend entry per profile. They are marked single-account with the
+  reason instead of an invented mechanism. Codex with keyring credential
+  storage is not documented as kept apart per `CODEX_HOME`.
+- **No sign-in from Moguri.** Moguri still starts no sign-in and keeps no
+  account address (as before this change). `harness.account.add` creates the
+  folder and the snapshot gives the exact command and variable to run.
+- **Selection.** One selected account per profile and harness, explicit and
+  revisioned. It applies to new turns; a running turn keeps its account, and
+  `agent.session_bound` records the account of every turn. There is no
+  per-chat account.
+- **Taken-over chats.** A chat taken over from an external Claude Code session
+  (D127) runs on the default account, whose folder holds that session and the
+  copy its first turn makes, even while a managed account is selected. It moves
+  only when the user selects an account after the takeover; nothing moves it
+  by itself. Its turns record the default account like any other turn.
+- **Usage.** `planUsageAccounts` holds usage per harness and account with
+  `checkedAt` and `readBy`. Other accounts are read on refresh and every 30
+  minutes, without a model call. `planUsage` keeps its shape for old clients.
+- **At a limit.** `limitAlternatives` lists other accounts and models with a
+  reason for each one not offered, and `session.limit.switch` continues on the
+  one the user picks. Nothing is selected automatically, including by continue
+  at reset and continue all.
+- **Phone.** It reads accounts and usage and may send `session.limit.switch`.
+  It may not add, rename, remove, select or refresh an account.
+- **Stored data.** The `harness.accounts_changed` event and the
+  `harness_accounts_schema` marker. The migration only adds the marker and runs
+  from 141, 142 or 143. A store holding an account, a turn bound to one or a
+  phone's `session.limit.switch` cannot be relabelled as older.
+- **Not done.** Starting the sign-in from Moguri, a second GitHub Copilot
+  sign-in, Gemini CLI accounts, and reading a Claude account's limits without
+  a turn (Claude Code offers no such read).

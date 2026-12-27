@@ -1,6 +1,6 @@
 // Generated Claude Code stand-in for Moguri tests. It speaks the stream-json control protocol only;
 // it never contacts Anthropic, reads credentials or runs a model.
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -9,7 +9,14 @@ import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
-if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")), managed: process.env.MANAGED_BY_MOGURI ?? null })}\n`);
+// A generated account: CLAUDE_CONFIG_DIR names its folder, and `auth login` leaves a generated marker there instead of a credential.
+const configDir = process.env.CLAUDE_CONFIG_DIR, account = configDir ? { configDir } : {}, marker = configDir ? join(configDir, "generated-sign-in.json") : null;
+if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")), managed: process.env.MANAGED_BY_MOGURI ?? null, ...account })}\n`);
+if (args[0] === "auth" && args[1] === "login") {
+  if (!marker) { process.stderr.write("generated fake claude signs in only to an account folder\n"); process.exit(2); }
+  writeFileSync(marker, JSON.stringify({ authMethod: "claude.ai", subscriptionType: process.env.FAKE_CLAUDE_PLAN ?? "pro" }));
+  process.exit(0);
+}
 // External sessions (D127): the read-only listing, and the two commands that act on a background session.
 if (args[0] === "agents") {
   const listing = process.env.FAKE_CLAUDE_AGENTS ? readFileSync(process.env.FAKE_CLAUDE_AGENTS, "utf8") : "[]";
@@ -30,8 +37,9 @@ if (args[0] === "agents") {
 } else
 if (args[0] === "--version") { process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
 if (args[0] === "auth" && args[1] === "status") {
-  const method = process.env.FAKE_CLAUDE_AUTH ?? "api_key";
-  process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid", ...(method === "claude.ai" ? { subscriptionType: "max" } : {}) })}\n`);
+  const signedIn = marker ? existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : { authMethod: "none" } : null;
+  const method = signedIn?.authMethod ?? process.env.FAKE_CLAUDE_AUTH ?? "api_key";
+  process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid", ...(method === "claude.ai" ? { subscriptionType: signedIn?.subscriptionType ?? "max" } : {}) })}\n`);
   process.exit(method === "none" ? 1 : 0);
 }
 if (args[0] === "-p") {
@@ -85,7 +93,7 @@ function result(subtype = "success") {
     errors: subtype === "success" ? [] : ["Generated turn interrupted."], permission_denials: [] });
 }
 async function turn(full) {
-  if (log) appendFileSync(log, `${JSON.stringify({ prompt: full })}\n`);
+  if (log) appendFileSync(log, `${JSON.stringify({ prompt: full, ...account })}\n`);
   const marker = "Current request:\n", prompt = full.includes(marker) ? full.slice(full.lastIndexOf(marker) + marker.length) : full;
   if (prompt.includes("generated claude crash")) process.exit(5);
   write({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Read", "Write", "Bash"], permissionMode: option("--permission-mode") ?? "default" });
