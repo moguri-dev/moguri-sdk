@@ -2596,6 +2596,14 @@ recorded catalogs with the old source still replay. The OpenAI page gained
 Fast and Ultrafast tables after the Standard ones, so the Standard tables
 are read up to the next heading instead of up to the Batch heading.
 
+**Recheck, 2026-12-27.** The table was rechecked against the four official
+pages. No listed price changed. Claude Opus 5.6, Claude Sonnet 5.6 and Gemini
+Helium were added at their listed prices. `gemini-4-argon` was removed: the
+Google page no longer lists it, and the deprecations page routes its requests
+to `gemini-4-carbon` since 2026-12-15. The Google page now serves Markdown
+headings (`## Name {#model}`) with a plain tier line and HTML tables, so the
+refresh reads that shape too; the Markdoc and HTML shapes still parse.
+
 ## D78. Deletion acknowledges from memory and re-authenticates afterwards
 
 **Decision, 2026-11-25, by the project owner**, tracked by

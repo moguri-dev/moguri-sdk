@@ -25,16 +25,16 @@ const openai = (modelId: string, input: number, output: number, cached: number, 
     ...(writes ? { cacheWriteUsdPerMillion: writes[1] } : {}) } } : {}),
 });
 /** Bundled standard text prices, checked against each official page on REFERENCE_PRICES_OBSERVED_AT (D77). */
-export const REFERENCE_PRICES_OBSERVED_AT = "2026-12-12";
+export const REFERENCE_PRICES_OBSERVED_AT = "2026-12-27";
 const reference: Record<PriceProvider, ProviderPrice[]> = {
   anthropic: [
     ...["fable", "mythos"].map((name) => claude(`claude-${name}-5.2`, 8, 40, 0.2, 16)),
     claude("claude-fable-5.1", 10, 50, 0.25, 20), claude("claude-mythos-5.1", 10, 50, 0.25, 20),
     claude("claude-fable-5", 10, 50, 1, 20), claude("claude-mythos-5", 10, 50, 1, 20),
-    claude("claude-opus-5.5", 4, 20, 0.2, 8), claude("claude-opus-5", 5, 25, 0.5, 10),
+    ...["5.6", "5.5"].map((version) => claude(`claude-opus-${version}`, 4, 20, 0.2, 8)), claude("claude-opus-5", 5, 25, 0.5, 10),
     ...["4.8", "4.7", "4.6", "4.5"].map((version) => claude(`claude-opus-${version}`, 5, 25, 0.5, 10)),
     ...["4.1", "4"].map((version) => claude(`claude-opus-${version}`, 15, 75, 1.5, 30)),
-    claude("claude-sonnet-5.5", 2, 10, 0.1, 4), claude("claude-sonnet-5", 2, 10, 0.2, 4),
+    ...["5.6", "5.5"].map((version) => claude(`claude-sonnet-${version}`, 2, 10, 0.1, 4)), claude("claude-sonnet-5", 2, 10, 0.2, 4),
     ...["4.6", "4.5", "4"].map((version) => claude(`claude-sonnet-${version}`, 3, 15, 0.3, 6)),
     p("claude-haiku-5.5", 0.1, 0.5, { cacheReadUsdPerMillion: 0.01, cacheWriteUsdPerMillion: 0.2,
       longContext: { aboveInputTokens: 100000, inputUsdPerMillion: 0.5, outputUsdPerMillion: 2.5, cacheReadUsdPerMillion: 0.05, cacheWriteUsdPerMillion: 1 } }),
@@ -60,9 +60,9 @@ const reference: Record<PriceProvider, ProviderPrice[]> = {
     openai("gpt-4o", 2.5, 10, 1.25), openai("gpt-4o-mini", 0.15, 0.6, 0.075),
   ],
   google: [
-    ...["gemini-4-carbon", "gemini-4-argon"].map((id) => p(id, 4, 20, { cacheReadUsdPerMillion: 0.2 })),
+    p("gemini-4-carbon", 4, 20, { cacheReadUsdPerMillion: 0.2 }),
     p("gemini-4-neon", 3, 15, { cacheReadUsdPerMillion: 0.15 }),
-    p("gemini-4-hydrogen", 1.5, 7.5, { cacheReadUsdPerMillion: 0.075 }),
+    ...["gemini-helium", "gemini-4-hydrogen"].map((id) => p(id, 1.5, 7.5, { cacheReadUsdPerMillion: 0.075 })),
     ...["gemini-3.8-flash", "gemini-3.6-flash"].map((id) => p(id, 0.75, 3.75, { cacheReadUsdPerMillion: 0.075, validUntil: "2026-12-31",
       next: { effectiveFrom: "2027-01-01", inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5, cacheReadUsdPerMillion: 0.15 } })),
     p("gemini-3.5-flash-lite", 0.3, 2.5, { cacheReadUsdPerMillion: 0.03 }),
@@ -211,7 +211,26 @@ function googleHtmlSections(text: string): GoogleSection[] {
   }
   return sections;
 }
-const GEMINI_TEXT_MODEL = /^gemini-\d+(?:\.\d+)?-(?:argon|carbon|neon|hydrogen|pro|flash|flash-lite)(?:-preview)?$/;
+const GOOGLE_MARKDOWN_HEADING = /^##\s+.*\{#([^}\s]+)\}\s*$/;
+/** Sections of the Markdown pricing page: `## Name {#model}`, a plain mode line such as `Standard`, then an HTML table. */
+function googleMarkdownSections(text: string): GoogleSection[] {
+  const sections: GoogleSection[] = [], lines = text.split(/\r?\n/); let model = "", previous = "";
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!.trim(), heading = line.match(GOOGLE_MARKDOWN_HEADING);
+    if (heading) model = heading[1]!;
+    else if (/^<table(?:\s|>)/i.test(line)) {
+      const end = lines.findIndex((value, at) => at >= index && /<\/table>/i.test(value));
+      if (end < 0) throw new MoguriError("pricing_format", "An official Gemini price table is unterminated. The previous catalog was preserved.", 502);
+      for (const table of select("table", parseHtml(lines.slice(index, end + 1).join("\n")))) sections.push({ model, mode: previous, rows: tableRows(table) });
+      index = end; continue;
+    }
+    if (line) previous = line;
+  }
+  return sections;
+}
+const googleSections = (text: string) => /\{%\s*table\s*%\}/.test(text) ? googleMarkdocSections(text)
+  : text.split(/\r?\n/).some((line) => GOOGLE_MARKDOWN_HEADING.test(line)) ? googleMarkdownSections(text) : googleHtmlSections(text);
+const GEMINI_TEXT_MODEL = /^gemini-(?:helium|\d+(?:\.\d+)?-(?:argon|carbon|neon|hydrogen|pro|flash|flash-lite)(?:-preview)?)$/;
 export function parseProviderPriceDocument(provider: PriceProvider, text: string, observedAt: string): ProviderPriceCatalog {
   const prices = new Map<string, ProviderPrice>();
   const add = (price: ProviderPrice) => {
@@ -220,7 +239,7 @@ export function parseProviderPriceDocument(provider: PriceProvider, text: string
     prices.set(price.modelId, price);
   };
   if (provider === "google") {
-    for (const { model, mode, rows } of /\{%\s*table\s*%\}/.test(text) ? googleMarkdocSections(text) : googleHtmlSections(text)) {
+    for (const { model, mode, rows } of googleSections(text)) {
       if (mode !== "Standard" || !GEMINI_TEXT_MODEL.test(model)) continue;
       if (!rows[0]?.at(-1)?.includes("Paid Tier") || !rows[0]?.at(-1)?.includes("1M tokens")) continue;
       const input = rows.find((row) => row[0]?.startsWith("Input price"))?.at(-1), output = rows.find((row) => row[0]?.startsWith("Output price"))?.at(-1);

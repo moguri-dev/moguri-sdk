@@ -146,6 +146,50 @@ test("the Markdoc Gemini page yields Standard paid prices, long-context tiers an
   assert.throws(() => parseProviderPriceDocument("google", overlapping, "2026-11-25"), /before its predecessor ends/);
 });
 
+test("the Markdown Gemini page with HTML tables yields the same Standard paid prices", () => {
+  const cell = (tag: "th" | "td", value: string) => `<${tag}>\n\n${value}\n\n</${tag}>`;
+  const table = (rows: [string, string, string][]) => `<table>\n<thead>\n<tr>\n${["Feature", "Free Tier", "Paid Tier, per 1M tokens in USD"].map((value) => cell("th", value)).join("\n")}\n</tr>\n</thead>\n<tbody>\n${
+    rows.map((row, index) => `<tr>\n${row.map((value) => cell(index ? "td" : "th", value)).join("\n")}\n</tr>`).join("\n")}\n</tbody>\n</table>`;
+  const section = (title: string, id: string, input: string, output: string, cache: string) => `## ${title} {#${id}}
+
+*[\`${id}\`](/docs/models/${id})*
+
+> **Note:**
+> 
+> Generated note.
+
+Standard
+
+${table([["Input price", "Not available", input], ["Output price (including thinking tokens)", "Not available", output], ["Context caching price", "Not available", cache],
+    ["Used to improve our products", "Not available", "[No](/docs/terms)"]])}
+
+* A generated footnote.
+
+Batch
+
+${table([["Input price", "Not available", "$0.01"], ["Output price (including thinking tokens)", "Not available", "$0.02"]])}
+
+### Generated subsection {#generated-${id}}
+
+`;
+  const page = "# Generated pricing\n\n"
+    + section("Generated Helium", "gemini-helium", "$7.00", "$35.00", "$0.35   \nImplicit caching only (explicit caching is not supported).")
+    + section("Generated 9.8 Flash", "gemini-9.8-flash", "$2.00 through November 30, 2026.\n$4.00 starting December 1, 2026.", "$10.00 through November 30, 2026. $20.00 starting December 1, 2026.",
+      "$0.10 through November 30, 2026. $0.20 starting December 1, 2026.\n$0.50 / 1,000,000 tokens per hour (storage price) through November 30, 2026.")
+    + section("Generated 9.1 Pro Preview", "gemini-9.1-pro-preview", "$1.25, prompts <= 200k tokens\n$2.50, prompts > 200k tokens", "$10.00, prompts <= 200k tokens\n$15.00, prompts > 200k",
+      "$0.125, prompts <= 200k tokens\n$0.25, prompts > 200k\n$4.50 / 1,000,000 tokens per hour (storage price)")
+    + section("Generated Live 1", "gemini-live-1", "$9.00", "$9.00", "$9.00");
+  const parsed = parseProviderPriceDocument("google", page, "2026-11-25");
+  assert.deepEqual(parsed.prices, [
+    { modelId: "gemini-helium", inputUsdPerMillion: 7, outputUsdPerMillion: 35, cacheReadUsdPerMillion: 0.35 },
+    { modelId: "gemini-9.8-flash", inputUsdPerMillion: 2, outputUsdPerMillion: 10, cacheReadUsdPerMillion: 0.1, validUntil: "2026-11-30",
+      next: { effectiveFrom: "2026-12-01", inputUsdPerMillion: 4, outputUsdPerMillion: 20, cacheReadUsdPerMillion: 0.2 } },
+    { modelId: "gemini-9.1-pro-preview", inputUsdPerMillion: 1.25, outputUsdPerMillion: 10, cacheReadUsdPerMillion: 0.125,
+      longContext: { aboveInputTokens: 200000, inputUsdPerMillion: 2.5, outputUsdPerMillion: 15, cacheReadUsdPerMillion: 0.25 } },
+  ]);
+  assert.equal(parsed.evidence, "fetched-document");
+});
+
 test("OpenAI grouped tables use only the Standard tier and promotional notes set the price end date", () => {
   const page = `### Standard pricing data
 | Model | Input | Output | Cached input |
