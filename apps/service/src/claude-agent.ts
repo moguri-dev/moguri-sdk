@@ -220,12 +220,13 @@ export class ClaudeAgentProvider {
     return { readiness: { executable, version, authMethod, plan: parseAuthPlan(status.stdout) }, status: "connected", diagnostic: null };
   }
   /** The exact readiness captured for a launch; refresh must have completed against current settings. */
-  ready(): ClaudeAgentReadiness & { environment: Record<string, string>; settings: ClaudeAgentSettings } {
+  /** `account` is the account variable of the turn being started, when it is not the selected account's. */
+  ready(account: Record<string, string> = this.account()): ClaudeAgentReadiness & { environment: Record<string, string>; settings: ClaudeAgentSettings } {
     if (!this.enabled) throw new MoguriError("claude_agent_disabled", "Claude Agent is off. Enable it in Settings; no other model was substituted.", 409);
     if (!this.readiness || this.status !== "connected" || this.signature !== this.configurationSignature()) {
       throw new MoguriError("claude_agent_unavailable", this.diagnostic ?? "Refresh Claude Agent before starting a turn. No other model was substituted.", 409);
     }
-    return { ...this.readiness, environment: { ...claudeAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), ...this.account() }, settings: this.current };
+    return { ...this.readiness, environment: { ...claudeAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), ...account }, settings: this.current };
   }
   ownOutputDirectories(nativeSessionId: string, root: string, account: Record<string, string> = this.account()): string[] {
     return claudeOwnOutputDirectories(nativeSessionId, root, { ...(this.options.environment ?? process.env), ...account });

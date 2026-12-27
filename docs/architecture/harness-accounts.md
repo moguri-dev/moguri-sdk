@@ -59,6 +59,13 @@ ran on (absent is `default`).
 | `harness.account.refresh { harness? }` | Asks each account's harness for its sign-in state again. No model call. |
 | `session.limit.switch { sessionId, alternative }` | See "At a limit". |
 
+A chat taken over from an external Claude Code session
+([external sessions](external-sessions.md)) is the one exception to "new turns
+use the selected account": it runs on the default account, where Claude Code
+keeps that session and the copy the first turn makes, until the user selects an
+account after the takeover. From then on it follows the selection like any
+chat.
+
 Moguri does not start a sign-in. A managed account that is not signed in has
 `signIn { command, variable, directory }` in the snapshot, and the user runs
 that in their own terminal, as Moguri already asks for the default account.

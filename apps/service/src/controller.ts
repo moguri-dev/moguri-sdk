@@ -7185,7 +7185,7 @@ export class ControlPlane extends EventEmitter {
       const root = current.groupRoot ? this.platform.managed.groupRoot(current) : current.projectId ? this.platform.managed.project(current).path : homeWorkspace(current) ? current.homeRoot!.root : null;
       if (!root) throw new MoguriError("agent_harness_root", `${name} needs a project or this chat's bound Home folder as its working directory. Nothing was started.`, 409);
       // D128: a native session lives in its account's own directory, so another account starts a new one from the transcript.
-      const accountId = this.accounts.active(harness), account = accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId };
+      const accountId = this.turnAccount(current, harness), account = accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId };
       const prior = current.agentSession?.harness === harness && current.agentSession.root === root && (current.agentSession.accountId ?? DEFAULT_ACCOUNT_ID) === accountId &&
         this.agentResumable(current, current.agentSession, turnId) ? current.agentSession : undefined;
       const readOnly = current.mode === "read-only" || current.readOnly === true;
@@ -7200,7 +7200,7 @@ export class ControlPlane extends EventEmitter {
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       const push = this.harnessPushEnvironment(current, root), offered = { ...(isAskMoguriSession(current) ? { askMoguri: true as const } : {}), ...(this.groupPrsOffered(current) ? { group: true as const } : {}) };
       if (harness === "claude-agent") {
-        const readiness = this.claudeAgent.ready(), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
+        const readiness = this.claudeAgent.ready(this.accounts.environment(harness, accountId)), nativeSessionId = prior?.nativeSessionId ?? randomUUID();
         template = { harness, modelId: current.controls.modelId!, transport: readiness.settings.transport, executable: { path: readiness.executable, version: readiness.version }, authMethod: readiness.authMethod, root, ...account };
         // D127: the first turn of a taken-over chat starts as a copy of the external session; Claude Code names the copy.
         const forkFrom = !prior && !current.agentSession ? current.adoptedFrom?.nativeSessionId : undefined;
@@ -7354,6 +7354,18 @@ export class ControlPlane extends EventEmitter {
         this.agentReply(run, { kind: "reply", requestId: message.requestId, value: { accepted: true } });
         return;
     }
+  }
+  /**
+   * D128: the account a new turn of this chat runs on: the selected one. A chat taken over from an external Claude Code session (D127)
+   * stays on the default account, whose folder holds that session and its copy, until the user selects an account after the takeover.
+   */
+  private turnAccount(session: Session, harness: AgentHarness): string {
+    const active = this.accounts.active(harness);
+    if (active === DEFAULT_ACCOUNT_ID || harness !== "claude-agent" || !session.adoptedFrom) return active;
+    const created = this.history.find((event) => event.event_type === "session.created" && event.session_id === session.id)?.seq ?? 0;
+    const selected = this.history.findLast((event) => event.profile_id === this.profileId && event.event_type === "harness.accounts_changed" &&
+      event.payload.change.kind === "selected" && event.payload.change.harness === harness)?.seq ?? 0;
+    return selected > created ? active : DEFAULT_ACCOUNT_ID;
   }
   /** D128: the account variable of the turn running in this chat, which may no longer be the selected account. */
   private runAccountEnvironment(sessionId: string): Record<string, string> | undefined {

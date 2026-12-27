@@ -4525,6 +4525,11 @@ Protocol 144 ([contract](harness-accounts.md)).
   revisioned. It applies to new turns; a running turn keeps its account, and
   `agent.session_bound` records the account of every turn. There is no
   per-chat account.
+- **Taken-over chats.** A chat taken over from an external Claude Code session
+  (D127) runs on the default account, whose folder holds that session and the
+  copy its first turn makes, even while a managed account is selected. It moves
+  only when the user selects an account after the takeover; nothing moves it
+  by itself. Its turns record the default account like any other turn.
 - **Usage.** `planUsageAccounts` holds usage per harness and account with
   `checkedAt` and `readBy`. Other accounts are read on refresh and every 30
   minutes, without a model call. `planUsage` keeps its shape for old clients.
