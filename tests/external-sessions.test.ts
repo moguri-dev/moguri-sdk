@@ -627,6 +627,22 @@ test("a note waits for the session and is handed over once, at its next stop or 
   } finally { await fixture.close(); }
 });
 
+test("a listing asked for during another one starts after it, so it never answers with older sessions", async () => {
+  const fixture = await externalFixture({ listTimeoutMs: 1_500 });
+  try {
+    await fixture.list("!hang");
+    let settled = false;
+    const earlier = fixture.runtime.poll().then(() => { settled = true; });
+    while (!settled && !(await fixture.calls()).length) await new Promise((resolve) => setTimeout(resolve, 10));
+    await fixture.list([listed()]);
+    await Promise.all([fixture.runtime.poll(), fixture.runtime.poll()]);
+    assert.equal(settled, true, "listings never run at the same time");
+    assert.deepEqual(fixture.external().sessions.map((session) => session.nativeId), [NATIVE.terminal]);
+    assert.ok((await fixture.calls()).length <= 2, "calls made during a listing share the next one");
+    await earlier;
+  } finally { await fixture.close(); }
+});
+
 test("a prompt and a stop reach a background session through Claude Code's own commands", async () => {
   const fixture = await externalFixture({ actionTimeoutMs: 700 });
   try {

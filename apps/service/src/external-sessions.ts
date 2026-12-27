@@ -79,6 +79,7 @@ export class ExternalSessions {
   private closed = false;
   private timer: NodeJS.Timeout | null = null;
   private polling: Promise<void> | null = null;
+  private following: Promise<void> | null = null;
   private syncing: Promise<void> = Promise.resolve();
   private failures = 0;
   private executable: string | null = null;
@@ -178,13 +179,17 @@ export class ExternalSessions {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     if (!this.enabled()) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.poll().finally(() => this.schedule(this.interval())); }, delay);
+    this.timer = setTimeout(() => { this.timer = null; void (this.polling ?? this.poll()).finally(() => this.schedule(this.interval())); }, delay);
     this.timer.unref();
   }
-  /** One listing. Never runs while the feature is off, and never twice at once. */
+  /**
+   * One listing that starts after this call. Never runs while the feature is off, and never twice at once: calls made during a
+   * listing share the next one, because the running one may have read the sessions before the caller's change.
+   */
   poll(): Promise<void> {
     if (!this.enabled()) return Promise.resolve();
-    this.polling ??= this.list().catch((error: unknown) => {
+    if (this.polling) return this.following ??= this.polling.then(() => { this.following = null; return this.poll(); });
+    this.polling = this.list().catch((error: unknown) => {
       console.error("Listing Claude Code sessions failed:", error instanceof Error ? error.message : "unknown error");
     }).finally(() => { this.polling = null; });
     return this.polling;
