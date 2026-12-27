@@ -4598,6 +4598,8 @@ Until now Claude Agent offered four fixed aliases without a version.
   models". Only names that parse as a Claude version are grouped.
 - **Never by itself.** A new chat uses an older version only when the user saved
   or remembered it. The fallback for a missing default skips older versions.
+  Kupo leaves an older version out unless its policy names it or no newer one of
+  that family is available from the same provider.
 - **Never a substitute.** A pinned version that is gone fails before the turn.
   Fallbacks are turned off, and a reported mismatch ends the turn. The check needs
   Claude Code's first answer, so a call on the wrong model may already have begun

@@ -65,6 +65,15 @@ test("Kupo counts an upstream model once and runs only the offerings its policy 
   assert.deepEqual(ids(kupoPool({ ...single, approvedModelIds: [legacy.id] }, [south, legacy, other], "Local").candidates), [legacy.id]);
 });
 
+test("Kupo uses an older version of a model family only when its policy names it", () => {
+  const latest = { ...model("north.nova-2", "north", "generated-nova-2"), family: "nova" }, older = { ...model("north.nova-1", "north", "generated-nova-1"), family: "nova", older: true };
+  const models = [latest, older, other], automatic = { ...defaultKupoSettings(), allowHosted: false };
+  assert.deepEqual(ids(automaticPool(automatic, models, "Local").candidates).sort(), [latest.id, other.id].sort());
+  assert.deepEqual(ids(automaticPool({ ...automatic, approvedModelIds: [older.id, other.id] }, models, "Local").candidates).sort(), [older.id, other.id].sort());
+  // With the newest version switched off, the older one is what the user left on.
+  assert.deepEqual(ids(automaticPool(automatic, [older, other], "Local").candidates).sort(), [older.id, other.id].sort());
+});
+
 test("two providers of one upstream model are both selectable, a chat runs on each, and disabling one keeps the other", async () => {
   const fixture = await setupFixture({ exposeModels: true, maxOutputTokens: 128 }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

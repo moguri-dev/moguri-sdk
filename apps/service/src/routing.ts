@@ -10,9 +10,14 @@ export type { BoundedRoutingModel };
 /**
  * Protocol 141 (D125): a policy names offerings (`ModelInfo.id`), and each named one is what Kupo runs on. An upstream
  * model the policy does not name counts once, as its preferred source. Nothing here replaces a named offering by another provider's.
+ * Protocol 145 (D130): an older version of a family is left out unless the policy names it or no newer one is available.
  */
-const pooled = (settings: { approvedModelIds: string[]; classifierModelId: string | null; decisionModelId?: string | null }, models: ModelInfo[]) =>
-  oneSourcePerModel(models, [settings.classifierModelId, settings.decisionModelId, ...settings.approvedModelIds]);
+const pooled = (settings: { approvedModelIds: string[]; classifierModelId: string | null; decisionModelId?: string | null }, models: ModelInfo[]) => {
+  const named = [settings.classifierModelId, settings.decisionModelId, ...settings.approvedModelIds];
+  const superseded = (model: ModelInfo) => Boolean(model.older) && !named.includes(model.id) &&
+    models.some((other) => !other.older && other.family === model.family && other.providerId === model.providerId);
+  return oneSourcePerModel(models.filter((model) => !superseded(model)), named);
+};
 export function kupoPool(settings: Parameters<typeof routedSinglePool>[0], models: ModelInfo[], env: Controls["env"], estimatedTokens = 0, constraints: KupoConstraints = {}) {
   return routedSinglePool(settings, pooled(settings, models), env, estimatedTokens, constraints);
 }
