@@ -14,6 +14,7 @@ import type { BridgeStatus } from "../apps/service/src/remote-protocol.ts";
 import type { CandidateWorkerAction } from "../apps/service/src/candidate-worker-protocol.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 import { remoteHost } from "./fixtures/windows.ts";
+import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import type { ChildProcess } from "node:child_process";
 import type { WorkerConnection } from "../apps/service/src/worker-connection.ts";
 
@@ -110,6 +111,18 @@ test("actual pinned rootless SSH worker authenticates candidate create/read/writ
       assert.equal((await call({ action: "source", paths: ["fixture.txt"] }, "read", operationId)).type, "source");
       const record = transport.records().find((record) => record.id === operationId)!;
       assert.equal(record.status, "completed"); assert.equal(record.cleanupConfirmed, true);
+    });
+    await t.test("a one-shot query keeps an answer that is read only after the SSH process exited", async () => {
+      const connect = remote.connect.bind(remote);
+      remote.connect = async (...args) => {
+        const connection = await connect(...args), child = connection.child;
+        child.stdout.pause(); child.once("exit", () => setTimeout(() => child.stdout.resume(), 50));
+        return connection;
+      };
+      try {
+        const answer = await remote.query(ssh.target, { action: "probe", protocol: PROTOCOL_VERSION, workerDigest: remote.readiness.workerDigest!, stateDir: ssh.target.stateDir, root }, AbortSignal.timeout(20_000));
+        assert.equal(answer.kind, "probe");
+      } finally { remote.connect = connect; }
     });
     await t.test("shutdown does not wait for a dropped connection, and deletion stays blocked by its unconfirmed record", async () => {
       opened = (connection) => connection.events.on("message", (value) => {

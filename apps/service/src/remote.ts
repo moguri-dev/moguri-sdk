@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { lstat, readFile, writeFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
@@ -182,7 +182,7 @@ export class RemoteRuntime {
         const settle = (value?: BridgeEnvelope, error?: Error) => { clearTimeout(deadline); if (error) reject(error); else if (value) resolve(value); };
         connection.child.once("error", () => settle(undefined, new MoguriError("ssh_start", "Could not start OpenSSH. Install its client explicitly.", 503)));
         // A caller deadline stops ssh itself; report that deadline rather than an unexplained connection loss.
-        connection.child.once("exit", () => settle(undefined, signal.aborted && signal.reason instanceof DOMException && signal.reason.name === "TimeoutError" ?
+        afterOutput(connection.child, () => settle(undefined, signal.aborted && signal.reason instanceof DOMException && signal.reason.name === "TimeoutError" ?
           new MoguriError("remote_timeout", "Remote operation exceeded its deadline and its SSH worker was stopped. No fallback or duplicate worker was started.", 409) :
           new MoguriError("ssh_connection", connection.diagnostic(), 409)));
         connection.wire.on("error", () => settle(undefined, new MoguriError("remote_protocol", "Remote control framing failed; no fallback or duplicate work.", 409)));
@@ -377,6 +377,12 @@ export class RemoteRuntime {
     await Promise.allSettled(this.probes);
   }
 }
+/** Runs once the process exited and its output was read: an exit alone can come before the peer's last message. Waits at most 2 s for the output. */
+export function afterOutput(child: ChildProcess, ended: () => void): void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const finish = () => { clearTimeout(timer); child.off("close", finish); ended(); };
+  child.once("close", finish); child.once("exit", () => { timer = setTimeout(finish, 2000); });
+}
 class RemoteWorker implements WorkerConnection {
   readonly events = new EventEmitter<WorkerConnectionEvents>();
   readonly closed = new Promise<void>((resolve) => this.events.once("exit", () => resolve()));
@@ -407,14 +413,11 @@ class RemoteWorker implements WorkerConnection {
     const deadline = setTimeout(() => { this.events.emit("error", new MoguriError("remote_timeout", "The exact remote worker did not become ready in 15 seconds. Inspect the run before retrying.", 409)); this.kill("SIGTERM"); }, 15_000);
     channel.child.on("error", () => this.events.emit("error", new MoguriError("ssh_start", "OpenSSH could not launch the owned connection.", 503)));
     channel.wire.on("error", () => this.events.emit("error", new MoguriError("remote_protocol", "The owned SSH worker control channel failed. Cleanup is unconfirmed.", 409)));
-    channel.child.once("exit", (code, signal) => {
+    channel.child.once("exit", () => {
       clearTimeout(deadline); this.connectedValue = false;
       for (const value of this.pending.splice(0)) value.callback?.(new Error("Original owned SSH worker ended before its queued message was dispatched."));
-      // The process can exit before its last output is read, and that output holds the peer's final cleanup status.
-      let drained: ReturnType<typeof setTimeout> | undefined;
-      const ended = () => { clearTimeout(drained); channel.child.off("close", ended); this.events.emit("exit", code, signal); };
-      channel.child.once("close", ended); drained = setTimeout(ended, 2000);
     });
+    afterOutput(channel.child, () => this.events.emit("exit", channel.child.exitCode, channel.child.signalCode));
     channel.wire.once("close", () => channel.child.stdin.end());
     channel.wire.on("message", (raw) => {
       if (!Value.Check(BridgeEnvelopeSchema, raw)) { this.events.emit("error", new MoguriError("remote_protocol", "Invalid remote worker frame. No extra operation was admitted.", 409)); this.kill("SIGTERM"); return; }
