@@ -118,6 +118,8 @@ export const externalSessionsSchemaMarker = "external_sessions_schema";
 export const harnessAccountsSchemaMarker = "harness_accounts_schema";
 /** Protocol 145 marker (D130): exact Claude Code versions as models, and the automatic Claude Code update setting. */
 export const claudeModelListSchemaMarker = "claude_model_list_schema";
+/** Protocol 146 marker (D131): reviews and review notes of a pull request without a chat. */
+export const pullRequestReviewsSchemaMarker = "pull_request_reviews_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1070,6 +1072,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=145; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 146 (D131) only adds review events without a session, optional fields and commands; no stored row changes.
+      if (version < 146) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(pullRequestReviewsSchemaMarker);
+          this.db.exec("PRAGMA user_version=146; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1477,6 +1487,10 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 146) require(pullRequestReviewsSchemaMarker, "Pull request reviews");
+      if (version >= 4 && version < 146 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') LIKE 'review.%' AND json_extract(data,'$.session_id') IS NULL LIMIT 1").get()) {
+        throw new Error("Actual reviews or review notes of a pull request without a chat cannot become a pre-146 lineage. Original state was preserved.");
       }
       if (version >= 145) require(claudeModelListSchemaMarker, "Claude model list");
       if (version >= 4 && version < 145 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('settings.updated','session.created','session.configured','project.configured','global.controls_changed','model.selection_remembered','agent.session_bound') ORDER BY seq").iterate(), true, version < 10)

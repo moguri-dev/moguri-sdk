@@ -74,6 +74,12 @@ const PHONE_REVIEW_FIELDS = {
   "review.run.start": ["sessionId", "target", "expectedDigest", "confirmCost", "paths"],
   "review.run.stop": ["runId"],
 } as const satisfies Record<string, readonly string[]>;
+/** Protocol 146 (D131): the same choices on a pull request itself. The service resolves it in the project's own repository. */
+const PHONE_PULL_REQUEST_REVIEW_FIELDS: Partial<Record<keyof typeof PHONE_REVIEW_FIELDS, readonly string[]>> = {
+  "review.note.resolve": ["projectId", "pullRequest", "noteId", "resolved"],
+  "review.notes.send": ["projectId", "pullRequest", "sessionId", "noteIds", "delivery", "expectedRevision"],
+  "review.run.start": ["projectId", "pullRequest", "expectedHeadSha", "expectedDigest", "confirmCost", "paths"],
+};
 export const PHONE_REVIEW_COMMAND_TYPES = Object.keys(PHONE_REVIEW_FIELDS) as (keyof typeof PHONE_REVIEW_FIELDS)[];
 
 /**
@@ -164,7 +170,8 @@ export function phoneScopeViolation(command: { type: string; remember?: unknown 
   if (choice && Object.keys(command).some((key) => key !== "type" && !choice.includes(key))) {
     return "A paired phone can dismiss an interruption, choose whether a chat continues when its limit resets and star a model, but cannot add other fields.";
   }
-  const review = (PHONE_REVIEW_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
+  const review = ("pullRequest" in command ? PHONE_PULL_REQUEST_REVIEW_FIELDS as Record<string, readonly string[] | undefined> : {})[command.type] ??
+    (PHONE_REVIEW_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
   if (review) {
     if (Object.keys(command).some((key) => key !== "type" && !review.includes(key))) return "A paired phone can add, resolve and send review notes and start or stop a review, but cannot add other fields.";
     if (command.type === "review.run.start" && command.confirmCost !== true) return "A paired phone starts a review only after you confirm its cost.";

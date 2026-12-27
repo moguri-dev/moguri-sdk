@@ -128,7 +128,7 @@ export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 export * from "./personas.ts";
-import { ReviewCommandSchema, projectReviewNote, projectReviewRun, recentReviewRuns, reviewEventTypes, type ReviewEventPayloads, type ReviewNote, type ReviewRun } from "./review.ts";
+import { ReviewCommandSchema, projectReviewNote, projectReviewRun, recentReviewRuns, reviewEventOwner, reviewEventTypes, type ReviewEventPayloads, type ReviewNote, type ReviewRun } from "./review.ts";
 export * from "./review.ts";
 import { RepositoryCreationCommandSchema, RepositoryCreationSchema, repositoryCreationEventTypes, repositoryCreationOpen, type RepositoryCreation, type RepositoryCreationEventPayloads } from "./repository-creation.ts";
 export * from "./repository-creation.ts";
@@ -169,12 +169,13 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 143 (D127): external Claude Code sessions: `snapshot.external`, the `external.*` events, commands and queries, and `settings.externalSessions`. */
 /** Protocol 144 (D128): several accounts per agent harness (`harness.account.*`, `Snapshot.harnessAccounts`), plan usage per account (`Snapshot.planUsageAccounts`) and `session.limit.switch`. */
 /** Protocol 145 (D130): the installed Claude Code's own model list, exact `claude-agent.<model>` IDs, `ModelInfo.family`, `older` and `resolvedModel`, `ModelProvider.installation`, `harness.update` and `settings.claudeAgent.autoUpdate`. */
-export const PROTOCOL_VERSION = 145;
+/** Protocol 146 (D131): the review agent on a pull request without a chat: `review.*` commands and queries by `projectId` and `pullRequest`, `review.diff`, and notes and runs with `sessionId: null`. */
+export const PROTOCOL_VERSION = 146;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
 export const NETWORK_QUERY_TIMEOUT_MS = 90_000;
-const networkQueryPrefixes = ["github.", "linear.", "kanban.", "marketplace.", "session.group_prs"];
+const networkQueryPrefixes = ["github.", "linear.", "kanban.", "marketplace.", "session.group_prs", "review."];
 /** The service deadline for one query, by its `type`. Clients add QUERY_REPLY_GRACE_MS for delivery. */
 export const queryTimeoutMs = (type: unknown): number =>
   typeof type === "string" && networkQueryPrefixes.some((prefix) => type.startsWith(prefix)) ? NETWORK_QUERY_TIMEOUT_MS : QUERY_TIMEOUT_MS;
@@ -934,6 +935,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const personaRuns = new Map<string, PersonaRun>();
   const reviewNotes = new Map<string, ReviewNote>();
   const reviewRuns = new Map<string, ReviewRun>();
+  const reviewOwnerExists = (value: Pick<ReviewNote, "sessionId" | "projectId">) => value.sessionId !== null ? sessions.has(value.sessionId) : value.projectId !== undefined && projects.has(value.projectId);
   const automationScriptOwner = (attempt: { sessionId: string; turnId: string; automation?: { runId: string; step: number }; watchId?: string }) => {
     const watch = attempt.watchId ? watches.get(attempt.watchId) : undefined;
     if (watch) return ["active", "finished"].includes(watch.status) && ![...trustedScriptAttempts.values()].some((value) => value.watchId === watch.id) && watch.sessionId === attempt.sessionId && watch.target.kind === "timer" && watch.target.script !== null;
@@ -1128,24 +1130,24 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     }
     if (event.event_type === "review.note_added" || event.event_type === "review.note_edited" || event.event_type === "review.note_resolved") {
       const note = event.payload.note, previous = reviewNotes.get(note.id);
-      if (!sessions.has(note.sessionId) || event.session_id !== note.sessionId || (event.event_type === "review.note_added") !== !previous ||
-        previous && previous.sessionId !== note.sessionId) throw new MoguriError("review_note_corrupt", "A review note lost its owning session. State was preserved.", 409);
+      if (!reviewOwnerExists(note) || !reviewEventOwner(event, note) || (event.event_type === "review.note_added") !== !previous ||
+        previous && (previous.sessionId !== note.sessionId || previous.projectId !== note.projectId)) throw new MoguriError("review_note_corrupt", "A review note lost its owning session or pull request. State was preserved.", 409);
       reviewNotes.set(note.id, projectReviewNote(note));
     }
     if (event.event_type === "review.note_removed") reviewNotes.delete(event.payload.noteId);
     if (event.event_type === "review.notes_sent") for (const noteId of event.payload.noteIds) {
       const note = reviewNotes.get(noteId);
-      if (note && note.sessionId === event.session_id) reviewNotes.set(noteId, { ...note, state: "sent", sentMessageId: event.payload.messageId, updatedAt: event.timestamp });
+      if (note && reviewEventOwner(event, note)) reviewNotes.set(noteId, { ...note, state: "sent", sentMessageId: event.payload.messageId, ...(event.payload.sessionId ? { sentSessionId: event.payload.sessionId } : {}), updatedAt: event.timestamp });
     }
     if (event.event_type === "review.note_outdated" || event.event_type === "review.note_moved") {
       const note = reviewNotes.get(event.payload.noteId);
-      if (note && note.sessionId === event.session_id && (note.state === "open" || note.state === "outdated")) reviewNotes.set(note.id, event.event_type === "review.note_moved" ?
+      if (note && reviewEventOwner(event, note) && (note.state === "open" || note.state === "outdated")) reviewNotes.set(note.id, event.event_type === "review.note_moved" ?
         projectReviewNote({ ...note, line: event.payload.line, endLine: event.payload.endLine, state: "open", updatedAt: event.timestamp }) :
         { ...note, state: "outdated", updatedAt: event.timestamp });
     }
     if (event.event_type === "review.run_started" || event.event_type === "review.run_finished") {
       const run = event.payload.run;
-      if (!sessions.has(run.sessionId) || event.session_id !== run.sessionId) throw new MoguriError("review_run_corrupt", "A review run lost its owning session. State was preserved.", 409);
+      if (!reviewOwnerExists(run) || !reviewEventOwner(event, run)) throw new MoguriError("review_run_corrupt", "A review run lost its owning session or pull request. State was preserved.", 409);
       reviewRuns.set(run.id, projectReviewRun(reviewRuns.get(run.id), run));
     }
     if (event.event_type === "project.work_recorded") {
@@ -2955,8 +2957,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     ...(harnessAccountState ? { harnessAccountState } : {}),
     // Runs stay visible after their persona is deleted: their kept chats remain attributed to the actual persona run.
     personaRuns: recentPersonaRuns([...personaRuns.values()]),
-    reviewNotes: [...reviewNotes.values()].filter((note) => sessions.has(note.sessionId)),
-    reviewRuns: recentReviewRuns([...reviewRuns.values()].filter((run) => sessions.has(run.sessionId))),
+    reviewNotes: [...reviewNotes.values()].filter(reviewOwnerExists),
+    reviewRuns: recentReviewRuns([...reviewRuns.values()].filter(reviewOwnerExists)),
     modelFailures: [...modelFailures.values()].filter((failure) => sessions.has(failure.sessionId)), modelRecoveryCycle,
     chatWriters: [...chatWriters.values()], notificationSounds: [...notificationSounds.values()], registry: [...registry.values()], proposals: [...proposals.values()], knowledge: [...knowledge.values()],
     skillAdmissions: [...skillAdmissions.values()].filter((admission) => sessions.has(admission.sessionId)),

@@ -1,7 +1,7 @@
 import { ClientError } from "../../client/src/index.ts";
 import {
-  activeReviewRun, reviewNoteLocation,
-  type ReviewNote, type ReviewPreview, type ReviewRun, type ReviewSeverity, type ReviewSide, type ReviewTarget, type ReviewTargetKind, type SlashResult,
+  activeReviewRun, ownedByPullRequest, reviewNoteLocation,
+  type ReviewNote, type ReviewPreview, type ReviewPullRequestState, type ReviewRun, type ReviewSeverity, type ReviewSide, type ReviewTarget, type ReviewTargetKind, type SlashResult,
 } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
@@ -55,6 +55,45 @@ export function createReviewApi(sdk: MoguriSdk) {
     start: (sessionId: string, preview: Pick<ReviewPreview, "target" | "inputDigest">, paths?: string[]) =>
       sdk.command({ type: "review.run.start", sessionId, target: preview.target.kind, expectedDigest: preview.inputDigest, confirmCost: true, ...(paths ? { paths } : {}) }),
     stop: (runId: string) => sdk.command({ type: "review.run.stop", runId }),
+    /** The same review on a pull request of a project's repository, with or without a chat. */
+    pullRequest: createPullRequestReviewApi(sdk),
+  };
+}
+/**
+ * Reviews of a pull request itself (protocol 146, D131). The service reads the pull request and its linked issue or card through the
+ * project's GitHub account and never writes to GitHub. Notes and runs are kept with the pull request, by project and number.
+ */
+function createPullRequestReviewApi(sdk: MoguriSdk) {
+  const snapshot = () => sdk.getState().snapshot;
+  const notes = (projectId: string, pullRequest: number) => (snapshot()?.reviewNotes ?? []).filter((note) => ownedByPullRequest(note, projectId, pullRequest));
+  const runs = (projectId: string, pullRequest: number) => (snapshot()?.reviewRuns ?? []).filter((run) => ownedByPullRequest(run, projectId, pullRequest));
+  const list = (projectId: string, pullRequest: number) => sdk.query({ type: "review.notes", projectId, pullRequest });
+  return {
+    /** Notes and recent runs as last received, without a read. */
+    notes, runs,
+    /** Reads the pull request's head, marks notes of another head outdated and says which chats notes can be sent to. */
+    list,
+    /** The diff its notes are anchored on. Over 512 KiB it is empty until `paths` picks files. */
+    diff: (projectId: string, pullRequest: number, paths?: string[]) => sdk.query({ type: "review.diff", projectId, pullRequest, ...(paths ? { paths } : {}) }),
+    /** What a review would send, the work items it is checked against, its model and estimated cost. It calls no model. */
+    preview: (projectId: string, pullRequest: number, paths?: string[]) => sdk.query({ type: "review.run.preview", projectId, pullRequest, ...(paths ? { paths } : {}) }),
+    /** Starts the previewed review with the same `paths`. A moved head (`review_head_moved`) or changed input is refused, not reviewed. */
+    start: (projectId: string, pullRequest: number, preview: Pick<ReviewPreview, "target" | "inputDigest">, paths?: string[]) => {
+      if (preview.target.kind !== "pull-request" || preview.target.number !== pullRequest) throw new ClientError("review_target", "This preview is of another change. Preview this pull request first.");
+      return sdk.command({ type: "review.run.start", projectId, pullRequest, expectedHeadSha: preview.target.headSha, expectedDigest: preview.inputDigest, confirmCost: true, ...(paths ? { paths } : {}) });
+    },
+    resolve: (projectId: string, pullRequest: number, noteId: string, resolved = true) => sdk.command({ type: "review.note.resolve", projectId, pullRequest, noteId, resolved }),
+    remove: (projectId: string, pullRequest: number, noteId: string) => sdk.command({ type: "review.note.remove", projectId, pullRequest, noteId }),
+    /** Sends notes as one prompt to a chat of `list().pullRequest.send`. Without `noteIds` it sends every open note, without `sessionId` to the first such chat. */
+    send: async (projectId: string, pullRequest: number, options: { sessionId?: string; noteIds?: string[]; delivery?: "queue" | "steer" } = {}) => {
+      const listed = options.sessionId && options.noteIds ? null : await list(projectId, pullRequest), sessionId = options.sessionId ?? listed?.pullRequest?.send.sessionIds[0];
+      if (!sessionId) throw new ClientError("review_send_chat", listed?.pullRequest?.send.reason ?? "No chat owns this pull request's branch. Nothing was sent.");
+      const noteIds = options.noteIds ?? listed!.notes.filter((note) => note.state === "open").map((note) => note.id);
+      if (!noteIds.length) throw new ClientError("review_notes_empty", "This pull request has no open review notes to send.");
+      const session = snapshot()?.sessions.find((value) => value.id === sessionId);
+      if (!session) throw new ClientError("not_found", "Session not found in the active profile.");
+      return sdk.command({ type: "review.notes.send", projectId, pullRequest, sessionId, noteIds, delivery: options.delivery ?? "queue", expectedRevision: session.queueRevision });
+    },
   };
 }
 export type ReviewApi = ReturnType<typeof createReviewApi>;
@@ -66,7 +105,7 @@ const firstLine = (text: string) => { const line = text.split("\n")[0]!.trim(); 
 
 /** One line per run: its outcome, findings and what was left out. */
 export function reviewRunLine(run: ReviewRun): string {
-  const left = run.truncation.omittedFiles.length, cut = [...(left ? [`${left} file${left === 1 ? "" : "s"} left out`] : []), ...(run.truncation.workItemBytes !== null ? ["work item cut"] : []),
+  const left = run.truncation.omittedFiles.length, unseen = run.truncation.unseenFiles?.length ?? 0, cut = [...(unseen ? [`${unseen} file${unseen === 1 ? "" : "s"} without a text diff not reviewed`] : []), ...(left ? [`${left} file${left === 1 ? "" : "s"} left out`] : []), ...(run.truncation.workItemBytes !== null ? ["work item cut"] : []),
     ...(run.truncation.rulesBytes !== null ? ["rules cut"] : [])];
   const outcome = run.status === "finished" ? `${run.findings} finding${run.findings === 1 ? "" : "s"}${run.dropped ? `, ${run.dropped} dropped for not matching the diff` : ""}` :
     run.status === "running" ? "running" : `${run.status}${run.error ? `: ${firstLine(run.error)}` : ""}`;
@@ -83,15 +122,26 @@ export function reviewNotesSummary(notes: readonly ReviewNote[], runs: readonly 
     ...(resolved ? [`${resolved} resolved note${resolved === 1 ? "" : "s"} not shown.`] : []),
     ...(last ? [reviewRunLine(last), ...(last.result ? [`  ${firstLine(last.result.summary)}`] : []), ...(checklist.length ? ["Requirements:", ...checklist] : [])] : [])].join("\n");
 }
+/** One line on a pull request's state, for a header above its notes. */
+export function reviewPullRequestLine(state: ReviewPullRequestState): string {
+  const name = `${state.repository ?? "Pull request"} #${state.number}`;
+  return state.state === "unknown" ? `${name}: not read. ${state.diagnostic ?? ""}`.trimEnd() :
+    `${name}: ${state.draft && state.state === "open" ? "draft" : state.state}${state.headSha ? ` at ${state.headSha.slice(0, 8)}` : ""}${state.fork ? `, from ${state.fork === "deleted" ? "a deleted fork" : `the fork ${state.fork}`}` : ""}`;
+}
 /** What a review would send and cost, as text to confirm before starting it. */
 export function reviewPreviewSummary(preview: ReviewPreview): string {
-  const bytes = preview.inputBytes, left = preview.truncation.omittedFiles;
+  const bytes = preview.inputBytes, left = preview.truncation.omittedFiles, unseen = preview.truncation.unseenFiles ?? [];
+  const names = (files: string[]) => `${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
   return [`Review of ${preview.target.kind === "local" ? "this session's change" : `pull request #${preview.target.number}`} by ${preview.modelId ?? "no model (set review.model in Settings first)"}.`,
     `Input: ${kib(bytes.total)} (diff ${kib(bytes.diff)}, files ${kib(bytes.files)}, work item ${kib(bytes.workItem)}, rules ${kib(bytes.rules)}).`,
     `${preview.requests} request${preview.requests === 1 ? "" : "s"}, about ${preview.estimatedTokens ?? "unknown"} tokens, ${usd(preview.estimatedUsd)}.`,
+    ...(preview.pullRequest ? [reviewPullRequestLine(preview.pullRequest)] : []),
+    ...(preview.workItems?.length ? [`Checked against: ${preview.workItems.map((item) => item.title).join("; ")}.`] : []),
     ...(preview.missing.includes("work-item") ? ["No work item is linked, so requirements will not be checked."] : []),
+    ...(preview.skippedWorkItems?.length ? [`Linked but not read: ${preview.skippedWorkItems.join(" ")}`] : []),
     ...(preview.missing.includes("repository-rules") ? ["The repository has no AGENTS.md or CONTRIBUTING.md to review against."] : []),
-    ...(left.length ? [`Not sent in full, over the size bound: ${left.slice(0, 10).join(", ")}${left.length > 10 ? ` and ${left.length - 10} more` : ""}.`] : []),
+    ...(left.length ? [`Not sent in full, over the size bound: ${names(left)}.`] : []),
+    ...(unseen.length ? [`Not reviewed, GitHub shows no text diff: ${names(unseen)}.`] : []),
     ...(preview.truncation.workItemBytes !== null ? ["The work item is over its bound and will be cut."] : []),
     ...(preview.truncation.rulesBytes !== null ? ["The repository rules are over their bound and will be cut."] : []),
     "The reviewer sees only this input, never the chat. Its findings are advice, not an approval."].join("\n");
