@@ -46,7 +46,7 @@ export * from "./controls.ts";
 export * from "./providers.ts";
 export * from "./model-favorites.ts";
 import type { McpAuthorization } from "./oauth.ts";
-import { AttentionAutomationSchema, AttentionDeletedSchema, AttentionPullRequestSchema, AttentionSnoozedSchema, type AttentionDeleted, type AttentionSnoozed, type ConfigurationProposal, type Attention, type SuggestionSource } from "./engagement.ts";
+import { AttentionAutomationSchema, AttentionDeletedSchema, AttentionPullRequestSchema, AttentionReviewSchema, AttentionSnoozedSchema, type AttentionDeleted, type AttentionSnoozed, type ConfigurationProposal, type Attention, type SuggestionSource } from "./engagement.ts";
 import { AttachmentSchema, type Attachment } from "./inputs.ts";
 import { legacyArtifact, normalizeArtifact, type LegacyRetainedArtifact, type LegacyVersionedArtifact, type ProjectArtifactChoice } from "./artifacts.ts";
 import { SKIPPED_ANSWER, type UserQuestion, type QuestionAnswer, type QuestionDraft, type ModelAdviceSource } from "./questions.ts";
@@ -170,7 +170,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 144 (D128): several accounts per agent harness (`harness.account.*`, `Snapshot.harnessAccounts`), plan usage per account (`Snapshot.planUsageAccounts`) and `session.limit.switch`. */
 /** Protocol 145 (D130): the installed Claude Code's own model list, exact `claude-agent.<model>` IDs, `ModelInfo.family`, `older` and `resolvedModel`, `ModelProvider.installation`, `harness.update` and `settings.claudeAgent.autoUpdate`. */
 /** Protocol 146 (D131): the review agent on a pull request without a chat: `review.*` commands and queries by `projectId` and `pullRequest`, `review.diff`, and notes and runs with `sessionId: null`. */
-export const PROTOCOL_VERSION = 146;
+/** Protocol 147 (D132): the `review-run` Inbox reason and `Attention.review` for a review that finished, failed or was interrupted. */
+export const PROTOCOL_VERSION = 147;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -1380,6 +1381,14 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           (marker.status === "running" ? marker.runRevision !== 1 || run.revision < 1 || !run.sessionId : marker.status !== run.status || marker.runRevision !== run.revision)) {
           throw new MoguriError("automation_attention", "An automation Inbox entry lost its exact original run, revision, chat or profile. No answer or approval was inferred.", 409);
         }
+      } else if (entry.reason === "review-run") {
+        const marker = entry.review, run = marker ? reviewRuns.get(marker.runId) : undefined;
+        if (!marker || !run || !Value.Check(AttentionReviewSchema, marker) || run.id !== entry.messageId || run.status !== marker.status || entry.sessionId !== run.sessionId ||
+          (event.session_id ?? null) !== run.sessionId || (event.project_id ?? null) !== entry.projectId || run.sessionId === null && entry.projectId !== run.projectId ||
+          run.noteIds.length !== marker.notes || (run.target.kind === "pull-request" ? run.target.repository !== marker.pullRequest?.repository || run.target.number !== marker.pullRequest.number : marker.pullRequest !== null) ||
+          entry.source !== "state" || entry.kind !== (marker.status === "finished" ? "done" : "bell") || entry.myWork || entry.automation || entry.operationRevision !== undefined) {
+          throw new MoguriError("review_attention", "A review Inbox entry lost its exact original run, chat or pull request. No note was sent and nothing was approved.", 409);
+        }
       } else if (entry.myWork || entry.automation || entry.sessionId === null) throw new MoguriError("my_work_attention", "Inbox attribution cannot become ordinary session attention.", 409);
       else if (entry.reason === "ci") {
         const operation = entry.messageId ? githubOperations.get(entry.messageId) : undefined;
@@ -1405,6 +1414,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           throw new MoguriError("script_review_attention", "Script attention lost its exact pending assessment and original session/profile.", 409);
         }
       }
+      if (entry.reason !== "review-run" && entry.review !== undefined) throw new MoguriError("review_attention", "Review attribution cannot become other attention.", 409);
       attention.set(entry.id, { ...entry });
     }
     if (event.event_type === "skill.loaded" || event.event_type === "skill.used") {

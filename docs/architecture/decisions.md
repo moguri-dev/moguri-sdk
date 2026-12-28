@@ -4644,3 +4644,22 @@ D126 reviewed only what belongs to a chat.
   release on protocol 146.
 - **Rejected.** A hidden chat per review: it would put a session, its settings
   and its transcript next to an input that must hold none of them.
+
+## D132. Ended reviews in the Inbox
+
+**Decision, 2026-12-28.** Protocol 147
+([contract](session-inbox.md#triage-protocol-139-d122)). A review runs for a while
+and, without a chat, nothing told the user that it had ended.
+
+- **One reason, `review-run`,** for a pull request without a chat and for a chat's
+  own change or pull request. It carries the run ID, outcome, pull request and
+  number of notes, so it outlives the run's place in the snapshot.
+- **Triage.** With notes it is a review, without any it is an update, and a failed
+  or interrupted run is a failure.
+- **One entry per change.** Starting the next review clears the last one. A run the
+  user stopped raises none. A chat's next turn does not clear it.
+- **Only news.** Reading or deleting it sends no note, starts no run and writes
+  nothing to GitHub.
+- **Phone.** It is in the phone's Inbox data, but sends no phone notification.
+- **Stored data.** The `review_inbox_schema` marker. Reviews that ended before the
+  update raise nothing. Clients need a release on protocol 147.

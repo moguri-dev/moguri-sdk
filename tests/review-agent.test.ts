@@ -234,6 +234,8 @@ test("a review can be stopped, is refused over budget, and a restart records it 
     peer = await new MoguriSdk(restarted.connection).ready();
     const after = restarted.controller.snapshot();
     const interrupted = after.reviewRuns!.find((run) => run.id === second)!;
+    assert.deepEqual(after.attention.filter((entry) => entry.reason === "review-run").map((entry) => [entry.sessionId, entry.messageId, entry.review]),
+      [[sessionId, second, { runId: second, status: "interrupted", pullRequest: null, notes: 0 }]], "the chat's Inbox names only the interrupted run");
     assert.equal(interrupted.status, "interrupted"); assert.match(interrupted.error ?? "", /stopped while this review was running/);
     assert.equal(after.budgetEntries.find((entry) => entry.turnId === second)?.status, "unknown", "an interrupted run holds its reservation as unknown");
     assert.equal(after.reviewRuns!.find((run) => run.id === first)?.status, "stopped", "an ended run survives the restart as its record");

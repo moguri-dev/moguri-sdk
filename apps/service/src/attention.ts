@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { terminalAutomationRun, type Attention, type AttentionAutomation, type EventInput, type PullRequestLink, type Session, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { terminalAutomationRun, type Attention, type AttentionAutomation, type EventInput, type PullRequestLink, type ReviewRun, type Session, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 import { scriptReviewNeedsApproval } from "../../../packages/protocol/src/script-reviews.ts";
 
 /**
@@ -81,6 +81,20 @@ function readyPullRequest(snapshot: Snapshot, session: Session, link: PullReques
     acknowledged: false, active: true, createdAt, pullRequest: { url: link.url, repo: link.repo, number: link.number, headSha: ready } };
   return [...events, { event_type: "attention.raised", profile_id: snapshot.profileId, project_id: session.projectId, session_id: session.id, payload: { attention } }];
 }
+/** Protocol 147 (D132): a new review of the same change replaces the last one's entry. A run the user stopped raises none. */
+function reviewAttention(snapshot: Snapshot, run: ReviewRun, projectId: string | null, createdAt: string): EventInput[] {
+  const owner = { profile_id: snapshot.profileId, ...(projectId === null ? {} : { project_id: projectId }), ...(run.sessionId === null ? {} : { session_id: run.sessionId }) };
+  const pullRequest = run.target.kind === "pull-request" ? { repository: run.target.repository, number: run.target.number } : null;
+  if (run.status === "running") {
+    const ids = snapshot.attention.filter((entry) => entry.reason === "review-run" && entry.active && entry.sessionId === run.sessionId && entry.projectId === projectId &&
+      entry.review?.pullRequest?.repository === pullRequest?.repository && entry.review?.pullRequest?.number === pullRequest?.number).map((entry) => entry.id);
+    return ids.length ? [{ event_type: "attention.cleared", ...owner, payload: { attentionIds: ids } }] : [];
+  }
+  if (run.status === "stopped" || snapshot.attention.some((entry) => entry.reason === "review-run" && entry.messageId === run.id)) return [];
+  const attention: Attention = { id: randomUUID(), sessionId: run.sessionId, projectId, kind: run.status === "finished" ? "done" : "bell", reason: "review-run", source: "state",
+    messageId: run.id, acknowledged: false, active: true, createdAt, review: { runId: run.id, status: run.status, pullRequest, notes: run.noteIds.length } };
+  return [{ event_type: "attention.raised", ...owner, payload: { attention } }];
+}
 /** `automationRuns` are run records derived in the same commit; they are not in `events` or `snapshot` yet. */
 export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], automationRuns: readonly EventInput[] = []): EventInput[] {
   const derived: EventInput[] = automationAttention(snapshot, [...events, ...automationRuns]);
@@ -113,10 +127,14 @@ export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], autom
       }
       continue;
     }
+    if (event.event_type === "review.run_started" || event.event_type === "review.run_finished") {
+      derived.push(...reviewAttention(snapshot, event.payload.run, event.project_id ?? null, event.timestamp));
+      continue;
+    }
     const session = snapshot.sessions.find((session) => session.id === event.session_id);
     if (!session || session.kind === "subagent") continue;
     const clear = () => {
-      const ids = snapshot.attention.filter((entry) => entry.sessionId === session.id && entry.active && !["ci", "my-work", "script-review", "automation", "pr-ready"].includes(entry.reason) &&
+      const ids = snapshot.attention.filter((entry) => entry.sessionId === session.id && entry.active && !["ci", "my-work", "script-review", "automation", "pr-ready", "review-run"].includes(entry.reason) &&
         !(entry.reason === "failed" && session.toolRecovery?.turnId === session.turnId && session.toolRecovery.callId === entry.messageId)).map((entry) => entry.id);
       if (ids.length) derived.push({ event_type: "attention.cleared", profile_id: snapshot.profileId, project_id: session.projectId, session_id: session.id, payload: { attentionIds: ids } });
     };

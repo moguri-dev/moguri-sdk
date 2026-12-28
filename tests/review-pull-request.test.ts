@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { envelope } from "../apps/service/src/controller.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { isRecord, REVIEW_LIMITS, type ReviewNotesResponse, type ReviewPreview, type ReviewResult, type ReviewRun } from "../packages/protocol/src/index.ts";
-import { MoguriSdk, reviewPreviewSummary, reviewPullRequestLine, reviewRunLine } from "../packages/sdk/src/index.ts";
+import { attentionTriage, isRecord, REVIEW_LIMITS, type ReviewNotesResponse, type ReviewPreview, type ReviewResult, type ReviewRun } from "../packages/protocol/src/index.ts";
+import { filterInboxAttention, MoguriSdk, reviewPreviewSummary, reviewPullRequestLine, reviewRunLine } from "../packages/sdk/src/index.ts";
 import { fixtureProvider, waitFor } from "./fixture.ts";
 import { command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -203,6 +203,26 @@ test("what a large pull request leaves out is named, and linked work items that 
   } finally { await p.close(); }
 });
 
+test("a finished or failed review of a pull request is one Inbox entry, replaced by the next review and removed with its project", async () => {
+  const p = await pullFixture((_request, review) => ({ text: review === 2 ? "Generated reply that is no review." : JSON.stringify(review === 1 ? REPLY : { ...REPLY, findings: [] }) }));
+  const { sdk, projectId } = p, inbox = () => filterInboxAttention(p.snapshot(), { type: "review-run" });
+  try {
+    await p.setModel(); const run = await p.review(), first = inbox()[0]!;
+    assert.deepEqual([inbox().length, first.sessionId, first.projectId, first.messageId, first.kind, first.acknowledged], [1, null, projectId, run.id, "done", false]);
+    assert.deepEqual(first.review, { runId: run.id, status: "finished", pullRequest: { repository: "generated-owner/fixture", number: PULL }, notes: 1 });
+    assert.equal(attentionTriage(first, p.snapshot()), "review");
+    assert.deepEqual(filterInboxAttention(p.snapshot(), { query: "fixture#11 with 1 note" }).map((entry) => entry.id), [first.id]);
+    await sdk.attention.acknowledge([first.id]); assert.deepEqual((await p.list()).notes.map((note) => note.state), ["open"], "reading the entry leaves its notes alone");
+
+    const failed = await p.review(); assert.equal(failed.status, "failed");
+    assert.deepEqual(inbox().map((entry) => [entry.messageId, entry.kind, entry.acknowledged, attentionTriage(entry, p.snapshot())]), [[failed.id, "bell", false, "failure"]], "one entry per pull request, unread again");
+    const clean = await p.review(); assert.equal(clean.noteIds.length, 0);
+    assert.deepEqual(inbox().map((entry) => [entry.messageId, attentionTriage(entry, p.snapshot())]), [[clean.id, "update"]]);
+    await sdk.projects.remove(projectId, true, (await sdk.projects.configuration(projectId)).configuration.revision);
+    assert.deepEqual(p.snapshot().attention.filter((entry) => entry.reason === "review-run"), []);
+  } finally { await p.close(); }
+});
+
 test("a review of a pull request is stopped, blocked by the profile's budget, recorded as interrupted by a restart and removed with its project", async () => {
   const p = await pullFixture((_request, review) => review === 1 ? { text: JSON.stringify(REPLY) } : { hold: true });
   const { sdk, projectId, f } = p;
@@ -213,6 +233,7 @@ test("a review of a pull request is stopped, blocked by the profile's budget, re
     const stopped = await start(); await waitFor(() => p.reviews.length === 2, ciTime(20_000));
     await assert.rejects(start, /A review of this pull request is already running/);
     await sdk.review.stop(stopped); assert.equal((await p.ended(stopped)).status, "stopped");
+    assert.deepEqual(filterInboxAttention(p.snapshot(), { type: "review-run" }), [], "a review the user stopped is no news");
     assert.equal(p.snapshot().budgetEntries.find((entry) => entry.turnId === stopped)!.status, "unknown", "its reservation stays held");
     const policy = p.snapshot().budgetPolicy;
     await sdk.command({ type: "budget.policy", limit: { tokens: 1000, basis: "estimate" }, expectedRevision: policy.revision, confirmRisk: true });
@@ -225,6 +246,7 @@ test("a review of a pull request is stopped, blocked by the profile's budget, re
     peer = await new MoguriSdk(restarted.connection).ready();
     const after = () => restarted!.controller.snapshot(), run = after().reviewRuns!.find((value) => value.id === held)!;
     assert.equal(run.status, "interrupted"); assert.equal(p.reviews.length, 3, "nothing is replayed");
+    assert.deepEqual(filterInboxAttention(after(), { type: "review-run" }).map((entry) => [entry.messageId, entry.review?.status]), [[held, "interrupted"]]);
     assert.deepEqual(peer.review.pullRequest.notes(projectId, PULL).map((note) => [note.path, note.state]), [["generated.ts", "open"]], "notes are readable after a restart without GitHub");
     await peer.review.pullRequest.resolve(projectId, PULL, after().reviewNotes![0]!.id); assert.equal(after().reviewNotes![0]!.state, "resolved");
     const configuration = (await peer.projects.configuration(projectId)).configuration;
