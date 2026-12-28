@@ -34,9 +34,9 @@ async function run(command, args) {
 }
 /**
  * No file in the image is dated later than this, so layers with the same contents have the same digest in every release and app updates
- * reuse them. Raise it with the Node base, whose own files are older.
+ * reuse them. 2026-12-18, just after the Node base was built; raise it together with that base.
  */
-const sourceDateEpoch = "1795392000";
+const sourceDateEpoch = "1797552000";
 const common = ["--no-cache", "--platform", "linux/arm64", "--progress", "plain", "--file", join(context, "Containerfile"), "--tag", tag];
 /** Apple container: the image stays in the local store under an immutable digest alias. */
 async function inspectContainerImage() {

@@ -11,8 +11,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm rebuild node-pty --ignore-scripts=false --no-fund \
     && npm audit --audit-level=moderate \
-    # The hidden lockfile names this SDK's version, so it would change the layer in every release.
-    && rm -rf /root/.npm /root/.cache node_modules/.package-lock.json
+    # The hidden lockfile names this SDK's version and Node's compile cache differs in every build, so both would change the layer.
+    && rm -rf /root/.npm /root/.cache /tmp/node-compile-cache node_modules/.package-lock.json
 
 COPY dist ./dist
 COPY --chmod=0444 payload.json ./payload.json
