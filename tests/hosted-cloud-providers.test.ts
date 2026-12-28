@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { bedrockEndpoint, bedrockGeographies, hostedModelId, hostedSecretId } from "../apps/service/src/hosted-providers.ts";
+import { bedrockEndpoint, bedrockGeographies, HostedAccount, hostedModelId, hostedSecretId } from "../apps/service/src/hosted-providers.ts";
 import { modelLab, parseHostedKeyArgument } from "../packages/protocol/src/index.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -42,6 +42,21 @@ const memoryVault = () => {
   return { secrets, vault: { read: async (id: string) => secrets.get(id) ?? null, write: async (id: string, value: string) => { secrets.set(id, value); }, remove: async (id: string) => { secrets.delete(id); } } };
 };
 
+test("an Azure deployment whose model left the catalogue is named and does not take the other deployments with it", async () => {
+  const { secrets, vault } = memoryVault(); secrets.set(hostedSecretId("azure"), JSON.stringify({ type: "api_key", key: "generated-azure-key" }));
+  const served = { name: "generated-current", model: "deepseek-v4-pro" }, gone = { name: "generated-old", model: "generated-retired-model" };
+  const refreshed = async (deployments: { name: string; model: string }[]) => {
+    const account = new HostedAccount("azure", vault, { deviceId: () => "generated", providerOptions: () => ({ azure: { endpoint: "https://generated.openai.azure.com", deployments } }) });
+    await account.refresh();
+    return { ...account.provider(true), models: account.offerings(true).map((offering) => [offering.model.apiModelId, offering.available]) };
+  };
+  const mixed = await refreshed([served, gone]);
+  assert.deepEqual([mixed.status, mixed.models], ["connected", [["generated-current", true]]]);
+  assert.match(mixed.diagnostic!, /generated-old names generated-retired-model, which isn't in the Azure OpenAI catalogue/);
+  const none = await refreshed([gone]);
+  assert.deepEqual([none.status, none.models], ["error", []]); assert.match(none.diagnostic!, /generated-old names generated-retired-model/);
+  assert.equal((await refreshed([served])).diagnostic, null);
+});
 test("Bedrock regions limit cross-Region inference profiles and name their regional endpoint", () => {
   assert.deepEqual(bedrockGeographies("us-west-2"), ["us"]);
   assert.deepEqual(bedrockGeographies("eu-central-1"), ["eu"]);

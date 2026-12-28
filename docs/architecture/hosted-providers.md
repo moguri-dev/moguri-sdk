@@ -49,7 +49,9 @@ Moguri adds no other runtime or proxy.
   only by `models.hosted.key.set` together with the key, and removed with it. A
   generic settings write that changes them is refused, because they decide where
   the stored key is sent. Bedrock and Azure refuse a key without them; every other
-  provider refuses options.
+  provider refuses options. If a saved Azure deployment's model later leaves the
+  catalogue, only that deployment is dropped and the provider names it; the others
+  keep working.
 - **Account changes.** `models.hosted.key.set`, `models.hosted.login`,
   `models.hosted.remove` record `model.authorization_changed` with the actual user
   command, require no running model work and bump settings. `models.hosted.code`

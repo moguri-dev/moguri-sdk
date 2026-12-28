@@ -173,6 +173,7 @@ export class HostedAccount {
         this.diagnostic = this.methods.includes("api_key") ? `Add your ${this.name} key${this.methods.includes("oauth") ? " or sign in" : ""}. No other provider was substituted.` : `Sign in with ${this.name === "ChatGPT account" ? "ChatGPT" : this.name}.`;
         this.update(); return;
       }
+      let unlisted: string | null = null;
       let catalog: readonly Model<Api>[] = await this.models.getAvailable(this.piId, { signal });
       // Restrict OpenRouter's catalogue to the models this key may use (GET /models/user); other providers list their maintained catalogue.
       if (this.id === "openrouter") catalog = (await personalizeOpenRouterCatalog(catalog, { credential: stored, baseUrl: this.options.baseUrls?.openrouter, signal })).filter((model): model is Model<Api> => !("type" in model) || model.type === "chat");
@@ -181,15 +182,18 @@ export class HostedAccount {
         catalog = catalog.filter((model) => { const prefix = bedrockGeographyPrefix.exec(model.id)?.[1]; return !prefix || prefix === "global" || allowed.includes(prefix); });
       } else if (this.id === "azure") {
         // Azure routes by the user's deployment name; each deployment borrows its served model's limits and prices.
-        catalog = this.azure().deployments.map((deployment) => {
-          const served = catalog.find((model) => model.id === deployment.model);
-          if (!served) throw new MoguriError("hosted_azure_model", `Azure deployment ${deployment.name} names ${deployment.model}, which isn't in the Azure OpenAI catalogue. Choose a listed model; no other model was substituted.`, 409);
-          return { ...served, id: deployment.name, name: `${served.name} (${deployment.name})` };
+        const deployments = this.azure().deployments, known = catalog;
+        const gone = deployments.filter((deployment) => !known.some((model) => model.id === deployment.model));
+        if (gone.length) unlisted = `${gone.map((deployment) => `Azure deployment ${deployment.name} names ${deployment.model}`).join("; ")}, which isn't in the Azure OpenAI catalogue. Choose a listed model; no other model was substituted.`;
+        if (unlisted && gone.length === deployments.length) throw new MoguriError("hosted_azure_model", unlisted, 409);
+        catalog = deployments.flatMap((deployment) => {
+          const served = known.find((model) => model.id === deployment.model);
+          return served ? [{ ...served, id: deployment.name, name: `${served.name} (${deployment.name})` }] : [];
         });
       }
       if (epoch !== this.epoch) return;
       this.credential = stored.type; this.catalog = catalog; this.status = "connected";
-      this.diagnostic = catalog.length ? null : `${this.name} accepted the credential but offers no chat models for it.`;
+      this.diagnostic = catalog.length ? unlisted : `${this.name} accepted the credential but offers no chat models for it.`;
     } catch (error) {
       if (epoch !== this.epoch) return;
       console.error(`${this.name} refresh failed:`, error instanceof MoguriError ? error.code : "hosted_refresh");
