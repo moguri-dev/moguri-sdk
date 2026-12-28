@@ -97,7 +97,8 @@ async function runSdk(start: ClaudeWorkerStart, normalizer: ClaudeStreamNormaliz
   async function* prompt() { yield claudeUserMessage(start) as never; await input.promise; }
   const settings = claudeFlagSettings(start);
   const session = query({ prompt: prompt(), options: {
-    ...(settings ? { settings } : {}),
+    // Delivery over stdin needs Claude Code 2.1.326 (servers) or 2.1.327 (settings), and Moguri supports older installs. Neither value holds a secret.
+    mcpServersDelivery: "argv", settingsDelivery: "argv", ...(settings ? { settings } : {}),
     pathToClaudeCodeExecutable: start.executable, cwd: start.root, env: start.environment, model: start.model,
     permissionMode: start.readOnly ? "plan" : "default", settingSources: ["user", "project", "local"], disallowedTools: ["AskUserQuestion"],
     includePartialMessages: true, systemPrompt: { type: "preset", preset: "claude_code", append: start.appendSystemPrompt },

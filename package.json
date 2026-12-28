@@ -144,7 +144,7 @@
     }
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.325",
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
     "@playwright/test": "1.64.1",
     "@sigstore/mock": "0.13.3",
     "@sigstore/protobuf-specs": "0.5.2",
