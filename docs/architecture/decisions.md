@@ -4681,3 +4681,21 @@ and, without a chat, nothing told the user that it had ended.
 - **Governance** is not used. SendBox's governed sessions and credential relay are
   opt-in, and Moguri configures neither.
 - **Open.** Qualification on a real guest needs the user to approve the installer.
+
+## D134. Updates go straight to the latest release
+
+**Decision, 2026-12-29, requested by the project owner.** No protocol change.
+
+A verified download that waited for its restart blocked every automatic check, so
+a user who installed it was then offered the next version, one restart at a time.
+
+- **Automatic checks go on** while a download waits. A newer release replaces it,
+  and the replaced files are deleted at once.
+- **Same release, same offer.** When nothing newer is out, the waiting download
+  keeps its ID and path. Its bytes are checked against the manifest again; if they
+  changed, it is downloaded again.
+- **`UpdateStatus.operation`** stays on the waiting download during an automatic
+  check and after one that replaced nothing. A failed check is named in its
+  diagnostic. Checks the user starts are shown as they run.
+- **An interrupted download** no longer stops later automatic checks. An
+  unconfirmed installation still does.

@@ -55,7 +55,11 @@ test("an AppImage its user can write downloads, verifies and offers the new vers
   const { review } = await host.sdk.application.updates.installPreview(update.id);
   assert.equal(review.package, "appimage"); assert.equal(review.destination, host.appImage);
   assert.equal(dirname(review.candidateSibling), join(dirname(host.appImage), `.Moguri-update-${update.id}`));
-  await assert.rejects(host.sdk.application.updates.check(true), /exact staged/);
+  // Until it is installed, an automatic check keeps the same download on offer, and a newer release replaces it.
+  assert.equal((await host.check(true)).status, "completed"); assert.equal((await host.status()).operation?.id, update.id);
+  host.feed.releases.push(await generatedLinuxRelease(host.sigstore.attest, "1.4.0"));
+  assert.equal((await host.check(true)).release?.manifest.version, "1.4.0"); assert.equal((await host.status()).operation?.release?.manifest.version, "1.4.0");
+  assert.equal(host.service.application.updates.read(update.id).status, "completed");
 });
 
 test("packages that fail any check are refused, deleted and never offered", appUpdate, async (t) => {
@@ -97,7 +101,7 @@ test("a .deb is downloaded and verified, then only the user installs it with the
   assert.deepEqual({ ...status.manual, reason: "" }, { version: "1.1.0", method: "apt", command: `sudo apt install ${update.stagedBundle}`, reason: "", releaseNotesUrl: "https://github.com/moguri-dev/moguri/releases/tag/v1.1.0" });
   await assert.rejects(host.sdk.application.updates.installPreview(update.id), { code: "update_install_manual" });
   // Waiting for the user hides nothing newer, and the same version keeps the path of a command already copied.
-  const again = await host.check(true); assert.equal(again.status, "ready"); assert.equal(again.stagedBundle, update.stagedBundle);
+  const again = await host.check(true); assert.equal(again.status, "completed"); assert.equal((await host.status()).operation?.stagedBundle, update.stagedBundle);
   assert.equal(host.feed.requests.filter((url) => url.startsWith("/download/")).length, 4);
   await host.close(); const restarted = await host.start(); await restarted.close(); assert.equal(await exists(update.stagedBundle!), true);
   host.feed.releases.push(await generatedLinuxRelease(host.sigstore.attest, "1.2.0"));

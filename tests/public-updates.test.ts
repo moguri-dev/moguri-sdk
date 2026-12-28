@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, realpath, symlink } from "node:fs/promises";
+import { access, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
@@ -206,5 +206,55 @@ test("actual cancellation and restart retain original update work without replay
     assert.equal((await sdk.application.updates.read(admitted.id!)).update.status, "cancelled");
     assert.equal((await sdk.application.updates.check(false, "generated-cancelled-update")).id, admitted.id);
     assert.equal(feed.requests.length, requests);
+  } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
+});
+
+test("a download waiting to be installed is replaced by the latest release, never followed by it", macOnly("updates replace a packaged macOS app"), async () => {
+  const fixture = await setupFixture(); await fixture.service.close();
+  const releases = await Promise.all(["0.31.0", "0.34.0"].map((version) => generatedApplication(join(fixture.directory, version), version)));
+  let feed = generatedUpdateFeed(releases[0]!), offline = false;
+  const service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
+    updates: { version: "0.30.0-alpha.1", arch: "arm64", vault: { read: async () => null, write: async () => {}, remove: async () => {} }, quarantine: async () => {},
+      fetch: async (input, init) => { if (offline) throw new Error("Generated offline."); return feed.fetcher(input, init); } } });
+  const sdk = await new MoguriSdk(service.connection).ready();
+  const check = async (automatic: boolean) => {
+    const { id } = await sdk.application.updates.check(automatic);
+    return waitFor(() => { const value = service.application.updates.read(id!); return ["checking", "downloading"].includes(value.status) ? null : value; });
+  };
+  const offered = async () => (await sdk.application.updates.status()).update.operation!;
+  const archives = () => feed.requests.filter(({ url }) => url.endsWith("/assets/202")).length;
+  try {
+    const first = await check(true); assert.equal(first.status, "ready", first.diagnostic!);
+    // The same release again keeps the download on offer under the same ID and fetches nothing twice.
+    for (const automatic of [true, false]) { const again = await check(automatic); assert.equal(again.status, "completed", again.diagnostic!); assert.match(again.diagnostic!, /0\.31\.0 is already downloaded/); }
+    assert.equal((await offered()).id, first.id); assert.equal(archives(), 1);
+    // A failed check says so and leaves the verified download on offer.
+    offline = true; assert.equal((await check(true)).status, "failed"); offline = false;
+    const kept = await offered(); assert.deepEqual([kept.id, kept.status], [first.id, "ready"]); assert.match(kept.diagnostic!, /couldn't check for a newer version: Generated offline/);
+
+    feed = generatedUpdateFeed(releases[1]!);
+    const latest = await check(true); assert.equal(latest.status, "ready", latest.diagnostic!); assert.equal(latest.release?.manifest.version, "0.34.0");
+    assert.equal((await offered()).id, latest.id);
+    const replaced = service.application.updates.read(first.id); assert.equal(replaced.status, "completed"); assert.match(replaced.diagnostic!, /replaced this download of Moguri 0\.31\.0/);
+    await service.application.updates["cleaning"]; await assert.rejects(access(first.stagedBundle!)); await access(latest.stagedBundle!);
+
+    // A download that no longer matches its manifest is fetched again instead of being offered.
+    await writeFile(join(latest.stagedBundle!, "Contents/Resources/app/package.json"), "{}");
+    const repaired = await check(false); assert.equal(repaired.status, "ready", repaired.diagnostic!); assert.notEqual(repaired.id, latest.id); assert.equal((await offered()).id, repaired.id);
+  } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
+});
+
+test("a download interrupted by a restart does not stop later automatic checks", macOnly("updates replace a packaged macOS app"), async () => {
+  const fixture = await setupFixture(), global = fixture.service.store.view("_global"), id = "10000000-0000-4000-8000-000000000001";
+  global.commit([{ event_type: "application.update_recorded", profile_id: "_global", payload: { update: { id, commandId: "generated-interrupted", status: "downloading", currentVersion: "0.30.0-alpha.1", release: null, stagedBundle: null, installation: null, diagnostic: null } } }]);
+  global.close(); await fixture.service.close();
+  const feed = generatedUpdateFeed(await generatedApplication(join(fixture.directory, "release")));
+  const service = await startService({ stateDir: join(fixture.directory, "state"), provider: fixture.provider, retentionKey: fixture.retentionKey,
+    updates: { version: "0.30.0-alpha.1", arch: "arm64", vault: { read: async () => null, write: async () => {}, remove: async () => {} }, fetch: feed.fetcher, quarantine: async () => {} } });
+  const sdk = await new MoguriSdk(service.connection).ready();
+  try {
+    assert.equal(service.application.updates.read(id).status, "partial");
+    const admitted = await sdk.application.updates.check(true);
+    await waitFor(() => service.application.updates.read(admitted.id!).status === "ready");
   } finally { sdk.disconnect(); await service.close(); await fixture.close(); }
 });

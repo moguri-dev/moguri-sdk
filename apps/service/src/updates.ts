@@ -139,7 +139,7 @@ export async function reconcileInstallation(value: ApplicationUpdate, running: {
 }
 export class ApplicationUpdates {
   private readonly records = new Map<string, ApplicationUpdate>();
-  private active?: { id: string; abort: AbortController; done: Promise<void> };
+  private active?: { id: string; automatic: boolean; abort: AbortController; done: Promise<void> };
   private readonly vault: SecretVault;
   private readonly root: string;
   private closed = false;
@@ -170,9 +170,23 @@ export class ApplicationUpdates {
     return { enabled, currentVersion: this.options?.version ?? runtimeBuildVersion(),
       installable: Boolean(enabled && this.installedAt() && !this.blocked),
       ...(kind ? { package: kind } : {}), ...(manual ? { manual } : {}),
-      operation: structuredClone([...this.records.values()].at(-1) ?? null),
+      operation: structuredClone(this.current() ?? null),
       ...(this.progress ? { progress: { ...this.progress } } : {}),
       diagnostic: !enabled ? updatesHostUnsupported() ?? `Updates are available only in the packaged ${process.platform === "darwin" ? "macOS" : "Linux"} app. This development build can't check for or install them.` : null };
+  }
+  /**
+   * The latest operation, except that a verified download stays on offer while an automatic check looks for something newer and after a
+   * check that replaced nothing.
+   */
+  private current(): ApplicationUpdate | undefined {
+    const latest = [...this.records.values()].at(-1);
+    if (!latest || !(SETTLED.includes(latest.status) || latest.status === "checking" && this.active?.automatic)) return latest;
+    return this.waiting().at(-1) ?? latest;
+  }
+  /** Verified downloads newer than the running version, oldest version first. */
+  private waiting(): ApplicationUpdate[] {
+    return [...this.records.values()].filter((record) => record.status === "ready" && record.release && record.stagedBundle && semver.gt(record.release.manifest.version, this.options!.version))
+      .sort((a, b) => semver.compare(a.release!.manifest.version, b.release!.manifest.version));
   }
   /** What an update replaces: Moguri.app, or the AppImage file. Undefined when Moguri never replaces this installation. */
   private installedAt(): string | undefined {
@@ -296,10 +310,8 @@ export class ApplicationUpdates {
     if ([...this.records.values()].some((record) => record.commandId === finish.intent!.id)) throw new MoguriError("update_no_replay", "This original update command already has retained work. Inspect it; no network or executable was replayed.", 409);
     if (this.active) throw new MoguriError("update_busy", "One original update check/download is already owned. No duplicate was started.", 409);
     if (this.hasPendingInstallation()) throw new MoguriError("update_install_pending", `Moguri couldn't confirm that the last update finished installing, so it won't download another yet. Quit Moguri and open it ${this.options?.linux ? "again" : "from Applications"}, then check again.`, 409);
-    const pending = [...this.records.values()].some((record) => ["partial", "installing", "installed"].includes(record.status) ||
-      // Moguri cannot install these itself, so waiting for the user must not hide a newer version.
-      record.status === "ready" && record.release && !this.manualUpdate() && semver.gt(record.release.manifest.version, this.options!.version));
-    if (command.automatic && (!this.automatic() || pending)) throw new MoguriError("update_automatic_blocked", "Automatic checks are disabled or an exact staged/partial update needs review. Nothing was retried.", 409);
+    // A waiting download never stops a check: otherwise the user would install it and then be offered the version after it.
+    if (command.automatic && !this.automatic()) throw new MoguriError("update_automatic_blocked", "Automatic checks are disabled. Nothing was checked.", 409);
     const value: ApplicationUpdate = { id: randomUUID(), commandId: finish.intent.id, status: "checking", currentVersion: this.options!.version,
       release: null, stagedBundle: null, installation: null, diagnostic: null };
     const result = finish([{ event_type: "application.update_recorded", profile_id: GLOBAL_PROFILE_ID, payload: { update: value } }], { id: value.id });
@@ -309,8 +321,10 @@ export class ApplicationUpdates {
       const diagnostic = error instanceof Error ? error.message : "Update verification failed. No executable was installed.";
       console.error("Moguri update:", cancelled ? "cancelled; original partial bytes retained" : diagnostic);
       this.record({ ...current, status: cancelled ? "cancelled" : "failed", diagnostic: cancelled ? "The update was cancelled and nothing was installed. Its partial files are removed the next time Moguri starts." : diagnostic });
+      const kept = cancelled ? undefined : this.waiting().at(-1);
+      if (kept) this.record({ ...kept, diagnostic: `Moguri ${kept.release!.manifest.version} is downloaded and verified, but Moguri couldn't check for a newer version: ${diagnostic}` });
     }).finally(() => { if (this.active?.id === value.id) this.active = undefined; this.report(null); });
-    this.active = { id: value.id, abort, done }; return result;
+    this.active = { id: value.id, automatic: command.automatic, abort, done }; return result;
   }
   /**
    * Follows the asset's redirects. With `locate`, stops at the first qualified download-host URL and returns it unfetched, so the
@@ -400,6 +414,8 @@ export class ApplicationUpdates {
     const manifest = parse(UpdateManifestSchema, json);
     const archives = release.assets.filter((asset) => asset.name === manifest.archive.name);
     if (manifest.version !== version || manifest.arch !== arch || manifest.archive.name !== `Moguri-${version}-macos-${arch}.zip` || archives.length !== 1 || archives[0]!.size !== manifest.archive.bytes) throw new MoguriError("update_asset_identity", "The manifest/release/architecture/archive identities do not agree. Nothing was staged.");
+    const previous = this.waiting();
+    if (await this.keep(value, previous, version, async (record) => record.release!.manifest.arch === arch && await bundleTreeSha512(record.stagedBundle!, signal) === manifest.bundleSha512)) return;
     const selected: UpdateRelease = { repositoryId: repo.id, releaseId: release.id, manifestAssetId, archiveAssetId: archives[0]!.id, manifest };
     this.record({ ...value, status: "downloading", release: selected });
     const directory = await this.stagingDirectory(value.id);
@@ -430,7 +446,7 @@ export class ApplicationUpdates {
     bundle = await stageUpdateArchive(archive, join(directory, "unpacked"), manifest, signal);
     }
     await (this.options!.quarantine ?? quarantineUpdate)(bundle, value.id);
-    signal.throwIfAborted(); this.record({ ...value, status: "ready", release: selected, stagedBundle: bundle, diagnostic: `Exact release and bundle bytes verified. Unsigned/ad-hoc integrity is not Apple signing or notarization. Installation and restart require separate actual-user review.` });
+    signal.throwIfAborted(); this.supersede(previous); this.record({ ...value, status: "ready", release: selected, stagedBundle: bundle, diagnostic: `Exact release and bundle bytes verified. Unsigned/ad-hoc integrity is not Apple signing or notarization. Installation and restart require separate actual-user review.` });
   }
   private async privateRoot(): Promise<string> {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
@@ -491,12 +507,8 @@ export class ApplicationUpdates {
       throw new MoguriError("update_asset_identity", "The manifest, release, architecture and package don't agree. Nothing was downloaded.");
     }
     const ready = `${kind === "deb" ? "The .deb package" : "The AppImage"} is downloaded. Its bytes match the release manifest, and Moguri's release workflow signed it.`;
-    const previous = records.filter((record) => record.status === "ready" && record.stagedBundle && record.release);
-    for (const record of previous) {
-      if (record.release!.manifest.version !== version || basename(record.stagedBundle!) !== file.name || await fileSha512(record.stagedBundle!).catch(() => null) !== file.sha512) continue;
-      // The same path keeps a command the user already copied valid.
-      this.supersede(previous); this.record({ ...value, status: "ready", release: record.release, stagedBundle: record.stagedBundle, diagnostic: ready }); return;
-    }
+    const previous = this.waiting();
+    if (await this.keep(value, previous, version, async (record) => basename(record.stagedBundle!) === file.name && await fileSha512(record.stagedBundle!) === file.sha512)) return;
     const attestation = await this.jsonAsset(repo.base, release, `${stem}.sigstore.json`, signal);
     const root = await this.privateRoot(), trustRoot = await (this.options!.trustRoot ?? (() => sigstoreRoot(join(root, "sigstore"), this.stallMs)))(); signal.throwIfAborted();
     const selected: UpdateRelease = { repositoryId: repo.id, releaseId: release.id, manifestAssetId, archiveAssetId: assets[0]!.id, attestationAssetId: attestation.id, manifest };
@@ -514,8 +526,22 @@ export class ApplicationUpdates {
     signal.throwIfAborted();
     this.supersede(previous); this.record({ ...value, status: "ready", release: selected, stagedBundle: path, diagnostic: ready });
   }
+  /**
+   * Keeps offering the download of this version when its bytes still match, under the ID the user may already be reviewing and the path
+   * a copied command names. Anything else is downloaded again.
+   */
+  private async keep(value: ApplicationUpdate, previous: ApplicationUpdate[], version: string, matches: (record: ApplicationUpdate) => Promise<boolean>): Promise<boolean> {
+    for (const record of previous) {
+      if (record.release!.manifest.version !== version || !await matches(record).catch(() => false)) continue;
+      this.supersede(previous.filter((other) => other !== record));
+      this.record({ ...value, status: "completed", diagnostic: `Moguri ${version} is already downloaded and verified. Nothing newer is released.` });
+      return true;
+    }
+    return false;
+  }
   private supersede(records: ApplicationUpdate[]): void {
     for (const record of records) this.record({ ...record, status: "completed", diagnostic: `A later check replaced this download of Moguri ${record.release!.manifest.version}.` });
+    if (records.length) this.cleaning = (this.cleaning ?? Promise.resolve()).then(() => this.removeLeftovers());
   }
   async installPreview(id: string): Promise<UpdateInstallReview> {
     const value = this.read(id), linux = this.options?.linux, destination = this.installedAt();
