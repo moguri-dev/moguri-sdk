@@ -8,19 +8,19 @@ import { Header, type HeaderData } from "tar";
 import { test } from "node:test";
 import { defaultSandboxManagement, defaultSettings, PROTOCOL_VERSION, projectEvents } from "../packages/protocol/src/index.ts";
 import { EventStore } from "../apps/service/src/store.ts";
-import { extractSandboxRelease, sandboxDistributionCacheKey, SENDBOX_027 } from "../apps/service/src/sandbox-distribution.ts";
+import { extractSandboxRelease, sandboxDistributionCacheKey, PINNED_SENDBOX } from "../apps/service/src/sandbox-distribution.ts";
 import { sandboxRunConfiguration } from "../apps/service/src/sandbox-policy.ts";
 import { removePost77FixtureMarkers } from "./fixtures/legacy-state.ts";
 
 test("the producer cache binds the complete pinned release as well as worker inputs", () => {
-  const payload = "1".repeat(64), current = sandboxDistributionCacheKey(payload, SENDBOX_027);
-  assert.equal(defaultSandboxManagement().version, SENDBOX_027.version);
-  assert.equal(current, sandboxDistributionCacheKey(payload, { ...SENDBOX_027 }));
-  assert.notEqual(current, sandboxDistributionCacheKey("2".repeat(64), SENDBOX_027));
+  const payload = "1".repeat(64), current = sandboxDistributionCacheKey(payload, PINNED_SENDBOX);
+  assert.equal(defaultSandboxManagement().version, PINNED_SENDBOX.version);
+  assert.equal(current, sandboxDistributionCacheKey(payload, { ...PINNED_SENDBOX }));
+  assert.notEqual(current, sandboxDistributionCacheKey("2".repeat(64), PINNED_SENDBOX));
   for (const vendor of [
-    { ...SENDBOX_027, archiveSha256: "3".repeat(64) }, { ...SENDBOX_027, hostSha256: "4".repeat(64) },
-    { ...SENDBOX_027, keySha256: "5".repeat(64) }, { ...SENDBOX_027, manifestSha256: "6".repeat(64) },
-    { ...SENDBOX_027, version: "0.2.8" }, { ...SENDBOX_027, minimumReleaseSequence: SENDBOX_027.minimumReleaseSequence + 1 },
+    { ...PINNED_SENDBOX, archiveSha256: "3".repeat(64) }, { ...PINNED_SENDBOX, hostSha256: "4".repeat(64) },
+    { ...PINNED_SENDBOX, keySha256: "5".repeat(64) }, { ...PINNED_SENDBOX, manifestSha256: "6".repeat(64) },
+    { ...PINNED_SENDBOX, version: "0.2.11" }, { ...PINNED_SENDBOX, minimumReleaseSequence: PINNED_SENDBOX.minimumReleaseSequence + 1 },
   ]) assert.notEqual(current, sandboxDistributionCacheKey(payload, vendor));
 });
 
@@ -43,13 +43,13 @@ test("protocol-51 migration preserves encrypted settings and manual grants witho
       const state = projectEvents(reopened.events());
       assert.equal(state.settings.values.instructions, legacy.instructions);
       assert.equal(state.settings.values.sandboxManagement?.enabled, false);
-      assert.equal(state.settings.values.sandboxManagement?.version, "0.2.7");
+      assert.equal(state.settings.values.sandboxManagement?.version, "0.2.10");
       assert.equal(state.settings.revision, 4); assert.equal(state.settings.permissionRevision, 3);
     } finally { reopened.close(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-for (const release of ["0.2.0", "0.2.7"]) test(`saved ${release} tool rules survive encrypted reopen without granting model access, relabeling settings or running an unsupported release`, async () => {
+for (const release of ["0.2.7", "0.2.10"]) test(`saved ${release} tool rules survive encrypted reopen without granting model access, relabeling settings or running an unsupported release`, async () => {
   const directory = await mkdtemp(join(tmpdir(), "moguri-wildcard-reopen-")), path = join(directory, "state.sqlite"), key = Buffer.alloc(32, 52);
   const settings = defaultSettings(), hash = "1".repeat(64), domains = ["api.generated.test", "*.tools.generated.test"];
   settings.sandboxManagement = { ...defaultSandboxManagement(), version: release };
@@ -73,7 +73,7 @@ for (const release of ["0.2.0", "0.2.7"]) test(`saved ${release} tool rules surv
       assert.equal(state.settings.revision, 6); assert.equal(state.settings.permissionRevision, 7);
       const run = () => sandboxRunConfiguration(state.settings.values.sandbox, "generated-reopen", "/generated/private-stage",
         ["/usr/local/bin/node", "/opt/moguri/dist/remote-bridge.mjs", "--foreground"]);
-      if (release === "0.2.0") assert.throws(run, /no longer supported/);
+      if (release === "0.2.7") assert.throws(run, /no longer supported/);
       else assert.deepEqual(run().policy.network.allowed_domains, domains);
       assert.equal(state.sandboxExecutions?.length, 0); assert.equal(state.budgetEntries.length, 0);
     } finally { reopened.close(); }
@@ -84,10 +84,10 @@ test("release archive traversal, links, unsafe modes and case-colliding paths fa
   const directory = await mkdtemp(join(tmpdir(), "moguri-managed-sandbox-tar-"));
   const fixtures: HeaderData[][] = [
     [{ path: "../generated-escape", type: "File", mode: 0o644, size: 0 }],
-    [{ path: "sendbox-0.2.7-macos-arm64/linked", type: "SymbolicLink", linkpath: "/generated/outside", mode: 0o777, size: 0 }],
-    [{ path: "sendbox-0.2.7-macos-arm64/unsafe", type: "File", mode: 0o666, size: 0 }],
-    [{ path: "sendbox-0.2.7-macos-arm64/FILE", type: "File", mode: 0o644, size: 0 },
-      { path: "sendbox-0.2.7-macos-arm64/file", type: "File", mode: 0o644, size: 0 }],
+    [{ path: "sendbox-0.2.10-macos-arm64/linked", type: "SymbolicLink", linkpath: "/generated/outside", mode: 0o777, size: 0 }],
+    [{ path: "sendbox-0.2.10-macos-arm64/unsafe", type: "File", mode: 0o666, size: 0 }],
+    [{ path: "sendbox-0.2.10-macos-arm64/FILE", type: "File", mode: 0o644, size: 0 },
+      { path: "sendbox-0.2.10-macos-arm64/file", type: "File", mode: 0o644, size: 0 }],
   ];
   try {
     for (let index = 0; index < fixtures.length; index++) {
@@ -98,7 +98,7 @@ test("release archive traversal, links, unsafe modes and case-colliding paths fa
       });
       const bytes = gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)])), path = join(directory, `generated-${index}.tar.gz`);
       await writeFile(path, bytes);
-      await assert.rejects(() => extractSandboxRelease(path, join(directory, `unpacked-${index}`), "0.2.7",
+      await assert.rejects(() => extractSandboxRelease(path, join(directory, `unpacked-${index}`), "0.2.10",
         createHash("sha256").update(bytes).digest("hex"), AbortSignal.timeout(5000)), /archive|artifact path/);
       await assert.rejects(() => lstat(join(directory, `unpacked-${index}`)), { code: "ENOENT" });
     }

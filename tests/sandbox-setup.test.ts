@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { MoguriSdk, defaultSandboxManagement, type SandboxSetupOperation } from "../packages/sdk/src/index.ts";
 import { generatedSandboxDistribution } from "./fixtures/sandbox-distribution.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
-import { readSandboxDistribution, distributionConfiguration } from "../apps/service/src/sandbox-distribution.ts";
+import { readSandboxDistribution, distributionConfiguration, PINNED_SENDBOX } from "../apps/service/src/sandbox-distribution.ts";
 import { sandboxInstallerScript } from "../apps/service/src/sandbox-installer.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
 import { macOnly } from "./fixtures/mac-only.ts";
@@ -40,13 +40,13 @@ test("the bundled distribution binds exact image/package bytes and refuses corru
 
 test("administrator installation uses a fixed side-by-side no-script package and root-private verified bytes, never a user helper", () => {
   const request = { id: "11111111-1111-4111-8111-111111111111", packagePath: "/generated/quoted ' folder/runtime.pkg",
-    sha512: "1".repeat(128), version: "0.2.7", destination: "/opt/moguri/sendbox/0.2.7" };
+    sha512: "1".repeat(128), version: "0.2.10", destination: "/opt/moguri/sendbox/0.2.10" };
   const script = sandboxInstallerScript(request);
   assert.match(script, /\/usr\/sbin\/installer -pkg/); assert.match(script, /\/usr\/bin\/shasum -a 512/);
   assert.match(script, /\[ ! -L '\/var\/tmp\/dev\.moguri/); assert.equal(script.includes("node "), false);
   assert.equal(script.includes("sudo "), false); assert.equal(script.includes("setup.sh"), false);
   assert.throws(() => sandboxInstallerScript({ ...request, destination: "/usr/local" }), /side-by-side/);
-  assert.throws(() => sandboxInstallerScript({ ...request, version: "0.2.7; generated-command" }), /schema/);
+  assert.throws(() => sandboxInstallerScript({ ...request, version: "0.2.10; generated-command" }), /schema/);
 });
 
 test("SDK managed setup needs exact explicit review, preserves user defaults, and never imports or qualifies on stale approval", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async (context) => {
@@ -64,7 +64,7 @@ test("SDK managed setup needs exact explicit review, preserves user defaults, an
   });
   try {
     const review = (await sdk.sandbox.setup.review()).review;
-    assert.equal(review.version, "0.2.7"); assert.equal(review.installed, true);
+    assert.equal(review.version, "0.2.10"); assert.equal(review.installed, true);
     assert.match(review.diagnostic, /GitHub Meta.*shared-cloud.*hourly/);
     assert.match(review.diagnostic, /guests never contact GitHub Meta/);
     assert.equal(review.management.automaticWorkspaces, true); assert.equal(review.management.automaticProviderNetwork, true);
@@ -110,12 +110,12 @@ test("an explicitly saved unsupported older release is blocked, never upgraded o
     const settings = sdk.settings.get()!;
     await sdk.settings.update({ ...settings.values, sandboxManagement: { ...defaultSandboxManagement(), version: "0.2.0" } }, settings.revision);
     const status = (await sdk.sandbox.setup.status()).setup;
-    assert.equal(status.bundledVersion, "0.2.7"); assert.equal(status.selectedVersion, "0.2.0");
-    assert.match(status.diagnostic ?? "", /Saved SendBox 0\.2\.0 is no longer supported.*bundled 0\.2\.7/);
-    await assert.rejects(() => sdk.sandbox.setup.review("0.2.0"), /0\.2\.0 is no longer supported.*bundled 0\.2\.7/);
+    assert.equal(status.bundledVersion, "0.2.10"); assert.equal(status.selectedVersion, "0.2.0");
+    assert.match(status.diagnostic ?? "", /Saved SendBox 0\.2\.0 is no longer supported.*bundled 0\.2\.10/);
+    await assert.rejects(() => sdk.sandbox.setup.review("0.2.0"), /0\.2\.0 is no longer supported.*bundled 0\.2\.10/);
     const review = (await sdk.sandbox.setup.review()).review;
-    assert.equal(review.version, "0.2.7"); assert.match(review.diagnostic, /Saved SendBox 0\.2\.0 is no longer supported.*nothing changes until you enable/);
-    assert.equal((await sdk.sandbox.setup.review("0.2.7")).review.version, "0.2.7");
+    assert.equal(review.version, "0.2.10"); assert.match(review.diagnostic, /Saved SendBox 0\.2\.0 is no longer supported.*nothing changes until you enable/);
+    assert.equal((await sdk.sandbox.setup.review("0.2.10")).review.version, "0.2.10");
     assert.equal(sdk.settings.get()!.values.sandboxManagement?.version, "0.2.0");
     assert.equal(sdk.settings.get()!.values.sandboxManagement?.enabled, false);
     assert.equal(imports, 0); assert.equal(installs, 0); assert.equal(fixture.requests.length, 0);
@@ -128,15 +128,15 @@ test("public release checks use no private credential and never replace the user
     fetch: async (input, init) => {
       requested.push(String(input)); assert.equal(new Headers(init?.headers).has("Authorization"), false);
       const current = currentRepository(input); if (current) return current;
-      return Response.json([{ id: 101, tag_name: "v0.2.8", draft: false, prerelease: false, published_at: "2026-01-01T00:00:00.000Z",
-        assets: [{ id: 102, name: "sendbox-0.2.8-macos-arm64.tar.gz", size: 50, digest: `sha256:${"4".repeat(64)}` }] }]);
+      return Response.json([{ id: 101, tag_name: "v0.2.11", draft: false, prerelease: false, published_at: "2026-01-01T00:00:00.000Z",
+        assets: [{ id: 102, name: "sendbox-0.2.11-macos-arm64.tar.gz", size: 50, digest: `sha256:${"4".repeat(64)}` }] }]);
     },
   } } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
     const admitted = await sdk.sandbox.setup.check(), result = await sdk.sandbox.setup.wait(admitted.id!);
-    assert.equal(result.operation.status, "available"); assert.equal(result.operation.release?.version, "0.2.8");
-    assert.equal((await sdk.sandbox.setup.status()).setup.selectedVersion, "0.2.7");
+    assert.equal(result.operation.status, "available"); assert.equal(result.operation.release?.version, "0.2.11");
+    assert.equal((await sdk.sandbox.setup.status()).setup.selectedVersion, "0.2.10");
     assert.deepEqual(requested, [repositoryPath, `${movedBase}/releases?per_page=10`]);
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
@@ -145,8 +145,8 @@ test("public release checks use no private credential and never replace the user
 test("an eligible release without a digest fails visibly rather than reporting a clean update check", { ...macOnly("Sandbox needs the native SendBox adapter"), ...native }, async () => {
   const generated = await generatedSandboxDistribution();
   const fixture = await setupFixture({ platform: { sandbox: { distribution: generated.directory, setup: { automatic: false,
-    fetch: async (input) => movedRepository(input) ?? Response.json([{ id: 101, tag_name: "v0.2.8", draft: false, prerelease: false, published_at: "2026-01-01T00:00:00.000Z",
-      assets: [{ id: 102, name: "sendbox-0.2.8-macos-arm64.tar.gz", size: 50 }] }]),
+    fetch: async (input) => movedRepository(input) ?? Response.json([{ id: 101, tag_name: "v0.2.11", draft: false, prerelease: false, published_at: "2026-01-01T00:00:00.000Z",
+      assets: [{ id: 102, name: "sendbox-0.2.11-macos-arm64.tar.gz", size: 50 }] }]),
   } } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
@@ -162,7 +162,7 @@ test("a public runtime update is unpacked, signature-checked and prepared for se
   await writeFile(join(generated.directory, "manifest.json"), JSON.stringify(generated.distribution));
   const guest = Buffer.from("Generated signed guest, never executed.");
   const payload = JSON.stringify({ schema_version: 1, domain: "dev.sendbox.guest.artifact-manifest.v1", trust_root_id: "external-release-root",
-    release_sequence: 13, minimum_accepted_sequence: 1, expected_host_version: "0.2.8", expected_guest_version: "0.2.8", architecture: "aarch64",
+    release_sequence: PINNED_SENDBOX.minimumReleaseSequence + 1, minimum_accepted_sequence: 1, expected_host_version: "0.2.11", expected_guest_version: "0.2.11", architecture: "aarch64",
     artifacts: [{ kind: "guest_binary", path: "bin/sendbox-guest", sha256: sha(guest), mode: 0o555, uid: 0, gid: 0 }] });
   const files = [
     { path: "sendbox", content: Buffer.from("Generated host, never executed."), mode: 0o555 },
@@ -172,7 +172,7 @@ test("a public runtime update is unpacked, signature-checked and prepared for se
   ];
   const blocks: Uint8Array[] = [];
   for (const file of files) {
-    const header = new Header({ path: `sendbox-0.2.8-macos-arm64/${file.path}`, type: "File", size: file.content.length, mode: file.mode });
+    const header = new Header({ path: `sendbox-0.2.11-macos-arm64/${file.path}`, type: "File", size: file.content.length, mode: file.mode });
     header.encode(); if (!header.block) throw new Error("Generated update archive has no TAR header.");
     blocks.push(header.block, file.content, Buffer.alloc((512 - file.content.length % 512) % 512));
   }
@@ -181,26 +181,26 @@ test("a public runtime update is unpacked, signature-checked and prepared for se
     fetch: async (input, init) => {
       assert.equal(new Headers(init?.headers).has("Authorization"), false);
       const moved = movedRepository(input); if (moved) return moved;
-      if (String(input).endsWith("/releases?per_page=10")) return Response.json([{ id: 101, tag_name: "v0.2.8", draft: false, prerelease: false,
-        published_at: "2026-01-01T00:00:00.000Z", assets: [{ id: 102, name: "sendbox-0.2.8-macos-arm64.tar.gz", size: archive.length, digest: `sha256:${sha(archive)}` }] }]);
+      if (String(input).endsWith("/releases?per_page=10")) return Response.json([{ id: 101, tag_name: "v0.2.11", draft: false, prerelease: false,
+        published_at: "2026-01-01T00:00:00.000Z", assets: [{ id: 102, name: "sendbox-0.2.11-macos-arm64.tar.gz", size: archive.length, digest: `sha256:${sha(archive)}` }] }]);
       assert.equal(String(input), `${movedBase}/releases/assets/102`);
       return new Response(archive);
     },
     package: async (root, version, output) => {
-      packages++; assert.equal(version, "0.2.8"); assert.equal((await readFile(join(root, "guest/aarch64/bundle/bin/sendbox-guest"))).equals(guest), true);
+      packages++; assert.equal(version, "0.2.11"); assert.equal((await readFile(join(root, "guest/aarch64/bundle/bin/sendbox-guest"))).equals(guest), true);
       await writeFile(output, "Generated reviewed package, never installed.", { mode: 0o600 });
     },
     install: async () => { installs++; },
   } } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    const admitted = await sdk.sandbox.setup.prepare("0.2.8"), result = await sdk.sandbox.setup.wait(admitted.id!);
+    const admitted = await sdk.sandbox.setup.prepare("0.2.11"), result = await sdk.sandbox.setup.wait(admitted.id!);
     assert.equal(result.operation.status, "review", result.operation.diagnostic ?? "");
-    const review = (await sdk.sandbox.setup.review("0.2.8")).review;
-    assert.equal(review.version, "0.2.8"); assert.equal(review.configuration.qualification!.minimumReleaseSequence, 13);
+    const review = (await sdk.sandbox.setup.review("0.2.11")).review;
+    assert.equal(review.version, "0.2.11"); assert.equal(review.configuration.qualification!.minimumReleaseSequence, PINNED_SENDBOX.minimumReleaseSequence + 1);
     assert.equal(review.configuration.image, generated.distribution.worker.image);
     assert.equal((await stat(review.imageArchivePath)).size, generated.distribution.worker.archive.bytes);
-    assert.equal((await sdk.sandbox.setup.status()).setup.selectedVersion, "0.2.7");
+    assert.equal((await sdk.sandbox.setup.status()).setup.selectedVersion, "0.2.10");
     assert.equal(packages, 1); assert.equal(installs, 0); assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }
 });
@@ -216,8 +216,8 @@ test("recovered setup operations are partial and never replay an installer or im
     const now = new Date().toISOString();
     const operation: SandboxSetupOperation = { version: 1, id: "generated-original", profileId: "default", revision: 0,
       kind: "apply", status: "installing", commandId: "generated-original-command", commandDigest: "1".repeat(64), automatic: false,
-      createdAt: now, updatedAt: now, selectedVersion: "0.2.7", release: null, distributionDigest: "2".repeat(64), reviewDigest: "3".repeat(64),
-      sourceDirectory: generated.directory, destination: "/opt/moguri/sendbox/0.2.7", installerSha512: "4".repeat(128), diagnostic: null,
+      createdAt: now, updatedAt: now, selectedVersion: "0.2.10", release: null, distributionDigest: "2".repeat(64), reviewDigest: "3".repeat(64),
+      sourceDirectory: generated.directory, destination: "/opt/moguri/sendbox/0.2.10", installerSha512: "4".repeat(128), diagnostic: null,
       acceptance: { actor: "user", commandId: "generated-original-command", commandDigest: "1".repeat(64), reviewDigest: "3".repeat(64) } };
     fixture.service.store.commit([{ event_type: "sandbox.setup_recorded", profile_id: "default", payload: { operation } }]);
     await fixture.service.close();

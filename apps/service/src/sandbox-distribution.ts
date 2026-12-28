@@ -12,13 +12,13 @@ import { sandboxHostEnvironment } from "./sandbox-runtime.ts";
 import { readRegularFile } from "./files.ts";
 export { sandboxContainerInventory, sandboxImageIdentity } from "./apple-container.ts";
 
-export const SENDBOX_027 = {
-  version: "0.2.7", repository: "mbianchidev/sendbox",
-  archiveSha256: "9e49068b854e72e6ff1569639320be5f9df8507b1a002f3b77516855389e1972",
-  hostSha256: "204a0f9142f9fe0b702c9415391e511121118281b400d31570f3608de16a5091",
+export const PINNED_SENDBOX = {
+  version: "0.2.10", repository: "mbianchidev/sendbox",
+  archiveSha256: "4f5fcd4080a54e4c74cf9878c14147604bb4a2d2c7c06cb9a63ad3f4844d8260",
+  hostSha256: "9495d91f6341e338f8f3bb3d0e82dacb00837e408eb92d6b514cdfa1b76897e2",
   keySha256: "998a6a606edb6afa7f8db6ea64949e39acfec30f70bbfdfc37c47391e5b85a88",
-  manifestSha256: "93f18eabfc25630bb897d96d0dd896e0c865f6f03abacc957e258167fe20eb19",
-  trustRootId: "external-release-root", minimumReleaseSequence: 12,
+  manifestSha256: "a64f4c4f718351e8bc1c0e1d431a287ca12996c484c0aafabf4c0c1cc69da8dc",
+  trustRootId: "external-release-root", minimumReleaseSequence: 15,
 } satisfies Omit<SandboxVendor, "installer">;
 export const sandboxDistributionCacheKey = (payloadDigest: string, vendor: Omit<SandboxVendor, "installer">): string =>
   createHash("sha256").update(JSON.stringify({ protocol: PROTOCOL_VERSION, payloadDigest, vendor })).digest("hex");

@@ -9,7 +9,7 @@ import { performance } from "node:perf_hooks";
 import { parseArgs, promisify } from "node:util";
 import { build } from "esbuild";
 import {
-  distributionConfiguration, inspectSandboxRelease, readSandboxDistribution, sandboxFileHash, SENDBOX_027,
+  distributionConfiguration, inspectSandboxRelease, readSandboxDistribution, sandboxFileHash, sandboxInstallationRoot, PINNED_SENDBOX,
 } from "../apps/service/src/sandbox-distribution.ts";
 import { sandboxContainerInventory } from "../apps/service/src/apple-container.ts";
 import { sandboxHostEnvironment, verifySandboxArtifacts } from "../apps/service/src/sandbox-runtime.ts";
@@ -30,6 +30,8 @@ const { values } = parseArgs({ options: {
 if (!values.distribution || !values.workload || !values.archive) {
   throw new Error("Use Node --import tsx scripts/qualify-sandbox.mjs --distribution DIRECTORY --workload IMAGE.json --archive PINNED.tar.gz. This never installs, authorizes macOS dialogs or uses personal inference.");
 }
+const RELEASE_SOURCE = { repository: "sendbox-dev/sendbox", commit: "754b3bd443b033036d5b5974b08024af4914af54" };
+const installationRoot = resolve(values["installation-root"] ?? sandboxInstallationRoot(PINNED_SENDBOX.version));
 await mkdir(".native/qualification", { recursive: true, mode: 0o700 });
 const directory = await realpath(await mkdtemp(".native/qualification/current-sendbox-")), started = performance.now();
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex"), env = sandboxHostEnvironment();
@@ -65,7 +67,7 @@ const gate = async (name, dependencies, action) => {
     report.gates[name] = { status: error.code === "ENOENT" || error.code === "sandbox_host" ? "SKIP" : "FAIL",
       diagnostic: error.message, code: error.code ?? null, ms: performance.now() - began };
     if (report.gates[name].status === "SKIP") report.gates[name].action = name === "installedRuntime" ?
-      "On Apple-silicon macOS, enable the exact bundled SendBox 0.2.7 setup and personally approve its side-by-side OS installation if needed; start Apple Containerization, then rerun this qualification. No approval or fallback was attempted." :
+      "On Apple-silicon macOS, enable the exact bundled SendBox setup and personally approve its side-by-side OS installation if needed; start Apple Containerization, then rerun this qualification. No approval or fallback was attempted." :
       "Supply the actual current distribution, workload and pinned public archive produced by npm run prepare:sandbox, then rerun explicitly.";
     console.error(`${name}: ${report.gates[name].status}: ${error.message}`);
   }
@@ -96,7 +98,7 @@ function activeMeta(evidence, expectedDomains, launchedAt) {
   assert.equal(meta.source, "https://api.github.com/meta"); assert.equal(meta.api_version, "2022-11-28");
   assert.equal(meta.state, "fresh"); assert.equal(meta.grants_active, true); assert.equal(meta.revision, 1);
   assert.equal(meta.last_error, null); assert.equal(meta.refresh_interval_seconds, 3600); assert.equal(meta.max_staleness_seconds, 86400);
-  // SendBox 0.2.7 seeds guests from one host cache that reuses a response for up to its refresh interval.
+  // SendBox seeds guests from one host cache that reuses a response for up to its refresh interval.
   assert.ok(meta.last_success_unix_seconds >= Math.floor(launchedAt / 1000) - meta.refresh_interval_seconds - 2);
   assert.ok(meta.last_success_unix_seconds <= Math.ceil(Date.now() / 1000) + 2);
   assert.equal(meta.expires_unix_seconds, meta.last_success_unix_seconds + 86400);
@@ -110,7 +112,7 @@ await gate("artifacts", [], async () => {
   const verified = await readSandboxDistribution(await realpath(resolve(values.distribution)), AbortSignal.timeout(60_000));
   distribution = verified.distribution;
   const { installer: _installer, ...vendor } = distribution.vendor;
-  assert.deepEqual(vendor, SENDBOX_027, "Current qualification cannot silently use a historical release.");
+  assert.deepEqual(vendor, PINNED_SENDBOX, "Current qualification cannot silently use a historical release.");
   workload = JSON.parse(await readFile(values.workload, "utf8"));
   assert.equal(workload.status, "PASS"); assert.equal(workload.payload.protocol, PROTOCOL_VERSION);
   assert.equal(workload.payload.schemaVersion, 1);
@@ -135,24 +137,24 @@ await gate("artifacts", [], async () => {
   assert.deepEqual(runtimeIndex.manifests.map((value) => value.digest).sort(), [workload.digest, APPLE_INIT.indexDigest].sort(),
     "Native qualification requires both exact runtime images in the actual reviewed archive.");
   assert.equal(await sandboxFileHash(resolve(values.archive), "sha256"), vendor.archiveSha256);
-  // v0.2.7 was attested before SendBox moved to sendbox-dev/sendbox; GitHub indexes it under the original owner only (D81).
-  const attestation = JSON.parse(run("gh", ["attestation", "verify", resolve(values.archive), "--owner", vendor.repository.split("/")[0],
-    "--signer-workflow", `${vendor.repository}/.github/workflows/release.yaml`, "--source-ref", "refs/tags/v0.2.7",
-    "--source-digest", "00ae8b851c6a29a4974332e691ff793ce2be88ca", "--deny-self-hosted-runners", "--format", "json"], 120_000));
+  // Releases since v0.2.8 are signed in sendbox-dev/sendbox; the pinned vendor identity keeps the original name (D80, D133).
+  const attestation = JSON.parse(run("gh", ["attestation", "verify", resolve(values.archive), "--repo", RELEASE_SOURCE.repository,
+    "--signer-workflow", `${RELEASE_SOURCE.repository}/.github/workflows/release.yaml`, "--source-ref", `refs/tags/v${vendor.version}`,
+    "--source-digest", RELEASE_SOURCE.commit, "--deny-self-hosted-runners", "--format", "json"], 120_000));
   await write("release-attestation.json", attestation);
-  configuration = distributionConfiguration(distribution, resolve(values["installation-root"] ?? "/opt/moguri/sendbox/0.2.7"));
+  configuration = distributionConfiguration(distribution, installationRoot);
   return { distributionDigest: verified.digest, vendor, image: workload.image, payload: workload.payload,
     ociArchive: distribution.worker.archive, installer: distribution.vendor.installer, appleInit: APPLE_INIT,
-    attestationSource: "00ae8b851c6a29a4974332e691ff793ce2be88ca", attestationSha256: hash(JSON.stringify(attestation)) };
+    attestationSource: RELEASE_SOURCE.commit, attestationSha256: hash(JSON.stringify(attestation)) };
 });
 await gate("installedRuntime", ["artifacts"], async () => {
   if (process.platform !== "darwin" || process.arch !== "arm64") {
     const error = new Error("Physical qualification requires Apple-silicon macOS with Apple Containerization; no generated substitute.");
     error.code = "sandbox_host"; throw error;
   }
-  const vendor = await inspectSandboxRelease(resolve(values["installation-root"] ?? "/opt/moguri/sendbox/0.2.7"),
-    "0.2.7", SENDBOX_027.keySha256, SENDBOX_027.archiveSha256, AbortSignal.timeout(20_000));
-  assert.deepEqual(vendor, SENDBOX_027);
+  const vendor = await inspectSandboxRelease(installationRoot,
+    PINNED_SENDBOX.version, PINNED_SENDBOX.keySha256, PINNED_SENDBOX.archiveSha256, AbortSignal.timeout(20_000));
+  assert.deepEqual(vendor, PINNED_SENDBOX);
   await verifySandboxArtifacts(configuration, directory, AbortSignal.timeout(20_000));
   const manifest = JSON.parse(JSON.parse(await readFile(join(configuration.bundlePath, "manifest.json"), "utf8")).payload);
   return { macOS: run("/usr/bin/sw_vers", ["-productVersion"]).trim(), macOSBuild: run("/usr/bin/sw_vers", ["-buildVersion"]).trim(),

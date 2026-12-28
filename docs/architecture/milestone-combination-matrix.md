@@ -82,7 +82,7 @@ earlier image receipt contributes to this result.
 | Runtime cut | `d4dd58e` built the worker image. `3f03716` changes documentation; `e67faf5` only isolates `tests/native-fixture-receipts.test.ts` from the real distribution environment. Runtime, worker and native harness bytes are identical from `d4dd58e` through `18e3f78`. |
 | Worker image | `docker.io/library/moguri-worker@sha256:130647503e9ad37b84ecc059447051e7ec7e44c506efbc2842f5dd987cf1d9c3`, a no-cache build (32.6 s) explicitly approved by the user. Independently verified: OCI index/manifest, all 14 layer digests, 9/9 embedded payload files and the non-root `node` entrypoint on pinned base `node@sha256:f6e55fb0…`. Worker `f86d5ad8…`, bridge `6e3246da…`, MCP worker `f10fe2ee…`, `package.json` `c0bb87b4…`. |
 | Distribution | Private distribution digest `2599dfeeb330f6cef416d81c4a8808befda9c0d2e1509ff56e751f79aba3879d`. |
-| Runtime | [SendBox 0.2.7](managed-sandbox.md#reviewed-027-distribution-2026-11-15), installed by the user at `/opt/moguri/sendbox/0.2.7` and independently verified; Apple Container 1.7.1. |
+| Runtime | [SendBox 0.2.7](managed-sandbox.md#earlier-reviewed-027-distribution-2026-11-15), installed by the user at `/opt/moguri/sendbox/0.2.7` and independently verified; Apple Container 1.7.1. |
 
 ### Results
 

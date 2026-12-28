@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { SENDBOX_027 as pinnedRelease, sandboxDistributionCacheKey, sandboxFileHash, extractSandboxRelease, inspectSandboxRelease, buildSandboxInstaller, readSandboxDistribution } from "../dist/sandbox-tools.mjs";
+import { PINNED_SENDBOX as pinnedRelease, sandboxDistributionCacheKey, sandboxFileHash, extractSandboxRelease, inspectSandboxRelease, buildSandboxInstaller, readSandboxDistribution } from "../dist/sandbox-tools.mjs";
 import { PROTOCOL_VERSION } from "../dist/sdk/index.mjs";
 import { sdkSource } from "./build-cache.mjs";
 import { readOciImage, writeOciArchive } from "./oci-archive.mjs";
@@ -19,7 +19,7 @@ const hashes = {};
 for (const path of inputs) hashes[path] = sha(await readFile(sdkSource(path)));
 const payloadDigest = sha(JSON.stringify(hashes));
 const cacheKey = sha(JSON.stringify({ version: 2, worker: sandboxDistributionCacheKey(payloadDigest, pinnedRelease), appleInit: APPLE_INIT }));
-const archiveName = `sendbox-${pinnedRelease.version}-macos-arm64.tar.gz`, archiveBytes = 17_096_987;
+const archiveName = `sendbox-${pinnedRelease.version}-macos-arm64.tar.gz`, archiveBytes = 18_065_441;
 const root = resolve(".native/sandbox-distribution"); await mkdir(root, { recursive: true, mode: 0o700 });
 const pointer = join(root, "current.json");
 

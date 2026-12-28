@@ -34,7 +34,7 @@ export { CopilotAdapter } from "../../../apps/service/src/provider.ts";
 export type { PreparedModel, ProviderAdapter } from "../../../apps/service/src/provider.ts";
 export { RemoteRuntime, remoteRootLease } from "../../../apps/service/src/remote.ts";
 export { sourceRootSync } from "../../../apps/service/src/repository-source.ts";
-export { SENDBOX_027, distributionConfiguration, readSandboxDistribution } from "../../../apps/service/src/sandbox-distribution.ts";
+export { PINNED_SENDBOX, distributionConfiguration, readSandboxDistribution } from "../../../apps/service/src/sandbox-distribution.ts";
 export type { SandboxDns } from "../../../apps/service/src/sandbox-network.ts";
 export { sandboxHostEnvironment } from "../../../apps/service/src/sandbox-runtime.ts";
 export { startService } from "../../../apps/service/src/server.ts";

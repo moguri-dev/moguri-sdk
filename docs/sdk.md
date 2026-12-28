@@ -15,9 +15,10 @@ this repository is the SDK's source of truth, extracted with history from the
 Moguri desktop repository. The `moguri` CLI commands mentioned below ship with
 the CLI in the client repositories, which drive the same SDK calls. SendBox
 moved to `sendbox-dev/sendbox`: packaging and the Sandbox updater read it there,
-and qualification verifies v0.2.7's provenance under its original owner
+and qualification verifies the pinned release's provenance there
 ([D80](architecture/decisions.md#d80-sendboxs-repository-move),
-[D81](architecture/decisions.md#d81-reading-sendbox-at-its-new-name)). Managed
+[D81](architecture/decisions.md#d81-reading-sendbox-at-its-new-name),
+[D133](architecture/decisions.md#d133-sendbox-0210)). Managed
 worktrees adopt an agent's in-worktree branch rename, and chats are named before
 the first solver call
 ([D82](architecture/decisions.md#d82-agent-branch-renames-and-naming-before-work)). Protocol
@@ -2354,17 +2355,17 @@ starts a model or silently selects a provider, Env or new runtime version.
 
 `sandbox.setup.check()` observes the fixed public SendBox release feed;
 `sandbox.setup.prepare(version)` downloads and verifies that exact eligible
-archive (0.2.7 or newer) and prepares a no-script package for a separate review.
-The app bundles 0.2.7 and a current-protocol worker OCI archive with Linux
+archive (0.2.10 or newer) and prepares a no-script package for a separate review.
+The app bundles 0.2.10 and a current-protocol worker OCI archive with Linux
 Node/native dependencies.
 Source/Node embeddings may pass `platform.sandbox.distribution` explicitly.
 An accepted retained distribution is reused only with its original digest;
 there is no app-directory scan or mutable image pull.
 Factory defaults do not rewrite an explicitly retained older version. Releases
-older than 0.2.7 are unsupported: such a saved selection still loads but is
+older than 0.2.10 are unsupported: such a saved selection still loads but is
 blocked before native execution. `sandbox.setup.status()` says so in its
 diagnostic and `sandbox.setup.review()` without a version reviews the bundled
-release, disclosing the replacement; `review("0.2.6")` is refused. Nothing
+release, disclosing the replacement; `review("0.2.7")` is refused. Nothing
 changes until that review is applied, and there is no Local fallback. A changed
 bundled vendor or any of its exact pins invalidates the producer cache even when
 the worker payload is identical; actual artifact hashes are still reverified.

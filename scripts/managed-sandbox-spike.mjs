@@ -16,7 +16,7 @@ import { captureNativeSource } from "../apps/service/src/native-staging.ts";
 import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
 import { resolveSandboxNetwork } from "../apps/service/src/sandbox-network.ts";
 import { sandboxImageIdentity } from "../apps/service/src/apple-container.ts";
-import { SENDBOX_027 as pinned } from "../apps/service/src/sandbox-distribution.ts";
+import { PINNED_SENDBOX as pinned } from "../apps/service/src/sandbox-distribution.ts";
 
 const { values } = parseArgs({ options: { workload: { type: "string" }, archive: { type: "string" }, installation: { type: "string" },
   network: { type: "boolean" }, wildcards: { type: "boolean" } } });

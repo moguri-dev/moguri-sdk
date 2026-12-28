@@ -14,7 +14,7 @@ test("native fixtures preserve the explicitly selected release and reject versio
     distribution: process.env.MOGURI_SANDBOX_DISTRIBUTION };
   const hash = "1".repeat(64);
   const candidate = {
-    version: "0.2.7", executable: "/generated/sendbox", bundle: "/generated/bundle", key: "/generated/public.key",
+    version: "0.2.10", executable: "/generated/sendbox", bundle: "/generated/bundle", key: "/generated/public.key",
     hostSha256: hash, keySha256: hash, manifestSha256: hash, trustRootId: "generated-root", minimumReleaseSequence: 12,
   };
   try {
@@ -26,7 +26,7 @@ test("native fixtures preserve the explicitly selected release and reject versio
       status: "PASS", image: `generated/worker@sha256:${hash}`,
       payload: { protocol: PROTOCOL_VERSION, files: { "dist/worker.mjs": hash, "dist/remote-bridge.mjs": hash } },
     }));
-    assert.equal((await nativeConfiguration())?.qualification?.release, "0.2.7");
+    assert.equal((await nativeConfiguration())?.qualification?.release, "0.2.10");
     await writeFile(process.env.MOGURI_NATIVE_INSTALLATION, JSON.stringify({ ...candidate, version: undefined }));
     await assert.rejects(() => nativeConfiguration(), /exact SendBox version/);
   } finally {
