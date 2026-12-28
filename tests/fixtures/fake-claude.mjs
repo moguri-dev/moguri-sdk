@@ -12,6 +12,7 @@ const log = process.env.FAKE_CLAUDE_LOG;
 // D130: a file a test may change at any time: { version, models, list: "hang" | "exit" | "error", uses: { asked: reported }, update: { code, output, hang, set } }.
 const stateFile = process.env.FAKE_CLAUDE_STATE, state = stateFile ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
 if (log && (args[0] === "update" || args.includes("--strict-mcp-config"))) appendFileSync(log, `${JSON.stringify({ claude: args[0] === "update" ? "update" : "models", pid: process.pid, safeMode: process.env.CLAUDE_CODE_SAFE_MODE ?? null })}\n`);
+const version = state.version ?? process.env.FAKE_CLAUDE_VERSION ?? "2.1.325";
 if (args[0] === "update") {
   const { code = 0, output = "", set = {}, hang = false, delayMs = 0 } = state.update ?? {};
   await new Promise((resolve) => setTimeout(resolve, hang ? 60_000 : delayMs));
@@ -45,7 +46,9 @@ if (args[0] === "agents") {
     process.stdout.write("backgrounded \u00b7 7c5dcf5d\n"); process.exit(0);
   }
 } else
-if (args[0] === "--version") { process.stdout.write(`${state.version ?? process.env.FAKE_CLAUDE_VERSION ?? "2.1.325"} (Claude Code)\n`); process.exit(0); }
+if (args[0] === "--version") { process.stdout.write(`${version} (Claude Code)\n`); process.exit(0); }
+// Claude Code before 2.1.261 does not know this flag, which the Agent SDK adds to send options over stdin.
+if (args.includes("--await-initialize") && version.localeCompare("2.1.261", "en", { numeric: true }) < 0) { process.stderr.write("error: unknown option '--await-initialize'\n"); process.exit(1); }
 if (args[0] === "auth" && args[1] === "status") {
   const signedIn = marker ? existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : { authMethod: "none" } : null;
   const method = signedIn?.authMethod ?? process.env.FAKE_CLAUDE_AUTH ?? "api_key";

@@ -354,7 +354,7 @@ many agents.
 
 Sources checked on 2026-12-26: `code.claude.com/docs/en/model-config`,
 `/workflows` and `/agent-sdk/typescript`, plus the `settings` option and
-`ultracode` key in `@anthropic-ai/claude-agent-sdk` 0.3.325.
+`ultracode` key in `@anthropic-ai/claude-agent-sdk` 0.3.325, rechecked in 0.3.358.
 
 ### Approval policy
 
@@ -418,6 +418,15 @@ produce identical events. Choose one in Settings / Model providers.
 | --- | --- |
 | `sdk` (default) | Anthropic's `@anthropic-ai/claude-agent-sdk`, as T3 Code uses. Typed, maintained by Anthropic and tracks Claude Code protocol changes. Proprietary terms; Moguri pins it as a devDependency bundled into the worker, and overrides its optional per-platform Claude binaries (about 347 MB each) with an empty stub. `spawnClaudeCodeProcess` keeps process ownership in Moguri. |
 | `stream-json` | Moguri speaks Claude Code's `--input-format stream-json` control protocol directly (`initialize`, `can_use_tool`, `hook_callback`, `interrupt`), as Anthropic's SDKs do internally. No SDK code is involved. The wire format is the SDK's internal protocol, not a public stability promise, so a Claude Code upgrade can break it before the SDK path. |
+
+Both transports pass the session tools and settings on Claude Code's command line
+(`--mcp-config`, `--settings`). The SDK can send them over stdin instead, and does
+so by default for MCP servers since 0.3.333, but a Claude Code older than 2.1.326
+(servers) or 2.1.327 (settings) then ends the session at startup. Moguri supports
+Claude Code from 2.1.0, so the worker sets `mcpServersDelivery` and
+`settingsDelivery` to `argv`. The command line can be read by other users of the
+machine, so nothing secret may go into either value: today they hold the bridge
+command, a socket path in a private folder, `ultracode` and `fallbackModel`.
 
 ## Codex Agent
 
@@ -601,8 +610,8 @@ prompt's own usage, not native-session totals.
 contacts Anthropic or reads credentials. Coverage includes stream normalization,
 policy mapping, environment curation, approval and denial, resume, stop and
 process-group cleanup, hard denials over the script exception, unapproved
-results, allowed and denied sandbox network prompts followed by archive, resume safety, transcript handoff, pasted text, missing sign-in and the
-108 migration.
+results, allowed and denied sandbox network prompts followed by archive, resume safety, transcript handoff, pasted text, missing sign-in, the oldest supported
+Claude Code on the SDK transport and the 108 migration.
 
 `tests/claude-models.test.ts` and `tests/claude-model-list.test.ts` cover the model
 list, pinned versions and updates with a generated `claude` whose list, version
