@@ -3,7 +3,7 @@ import type { PhoneGatewayOptions } from "../apps/service/src/phone-gateway.ts";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+import { generatedCopilotModel } from "./fixtures/generated-model.ts";
 import type { PreparedModel, ProviderAdapter } from "../apps/service/src/provider.ts";
 import { startService } from "../apps/service/src/server.ts";
 import type { EventStore } from "../apps/service/src/store.ts";
@@ -90,7 +90,7 @@ export interface GeneratedProviderOptions {
   mcpCall?: { serverId: string; tool: string; arguments: Record<string, unknown>; schemaDigest: string };
 }
 export async function fixtureProvider(options: GeneratedProviderOptions = {}) {
-  const base = githubCopilotProvider().getModels().find((model) => model.api === "openai-completions")!;
+  const base = generatedCopilotModel;
   const apiModelId = options.modelId ?? base.id;
   const requests: Record<string, unknown>[] = [];
   const held = new Set<ServerResponse>();

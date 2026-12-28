@@ -1,4 +1,4 @@
-import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+import { generatedCopilotModel } from "./generated-model.ts";
 import { startService } from "../../apps/service/src/server.ts";
 import type { ProviderAdapter } from "../../apps/service/src/provider.ts";
 import { isRecord, ThinkingEffortSchema, type StoredEvent } from "../../packages/protocol/src/index.ts";
@@ -30,8 +30,8 @@ process.once("message", (raw: unknown) => {
     if (raw.homeRoot !== undefined && typeof raw.homeRoot !== "string") throw new Error("Invalid generated Home directory.");
     const home = raw.homeRoot ?? join(dirname(raw.stateDir), "home");
     await mkdir(home, { recursive: true, mode: 0o700 });
-    const base = githubCopilotProvider().getModels().find((model) => model.id === raw.modelId);
-    if (!base) throw new Error("Generated provider model is absent.");
+    const base = generatedCopilotModel;
+    if (raw.modelId !== base.id) throw new Error("Generated provider model is absent.");
     const metadata = raw.modelInfo === undefined ? undefined : Value.Parse(generatedModelSchema, raw.modelInfo);
     if (metadata && metadata.id !== raw.modelId) throw new Error("Generated recovery metadata lost its exact model.");
     if (raw.intakeAt !== undefined && (typeof raw.intakeAt !== "string" || !Number.isFinite(Date.parse(raw.intakeAt)))) throw new Error("Invalid generated recovery clock.");
