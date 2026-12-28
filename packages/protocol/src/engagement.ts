@@ -41,6 +41,8 @@ export const AttentionReasonSchema = Type.Union([
   Type.Literal("automation"),
   /** Protocol 139: GitHub reported a session's pull request as mergeable with clean checks. `pullRequest` names it at that exact head. */
   Type.Literal("pr-ready"),
+  /** Protocol 147 (D132): the review agent finished, failed or was interrupted. messageId is the run ID; sessionId is null for a pull request without a chat. */
+  Type.Literal("review-run"),
 ]);
 const AttentionAutomationStatusSchema = Type.Union([Type.Literal("running"), Type.Literal("completed"), Type.Literal("failed"), Type.Literal("stopped"),
   Type.Literal("partial"), Type.Literal("skipped"), Type.Literal("blocked")]);
@@ -56,6 +58,14 @@ export const AttentionPullRequestSchema = object({
   number: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), headSha: Type.String({ pattern: "^[a-f0-9]{40}(?:[a-f0-9]{24})?$" }),
 });
 export type AttentionPullRequest = Static<typeof AttentionPullRequestSchema>;
+/** The outcome a `review-run` entry reports, copied from the run so the entry outlives the run's snapshot window. */
+export const AttentionReviewSchema = object({
+  runId: id, status: Type.Union([Type.Literal("finished"), Type.Literal("failed"), Type.Literal("interrupted")]),
+  /** Null for a review of a chat's own local change. */
+  pullRequest: Type.Union([object({ repository: Type.String({ minLength: 3, maxLength: 200 }), number: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }), Type.Null()]),
+  notes: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+});
+export type AttentionReview = Static<typeof AttentionReviewSchema>;
 export interface Attention {
   id: string; sessionId: string | null; projectId: string | null; kind: "question" | "bell" | "done";
   reason: Static<typeof AttentionReasonSchema>; source: "state" | "heuristic";
@@ -64,6 +74,7 @@ export interface Attention {
   myWork?: { refreshId: string; revision: number; fingerprint: string };
   automation?: AttentionAutomation;
   pullRequest?: AttentionPullRequest;
+  review?: AttentionReview;
   /** Protocol 139: hidden from the Inbox until this time, or until the user brings it back when null. It returns unread. */
   snooze?: { until: string | null };
   deleted?: boolean;
@@ -113,6 +124,7 @@ export function attentionTriage(entry: Attention, snapshot: Pick<Snapshot, "gith
       return work?.categories.includes("failed-ci") ? "failure" : "review";
     }
     case "automation": return ["failed", "partial", "blocked"].includes(entry.automation?.status ?? "") ? "failure" : "update";
+    case "review-run": return entry.review?.status !== "finished" ? "failure" : entry.review.notes ? "review" : "update";
     case "completed": case "tool-suggestion": return "update";
   }
 }
@@ -123,7 +135,7 @@ export const compareAttentionTriage = (snapshot: Pick<Snapshot, "githubOperation
 export const attentionTypeLabels = {
   question: "Questions", failed: "Errors", "script-review": "Script reviews", approval: "Tool approvals",
   completed: "Completed work", ci: "PR checks", "my-work": "GitHub work", "tool-suggestion": "Tool suggestions", automation: "Automation runs",
-  "pr-ready": "PRs ready to merge",
+  "pr-ready": "PRs ready to merge", "review-run": "Code reviews",
 } satisfies Record<Attention["reason"], string>;
 /** What an automation Inbox entry reports. Reading it acknowledges the notification only; it never answers or approves anything. */
 export function automationAttentionText(marker: Pick<AttentionAutomation, "name" | "status">): string {
@@ -138,6 +150,13 @@ export function automationAttentionText(marker: Pick<AttentionAutomation, "name"
     case "skipped": return `Automation ${name} skipped a scheduled time because its previous run was still active. Nothing ran.`;
   }
 }
+/** What a review Inbox entry reports. Reading it sends no note and writes nothing to GitHub. */
+export function reviewAttentionText(marker: Pick<AttentionReview, "status" | "pullRequest" | "notes">): string {
+  const subject = marker.pullRequest ? `${marker.pullRequest.repository}#${marker.pullRequest.number}` : "this chat's change";
+  if (marker.status === "failed") return `The review of ${subject} failed.`;
+  if (marker.status === "interrupted") return `The review of ${subject} was interrupted before it finished.`;
+  return `The review of ${subject} finished ${marker.notes ? `with ${marker.notes} ${marker.notes === 1 ? "note" : "notes"}` : "without notes"}.`;
+}
 export const AttentionFiltersSchema = object({
   query: Type.Optional(Type.String({ maxLength: 200 })),
   type: Type.Optional(Type.Union([Type.Literal("all"), AttentionReasonSchema])),
@@ -146,7 +165,7 @@ export const AttentionFiltersSchema = object({
     Type.Literal("snoozed")])),
 });
 export type AttentionFilters = Static<typeof AttentionFiltersSchema>;
-type AttentionSources = Pick<Snapshot, "profileId" | "attention" | "sessions" | "questions" | "scriptReviews" | "githubOperations" | "myWorkRefreshes" | "automationRuns">;
+type AttentionSources = Pick<Snapshot, "profileId" | "attention" | "sessions" | "questions" | "scriptReviews" | "githubOperations" | "myWorkRefreshes" | "automationRuns" | "reviewRuns">;
 export function attentionDescription(entry: Attention, snapshot: AttentionSources): string {
   const session = snapshot.sessions.find((session) => session.id === entry.sessionId);
   if (entry.reason === "automation") {
@@ -178,6 +197,11 @@ export function attentionDescription(entry: Attention, snapshot: AttentionSource
   if (entry.reason === "my-work") {
     const work = snapshot.myWorkRefreshes.find((refresh) => refresh.id === entry.myWork?.refreshId)?.attention.find((value) => value.itemId === entry.messageId);
     return work ? `${work.repository}#${work.number} / ${work.categories.join(", ")} / original head ${work.headSha.slice(0, 12)}` : "Original GitHub observation unavailable.";
+  }
+  if (entry.reason === "review-run") {
+    if (!entry.review) return "Original review unavailable.";
+    const run = snapshot.reviewRuns?.find((run) => run.id === entry.review!.runId);
+    return [reviewAttentionText(entry.review), run?.error ?? run?.result?.summary].filter(Boolean).join(" ");
   }
   if (entry.reason === "pr-ready") return entry.pullRequest ? `${entry.pullRequest.repo}#${entry.pullRequest.number} is ready to merge / head ${entry.pullRequest.headSha.slice(0, 12)}` :
     "Original pull request unavailable.";

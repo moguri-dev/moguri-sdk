@@ -3416,7 +3416,9 @@ Protocol 139 (D122) adds triage:
 Only pending entries can be snoozed or marked unread; a settled one fails with
 `attention_settled`. The `pr-ready` reason reports a session's pull request once
 GitHub calls it mergeable with clean checks, one entry per head commit, in
-`Attention.pullRequest`. It approves and merges nothing. `possible-question`
+`Attention.pullRequest`. It approves and merges nothing. The `review-run` reason
+(protocol 147, D132) reports an ended review in `Attention.review`, and
+`reviewAttentionText` words it. `possible-question`
 comes from the reply's wording and is never a recorded question.
 Slash commands: `/inbox read|unread|unsnooze|delete ID` and
 `/inbox snooze ID 1h|6h|20h|next-week|indefinitely|ISO_TIME`.
