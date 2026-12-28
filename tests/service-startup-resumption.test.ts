@@ -7,7 +7,7 @@ import {
   ensureConnection, reviewServiceStartup, ServiceStartupUnconfirmed, stopMoguriService, waitForStartupService,
 } from "../packages/sdk/src/node.ts";
 import { readPrivateConnection, ServiceHealthTimeout } from "../packages/client/src/node.ts";
-import { readServiceLock } from "../packages/client/src/service-files.ts";
+import { readServiceLock, serviceFileInTransition } from "../packages/client/src/service-files.ts";
 import { MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { setupFixture } from "./fixture.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -121,7 +121,11 @@ test("cancelling discovery does not stop or replace the original initializing ow
     const deadline = performance.now() + ciTime(5000);
     let claimed = false;
     while (performance.now() < deadline) {
-      const lock = await readServiceLock(join(stateDir, "service.lock"));
+      // The starting service creates its lock and then writes its PID there; a read in between is repeated, as discovery does.
+      const lock = await readServiceLock(join(stateDir, "service.lock")).catch((error: unknown) => {
+        if (serviceFileInTransition(error)) return null;
+        throw error;
+      });
       if (lock?.pid) { claimed = true; break; }
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
