@@ -1,4 +1,5 @@
 import type { Model } from "@earendil-works/pi-ai";
+import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 
 /**
  * The model behind generated Copilot fixtures. It is written out here because picking one from pi-ai's catalogue ties the
@@ -10,3 +11,6 @@ export const generatedCopilotModel: Model<"openai-completions"> = {
   cost: { input: 1.5, output: 9, cacheRead: 0.15, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 64000,
   compat: { supportsStrictMode: true, supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false },
 };
+
+/** An ID from pi-ai's current Copilot catalogue, for tests of code that recognizes only catalogue models. */
+export const catalogueModelId = githubCopilotProvider().getModels()[0]!.id;
