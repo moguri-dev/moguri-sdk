@@ -41,7 +41,7 @@ relicensing it.
 | Component | License | Use |
 | --- | --- | --- |
 | Node.js | MIT plus included third-party notices | Pinned 26.x service, worker and CLI runtime; built-in SQLite |
-| `@earendil-works/pi-ai` | MIT | GitHub Copilot, OpenRouter, Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI, Mistral, Groq and DeepSeek authentication, catalogues and model transport |
+| `@earendil-works/pi-ai` 1.11.0 | MIT | GitHub Copilot, OpenRouter, Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI, Mistral, Groq and DeepSeek authentication, catalogues and model transport |
 | `@google/genai`, `@aws-sdk/client-bedrock-runtime` | Apache-2.0 | Gemini API, Vertex AI and Amazon Bedrock streaming; pi-ai dependencies installed with the SDK and loaded on first use, not bundled |
 | `@moguri-dev/decision` 0.1.0 | MIT | Moguri's own decision package: Kupo model classes, routing policy, router contract, decision calls and slow local model warnings; bundled into the worker image's files, and carried in the SDK package with its `typebox` dependency (`bundleDependencies`), so installing the SDK needs no GitHub Packages token |
 | OpenTUI core and React renderer | MIT | Native terminal rendering |
