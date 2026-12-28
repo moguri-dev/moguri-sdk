@@ -320,6 +320,15 @@ The commands are in "Phone command scope". A phone never sets `review.model`,
 never posts a note to GitHub, and a review it starts is counted against the
 session's budget like one started on the computer.
 
+Protocol 146 (D131) allows the same on a pull request of a project with no chat:
+`review.notes`, `review.run.preview` and the new read `review.diff` with
+`projectId` and `pullRequest`, and `review.run.start`, `review.note.resolve` and
+`review.notes.send` with the fields listed in
+[review-agent.md](review-agent.md#reviews-of-a-pull-request-without-a-chat-protocol-146).
+The service resolves the number in the project's own repository; a phone cannot
+name another one. `review.note.remove` is refused. Such a review counts against
+the profile's and the global budget.
+
 ## Notifications (protocols 132 and 134, D99 and D109)
 
 Off by default, switched on with

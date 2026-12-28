@@ -19,9 +19,10 @@ export const PHONE_PANE_QUERY_TYPES = [
 export const PHONE_SESSION_QUERY_TYPES = ["attachment.staged", "routing.options", "routing.modes"] as const;
 /**
  * Protocol 142 (D126). One session's review notes and runs, the diff they are anchored on, and what a review would send and cost.
+ * Protocol 146 (D131): the same for a pull request of one project's own repository, with `review.diff` as its diff.
  * None needs the `terminals` switch.
  */
-export const PHONE_REVIEW_QUERY_TYPES = ["review.notes", "session.review_diff", "review.run.preview"] as const;
+export const PHONE_REVIEW_QUERY_TYPES = ["review.notes", "session.review_diff", "review.run.preview", "review.diff"] as const;
 export const PHONE_QUERY_TYPES = [...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES, ...PHONE_SESSION_QUERY_TYPES, ...PHONE_REVIEW_QUERY_TYPES, ...PHONE_EXTERNAL_QUERY_TYPES] as const;
 export type PhonePaneQueryType = (typeof PHONE_PANE_QUERY_TYPES)[number];
 /** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */

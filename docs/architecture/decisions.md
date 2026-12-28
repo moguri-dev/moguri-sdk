@@ -4615,3 +4615,32 @@ Until now Claude Agent offered four fixed aliases without a version.
   that holds an exact version or `autoUpdate` cannot be relabelled as older.
 - **Rejected.** Keeping a version table in Moguri: it would be wrong whenever
   Claude Code or the account changes.
+
+## D131. The review agent on a pull request without a chat
+
+**Decision, 2026-12-27.** Protocol 146
+([contract](review-agent.md#reviews-of-a-pull-request-without-a-chat-protocol-146)).
+D126 reviewed only what belongs to a chat.
+
+- **Owner.** A run or note belongs to a chat or to a pull request of a project
+  (`sessionId: null`, `projectId`, a pull request target), never both. The same
+  commands, events and collections carry both.
+- **One path.** The same gathering, `buildReviewRequest`, digest confirmation,
+  accounting, stop and recovery. No chat's data is a source, also when a chat is
+  linked to the pull request.
+- **Untrusted author.** The pull request's own text is not sent; it only names
+  the issues it closes, of the same owner. The repository's rules come from the
+  base branch.
+- **Head.** A start names the previewed head and is refused when it moved.
+  Notes of another head are outdated, not moved to new lines.
+- **Sending.** Only to a chat that owns the branch or is linked, through the
+  normal queue. Otherwise the answer gives the reason.
+- **Budget.** The profile's and the global cap. No chat pays for it.
+- **GitHub.** Reads only.
+- **Phone.** Read, start, stop, resolve and send, as for a chat. Removing a note
+  stays on the computer.
+- **Stored data.** The `pull_request_reviews_schema` marker. A store that holds
+  a review event without a session cannot be relabelled as older. Clients need a
+  release on protocol 146.
+- **Rejected.** A hidden chat per review: it would put a session, its settings
+  and its transcript next to an input that must hold none of them.

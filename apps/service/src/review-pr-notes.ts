@@ -29,9 +29,14 @@ export class ReviewPullRequest {
   /** A reader of one repository under the session's project scope and the project's own GitHub account. */
   async repository(session: Session, repository: string, signal: AbortSignal): Promise<{ read: ReviewPullRequestReader }> {
     if (!session.projectId || session.controls.env !== "Local") throw new MoguriError("review_env", "GitHub is read from a Local project session. Nothing was read.", 409);
-    const scope: GithubScope = { env: "Local", projectId: session.projectId, sessionId: session.id };
+    return this.reader({ env: "Local", projectId: session.projectId, sessionId: session.id }, repository, signal);
+  }
+  /** A reader of `named`, or of the project's own repository. */
+  private async reader(scope: GithubScope, named: string | null, signal: AbortSignal): Promise<{ read: ReviewPullRequestReader; repository: string }> {
     const project = await this.host.github({ type: "github.project", scope }, signal);
     if (project.type !== "github.project") throw new MoguriError("github_response", "GitHub's project read changed type. Nothing was adopted.", 502);
+    const repository = named ?? project.repository;
+    if (!repository) throw new MoguriError("github_repository", "This project has no GitHub repository. Nothing was read.", 409);
     const read: ReviewPullRequestReader = async (input, pages = MAX_PAGES) => {
       const items: GithubItem[] = [];
       for (let page = 1; page <= pages; page++) {
@@ -42,7 +47,20 @@ export class ReviewPullRequest {
       }
       throw new MoguriError("github_limit", "This pull request has more entries than a review reads. Nothing was shown as complete.", 409);
     };
-    return { read };
+    return { read, repository };
+  }
+  /** Any pull request of a project's own repository as GitHub shows it now, whatever chats it has. */
+  async ofProject(projectId: string, number: number, signal: AbortSignal): Promise<ProjectPullRequest> {
+    const scope: GithubScope = { env: "Local", projectId }, { read, repository } = await this.reader(scope, null, signal);
+    let pull: GithubItem | undefined;
+    try { pull = (await read({ resource: "pull", number }, 1))[0]; }
+    catch (error) {
+      if (!(error instanceof MoguriError) || error.code !== "github_http_404") throw error;
+      throw new MoguriError("review_pr_missing", `${repository} has no pull request #${number}, or your GitHub account cannot see it. Nothing was read.`, 404);
+    }
+    if (!pull?.headSha || pull.number !== number) throw new MoguriError("github_head", "GitHub did not return this pull request's head. Nothing was adopted.", 409);
+    return { target: { kind: "pull-request", repository, number, headSha: pull.headSha }, pull, read,
+      reader: async (other) => other.toLowerCase() === repository.toLowerCase() ? read : (await this.reader(scope, other, signal)).read };
   }
   /** The session's linked pull request at its current head. */
   async target(session: Session, signal: AbortSignal): Promise<{ target: Extract<ReviewTarget, { kind: "pull-request" }>; pull: GithubItem; read: ReviewPullRequestReader }> {
@@ -54,6 +72,10 @@ export class ReviewPullRequest {
     return { target: { kind: "pull-request", repository, number, headSha: pull.headSha }, pull, read };
   }
 }
+export interface ProjectPullRequest {
+  target: Extract<ReviewTarget, { kind: "pull-request" }>; pull: GithubItem; read: ReviewPullRequestReader;
+  reader(repository: string): Promise<ReviewPullRequestReader>;
+}
 export type ReviewPullRequestReader = (input: Browse, pages?: number) => Promise<GithubItem[]>;
 
 /** Review notes built from the linked pull request: one per failed check, one per unresolved review thread. */
@@ -62,7 +84,7 @@ export class ReviewPrNotes {
 
   async build(session: Session, source: "checks" | "threads", finish: WorkspaceFinish, signal: AbortSignal): Promise<CommandResult> {
     const { target, read } = await this.pullRequest.target(session, signal);
-    const existing = this.notes.notes(session.id), events: EventInput[] = [], added: ReviewNote[] = [];
+    const existing = this.notes.notes(session), events: EventInput[] = [], added: ReviewNote[] = [];
     const add = (input: Pick<ReviewNote, "path" | "line" | "endLine" | "anchor" | "body" | "author" | "githubCommentId">, outdated = false) => {
       const note = this.notes.create(session, { ...input, target, side: "new", requirement: null, severity: null }, added.length);
       added.push(note); events.push(this.notes.event(session, "review.note_added", { note }));

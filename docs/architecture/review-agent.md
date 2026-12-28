@@ -3,8 +3,10 @@
 **Status: phases 1 to 3 are built in the SDK and service on protocol 142
 ([D126](decisions.md#d126-review-notes-and-the-independent-review-agent)):
 notes, pull request builders, the review agent, the phone scope, the SDK
-methods and `/review-notes`. The desktop, TUI and phone screens and phase 4
-are not built.** Tracks
+methods and `/review-notes`. Protocol 146
+([D131](decisions.md#d131-the-review-agent-on-a-pull-request-without-a-chat))
+adds reviews of a pull request that has no chat. The desktop, TUI and phone
+screens and phase 4 are not built.** Tracks
 [moguri-dev/moguri#127](https://github.com/moguri-dev/moguri/issues/127).
 "As built" at the end lists where the code differs from this design.
 
@@ -336,3 +338,77 @@ Where the code differs from the text above, the code is what clients get:
 - **`review.note.post` is not built.**
 - **A run started with no work item** makes no requirement notes, whatever the
   reviewer answers.
+
+## Reviews of a pull request without a chat (protocol 146)
+
+[D131](decisions.md#d131-the-review-agent-on-a-pull-request-without-a-chat).
+The same reviewer, limits, preview, cost confirmation, stop and restart rules,
+on any open pull request of a project's own GitHub repository. The code is
+`apps/service/src/review-pull-requests.ts` on top of `review-runs.ts`; there is
+one gathering path and one `buildReviewRequest`.
+
+### Commands and reads
+
+The review commands take a second shape: `projectId` and `pullRequest` (the
+number) in place of `sessionId`.
+
+| Command or read | Fields besides `projectId`, `pullRequest` |
+|---|---|
+| `review.notes` | none. Answers `{ notes, runs, pullRequest }` |
+| `review.diff` | `paths?`. The diff the notes are anchored on, with every file's size |
+| `review.run.preview` | `paths?` |
+| `review.run.start` | `expectedHeadSha`, `expectedDigest`, `confirmCost: true`, `paths?` |
+| `review.run.stop` | `runId` only, as for a chat |
+| `review.note.resolve` | `noteId`, `resolved?` |
+| `review.note.remove` | `noteId` |
+| `review.notes.send` | `sessionId` (the chat to send to), `noteIds`, `delivery`, `expectedRevision` (that chat's queue revision) |
+
+### What the reviewer gets
+
+- **Change and files:** the pull request's files at its exact head SHA. At most
+  the 100 largest changes are read in full; the 256 KiB bound applies after that.
+  A file over 96 KiB is not read (the existing GitHub read bound). Every file
+  left out, also one the user did not pick with `paths`, is in
+  `truncation.omittedFiles`. A changed file for which GitHub
+  shows no text diff (binary, too large or only renamed) is in
+  `truncation.unseenFiles`, and the reviewer is told that its change is missing.
+- **Work item:** the project's board cards whose pull request is this one, and
+  the issues its title or description closes with a GitHub keyword (`Fixes
+  #12`, `closes owner/name#12`, or an issue URL). At most five, joined into one
+  work item. An issue of another owner, a pull request number, or an issue that
+  cannot be seen is not read and is named in `skippedWorkItems`. An issue linked
+  only in GitHub's sidebar is not detected.
+- **Rules:** `AGENTS.md` and `CONTRIBUTING.md` from the base branch, so a pull
+  request cannot rewrite the rules it is reviewed against.
+- **Not sent:** the pull request's title, description and comments, and
+  everything of a chat, also when one is linked to the pull request. The
+  description is only searched for closing keywords.
+
+### Results
+
+- Notes and runs have `sessionId: null` and `projectId`, and their target names
+  the repository, number and head. They are removed with the project, not with a
+  chat. A chat's own review of the same pull request stays in that chat.
+- `review.notes` reads the current head. Open notes made on another head become
+  `outdated`, and `open` again if that exact head returns. Sent and resolved
+  notes keep their state; `reviewOutdated(note, headSha)` compares any note or
+  run with the head.
+- `pullRequest` in the answer has `state` (`open`, `closed`, `merged`, or
+  `unknown` with a `diagnostic` when GitHub could not be read), `fork`,
+  `headSha` and `send { sessionIds, reason }`. Notes stay readable in every
+  state.
+- `send.sessionIds` lists the project's chats whose worktree is on the pull
+  request's branch, then those linked to it. Without one, `reason` says why: a
+  fork, an archived chat, no chat on the branch, or GitHub not read.
+
+| Refusal | Meaning |
+|---|---|
+| `review_pr_missing` | No such pull request, or the account cannot see it |
+| `review_pr_closed` | Closed or merged. No model is called |
+| `review_head_moved` | New commits since the preview |
+| `review_input_changed` | The work item, rules or base changed since the preview |
+| `review_diff_limit` | Over 512 KiB of diff: pick files with `paths` |
+| `review_send_chat` | That chat may not receive the notes, with the reason |
+
+A review with no chat has no session budget. The profile's and the global limit
+apply, and its use is in their totals with role `review` and the project.
