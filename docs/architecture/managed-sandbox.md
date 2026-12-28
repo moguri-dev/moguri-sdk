@@ -395,7 +395,9 @@ node --import tsx scripts/managed-sandbox-spike.mjs \
 ## Distribution and installation
 
 The macOS app carries a compatible immutable OCI worker archive, including
-Moguri's compiled worker/bridge, Linux Node and locked native dependencies.
+Moguri's compiled worker/bridge, Linux Node and locked native dependencies. It is
+an OCI layout folder with one file per layer, so an app update downloads only
+changed layers ([D135](decisions.md#d135-updates-download-only-what-changed)).
 It also carries the pinned public SendBox 0.2.10 release and a no-script component
 installer. A bounded distribution descriptor binds protocol, actual worker
 bytes, OCI index/archive hashes, vendor archive, CLI/key/manifest and installer

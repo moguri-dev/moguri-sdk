@@ -10,7 +10,7 @@ export const UPDATE_ZIP_OPTIONS = { lazyEntries: true, strictFileNames: true, va
 /** Thrown when patching would fetch about as much as the whole archive; the caller downloads it instead. */
 export class PatchUnsuitable extends Error {}
 export interface UpdateZipEntry {
-  fileName: string; externalFileAttributes: number; uncompressedSize: number; compressedSize: number; compressionMethod: number; crc32: number;
+  fileName: string; externalFileAttributes: number; uncompressedSize: number; compressedSize: number; compressionMethod: number; crc32: number; relativeOffsetOfLocalHeader: number;
   isEncrypted(): boolean; canDecodeFileData(): boolean;
 }
 export interface UpdateZip {
@@ -22,9 +22,10 @@ export interface UpdateZip {
 export interface StageOptions {
   /**
    * The installed application. A file there with the same path, size and CRC-32 as the archive entry is copied instead of read from
-   * the archive, so only changed files are fetched. The staged tree must still match the release bundle digest.
+   * the archive, so only changed files are fetched. The staged tree must still match the release bundle digest. `plan` learns which of
+   * all archive entries will be read, before the first one is.
    */
-  reuse?: { root: string; maxFetchedEntries: number; maxFetchedBytes: number };
+  reuse?: { root: string; maxFetchedBytes: number; plan: (fetched: UpdateZipEntry[], all: UpdateZipEntry[]) => void };
   /** Tests on other platforms replace the macOS-only bundle identity check; the bundle digest check always runs. */
   verifyIdentity?: typeof verifyBundleIdentity;
   progress?: (done: { fetchedBytes: number; reusedBytes: number; totalFetchBytes: number; totalBytes: number }) => void;
@@ -48,12 +49,12 @@ async function sameInstalledFile(path: string, entry: UpdateZipEntry): Promise<b
 }
 /** Stages the bundle from an opened archive, whose bytes are trusted only through the final bundle digest. Closes the archive. */
 export async function stageUpdateZip(zip: UpdateZip, destination: string, manifest: UpdateManifest, signal: AbortSignal, options: StageOptions = {}): Promise<string> {
-  const entries: { entry: UpdateZipEntry; path: string; mode: number; kind: "file" | "directory" | "symlink"; target?: string }[] = [], names = new Set<string>();
+  const all: UpdateZipEntry[] = [], entries: { entry: UpdateZipEntry; path: string; mode: number; kind: "file" | "directory" | "symlink"; target?: string }[] = [], names = new Set<string>();
   let expanded = 0;
   try {
     if (zip.entryCount > MAX_BUNDLE_ENTRIES) throw new Error("Update archive exceeds its bounded entry count.");
     for await (const entry of zip.eachEntry()) {
-      signal.throwIfAborted();
+      signal.throwIfAborted(); all.push(entry);
       const raw = entry.fileName, path = raw.replace(/\/$/, ""), parts = path.split("/"), mode = entry.externalFileAttributes >>> 16;
       if (!path || path.length > 2048 || /[\\\u0000-\u001f]/.test(path) || posix.isAbsolute(path) || parts.some((part) => !part || part === "." || part === "..")) throw new Error("Update archive contains an invalid or traversing path.");
       const folded = path.normalize("NFC").toLowerCase();
@@ -84,16 +85,15 @@ export async function stageUpdateZip(zip: UpdateZip, destination: string, manife
       for (let count = 1; count < parts.length; count++) if (links.has(parts.slice(0, count).join("/").toLowerCase())) throw new Error("An archive entry has a symbolic-link parent.");
     }
     const reusable = new Set<string>(), done = { fetchedBytes: 0, reusedBytes: 0, totalFetchBytes: 0, totalBytes: 0 };
-    let fetchedEntries = 0;
+    const fetched: UpdateZipEntry[] = [];
     for (const value of entries.filter((entry) => entry.kind === "file")) {
       signal.throwIfAborted();
       done.totalBytes += value.entry.uncompressedSize;
       if (options.reuse && await sameInstalledFile(join(options.reuse.root, value.path), value.entry)) reusable.add(value.path);
-      else { fetchedEntries++; done.totalFetchBytes += value.entry.compressedSize; }
+      else { fetched.push(value.entry); done.totalFetchBytes += value.entry.compressedSize; }
     }
-    if (options.reuse && (fetchedEntries > options.reuse.maxFetchedEntries || done.totalFetchBytes > options.reuse.maxFetchedBytes)) {
-      throw new PatchUnsuitable(`Patching would fetch ${fetchedEntries} files (${done.totalFetchBytes} bytes).`);
-    }
+    if (options.reuse && done.totalFetchBytes > options.reuse.maxFetchedBytes) throw new PatchUnsuitable(`Patching would fetch ${fetched.length} files (${done.totalFetchBytes} bytes).`);
+    options.reuse?.plan(fetched, all);
     options.progress?.({ ...done });
     await mkdir(destination, { mode: 0o700 });
     const root = join(destination, "Moguri.app"); await mkdir(root, { mode: 0o755 });

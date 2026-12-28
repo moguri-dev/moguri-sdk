@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -69,5 +69,26 @@ test("a large changed file reports progress while it downloads", appUpdate, asyn
     await stageUpdatePatch(range, join(directory, "empty"), join(directory, "staged"), manifest, new AbortController().signal, (done) => seen.push(done.fetchedBytes / done.totalFetchBytes), identity);
     assert.ok(seen.some((share) => share > 0.3 && share < 0.7), "the middle of the large file is reported");
     assert.deepEqual(seen, [...seen].sort((a, b) => a - b)); assert.equal(seen.at(-1), 1);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("many small changed files are fetched in a few grouped requests", appUpdate, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "moguri-generated-many-"));
+  try {
+    const release = await generatedApplication(join(directory, "release"), "0.31.0-alpha.2"), folder = "Contents/Resources/app/generated";
+    await mkdir(join(release.root, folder));
+    // Every tenth file is unchanged, and unchanged data that is too large to fetch along splits the rest in two.
+    const small = Array.from({ length: 1000 }, (_, index) => ({ name: `${folder}/${String(index).padStart(4, "0")}.js`, bytes: randomBytes(64) }));
+    const large = { name: `${folder}/0499-large.bin`, bytes: randomBytes(1024 * 1024) }, files = [...small.slice(0, 500), large, ...small.slice(500)];
+    for (const file of files) await writeFile(join(release.root, file.name), file.bytes, { mode: 0o644 });
+    const installed = join(directory, "installed", "Moguri.app"); await mkdir(join(installed, folder), { recursive: true });
+    for (const file of [large, ...small.filter((_, index) => index % 10 === 0)]) await writeFile(join(installed, file.name), file.bytes);
+    const archive = generatedZip([...release.files.map((file) => ({ ...file, name: `Moguri.app/${file.name}` })), { name: `Moguri.app/${folder}/`, text: "", mode: 0o40755 }, ...files.map((file) => ({ ...file, name: `Moguri.app/${file.name}` }))]);
+    const manifest = { ...release.manifest, archive: { ...release.manifest.archive, bytes: archive.length }, bundleSha512: await bundleTreeSha512(release.root) };
+    let requests = 0, bytes = 0;
+    const range: RangeRead = async function* (start, end) { requests++; bytes += end - start; yield archive.subarray(start, end); };
+    const root = await stageUpdatePatch(range, installed, join(directory, "staged"), manifest, new AbortController().signal, undefined, identity);
+    assert.equal(await bundleTreeSha512(root), manifest.bundleSha512);
+    assert.ok(requests <= 6, `900 changed files took ${requests} requests`);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

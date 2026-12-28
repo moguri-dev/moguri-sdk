@@ -1,6 +1,6 @@
 import { ciTime } from "./fixtures/time-scale.ts";
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { MoguriSdk, defaultSandboxManagement, type SandboxSetupOperation } from "../packages/sdk/src/index.ts";
 import { generatedSandboxDistribution } from "./fixtures/sandbox-distribution.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
-import { readSandboxDistribution, distributionConfiguration, PINNED_SENDBOX } from "../apps/service/src/sandbox-distribution.ts";
+import { readSandboxDistribution, distributionConfiguration, PINNED_SENDBOX, sandboxImageArchive } from "../apps/service/src/sandbox-distribution.ts";
 import { sandboxInstallerScript } from "../apps/service/src/sandbox-installer.ts";
 import { frameDigest } from "../apps/service/src/worker-wire.ts";
 import { macOnly } from "./fixtures/mac-only.ts";
@@ -33,7 +33,7 @@ test("the bundled distribution binds exact image/package bytes and refuses corru
   try {
     const definition = await readSandboxDistribution(generated.directory, AbortSignal.timeout(5000));
     assert.equal(definition.distribution.protocol, generated.distribution.protocol);
-    await writeFile(join(generated.directory, generated.distribution.worker.archive.path), "Generated changed image.");
+    await writeFile(join(generated.directory, generated.distribution.worker.archive.path, "index.json"), "Generated changed image.");
     await assert.rejects(() => readSandboxDistribution(generated.directory, AbortSignal.timeout(5000)), /SHA-512|size/);
   } finally { await generated.close(); }
 });
@@ -199,7 +199,7 @@ test("a public runtime update is unpacked, signature-checked and prepared for se
     const review = (await sdk.sandbox.setup.review("0.2.11")).review;
     assert.equal(review.version, "0.2.11"); assert.equal(review.configuration.qualification!.minimumReleaseSequence, PINNED_SENDBOX.minimumReleaseSequence + 1);
     assert.equal(review.configuration.image, generated.distribution.worker.image);
-    assert.equal((await stat(review.imageArchivePath)).size, generated.distribution.worker.archive.bytes);
+    assert.deepEqual(await sandboxImageArchive(review.imageArchivePath, AbortSignal.timeout(30_000)), { bytes: review.imageArchiveBytes, sha512: review.imageArchiveSha512 });
     assert.equal((await sdk.sandbox.setup.status()).setup.selectedVersion, "0.2.10");
     assert.equal(packages, 1); assert.equal(installs, 0); assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); await generated.close(); }

@@ -3377,8 +3377,9 @@ values in older state.
   release archive's index by byte range, copies every file whose path, size
   and CRC-32 match the installed one, and fetches only changed files. The
   staged tree must match the release bundle digest exactly as before. When
-  ranges are refused, more than 300 files or 60% of the archive would be
-  fetched, or anything fails, the whole archive is downloaded and verified.
+  ranges are refused, a patch would take more than 300 requests or fetch 80% of
+  the archive (D135), or anything fails, the whole archive is downloaded and
+  verified.
   The index is read in at most two requests; until it is compared,
   `patching` reports no total. Nothing limits an update's total duration: a
   request fails only after 30 seconds without data. A byte range that drops,
@@ -4699,3 +4700,30 @@ a user who installed it was then offered the next version, one restart at a time
   diagnostic. Checks the user starts are shown as they run.
 - **An interrupted download** no longer stops later automatic checks. An
   unconfirmed installation still does.
+
+## D135. Updates download only what changed
+
+**Decision, 2026-12-29, requested by the project owner.** No protocol change.
+
+Every update downloaded over 500 MB. The worker image was one 480 MB archive
+whose bytes differed in every release, although between 0.36.3 and 0.37.0 the
+system packages were identical and 19 MB of the npm layer had changed.
+
+- **Same contents, same layer.** The release build dates no file later than a
+  fixed time, and the image keeps no logs, build caches or npm's hidden lockfile,
+  which names the SDK version. `sandbox-distribution.yml` builds the image twice
+  and fails when a layer differs.
+- **No npm cache in the image.** It held a second, packed copy of every
+  dependency, about half of the npm layer.
+- **One file per layer.** The distribution carries the image as an OCI layout
+  folder, `worker.oci`, so the updater's per-file reuse covers unchanged layers.
+  The descriptor's size and SHA-512 describe the one archive those files stand
+  for; it is written to a private temporary folder, and checked again, only to
+  import the image. Distributions prepared earlier as one archive still work.
+- **Grouped requests.** Changed files at most 64 KB apart are fetched in one
+  request of up to 8 MB. The limit is 300 requests instead of 300 files, and 80%
+  of the archive instead of 60%. 0.36.3 to 0.37.0 changed 7,501 files.
+- **Limits.** A release that changes a dependency still downloads the whole npm
+  layer, and the SendBox installer (18 MB) is rebuilt in every release. An app
+  older than this change patches with its own rules, so its next update is large
+  once more.

@@ -32,6 +32,11 @@ async function run(command, args) {
   try { return await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); }); }
   finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); }
 }
+/**
+ * No file in the image is dated later than this, so layers with the same contents have the same digest in every release and app updates
+ * reuse them. Raise it with the Node base, whose own files are older.
+ */
+const sourceDateEpoch = "1795392000";
 const common = ["--no-cache", "--platform", "linux/arm64", "--progress", "plain", "--file", join(context, "Containerfile"), "--tag", tag];
 /** Apple container: the image stays in the local store under an immutable digest alias. */
 async function inspectContainerImage() {
@@ -53,7 +58,8 @@ if (!values.build) {
   console.log(JSON.stringify({ status: "PREPARED", context, tag, payload, qualification: "No build/VM/native SendBox qualification has run." }, null, 2));
 } else {
   const started = performance.now(), docker = values.builder === "docker", built = join(context, "built.oci.tar");
-  const code = docker ? await run("docker", ["buildx", "build", ...common, "--pull", "--provenance=false", "--sbom=false", "--output", `type=oci,dest=${built}`, context]) :
+  const code = docker ? await run("docker", ["buildx", "build", ...common, "--pull", "--provenance=false", "--sbom=false", "--build-arg", `SOURCE_DATE_EPOCH=${sourceDateEpoch}`,
+    "--output", `type=oci,rewrite-timestamp=true,dest=${built}`, context]) :
     await run("container", ["build", ...common, "--cpus", "2", "--memory", "2G", context]);
   if (code !== 0) {
     console.error(JSON.stringify({ status: "FAIL", stage: "No-cache Linux worker image build", builder: values.builder, context, tag, code, ms: performance.now() - started, qualification: "Sandbox/Remote-Linux remain unqualified; no fallback." }, null, 2));

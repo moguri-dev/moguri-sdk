@@ -4,10 +4,10 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { PINNED_SENDBOX as pinnedRelease, sandboxDistributionCacheKey, sandboxFileHash, extractSandboxRelease, inspectSandboxRelease, buildSandboxInstaller, readSandboxDistribution } from "../dist/sandbox-tools.mjs";
+import { PINNED_SENDBOX as pinnedRelease, sandboxDistributionCacheKey, sandboxFileHash, extractSandboxRelease, inspectSandboxRelease, buildSandboxInstaller, readSandboxDistribution, sandboxImageArchive } from "../dist/sandbox-tools.mjs";
 import { PROTOCOL_VERSION } from "../dist/sdk/index.mjs";
 import { sdkSource } from "./build-cache.mjs";
-import { readOciImage, writeOciArchive } from "./oci-archive.mjs";
+import { extractLayout, readOciImage, writeOciArchive } from "./oci-archive.mjs";
 import { APPLE_INIT, prepareAppleInitArchive } from "./prepare-apple-init.mjs";
 import { verifyPrebuiltWorkerImage, workerImageFiles, workerImagePayload, workerImageRecipe, workerImageRepository } from "./worker-image-payload.mjs";
 
@@ -18,7 +18,7 @@ const inputs = [...workerImageFiles, workerImageRecipe];
 const hashes = {};
 for (const path of inputs) hashes[path] = sha(await readFile(sdkSource(path)));
 const payloadDigest = sha(JSON.stringify(hashes));
-const cacheKey = sha(JSON.stringify({ version: 2, worker: sandboxDistributionCacheKey(payloadDigest, pinnedRelease), appleInit: APPLE_INIT }));
+const cacheKey = sha(JSON.stringify({ version: 3, worker: sandboxDistributionCacheKey(payloadDigest, pinnedRelease), appleInit: APPLE_INIT }));
 const archiveName = `sendbox-${pinnedRelease.version}-macos-arm64.tar.gz`, archiveBytes = 18_065_441;
 const root = resolve(".native/sandbox-distribution"); await mkdir(root, { recursive: true, mode: 0o700 });
 const pointer = join(root, "current.json");
@@ -125,12 +125,16 @@ export async function prepareSandboxDistribution({ prebuiltImage } = {}) {
   else await saveWithAppleContainer(directory, imageArchive, image, init);
   assert.deepEqual(archiveIndex(imageArchive).manifests.map((value) => value.digest).sort(), [image.digest, init.indexDigest].sort(),
     "The combined archive must contain exactly the worker and the pinned Apple init image.");
+  // Each layer is its own file in the app, so an update downloads only the layers that changed.
+  const imageLayout = join(directory, "worker.oci");
+  await extractLayout(imageArchive, imageLayout, signal);
+  await rm(imageArchive);
   const distribution = {
     format: "moguri-sandbox-distribution", version: 1, protocol: PROTOCOL_VERSION, nodeVersion: "26.15.1",
     vendor: { ...vendor, installer: { path: installerName, bytes: (await stat(installer)).size, sha512: await sandboxFileHash(installer, "sha512", signal) } },
     worker: { image: image.image, workerDigest: image.payload.files["dist/worker.mjs"], bridgeDigest: image.payload.files["dist/remote-bridge.mjs"],
       mcpWorkerDigest: image.payload.files["dist/mcp-worker.mjs"], payloadDigest,
-      archive: { path: "worker.oci.tar", bytes: (await stat(imageArchive)).size, sha512: await sandboxFileHash(imageArchive, "sha512", signal) } },
+      archive: { path: "worker.oci", ...await sandboxImageArchive(imageLayout, signal) } },
   };
   await copyFile(join(runtime, "LICENSE"), join(directory, "SendBox.LICENSE"));
   await copyFile(init.licensePath, join(directory, "AppleContainerization.LICENSE"));

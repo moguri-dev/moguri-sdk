@@ -49,6 +49,18 @@ jobs:
           mkdir worker-image
           node scripts/prepare-worker-image.mjs --build --builder docker --archive worker-image/worker.oci.tar --receipt worker-image/image.json
           echo "digest=$(node -p 'JSON.parse(require("fs").readFileSync("worker-image/image.json")).digest')" >> "$GITHUB_OUTPUT"
+      # App updates reuse unchanged layers, which only works while the same inputs give the same bytes.
+      - name: Build it again and expect the same image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          node scripts/prepare-worker-image.mjs --build --builder docker --archive "$RUNNER_TEMP/again.oci.tar" --receipt "$RUNNER_TEMP/again.json"
+          again="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).digest' "$RUNNER_TEMP/again.json")"
+          layers() { tar -xOf "$1" index.json | node -e 'const { execFileSync } = require("child_process"), read = (d) => JSON.parse(execFileSync("tar", ["-xOf", process.argv[1], `blobs/sha256/${d.slice(7)}`])); const index = read(JSON.parse(require("fs").readFileSync(0)).manifests[0].digest); for (const { digest, size } of read(index.manifests[0].digest).layers) console.log(size, digest);' "$1"; }
+          layers worker-image/worker.oci.tar | tee "$RUNNER_TEMP/first.txt"
+          layers "$RUNNER_TEMP/again.oci.tar" > "$RUNNER_TEMP/second.txt"
+          diff "$RUNNER_TEMP/first.txt" "$RUNNER_TEMP/second.txt" || { echo "::error::The same inputs gave different image layers, so every app update would download them again."; exit 1; }
+          [ "$again" = "$DIGEST" ] || { echo "::error::The layers match, but the image digest differs."; exit 1; }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: worker-image
