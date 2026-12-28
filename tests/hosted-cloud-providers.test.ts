@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { bedrockEndpoint, bedrockGeographies, hostedModelId, hostedSecretId } from "../apps/service/src/hosted-providers.ts";
+import { bedrockEndpoint, bedrockGeographies, HostedAccount, hostedModelId, hostedSecretId } from "../apps/service/src/hosted-providers.ts";
 import { modelLab, parseHostedKeyArgument } from "../packages/protocol/src/index.ts";
 import { MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -42,6 +42,21 @@ const memoryVault = () => {
   return { secrets, vault: { read: async (id: string) => secrets.get(id) ?? null, write: async (id: string, value: string) => { secrets.set(id, value); }, remove: async (id: string) => { secrets.delete(id); } } };
 };
 
+test("an Azure deployment whose model left the catalogue is named and does not take the other deployments with it", async () => {
+  const { secrets, vault } = memoryVault(); secrets.set(hostedSecretId("azure"), JSON.stringify({ type: "api_key", key: "generated-azure-key" }));
+  const served = { name: "generated-current", model: "deepseek-v4-pro" }, gone = { name: "generated-old", model: "generated-retired-model" };
+  const refreshed = async (deployments: { name: string; model: string }[]) => {
+    const account = new HostedAccount("azure", vault, { deviceId: () => "generated", providerOptions: () => ({ azure: { endpoint: "https://generated.openai.azure.com", deployments } }) });
+    await account.refresh();
+    return { ...account.provider(true), models: account.offerings(true).map((offering) => [offering.model.apiModelId, offering.available]) };
+  };
+  const mixed = await refreshed([served, gone]);
+  assert.deepEqual([mixed.status, mixed.models], ["connected", [["generated-current", true]]]);
+  assert.match(mixed.diagnostic!, /generated-old names generated-retired-model, which isn't in the Azure OpenAI catalogue/);
+  const none = await refreshed([gone]);
+  assert.deepEqual([none.status, none.models], ["error", []]); assert.match(none.diagnostic!, /generated-old names generated-retired-model/);
+  assert.equal((await refreshed([served])).diagnostic, null);
+});
 test("Bedrock regions limit cross-Region inference profiles and name their regional endpoint", () => {
   assert.deepEqual(bedrockGeographies("us-west-2"), ["us"]);
   assert.deepEqual(bedrockGeographies("eu-central-1"), ["eu"]);
@@ -81,7 +96,7 @@ test("cloud and catalogue providers keep keys in the vault, need their own conne
   try {
     // Gemini API: the key travels only as the Gemini API key header.
     await sdk.models.hosted.setKey("gemini", keys.gemini);
-    const gemini = googleProvider().getModels().find((model) => model.id === "gemini-2.5-flash")!;
+    const gemini = googleProvider().getModels().find((model) => model.id === "gemini-3.8-flash")!;
     await waitFor(() => listed("gemini").some((model) => model.apiModelId === gemini.id), 15_000);
     const replied = await turn(hostedModelId("gemini", gemini.id), "Generated Gemini request.");
     assert.ok(replied.messages.some((message) => message.role === "assistant" && message.text.includes("Generated Gemini reply.")));
@@ -132,10 +147,10 @@ test("cloud and catalogue providers keep keys in the vault, need their own conne
       assert.deepEqual([provider.status, provider.account?.credential], ["connected", "api_key"]);
       assert.equal(modelLab(listed(id)[0]!).id, { vertex: "google", xai: "xai", mistral: "mistral" }[id]);
     }
-    const shared = sdk.getState().snapshot!.provider.catalogue!.models.find((entry) => entry.apiModelId === "gemini-2.5-flash")!;
+    const shared = sdk.getState().snapshot!.provider.catalogue!.models.find((entry) => entry.apiModelId === "gemini-3.8-flash")!;
     assert.deepEqual([shared.offerings.map((offering) => offering.model.providerId).sort(), shared.diagnostic], [["gemini", "vertex"], null]);
     assert.equal(shared.sourceModelId, shared.offerings[0]!.model.id);
-    assert.deepEqual(sdk.getState().snapshot!.provider.models.filter((model) => model.apiModelId === "gemini-2.5-flash").map((model) => model.id), shared.offerings.map((offering) => offering.model.id));
+    assert.deepEqual(sdk.getState().snapshot!.provider.models.filter((model) => model.apiModelId === "gemini-3.8-flash").map((model) => model.id), shared.offerings.map((offering) => offering.model.id));
     for (const [id, key] of Object.entries(keys)) assert.deepEqual(JSON.parse(secrets.get(hostedSecretId(id as "gemini"))!), { type: "api_key", key });
     const retained = JSON.stringify([sdk.getState().snapshot, fixture.service.controller.events(0)]);
     for (const key of Object.values(keys)) assert.equal(retained.includes(key), false, "a key reached the snapshot or event history");

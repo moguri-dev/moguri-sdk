@@ -7,10 +7,11 @@ import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 
 const catalog = githubCopilotProvider().getModels();
+const completions = catalog.find((model) => model.api === "openai-completions" && model.reasoning);
 const fixtures = [
   catalog.find((model) => model.api === "openai-responses" && model.reasoning),
   catalog.find((model) => model.api === "anthropic-messages" && model.reasoning),
-  catalog.find((model) => model.api === "openai-completions" && model.reasoning && model.compat?.supportsReasoningEffort === false),
+  completions && { ...completions, compat: { ...completions.compat, supportsReasoningEffort: false } },
 ];
 if (fixtures.some((model) => !model)) throw new Error("Compatible generated reasoning-model fixtures are required.");
 let payload;

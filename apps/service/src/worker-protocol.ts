@@ -1,4 +1,5 @@
-import { Type, type Static, type Message, type AssistantMessage, type Tool } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, Tool } from "@earendil-works/pi-ai";
+import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { createHash } from "node:crypto";
 import { CompoundValidationResultSchema, HookBindingSchema, isRecord, MAX_TEXT, ModelStreamObservationSchema, PlanFileResultSchema, ProjectSettingsSchema, ToolCallSchema, type GitPushMethod, type HookBinding, type ToolCall, type SessionMode, type SessionHomeRoot, type ThinkingEffort } from "../../../packages/protocol/src/index.ts";

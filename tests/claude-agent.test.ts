@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { envelope, HARNESS_STEER_NOTE } from "../apps/service/src/controller.ts";
 import { ClaudeTurnInput } from "../apps/service/src/claude-turn-input.ts";
 import { ClaudeStreamNormalizer, claudeStreamArgs, claudeUserMessage, summarizeResult } from "../apps/service/src/claude-agent-stream.ts";
-import { claudeAgentEnvironment, claudeOwnOutputDirectories, claudeOwnOutputRead, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
+import { MINIMUM_CLAUDE_CODE_VERSION, claudeAgentEnvironment, claudeOwnOutputDirectories, claudeOwnOutputRead, claudePolicyCall, parseAuthStatus, resolveClaudeExecutable } from "../apps/service/src/claude-agent.ts";
 import type { AgentWorkerMessage } from "../apps/service/src/agent-harness-protocol.ts";
 import { claudeAgentModelId, defaultClaudeAgentSettings, routingModelReady, claudeAgentModelInfo, type ClaudeAgentTransport, type UserSettings } from "../packages/protocol/src/index.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -21,6 +21,7 @@ import { removeClaudeAgentFixtureMarker, retainedCiphertextRows } from "./fixtur
 import { ciTime } from "./fixtures/time-scale.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
 import { removeGenerated } from "./fixtures/access.ts";
+import { harnessFixture } from "./fixtures/harness.ts";
 import { readJsonLines } from "./fixtures/json-lines.ts";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
@@ -236,6 +237,17 @@ for (const transport of ["stream-json", "sdk"] as const) {
     } finally { await fixture.close(); }
   });
 }
+test("Claude Agent (sdk) runs a turn on the oldest supported Claude Code, with the session tools on its command line", { timeout: ciTime(60_000) }, async () => {
+  const fixture = await harnessFixture("claude sdk", {}, { FAKE_CLAUDE_VERSION: MINIMUM_CLAUDE_CODE_VERSION.join(".") });
+  try {
+    await fixture.send("generated old version");
+    const done = await fixture.terminal();
+    assert.equal(done.status, "completed", done.lastError ?? "");
+    const launch = (await fixture.log()).map((entry) => (entry.args ?? []) as string[]).find((args) => argument(args, "--session-id"))!;
+    assert.deepEqual(Object.keys(JSON.parse(argument(launch, "--mcp-config")!).mcpServers), ["moguri_session"]);
+    assert.equal(launch.includes("--await-initialize"), false);
+  } finally { await fixture.close(); }
+});
 test("Claude Agent names a new chat before it starts on the request and never keeps Moguri model options", { timeout: ciTime(60_000) }, async () => {
   const fixture = await claudeFixture("stream-json");
   try {

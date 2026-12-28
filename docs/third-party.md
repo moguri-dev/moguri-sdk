@@ -41,7 +41,7 @@ relicensing it.
 | Component | License | Use |
 | --- | --- | --- |
 | Node.js | MIT plus included third-party notices | Pinned 26.x service, worker and CLI runtime; built-in SQLite |
-| `@earendil-works/pi-ai` | MIT | GitHub Copilot, OpenRouter, Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI, Mistral, Groq and DeepSeek authentication, catalogues and model transport |
+| `@earendil-works/pi-ai` 1.11.0 | MIT | GitHub Copilot, OpenRouter, Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, Vertex AI, Amazon Bedrock, Azure OpenAI, xAI, Mistral, Groq and DeepSeek authentication, catalogues and model transport |
 | `@google/genai`, `@aws-sdk/client-bedrock-runtime` | Apache-2.0 | Gemini API, Vertex AI and Amazon Bedrock streaming; pi-ai dependencies installed with the SDK and loaded on first use, not bundled |
 | `@moguri-dev/decision` 0.1.0 | MIT | Moguri's own decision package: Kupo model classes, routing policy, router contract, decision calls and slow local model warnings; bundled into the worker image's files, and carried in the SDK package with its `typebox` dependency (`bundleDependencies`), so installing the SDK needs no GitHub Packages token |
 | OpenTUI core and React renderer | MIT | Native terminal rendering |
@@ -63,7 +63,7 @@ relicensing it.
 | Playwright | Apache-2.0 | Hidden Electron end-to-end testing |
 | `@electron/packager` | BSD-2-Clause | Development macOS application packaging |
 | `@modelcontextprotocol/sdk` | MIT | Native gateway, stdio/Streamable HTTP connectors and outward single MCP |
-| `@anthropic-ai/claude-agent-sdk` 0.3.325 | Proprietary, Anthropic Commercial Terms ([legal](https://code.claude.com/docs/en/legal-and-compliance)) | Optional Claude Agent `sdk` transport, bundled into `dist/claude-agent-worker.mjs`. Its optional bundled Claude Code binaries are replaced by an empty stub and never installed or shipped; Moguri launches the user's own Claude Code. |
+| `@anthropic-ai/claude-agent-sdk` 0.3.358 | Proprietary, Anthropic Commercial Terms ([legal](https://code.claude.com/docs/en/legal-and-compliance)) | Optional Claude Agent `sdk` transport, bundled into `dist/claude-agent-worker.mjs`. Its optional bundled Claude Code binaries are replaced by an empty stub and never installed or shipped; Moguri launches the user's own Claude Code. |
 | `sqlite-vec` | MIT/Apache-2.0 | Local project-partitioned lexical-vector database |
 | Ajv | MIT | Current external MCP JSON-schema argument validation |
 | YAML | ISC | Standard `SKILL.md` front matter |

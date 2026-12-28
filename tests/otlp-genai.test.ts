@@ -5,6 +5,7 @@ import { MoguriSdk, projectEvents, type StoredEvent } from "../packages/sdk/src/
 import { genAiModel } from "../apps/service/src/telemetry-export.ts";
 import { otlpDisclosure, otlpPathPrefix } from "../packages/protocol/src/telemetry-export.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
+import { catalogueModelId } from "./fixtures/generated-model.ts";
 import { attributesOf, otlpCollector, signalRecords } from "./fixtures/otlp.ts";
 
 test("disclosure 3 covers GenAI attributes, protobuf and a collector path prefix, and keeps older shapes unchanged", async () => {
@@ -31,7 +32,7 @@ test("disclosure 3 covers GenAI attributes, protobuf and a collector path prefix
 test("GenAI attributes mark only public catalogue models and never carry prompts, paths or the session id", async () => {
   assert.equal(genAiModel("github-copilot", "generated-private-deployment"), null);
   assert.equal(genAiModel("azure-openai", "gpt-4o"), null);
-  const marker = "GENERATED_PRIVATE_GENAI_PROMPT", f = await setupFixture({ responseMode: "text", replyText: marker });
+  const marker = "GENERATED_PRIVATE_GENAI_PROMPT", f = await setupFixture({ modelId: catalogueModelId, responseMode: "text", replyText: marker });
   const sdk = await new MoguriSdk(f.service.connection).ready(), receiver = await otlpCollector();
   try {
     await f.configure();
@@ -49,7 +50,7 @@ test("GenAI attributes mark only public catalogue models and never carry prompts
 });
 
 test("protobuf encoding posts OTLP/HTTP protobuf and accepts an empty protobuf response", async () => {
-  const f = await setupFixture({ responseMode: "text", replyText: "Generated protobuf reply." }), sdk = await new MoguriSdk(f.service.connection).ready(), receiver = await otlpCollector();
+  const f = await setupFixture({ modelId: catalogueModelId, responseMode: "text", replyText: "Generated protobuf reply." }), sdk = await new MoguriSdk(f.service.connection).ready(), receiver = await otlpCollector();
   try {
     await f.configure();
     await sdk.telemetry.export.apply((await sdk.telemetry.export.review({ enabled: true, endpoint: receiver.endpoint, samplingRatio: 1, genai: true, encoding: "protobuf" })).review);
