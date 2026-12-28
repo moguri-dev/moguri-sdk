@@ -51,6 +51,11 @@ and use `nextAttentionWake` to redraw. None of these answers, approves or resume
 to merge, once per head commit. It settles when the pull request is merged, closed,
 detached or no longer mergeable. It is not a permission to merge.
 
+`review-run` (protocol 147, D132) reports a run of the review agent that finished,
+failed or was interrupted, with its pull request and number of notes in
+`Attention.review`. `sessionId` is null for a pull request without a chat. The next
+review of the same change replaces the entry, and a run the user stopped raises none.
+
 `attentionTriage` separates a recorded question from a possible one, which only the
 wording of the last message suggests. `compareAttentionTriage` is the shared order.
 

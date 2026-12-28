@@ -120,6 +120,8 @@ export const harnessAccountsSchemaMarker = "harness_accounts_schema";
 export const claudeModelListSchemaMarker = "claude_model_list_schema";
 /** Protocol 146 marker (D131): reviews and review notes of a pull request without a chat. */
 export const pullRequestReviewsSchemaMarker = "pull_request_reviews_schema";
+/** Protocol 147 marker (D132): ended reviews in the Inbox. */
+export const reviewInboxSchemaMarker = "review_inbox_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1080,6 +1082,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=146; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 147 (D132) only adds an Inbox reason; no stored row changes, and reviews that ended earlier raise nothing.
+      if (version < 147) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(reviewInboxSchemaMarker);
+          this.db.exec("PRAGMA user_version=147; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1487,6 +1497,11 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 147) require(reviewInboxSchemaMarker, "Review Inbox");
+      if (version >= 4 && version < 147 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='attention.raised' ORDER BY seq").iterate(), true, version < 10)
+        .some((event) => event.event_type === "attention.raised" && event.payload.attention.reason === "review-run")) {
+        throw new Error("Ended reviews in the Inbox cannot become a pre-147 lineage. Original state was preserved.");
       }
       if (version >= 146) require(pullRequestReviewsSchemaMarker, "Pull request reviews");
       if (version >= 4 && version < 146 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') LIKE 'review.%' AND json_extract(data,'$.session_id') IS NULL LIMIT 1").get()) {
