@@ -175,8 +175,7 @@ export class HostedAccount {
       }
       let catalog: readonly Model<Api>[] = await this.models.getAvailable(this.piId, { signal });
       // Restrict OpenRouter's catalogue to the models this key may use (GET /models/user); other providers list their maintained catalogue.
-      if (this.id === "openrouter") catalog = (await personalizeOpenRouterCatalog(catalog, { credential: stored, baseUrl: this.options.baseUrls?.openrouter, signal,
-        allowNetwork: true, publish: async () => true })).filter((model): model is Model<Api> => !("type" in model) || model.type === "chat");
+      if (this.id === "openrouter") catalog = (await personalizeOpenRouterCatalog(catalog, { credential: stored, baseUrl: this.options.baseUrls?.openrouter, signal })).filter((model): model is Model<Api> => !("type" in model) || model.type === "chat");
       else if (this.id === "bedrock") {
         const allowed = bedrockGeographies(this.bedrock().region);
         catalog = catalog.filter((model) => { const prefix = bedrockGeographyPrefix.exec(model.id)?.[1]; return !prefix || prefix === "global" || allowed.includes(prefix); });

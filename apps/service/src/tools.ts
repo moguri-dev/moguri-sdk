@@ -1,4 +1,5 @@
-import { Type, type Tool } from "@earendil-works/pi-ai";
+import type { Tool } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { resolve } from "node:path";
 import { MAX_TEXT, MoguriError, isAskMoguriTool, MoguriDiagnosticsInputSchema, MoguriReportInputSchema, isPasteFilePath, isDocumentTool, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, ConfigurationSpecSchema, AskUserSchema, AskUserCallSchema, TaskProgressToolSchema, AgentTerminalReadSchema, SessionHomeRootSchema, type SessionHomeRoot, type ToolCall, type UserSettings, type SessionMode, type Controls } from "../../../packages/protocol/src/index.ts";
