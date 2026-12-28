@@ -23,7 +23,7 @@ separate feature; see [agent harnesses](agent-harnesses.md).
 
 ## Hosted accounts
 
-Every hosted account is built on `@earendil-works/pi-ai` 1.3.0 (MIT): its
+Every hosted account is built on `@earendil-works/pi-ai` 1.11.0 (MIT): its
 `openrouter`, `anthropic`, `openai`, `google`, `google-vertex`, `amazon-bedrock`,
 `azure`, `xai`, `mistral`, `groq` and `deepseek` providers, their OAuth flows and
 their locked OAuth refresh. The Gemini API and Vertex AI stream through
@@ -116,6 +116,11 @@ offered and subscription credentials are not accepted, per Anthropic's
 providers. pi-ai would send any key containing `sk-ant-oat` as a Claude
 subscription OAuth token with Claude Code identity headers, so Moguri refuses such
 keys before storage.
+
+Every request carries the whole conversation. pi-ai can instead continue a
+conversation that Anthropic stores (message threads, a beta it turns on for
+`api.anthropic.com`); Moguri sets `disableContinuation`, so nothing depends on
+stored provider state and one admitted call never becomes two requests.
 
 The newest version of each family comes first. Older ones and dated snapshots
 have `ModelInfo.older`, so a picker can put them under "More models" (protocol

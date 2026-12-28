@@ -7,6 +7,8 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { hostedModelId, hostedSecretId } from "../apps/service/src/hosted-providers.ts";
 import { localModelId } from "../apps/service/src/model-registry.ts";
+import { streamWorkerModel } from "../apps/service/src/worker-model.ts";
+import type { BoundaryReply } from "../apps/service/src/worker-protocol.ts";
 import { MoguriSdk, splitOlderModels, type LocalEndpoint } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 
@@ -57,7 +59,7 @@ const portFree = (port: number) => new Promise<boolean>((resolve) => {
 
 test("hosted API keys stay in the secret backend, list provider models, stream through the worker and refuse Claude subscription tokens", mac, async () => {
   const routerModel = openrouterProvider().getModels().find((model) => model.api === "openai-completions")!;
-  const anthropicModel = anthropicProvider().getModels().find((model) => model.id === "claude-sonnet-4-5")!;
+  const anthropicModel = anthropicProvider().getModels().find((model) => model.id === "claude-sonnet-4-6")!;
   const api = await fakeApi([routerModel.id]), { secrets, vault } = memoryVault();
   const fixture = await setupFixture({ platform: { models: { vault, hosted: { baseUrls: { openrouter: `${api.base}/api/v1`, anthropic: api.base } } } } });
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
@@ -127,6 +129,24 @@ test("hosted API keys stay in the secret backend, list provider models, stream t
     await waitFor(() => !sdk.getState().snapshot?.provider.models.some((model) => model.providerId === "openrouter"));
     await assert.rejects(sdk.models.hosted.submitCode("chatgpt", "http://127.0.0.1:1455/auth/callback?code=x"), /No ChatGPT account sign-in is waiting/);
   } finally { sdk.disconnect(); await fixture.close(); await api.close(); }
+});
+
+test("each Anthropic request in a turn carries the whole conversation instead of continuing one stored by the provider", mac, async () => {
+  const api = await fakeApi([]), turn = process.env.MOGURI_TURN_ID;
+  const model = { ...anthropicProvider().getModels().find((entry) => entry.id === "claude-sonnet-4-6")!, maxTokens: 512 };
+  // pi-ai recognizes Anthropic's own endpoint by this host name in the base URL.
+  const boundary = { model, auth: { apiKey: "generated-only", baseUrl: `${api.base}/api.anthropic.com` }, systemPrompt: "Generated policy.", maxTokens: 512 } as unknown as BoundaryReply;
+  const question = { role: "user" as const, content: "Generated question.", timestamp: 1 };
+  process.env.MOGURI_TURN_ID = "generated-anthropic-turn";
+  try {
+    const { message } = await streamWorkerModel(boundary, [question], [], "Local", AbortSignal.timeout(ciTime(10_000)));
+    await streamWorkerModel(boundary, [question, message, { ...question, timestamp: 3 }], [], "Local", AbortSignal.timeout(ciTime(10_000)));
+    const bodies = api.seen.map((entry) => entry.body!);
+    assert.deepEqual(bodies.map((body) => [body.thread, (body.messages as unknown[]).length, body.system !== undefined]), [[undefined, 1, true], [undefined, 3, true]]);
+  } finally {
+    if (turn === undefined) delete process.env.MOGURI_TURN_ID; else process.env.MOGURI_TURN_ID = turn;
+    await api.close();
+  }
 });
 
 test("Sign in with ChatGPT and OpenRouter surface only official sign-in URLs, bind a stable installation ID and store nothing on cancel or a bad redirect", mac, async () => {
