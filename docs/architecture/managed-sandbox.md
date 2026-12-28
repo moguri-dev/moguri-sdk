@@ -5,7 +5,47 @@ previews with a reviewed, app-managed native configuration. It does not weaken
 the user-only Env policy, tool approvals, budgets or original guest ownership.
 The local service remains the authority for desktop, TUI, CLI and SDK clients.
 
-## Reviewed 0.2.7 distribution, 2026-11-15
+## Reviewed 0.2.10 distribution, 2026-12-28
+
+Moguri pins published
+[SendBox v0.2.10](https://github.com/sendbox-dev/sendbox/releases/tag/v0.2.10)
+(2026-12-28), source commit `754b3bd443b033036d5b5974b08024af4914af54`. Since
+0.2.7 it adds governed sessions, a host-side credential relay and policy
+exceptions, all opt-in: Moguri passes no governance configuration, and a session
+without one keeps the same signed boundary plan. An operator-managed governance
+configuration on the Mac does apply to Moguri's sessions too. Bootstrap framing
+changed, so host and guest must both be 0.2.10; both come from this archive.
+
+The macOS arm64 archive is **18,065,441 bytes**. GitHub artifact attestation
+verifies `sendbox-dev/sendbox/.github/workflows/release.yaml`, exact
+`refs/tags/v0.2.10` and that source commit, with self-hosted runners denied.
+Every signed guest artifact was verified against the unchanged trust root.
+
+| Exact release identity | SHA-256 / value |
+| --- | --- |
+| Public host archive | `4f5fcd4080a54e4c74cf9878c14147604bb4a2d2c7c06cb9a63ad3f4844d8260` |
+| Host executable | `9495d91f6341e338f8f3bb3d0e82dacb00837e408eb92d6b514cdfa1b76897e2` |
+| Existing trusted guest key | `998a6a606edb6afa7f8db6ea64949e39acfec30f70bbfdfc37c47391e5b85a88` |
+| Signed guest manifest | `a64f4c4f718351e8bc1c0e1d431a287ca12996c484c0aafabf4c0c1cc69da8dc` |
+| Trust root / minimum release sequence | `external-release-root` / `15` |
+
+SendBox 0.2.10 is the only pinned release and the minimum Moguri supports
+(`MINIMUM_SANDBOX_RELEASE`). The factory default, producer, package verifier
+and physical qualifier select it; update discovery and preparation accept only
+0.2.10 or newer. A saved older selection still loads from its encrypted history
+but is blocked before native execution. A setup review without an explicit
+version then targets the bundled 0.2.10 release and discloses that enabling it
+replaces the unsupported saved selection; an explicit older version is refused.
+The saved selection is never upgraded silently and never falls back to Local.
+The setup review's GitHub Meta disclosure is described under
+[Default SendBox release](#default-sendbox-release).
+
+**Not yet qualified on a real guest.** This is artifact and distribution review
+only. Installing 0.2.10 needs the user's administrator approval, and
+`scripts/qualify-sandbox.mjs` runs after that. The
+[native combination record](milestone-combination-matrix.md) still describes 0.2.7.
+
+## Earlier reviewed 0.2.7 distribution, 2026-11-15
 
 The user directed this checkpoint to use published
 [SendBox v0.2.7](https://github.com/mbianchidev/sendbox/releases/tag/v0.2.7)
@@ -34,17 +74,8 @@ SHA-256 `998a6a606edb6afa7f8db6ea64949e39acfec30f70bbfdfc37c47391e5b85a88`.
 | Signed guest manifest | `93f18eabfc25630bb897d96d0dd896e0c865f6f03abacc957e258167fe20eb19` |
 | Trust root / minimum release sequence | `external-release-root` / `12` |
 
-SendBox 0.2.7 is the only pinned release and the minimum Moguri supports
-(`MINIMUM_SANDBOX_RELEASE`). The factory default, producer, package verifier
-and physical qualifier select it; update discovery and preparation accept only
-0.2.7 or newer. A saved older selection still loads from its encrypted history
-but is blocked before native execution. A setup review without an explicit
-version then targets the bundled 0.2.7 release and discloses that enabling it
-replaces the unsupported saved selection; an explicit older version is refused.
-The saved selection is never upgraded silently and never falls back to Local. Earlier SendBox
-releases were reviewed and superseded; their receipts are not current evidence.
-The setup review's GitHub Meta disclosure is described under
-[Default SendBox 0.2.7](#default-sendbox-027).
+SendBox 0.2.7 was the pinned release and minimum until 0.2.10. Its receipts,
+like those of earlier releases, are not current evidence.
 
 The user personally installed Moguri's generated no-script side-by-side
 package (SHA-512 prefix `04dafaa1265add37`) at `/opt/moguri/sendbox/0.2.7`;
@@ -326,10 +357,10 @@ Later fixture/qualification-only commits do not change its app/SDK/worker bytes.
 
 ## Prerequisite measurements
 
-The generated distribution spike now requires the exact pinned SendBox 0.2.7
+The generated distribution spike now requires the exact pinned SendBox
 arm64 archive (`--archive`), verified against its SHA-256 and GitHub
 attestation. The measurements below are its original historical run against
-an earlier, superseded release, not current 0.2.7 evidence. No personal model
+an earlier, superseded release, not current evidence. No personal model
 credential, inference, admin dialog, real profile change or unrelated guest is
 involved.
 
@@ -357,7 +388,7 @@ qualification. No live login or unrelated roadmap capability is inferred.
 ```sh
 node --import tsx scripts/managed-sandbox-spike.mjs \
   --workload /absolute/path/to/current/qualification.json \
-  --archive /absolute/path/to/pinned/sendbox-0.2.7-macos-arm64.tar.gz \
+  --archive /absolute/path/to/pinned/sendbox-0.2.10-macos-arm64.tar.gz \
   --installation /absolute/path/to/reviewed/root-owned/installation.json
 ```
 
@@ -365,21 +396,21 @@ node --import tsx scripts/managed-sandbox-spike.mjs \
 
 The macOS app carries a compatible immutable OCI worker archive, including
 Moguri's compiled worker/bridge, Linux Node and locked native dependencies.
-It also carries the pinned public SendBox 0.2.7 release and a no-script component
+It also carries the pinned public SendBox 0.2.10 release and a no-script component
 installer. A bounded distribution descriptor binds protocol, actual worker
 bytes, OCI index/archive hashes, vendor archive, CLI/key/manifest and installer
 hashes. Source/embedded runtimes can explicitly supply this same descriptor;
 missing bundled artifacts are an explicit setup limitation, not a mutable pull.
 
-### Default SendBox 0.2.7
+### Default SendBox release
 
 Factory management and the packaged producer select the pinned
-[0.2.7 release](#reviewed-027-distribution-2026-11-15); its exact archive,
+[0.2.10 release](#reviewed-0210-distribution-2026-12-28); its exact archive,
 host, trust-root and signed-manifest identities are listed there. SendBox
 remains Apache-2.0; no Node dependency or durable schema changes.
 
 Actual artifact inspection verifies the unchanged Ed25519 root, matching
-host/guest 0.2.7 binding, every signed guest byte/mode and the real CLI
+host/guest 0.2.10 binding, every signed guest byte/mode and the real CLI
 version/help before any executable admission. This does not claim privileged
 installation or a qualified live guest.
 
@@ -389,7 +420,7 @@ reuse an earlier release's artifacts; matching entries still reverify actual
 package/image bytes and vendor identity. Old distribution artifacts and saved
 older selections are not deleted, rewritten, implicitly installed or switched.
 An older saved selection is blocked before native execution until the user
-enables the bundled 0.2.7 review that setup now opens by default; no Local
+enables the bundled 0.2.10 review that setup now opens by default; no Local
 fallback is used. Fresh use of the bundle retains the original setup review, side-by-side
 administrator approval and readiness gates.
 

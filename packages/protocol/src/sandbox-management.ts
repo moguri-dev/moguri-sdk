@@ -14,7 +14,7 @@ export const SandboxManagementSchema = object({
   automaticWorkspaces: Type.Boolean(), automaticProviderNetwork: Type.Boolean(),
 });
 export type SandboxManagement = Static<typeof SandboxManagementSchema>;
-export const MINIMUM_SANDBOX_RELEASE = "0.2.7";
+export const MINIMUM_SANDBOX_RELEASE = "0.2.10";
 export function supportedSandboxRelease(version: string): boolean {
   const match = /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(-.+)?$/.exec(version);
   if (!match) return false;

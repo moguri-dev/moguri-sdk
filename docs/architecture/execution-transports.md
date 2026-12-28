@@ -7,7 +7,8 @@ separation, not SendBox process isolation.
 
 ## Qualification before capability
 
-Current SendBox 0.2.7 physical qualification is recorded in the
+SendBox 0.2.10 is the pinned release; its physical qualification is still open.
+The last one, on 0.2.7, is recorded in the
 [native combination record](milestone-combination-matrix.md). Earlier SendBox
 releases were qualified and superseded; their receipts are not current
 evidence. The protocol-37 descriptions below retain their original historical
