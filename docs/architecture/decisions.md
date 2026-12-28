@@ -1407,7 +1407,7 @@ the Local root. D05's Moguri-owned loop is unchanged for every other model, and 
 does not make either harness a Moguri provider: no Kupo role, helper role or direct
 model call can use it.
 
-Anthropic's `@anthropic-ai/claude-agent-sdk` 0.3.325 (proprietary, Anthropic
+Anthropic's `@anthropic-ai/claude-agent-sdk` 0.3.358 (proprietary, Anthropic
 Commercial Terms) is a pinned devDependency bundled into the Claude worker. Its
 optional per-platform Claude binaries are overridden with an empty stub, so Moguri
 never installs, runs or redistributes a bundled Claude Code. A `stream-json`
