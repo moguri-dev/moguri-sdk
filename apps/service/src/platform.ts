@@ -3,7 +3,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import {
-  isAskMoguriQuery, isAskMoguriSession, isAskMoguriTool, defaultSettings, defaultModelPreferences, MAX_FAVORITE_MODELS, guidanceText, userNameText, toolPreferenceGuidance, verbosityGuidance, validateSpeechWav, validateNotificationWav, isRecord, MoguriError, SYSTEM_PROMPT_WARNING, projectWorkflowDefaults, type ProjectSettings,
+  isAskMoguriQuery, isAskMoguriSession, isAskMoguriTool, defaultSettings, defaultModelPreferences, MAX_FAVORITE_MODELS, guidanceText, userNameText, toolPreferenceGuidance, verbosityGuidance, validateSpeechWav, validateNotificationWav, isRecord, NETWORK_QUERY_TIMEOUT_MS, MoguriError, SYSTEM_PROMPT_WARNING, projectWorkflowDefaults, type ProjectSettings,
   isWorkspaceCommand, isWorkspaceQuery,
   isSessionWorkspaceCommand, isSessionWorkspaceQuery,
   isExecutionCommand, isExecutionQuery, type ExecutionCommand, type RemoteReadiness,
@@ -100,7 +100,7 @@ import { LinearWorkflows, type LinearWorkflowOptions } from "./linear-workflows.
 import { isGithubCommand, isGithubQuery } from "../../../packages/protocol/src/github-workflows.ts";
 import { isMyWorkCommand, isMyWorkQuery } from "../../../packages/protocol/src/my-work.ts";
 import { isRoundupCommand, isRoundupQuery } from "../../../packages/protocol/src/dependency-roundups.ts";
-import { isReviewQuery, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
+import { isReviewPullRequestQuery, isReviewQuery, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { MyWorkRuntime } from "./my-work.ts";
 import { isKanbanCommand, isKanbanQuery, type KanbanCommand, type KanbanQuery, type KanbanResponse } from "../../../packages/protocol/src/kanban.ts";
 import { isPricingCommand, isPricingQuery } from "../../../packages/protocol/src/pricing.ts";
@@ -1178,7 +1178,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isRoundupQuery(query)) return this.host.roundupQuery(query);
     if (isReviewQuery(query)) {
       if (!this.host.reviewQuery) throw new MoguriError("review_host", "This host has no review notes.", 409);
-      return this.host.reviewQuery(query, AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]));
+      return this.host.reviewQuery(query, AbortSignal.any([AbortSignal.timeout(isReviewPullRequestQuery(query) ? NETWORK_QUERY_TIMEOUT_MS : 30_000), ...(signal ? [signal] : [])]));
     }
     if (isLinearQuery(query)) return this.linear.query(query);
     if (isExtensionQuery(query)) return this.extensions.query(query);

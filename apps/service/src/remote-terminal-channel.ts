@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MoguriError, isRecord, parse } from "../../../packages/protocol/src/core.ts";
 import type { PreparedRemoteTerminalOwner, RemoteTerminalBoundary } from "../../../packages/protocol/src/terminals.ts";
-import type { RemoteRuntime, SshConnection } from "./remote.ts";
+import { afterOutput, type RemoteRuntime, type SshConnection } from "./remote.ts";
 import { terminalBuildDigests } from "./terminal-build.ts";
 import { remoteTerminalPeer, terminalKey } from "./terminal-identity.ts";
 import { TERMINAL_FRAME_BYTES, TerminalOwnerInfoSchema, type TerminalControlChannel, type TerminalOwnerInfo, type TerminalRequestInput } from "./terminal-protocol.ts";
@@ -27,7 +27,7 @@ export class RemoteTerminalChannel implements TerminalControlChannel {
       if (connection.child.exitCode !== null || connection.child.signalCode !== null) resolve(); else connection.child.once("close", () => resolve());
     });
     const disconnected = () => this.fail(new MoguriError("terminal_remote_disconnected", `${connection.diagnostic()} Pending console input may be unconfirmed and was not replayed.`, 409));
-    connection.child.once("error", disconnected); connection.child.once("exit", disconnected);
+    connection.child.once("error", disconnected); afterOutput(connection.child, disconnected);
     connection.wire.on("error", (error) => this.fail(error)); connection.wire.on("close", disconnected);
     connection.wire.on("message", (raw: unknown) => {
       if (!isRecord(raw) || typeof raw.id !== "string" || typeof raw.ok !== "boolean") { this.fail(new MoguriError("terminal_remote_frame", "Invalid Remote console receipt. Nothing was adopted or resent.", 409)); return; }

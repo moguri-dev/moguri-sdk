@@ -26,14 +26,14 @@ test("protocol 145 adds its marker straight from 143 and 144 without touching hi
   const generated = await generatedStore();
   let store: EventStore | undefined = generated.open();
   try {
-    assert.equal(PROTOCOL_VERSION, 145);
+    assert.ok(PROTOCOL_VERSION >= 145);
     const version = () => store!.db.prepare("PRAGMA user_version").get()?.user_version;
     const marker = (id: string) => store!.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(id)?.value;
     const rows = store.db.prepare("SELECT * FROM events ORDER BY seq").all(); store.close(); store = undefined;
     for (const earlier of [143, 144]) {
       generated.raw(`DELETE FROM retention_metadata WHERE id='${claudeModelListSchemaMarker}'; PRAGMA user_version=${earlier};`);
       store = generated.open();
-      assert.deepEqual([version(), marker(claudeModelListSchemaMarker), marker(harnessAccountsSchemaMarker)], [145, "1", "1"], `from ${earlier}`);
+      assert.deepEqual([version(), marker(claudeModelListSchemaMarker), marker(harnessAccountsSchemaMarker)], [PROTOCOL_VERSION, "1", "1"], `from ${earlier}`);
       assert.deepEqual(store.db.prepare("SELECT * FROM events ORDER BY seq").all(), rows);
       store.close(); store = undefined;
     }

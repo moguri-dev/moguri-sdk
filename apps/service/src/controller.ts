@@ -36,7 +36,8 @@ import { SessionWatchRuntime } from "./session-watches.ts";
 import { ReviewNotes } from "./review-notes.ts";
 import { ReviewPrNotes, ReviewPullRequest } from "./review-pr-notes.ts";
 import { ReviewRuns } from "./review-runs.ts";
-import { isReviewCommand, type ReviewCommand, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
+import { PullRequestReviews } from "./review-pull-requests.ts";
+import { isReviewCommand, isReviewPullRequestCommand, isReviewPullRequestQuery, type ReviewCommand, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { systemTimeZone } from "./system-time-zone.ts";
 import { AutomationRuntime, type AutomationScriptStart } from "./automations.ts";
 import { DependencyRoundupRuntime } from "./dependency-roundups.ts";
@@ -64,7 +65,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import {
   TaskProgressToolSchema, AgentTerminalReadSchema, defaultModelPreferences,
   attachmentBytes, attachmentDigests, documentDescriptor, isDocumentTool,
-  canonicalModelResponse, CommandSchema, isPlatformCommand, isQuestionCommand, isRecord, isPasteFilePath, MAX_TEXT, modelContextWindows, supportsModelContextWindow, modelSelection, MoguriError, parse, pasteLineCount, PROFILE_ID, projectEvents, PROTOCOL_VERSION, resolveControls, fallbackUnavailableDefaultModel, automaticApprovalsEnabled, selectAutonomyControls, SKIPPED_ANSWER, selectModelControls, AskUserCallSchema, askUserQuestions,
+  canonicalModelResponse, CommandSchema, isPlatformCommand, isQuestionCommand, isRecord, isPasteFilePath, MAX_TEXT, modelContextWindows, supportsModelContextWindow, modelSelection, NETWORK_QUERY_TIMEOUT_MS, MoguriError, parse, pasteLineCount, PROFILE_ID, projectEvents, PROTOCOL_VERSION, resolveControls, fallbackUnavailableDefaultModel, automaticApprovalsEnabled, selectAutonomyControls, SKIPPED_ANSWER, selectModelControls, AskUserCallSchema, askUserQuestions,
   type CommandEnvelope, type CommandResult, type Controls, type EventInput, type Project, type Session, type Snapshot, type StoredEvent, type ToolCall,
   SESSION_GROUP_STOP_LIMIT, type GroupStopRecorded,
   type SessionMode, type ControlDefaults, type RememberApproval, type ChatWriter,
@@ -359,6 +360,7 @@ export class ControlPlane extends EventEmitter {
   private readonly reviewNotes: ReviewNotes;
   private readonly reviewPullRequest: ReviewPullRequest;
   private readonly reviewPrNotes: ReviewPrNotes;
+  private readonly pullRequestReviews: PullRequestReviews;
   private readonly reviewRuns: ReviewRuns;
   private readonly automations: AutomationRuntime;
   private readonly roundups: DependencyRoundupRuntime;
@@ -760,12 +762,13 @@ export class ControlPlane extends EventEmitter {
     });
     this.reviewPullRequest = new ReviewPullRequest({ snapshot: () => this.snapshot(), github: (query, signal) => this.platform.github.query(query, signal) });
     this.reviewPrNotes = new ReviewPrNotes(this.reviewNotes, this.reviewPullRequest);
+    this.pullRequestReviews = new PullRequestReviews({ snapshot: () => this.snapshot(), commit: (events) => this.commit(events) }, this.reviewNotes, this.reviewPullRequest);
     this.reviewRuns = new ReviewRuns({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(),
       models: () => this.provider.state.models, prepare: (modelId, signal) => this.provider.prepare(modelId, signal), budgets: this.platform.budgets,
       putBlob: (content) => this.store.putBlob(content), checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
-      closing: () => this.shuttingDown,
-    }, this.reviewNotes, this.reviewPullRequest);
+      closing: () => this.shuttingDown, removing: (projectId) => this.deletingProjects.has(projectId),
+    }, this.reviewNotes, this.reviewPullRequest, this.pullRequestReviews);
     this.roundups = new DependencyRoundupRuntime({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), finish: (id, hash) => this.commandFinish(id, hash),
       now: () => this.intake.clock.now(), myWork: () => this.platform.myWork,
@@ -3733,6 +3736,7 @@ export class ControlPlane extends EventEmitter {
         const cleanup = this.candidateCleanup.beginSession(session.id); if (cleanup) cleanups.push(cleanup);
       }
       await this.platform.cancelProject(id);
+      await this.reviewRuns.stopProject(id);
       for (const session of sessions) if (this.projection.sessions.some((current) => current.id === session.id)) await this.settleOwned(session.id);
       await this.settleCandidateWork(cleanups.flatMap((cleanup) => cleanup.targets));
       for (const execution of this.projection.executions.filter((value) => value.projectId === id)) await this.remote.forget(execution);
@@ -5160,10 +5164,12 @@ export class ControlPlane extends EventEmitter {
   private async reviewCommand(command: ReviewCommand, finish: WorkspaceFinish, signal: AbortSignal): Promise<CommandResult> {
     if (command.type === "review.notes.from_pr") return this.reviewPrNotes.build(this.reviewNotes.session(command.sessionId), command.source, finish, signal);
     if (command.type === "review.run.start" || command.type === "review.run.stop") return this.reviewRuns.execute(command, finish, signal);
+    if (isReviewPullRequestCommand(command)) return this.pullRequestReviews.execute(command, finish, signal);
     return this.reviewNotes.execute(command, finish, signal);
   }
   private async reviewQuery(query: ReviewQuery, signal: AbortSignal): Promise<ReviewResponse> {
-    if (query.type === "review.run.preview") return this.reviewRuns.preview(query.sessionId, query.target, query.paths, signal);
+    if (query.type === "review.run.preview") return this.reviewRuns.preview(query, signal);
+    if (isReviewPullRequestQuery(query)) return this.pullRequestReviews.query(query, signal);
     return this.reviewNotes.query(query, signal);
   }
   /** Review notes travel as one ordinary prompt: queued for the next turn or, like a composer steer, into the running one. */
@@ -5426,7 +5432,7 @@ export class ControlPlane extends EventEmitter {
       return this.scheduleCommand(command, finish);
     }
     if (isWatchCommand(command)) return this.watches.execute(command, finish);
-    if (isReviewCommand(command)) return this.reviewCommand(command, finish, owner?.signal ?? AbortSignal.timeout(30_000));
+    if (isReviewCommand(command)) return this.reviewCommand(command, finish, owner?.signal ?? AbortSignal.timeout(isReviewPullRequestCommand(command) ? NETWORK_QUERY_TIMEOUT_MS : 30_000));
     if (isAutomationCommand(command)) return this.automations.execute(command, finish);
     if (isRoundupCommand(command)) return this.roundups.execute(command, finish);
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);

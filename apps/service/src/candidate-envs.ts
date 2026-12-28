@@ -260,10 +260,9 @@ export class CandidateEnvs {
     await this.transports.settleSession(id);
   }
   async close(): Promise<void> {
-    const sessions = new Set([...this.workspaces().filter((workspace) => workspace.status === "creating").map((workspace) => workspace.originSessionId),
-      ...this.transports.records().filter((record) => record.status === "running").map((record) => record.sessionId),
-      ...this.transports.activeSessionIds()]);
-    await Promise.all([...sessions].map((id) => this.settleSession(id)));
+    const owned = this.workspaces().filter((workspace) => workspace.status === "creating");
+    for (const id of new Set(owned.map((workspace) => workspace.originSessionId))) this.stopSession(id);
+    await Promise.all([this.transports.close(), ...owned.map((workspace) => this.creating.get(workspace.id)?.done)]);
   }
   recover(): EventInput[] {
     return [...this.transports.recover(), ...this.workspaces().filter((workspace) => workspace.status === "creating").map((workspace) =>

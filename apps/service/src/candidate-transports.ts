@@ -160,6 +160,11 @@ export class CandidateTransports {
       if (JSON.stringify(actual) !== JSON.stringify(grant)) throw new MoguriError("candidate_native_identity", "The exact granted host-private inode changed; no further effect or successful result was accepted.", 409);
     }
   }
+  /** Nothing more can arrive once the connection ended. An unconfirmed cleanup stays in the retained record, which still blocks deletion. */
+  private release(active: Active): void {
+    active.settledResolve();
+    if (this.active.get(active.record.id) === active) this.active.delete(active.record.id);
+  }
   activeSessionIds(): string[] { return [...new Set([...this.active.values()].map((active) => active.record.sessionId))]; }
   binding(session: Session): Promise<CandidateBinding> { return this.host.binding(session); }
   async execute(binding: CandidateBinding, owner: { kind: CandidateTransportRecord["ownerKind"]; id: string; authorityDigest: string; operationId?: string },
@@ -244,9 +249,9 @@ export class CandidateTransports {
           active.chain = active.chain.then(async () => { await this.frame(value, frame); }).catch(fail);
         });
         opened.connection.events.once("error", fail);
-        opened.connection.events.once("exit", () => { void active.chain.then(() => active.finalize()).catch(fail); });
+        opened.connection.events.once("exit", () => { void active.chain.then(() => active.finalize()).catch(fail).finally(() => this.release(active)); });
       } else {
-        const ended = () => fail(new MoguriError("candidate_transport_partial", "The original public compound parent ended before this exact candidate operation released its call stack. Original effects and cleanup remain unconfirmed; no replay or replacement parent.", 409));
+        const ended = () => { fail(new MoguriError("candidate_transport_partial", "The original public compound parent ended before this exact candidate operation released its call stack. Original effects and cleanup remain unconfirmed; no replay or replacement parent.", 409)); this.release(active); };
         opened.connection.events.once("exit", ended);
         opened.connection.events.once("error", ended);
         detachParent = () => { opened.connection.events.off("exit", ended); opened.connection.events.off("error", ended); };
@@ -273,6 +278,8 @@ export class CandidateTransports {
         let settleTimer: ReturnType<typeof setTimeout> | undefined;
         try { await Promise.race([active.settled, new Promise<void>((resolve) => { settleTimer = setTimeout(resolve, 6500); })]); }
         finally { clearTimeout(settleTimer); }
+        // A peer whose frame could not be retained waits for its acknowledgement forever. Its journal stays for reconciliation.
+        if (!attached && this.active.get(id) === active) active.child?.kill("SIGTERM");
       }
     }
   }
@@ -357,6 +364,20 @@ export class CandidateTransports {
   stopSession(id: string): void {
     for (const active of this.active.values()) if (active.record.sessionId === id) this.stopOwner(active.record.ownerId);
   }
+  /** Shutdown waits for live connections only. A record whose connection ended without a confirmed cleanup is retained and needs no wait. */
+  async close(): Promise<void> {
+    const active = [...this.active.values()];
+    for (const id of new Set(active.map((value) => value.record.ownerId))) this.stopOwner(id);
+    await this.settle(active, "Original candidate workers have not acknowledged terminal cleanup. Their records and keys are retained; no replay.");
+  }
+  private async settle(active: Active[], diagnostic: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([Promise.all(active.map((value) => value.settled)), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new MoguriError("candidate_cleanup_pending", diagnostic, 409)), 6500);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
   async settleSession(id: string): Promise<void> {
     this.stopSession(id);
     const active = [...this.active.values()].filter((value) => value.record.sessionId === id);
@@ -364,23 +385,13 @@ export class CandidateTransports {
       if (this.records().some((record) => record.sessionId === id && !record.cleanupConfirmed)) throw new MoguriError("candidate_cleanup_pending", "Original durable candidate worker cleanup is unconfirmed after control loss/restart. Preserve its exact key, grants and resources; no process ownership or safe replay was inferred.", 409);
       return;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([Promise.all(active.map((value) => value.settled)), new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new MoguriError("candidate_cleanup_pending", "Original candidate workers have not acknowledged terminal cleanup. Retain all independent resources and proposal grants; no deletion or replay.", 409)), 6500);
-      })]);
-    } finally { clearTimeout(timer); }
+    await this.settle(active, "Original candidate workers have not acknowledged terminal cleanup. Retain all independent resources and proposal grants; no deletion or replay.");
     if (this.records().some((record) => record.sessionId === id && !record.cleanupConfirmed)) throw new MoguriError("candidate_cleanup_pending", "Original candidate transport has no exact confirmed cleanup receipt. Session deletion cannot erase its ownership.", 409);
   }
   async settleOwners(ids: string[]): Promise<void> {
     for (const id of ids) this.stopOwner(id);
     const active = [...this.active.values()].filter((value) => value.record.ownerKind === "candidate" && ids.includes(value.record.ownerId));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([Promise.all(active.map((value) => value.settled)), new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new MoguriError("candidate_cleanup_pending", "Original candidate operations remain unsettled. Independent workspace creation was not cancelled or deleted.", 409)), 6500);
-      })]);
-    } finally { clearTimeout(timer); }
+    await this.settle(active, "Original candidate operations remain unsettled. Independent workspace creation was not cancelled or deleted.");
     if (this.records().some((record) => record.ownerKind === "candidate" && ids.includes(record.ownerId) && !record.cleanupConfirmed)) throw new MoguriError("candidate_cleanup_pending", "Retained candidate transport cleanup remains unconfirmed. Keep original results and keys; no deletion/replay.", 409);
   }
   failed(id: string, error: unknown): void {
