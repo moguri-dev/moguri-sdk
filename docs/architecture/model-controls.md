@@ -626,7 +626,10 @@ physical-native/notarization/Linux release limits remain unchanged.
 
 Ordinary requests use the prepared model's declared output maximum, bounded by
 the selected working window, fresh normalized input estimate and existing
-4,096-token context headroom. There is no additional fixed 8,192-token ceiling.
+4,096-token context headroom. For large inputs pi-ai keeps 15% of the estimated
+input free instead, because providers can count more tokens than the estimate;
+where that leaves under 32,768 tokens, output is capped at 32,768 within the
+4,096-token headroom. There is no additional fixed 8,192-token ceiling.
 That former application cap could exhaust reasoning capacity before a small
 README operation produced its next complete tool call. The maintained provider
 adapter receives the resulting bound, including explicit supported effort,

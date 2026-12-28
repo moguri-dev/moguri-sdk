@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { Type, type Tool } from "@earendil-works/pi-ai";
+import type { Tool } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { isRecord, MoguriError, type McpToolInfo, type ToolCall } from "../../../packages/protocol/src/index.ts";
 
 export interface DirectMcpTool {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { Type, type Tool } from "@earendil-works/pi-ai";
+import type { Tool } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { MoguriError } from "../../../packages/protocol/src/core.ts";
 import { ASK_MOGURI_TOOLS } from "../../../packages/protocol/src/ask-moguri.ts";
 

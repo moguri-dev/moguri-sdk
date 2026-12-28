@@ -45,6 +45,8 @@ export async function streamWorkerModel(boundary: BoundaryReply, context: Messag
       ...(model.provider === "moguri-local" || env === "Sandbox" ? { fetch: localModelFetch } : {}),
       ...(boundary.thinkingEffort && boundary.thinkingEffort !== "off" ? { reasoning: boundary.thinkingEffort } : {}),
       sessionId: process.env.MOGURI_TURN_ID,
+      // The provider keeps no conversation for the next request, and a rejected continuation is never sent a second time.
+      disableContinuation: true,
       onProviderStreamEvent: (event) => { reported ||= usagePresent(event); metrics.provider(event); },
     });
     for await (const event of stream) {

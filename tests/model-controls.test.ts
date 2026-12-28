@@ -11,13 +11,14 @@ import { startService } from "../apps/service/src/server.ts";
 import { isRecord, MoguriSdk } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { assertCurrentSchema, writeLegacyState } from "./fixtures/legacy-state.ts";
+import { generatedCopilotModel } from "./fixtures/generated-model.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
 
 test("transport capability lists reject silently ignored or unsupported thinking effort", () => {
   const catalog = githubCopilotProvider().getModels();
-  const ignored = catalog.find((model) => hasApi(model, "openai-completions") && model.reasoning && model.compat?.supportsReasoningEffort === false)!;
-  assert.deepEqual(supportedThinking(ignored), []);
-  assert.throws(() => modelRequest(ignored, { thinkingEffort: "low" }, { messages: [] }), /not supported/);
+  assert.equal(generatedCopilotModel.reasoning, true);
+  assert.deepEqual(supportedThinking(generatedCopilotModel), []);
+  assert.throws(() => modelRequest(generatedCopilotModel, { thinkingEffort: "low" }, { messages: [] }), /not supported/);
   const supported = catalog.find((model) => model.api === "openai-responses" && model.reasoning)!;
   assert.ok(supportedThinking(supported).includes("low"));
   assert.throws(() => modelRequest(supported, { contextWindow: supported.contextWindow + 1 }, { messages: [] }), /supported maximum/);

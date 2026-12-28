@@ -2,9 +2,10 @@ import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { CopilotAdapter } from "../../apps/service/src/provider.ts";
 import { MoguriSdk } from "../../packages/sdk/src/index.ts";
 import { setupFixture } from "../fixture.ts";
+import { catalogueModelId } from "./generated-model.ts";
 
 export async function modelEvidenceFixture() {
-  const f = await setupFixture(), sdk = await new MoguriSdk(f.service.connection).ready(), originalFetch = globalThis.fetch;
+  const f = await setupFixture({ modelId: catalogueModelId }), sdk = await new MoguriSdk(f.service.connection).ready(), originalFetch = globalThis.fetch;
   const credentials = new InMemoryCredentialStore(); let reads = 0, gate: Promise<void> | undefined;
   let catalogue: unknown = { data: [{ id: f.modelId, vendor: "Generated provider claim", version: "generated-catalogue-version",
     capabilities: { family: "generated-provider-declared-family" } }] };
