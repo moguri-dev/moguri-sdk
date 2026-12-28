@@ -83,7 +83,7 @@
     "service": "node --import tsx apps/service/src/main.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-ai": "1.12.0",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@moguri-dev/decision": "0.1.0",
     "@napi-rs/keyring": "2.1.1",
