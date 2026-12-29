@@ -47,7 +47,7 @@ export async function externalFixture(options: ExternalSessionsOptions = {}, ini
     }
     runtime.observe(stored);
   };
-  const snapshot = () => ({ profileId: "default", projects, settings: { revision: 0, permissionRevision: 0, values: settings, defaults: defaultSettings() }, external: externalSnapshot(projection) }) as unknown as Snapshot;
+  const snapshot = () => ({ profileId: "default", projects, projectConfigurations: [], settings: { revision: 0, permissionRevision: 0, values: settings, defaults: defaultSettings() }, external: externalSnapshot(projection) }) as unknown as Snapshot;
   const runtime = new ExternalSessions({ snapshot, events: () => events, commit }, stateDir, { home, managedSettingsDir: join(directory, "managed"),
     claude: { executable, environment: { PATH: process.env.PATH, HOME: home } }, pollMs: { fast: 3_600_000, slow: 7_200_000 }, now: () => now, ...options });
   const finish: WorkspaceFinish = (batch, result = {}) => { commit(batch); return result as CommandResult; };

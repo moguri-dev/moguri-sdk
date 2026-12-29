@@ -4727,3 +4727,24 @@ system packages were identical and 19 MB of the npm layer had changed.
   layer, and the SendBox installer (18 MB) is rebuilt in every release. An app
   older than this change patches with its own rules, so its next update is large
   once more.
+
+## D136. An external session reads as a chat
+
+**Decision, 2026-12-29, requested by the project owner.** Protocol 148.
+
+A client could only show an external session's transcript as plain text with
+`[tool: Bash]` in place of every tool call, which looked nothing like a chat.
+
+- **Structured pages.** `external.chat` reads Claude Code's own file backwards and
+  returns chat turns. A page is never cut between a tool call and its result.
+  Transcripts reach 100 MB, mostly records that are not part of the chat, so those
+  are skipped unparsed and one read looks through at most 48 MB.
+- **Live without copies.** A client asks again with the version it shows and gets
+  null while the file is unchanged. Nothing is stored, as in D127.
+- **No hook needed.** The session id and folder name the transcript file, so the
+  chat works before the hook is installed.
+- **The folder.** `external.git`, `external.files` and `external.file` read the
+  session's folder with the rules of a chat's workspace. They write nothing.
+- **Phone.** The new reads are not in the phone's scope.
+- **Limits.** Messages are cut at 64 K characters, tool arguments and results at
+  8 K. Usage and tasks cover the pages that were read, not the whole session.

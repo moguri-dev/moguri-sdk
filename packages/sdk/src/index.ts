@@ -331,6 +331,12 @@ export class MoguriSdk extends TransportClient {
     activity: async (id: string, limit?: number) => (await this.query({ type: "external.activity", id, ...(limit ? { limit } : {}) })).activity,
     /** The end of Claude Code's own transcript, read on demand and never stored by Moguri. */
     transcript: async (id: string, limit?: number) => { const { entries, truncated } = await this.query({ type: "external.transcript", id, ...(limit ? { limit } : {}) }); return { entries, truncated }; },
+    /** One page of the session as a chat; null when `known` is still the current version. Never stored. */
+    chat: async (id: string, options: { before?: number; known?: string; limit?: number } = {}) => (await this.query({ type: "external.chat", id, ...options })).chat,
+    /** Read-only looks into the session's own folder. */
+    git: (id: string, diff = true) => this.query({ type: "external.git", id, diff }),
+    files: (id: string, path = ".") => this.query({ type: "external.files", id, path }),
+    file: (id: string, path: string) => this.query({ type: "external.file", id, path }),
     /** Lists Claude Code's sessions now instead of at the next poll. */
     refresh: () => this.command({ type: "external.refresh" }),
     /** Answers one waiting permission request. Refused when it expired, was answered, or Claude Code stopped waiting. */

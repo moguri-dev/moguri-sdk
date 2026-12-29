@@ -417,10 +417,11 @@ const nativeSessionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 const canonical = (path: string) => { try { return canonicalPathSync(path); } catch { return path; } };
 /** Claude Code names a project folder after its working directory with every non-alphanumeric character replaced. */
 const projectSlug = (root: string) => root.replace(/[^a-zA-Z0-9]/g, "-");
+export const claudeProjectSlugs = (root: string): string[] => [...new Set([root, canonical(root)].map(projectSlug))];
 /** The exact folders where Claude Code writes this native session's own background task output and spilled tool results. */
 export function claudeOwnOutputDirectories(nativeSessionId: string, root: string, environment: NodeJS.ProcessEnv, uid = process.getuid?.()): string[] {
   if (!nativeSessionPattern.test(nativeSessionId)) return [];
-  const slugs = [...new Set([root, canonical(root)].map(projectSlug))];
+  const slugs = claudeProjectSlugs(root);
   const config = environment.CLAUDE_CONFIG_DIR || join(environment.HOME || homedir(), ".claude");
   const temps = uid === undefined ? [] : [...new Set([environment.CLAUDE_CODE_TMPDIR, "/tmp"].filter((entry): entry is string => Boolean(entry)))];
   return [...new Set(slugs.flatMap((slug) => [join(config, "projects", slug, nativeSessionId, "tool-results"),

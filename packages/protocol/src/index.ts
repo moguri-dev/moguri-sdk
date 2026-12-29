@@ -13,6 +13,7 @@ export * from "./model-search.ts";
 export * from "./pr-actions.ts";
 export * from "./pr-automation.ts";
 export * from "./external-sessions.ts";
+export * from "./external-chat.ts";
 import { applyExternalEvent, createExternalProjection, externalSessionEventTypes, externalSnapshot, isExternalSessionEvent, type ExternalSessionEventPayloads } from "./external-sessions.ts";
 export * from "./pr-tour.ts";
 export * from "./markdown.ts";
@@ -171,7 +172,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 145 (D130): the installed Claude Code's own model list, exact `claude-agent.<model>` IDs, `ModelInfo.family`, `older` and `resolvedModel`, `ModelProvider.installation`, `harness.update` and `settings.claudeAgent.autoUpdate`. */
 /** Protocol 146 (D131): the review agent on a pull request without a chat: `review.*` commands and queries by `projectId` and `pullRequest`, `review.diff`, and notes and runs with `sessionId: null`. */
 /** Protocol 147 (D132): the `review-run` Inbox reason and `Attention.review` for a review that finished, failed or was interrupted. */
-export const PROTOCOL_VERSION = 147;
+/** Protocol 148 (D136): `external.chat`, `external.git`, `external.files` and `external.file`: an external session's transcript as a chat, and read-only looks into its folder. */
+export const PROTOCOL_VERSION = 148;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */

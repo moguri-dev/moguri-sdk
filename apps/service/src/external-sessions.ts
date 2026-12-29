@@ -5,20 +5,22 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, EXTERNAL_LIMITS, MOGURI_HARNESS_HEADER, MoguriError, defaultClaudeAgentSettings, externalActionContext, externalApprovalWaitSeconds, externalHookPort, externalSessionActions,
+  defaultProjectSettings, EXTERNAL_CHAT_LIMITS, EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, EXTERNAL_LIMITS, MOGURI_HARNESS_HEADER, MoguriError, defaultClaudeAgentSettings, externalActionContext, externalApprovalWaitSeconds, externalHookPort, externalSessionActions,
   externalProjectMatch, externalSessionsEnabled, insideHostPath, isRecord, listedSessionState, parseClaudeAgents,
-  type CommandResult, type EventInput, type ExternalAction, type ExternalActivity, type ExternalApprovalExpiry, type ExternalActivityKind, type ExternalHookEvent, type ExternalObservation, type ExternalSession, type ExternalSessionEvent,
+  type CommandResult, type EventInput, type ExternalAction, type ExternalActivity, type ExternalApprovalExpiry, type ExternalActivityKind, type ExternalChat, type ExternalHookEvent, type ExternalObservation, type ExternalSession, type ExternalSessionEvent,
   type ExternalSessionCommand, type ExternalSessionQuery, type ExternalSessionResponse, type ExternalSessionState, type ExternalStatus, type ExternalTranscriptEntry,
   type ExternalWatchReport, type ListedClaudeSession, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
-import { claudeCliEnvironment, resolveClaudeExecutable, type ClaudeAgentOptions } from "./claude-agent.ts";
+import { claudeCliEnvironment, claudeProjectSlugs, resolveClaudeExecutable, type ClaudeAgentOptions } from "./claude-agent.ts";
 import { claudeInstallUpdating } from "./claude-update.ts";
+import { foldTranscript, readTranscriptPage } from "./external-chat.ts";
 import {
   claudeSettingsLocation, ensureHookToken, hookBlockDigest, hookPreview, hookUrl, managedHookRefusal, planHookInstall, planHookRemoval, readClaudeSettings, readHookBackup,
   readHookToken, removeHookBackup, removeHookToken, writeClaudeSettings, writeHookBackup, type HookPlan, type SettingsFile,
 } from "./external-hooks.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { digest } from "./store.ts";
+import { readWorkspace } from "./workspace-reads.ts";
 
 /**
  * D127. Claude Code sessions Moguri did not start: a watcher on `claude agents --json`, and a loopback listener for the `http` hooks
@@ -74,6 +76,7 @@ const observed = (session: ExternalSession): ExternalObservation => {
 };
 const sameObservation = (a: ExternalObservation, b: ExternalObservation): boolean => isDeepStrictEqual({ ...a, lastSeenAt: "" }, { ...b, lastSeenAt: "" });
 type HookReply = Record<string, unknown> | null;
+const unreadableTranscript = () => new MoguriError("external_transcript", "This Claude Code version writes a transcript Moguri cannot read. The activity summaries are still shown.", 409);
 
 export class ExternalSessions {
   private started = false;
@@ -578,15 +581,44 @@ export class ExternalSessions {
     }
     return found.reverse();
   }
+  /** The session's own transcript file: the one the hook named, else where Claude Code keeps the one of this folder and session id. */
+  private async transcriptFile(id: string): Promise<string> {
+    const session = this.find(id), folder = join(this.location().configDir, "projects");
+    const paths = session.transcriptPath ? [session.transcriptPath] : session.nativeId && /^[\w-]+$/.test(session.nativeId) ? claudeProjectSlugs(session.cwd).map((slug) => join(folder, slug, `${session.nativeId}.jsonl`)) : [];
+    if (!paths.length) throw new MoguriError("external_transcript_unknown", "Claude Code has not reported this session's id yet, so Moguri can't find its transcript.", 409);
+    for (const path of paths) {
+      let target: string, root: string;
+      try { target = await realpath(path); root = await realpath(folder); } catch { continue; }
+      if (!target.endsWith(".jsonl") || !insideHostPath(target, root)) throw new MoguriError("external_transcript_scope", "That file is not a Claude Code transcript, so Moguri did not read it.", 403);
+      return target;
+    }
+    throw new MoguriError("external_transcript_missing", "This session's transcript file is not there.", 404);
+  }
+  private async chat(query: Extract<ExternalSessionQuery, { type: "external.chat" }>): Promise<ExternalChat | null> {
+    const session = this.find(query.id), file = await open(await this.transcriptFile(query.id), "r");
+    try {
+      const { size, mtimeMs } = await file.stat(), running = session.state === "working" || session.state === "waiting", version = `${size}-${Math.round(mtimeMs)}-${Number(running)}`;
+      if (query.known === version) return null;
+      const page = await readTranscriptPage(file, Math.min(size, query.before ?? size), query.limit ?? EXTERNAL_CHAT_LIMITS.page);
+      if (!page.empty && !page.readable) throw unreadableTranscript();
+      return foldTranscript(page, { version, cwd: session.cwd, running: running && query.before === undefined });
+    } finally { await file.close(); }
+  }
+  /** Read-only: the folder's files and Git state, under the same protections as a chat's workspace. */
+  private async folder(query: Extract<ExternalSessionQuery, { type: "external.git" | "external.files" | "external.file" }>): Promise<ExternalSessionResponse> {
+    const session = this.find(query.id), values = this.host.snapshot().projectConfigurations.find((entry) => entry.projectId === session.projectId)?.values ?? defaultProjectSettings();
+    let root: string;
+    try { root = await realpath(session.cwd); } catch { throw new MoguriError("external_folder_missing", "This session's folder is not there any more.", 404); }
+    const policy = { deniedFolders: values.deniedFolders, planPath: values.planPath }, signal = AbortSignal.timeout(15_000);
+    const result = await readWorkspace(root, { policy, query: query.type === "external.git" ? { type: "session.git", diff: query.diff } : { type: query.type === "external.files" ? "session.files" : "session.file", path: query.path } }, signal);
+    if (result.type === "session.git") return { ...result, type: "external.git" };
+    if (result.type === "session.files") return { ...result, type: "external.files" };
+    if (result.type === "session.file") return { ...result, type: "external.file" };
+    throw new Error("The folder read answered something else.");
+  }
   /** Reads the end of Claude Code's own transcript for display. Nothing read here is stored. */
   private async transcript(id: string, limit: number): Promise<{ entries: ExternalTranscriptEntry[]; truncated: boolean }> {
-    const unreadable = () => new MoguriError("external_transcript", "This Claude Code version writes a transcript Moguri cannot read. The activity summaries are still shown.", 409);
-    const path = this.find(id).transcriptPath;
-    if (!path) throw new MoguriError("external_transcript_unknown", "Claude Code has not told Moguri where this session's transcript is. It does once the hook is installed and the session is active.", 409);
-    let target: string, root: string;
-    try { target = await realpath(path); root = await realpath(join(this.location().configDir, "projects")); } catch { throw new MoguriError("external_transcript_missing", "This session's transcript file is no longer there.", 404); }
-    if (!target.endsWith(".jsonl") || !insideHostPath(target, root)) throw new MoguriError("external_transcript_scope", "That file is not a Claude Code transcript, so Moguri did not read it.", 403);
-    const file = await open(target, "r");
+    const file = await open(await this.transcriptFile(id), "r");
     let raw: string, truncated: boolean;
     try {
       const size = (await file.stat()).size, start = Math.max(0, size - EXTERNAL_LIMITS.transcriptBytes), buffer = Buffer.alloc(size - start);
@@ -606,7 +638,7 @@ export class ExternalSessions {
         !isRecord(block) ? "" : block.type === "text" && typeof block.text === "string" ? block.text : block.type === "tool_use" && typeof block.name === "string" ? `[tool: ${block.name}]` : "").filter(Boolean).join("\n") : "";
       if (content.trim()) entries.push({ role: value.type, text: Array.from(content).slice(0, EXTERNAL_LIMITS.transcriptText).join(""), at: typeof value.timestamp === "string" ? value.timestamp : null });
     }
-    if (lines.length && !readable) throw unreadable();
+    if (lines.length && !readable) throw unreadableTranscript();
     return { entries: entries.slice(-limit), truncated: truncated || entries.length > limit };
   }
   async query(query: ExternalSessionQuery): Promise<ExternalSessionResponse> {
@@ -618,6 +650,8 @@ export class ExternalSessions {
       }
       case "external.activity": return { type: query.type, activity: this.activities(query.id, query.limit ?? EXTERNAL_LIMITS.activity) };
       case "external.transcript": return { type: query.type, ...await this.transcript(query.id, query.limit ?? EXTERNAL_LIMITS.transcriptEntries) };
+      case "external.chat": return { type: query.type, chat: await this.chat(query) };
+      case "external.git": case "external.files": case "external.file": return this.folder(query);
     }
   }
 }
