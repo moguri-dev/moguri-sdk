@@ -56,6 +56,7 @@ export { accountsText, executeAccountsCommand, limitAlternativesText } from "./h
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewPullRequestLine, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
 export { executeExternalCommand, externalSummary } from "./external.ts";
+export { ExternalChatFeed, type ExternalChatPage, type ExternalChatState } from "./external-chat-feed.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
