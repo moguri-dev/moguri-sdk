@@ -177,7 +177,7 @@ const PHONE_EXTERNAL_FIELDS = {
 } as const satisfies Record<string, readonly string[]>;
 export const PHONE_EXTERNAL_COMMAND_TYPES = Object.keys(PHONE_EXTERNAL_FIELDS) as (keyof typeof PHONE_EXTERNAL_FIELDS)[];
 /** What a phone may read beyond the snapshot. The hook preview holds the listener's token and is never among them. */
-export const PHONE_EXTERNAL_QUERY_TYPES = ["external.status", "external.activity", "external.transcript"] as const;
+export const PHONE_EXTERNAL_QUERY_TYPES = ["external.status", "external.activity", "external.transcript", "external.chat", "external.git", "external.files", "external.file"] as const;
 /** Why a phone may not send this external session command, or null when it is in scope or not an external command. */
 export function phoneExternalViolation(command: { type: string } & Record<string, unknown>): string | null {
   if (!command.type.startsWith("external.")) return null;

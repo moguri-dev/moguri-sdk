@@ -34,7 +34,11 @@ A real project is acquired only when all of these hold:
   user confirmed the import, or the profile preference
   `interactions.confirmRepositoryImport` is `false`.
 
-Nothing is inferred from earlier chats, prompts, model text, command output,
+A second path (D137) needs no written file: a prompt that links to the repository
+of exactly one existing project moves the chat there before that prompt runs. See
+"A linked project" below.
+
+Nothing else is inferred from earlier chats, prompts, model text, command output,
 directory names or another session. Commands such as `git init` through
 `run_command` are not observed. The service never creates a synthetic project.
 
@@ -126,6 +130,20 @@ chat?"). F12 or a click opens the choices without taking keys from the composer:
 and move, import and move with "don't ask again" (saves the preference after
 the import succeeds), or not now (dismiss). The desktop uses the same SDK calls.
 
+## A linked project
+
+After the checks above, each queue pump looks at the next queued prompt of every
+project-free Local chat without a parent. Commands, scheduled prompts,
+automations and messages from other chats are left out. `linked-project.ts`
+compares the prompt's web addresses and `owner/repository#12` references with
+the remotes in each project's Git configuration.
+
+One match binds the settled chat tree with actor `service`. The chat then gets a
+`default-worktree` through `session.workspace_bound`, or works in the project's
+folder when the project or the profile prefers that. The prompt waits for the
+worktree. If the move fails, the reason is logged once and the prompt runs in
+Home.
+
 ## Preference
 
 `interactions.confirmRepositoryImport` is an optional profile setting. A
@@ -152,6 +170,7 @@ and the original state is preserved. Older clients refuse protocol-105 state.
 
 ## Tests
 
+`tests/linked-project.test.ts` covers links and the move before the first turn.
 `tests/chat-repository-binding.test.ts` uses generated Homes, `git init`
 repositories and a loopback provider. It covers detection only inside nested
 repositories (never Home or plain folders), dismissal without re-proposal,

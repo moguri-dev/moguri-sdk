@@ -399,8 +399,9 @@ file on the computer and creating a chat with repository access stay on the
 computer. `externalSessionActions(session, { ..., phone: true })` gives a
 client the same answers before it sends anything.
 
-Reads: `external.status`, `external.activity { id, limit? }` and
-`external.transcript { id, limit? }`. `external.hooks.preview` is refused: its
+Reads: `external.status`, `external.activity { id, limit? }`,
+`external.transcript { id, limit? }` and, since protocol 148 (D136), the chat and
+its folder: `external.chat`, `external.git`, `external.files` and `external.file`. `external.hooks.preview` is refused: its
 diff holds the listener's token.
 
 A waiting request raises a `needs-input` notification with the ID

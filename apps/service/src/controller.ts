@@ -7,6 +7,7 @@ import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type 
 import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
+import { linkedProject } from "./linked-project.ts";
 import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { claudeAgentModelId, externalActionContext, externalSessionActions, externalSessionTitle, type ExternalAdoptCommand } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
@@ -342,6 +343,7 @@ export class ControlPlane extends EventEmitter {
   private readonly nativeDns;
   private readonly paused = new Set<string>();
   /** D112: group chats preparing member worktrees before their next turn. */
+  /** Chats whose folders are being prepared before their next turn: a group's members, or the worktree of a chat that moves to a project. */
   private readonly groupPreparations = new Map<string, AbortController>();
   private readonly repositoryBindDiagnostics = new Set<string>();
   /** Chats whose repository request is running a step right now, so a retry never overlaps the tool call or another retry. */
@@ -2499,10 +2501,10 @@ export class ControlPlane extends EventEmitter {
     if (this.projection.blockedSessions.includes(session.id) || this.paused.has(session.id)) return "Inspect and resume this chat tree before moving it.";
     return null;
   }
-  private repositoryBindEvents(root: Session, project: Project, identity: SessionHomeRoot, actor: "user" | "service"): EventInput[] {
+  private repositoryBindEvents(root: Session, project: Project, identity: SessionHomeRoot, actor: "user" | "service", worktree = false): EventInput[] {
     if (root.parentSessionId) throw new MoguriError("chat_repository_child", "Move the parent chat instead. A child chat moves only with its whole original chat tree.", 409);
     if (!homeChat(root) || root.controls.env !== "Local" || !root.homeRoot) throw new MoguriError("chat_repository_scope", "Only an ordinary project-free Local Home chat can move into a repository project. No other session was changed.", 409);
-    if (readOnlySource(project)) throw new MoguriError("project_read_only", "This repository is a read-only project from a workspace folder, so a chat can't move into its folder. Start a new session in the project to work in its own worktree.", 409);
+    if (readOnlySource(project) && !worktree) throw new MoguriError("project_read_only", "This repository is a read-only project from a workspace folder, so a chat can't move into its folder. Start a new session in the project to work in its own worktree.", 409);
     if (project.path !== identity.root || this.deletingProjects.has(project.id) || this.projection.blockedProjects.includes(project.id)) {
       throw new MoguriError("chat_repository_project", "The repository project is changing or has unconfirmed effects. Inspect and resume it before moving a chat into it.", 409);
     }
@@ -2585,6 +2587,58 @@ export class ControlPlane extends EventEmitter {
         console.error("Automatic chat repository move was skipped:", error instanceof MoguriError ? error.code : "chat_repository_binding");
       }
     }
+  }
+  /**
+   * D137. A project-free chat whose next prompt links to the repository of one project moves there before that prompt runs, into a
+   * worktree or the project's folder like any new chat of that project. A chat that can't move answers in Home instead of waiting.
+   */
+  private moveLinkedChats(): void {
+    for (const session of this.projection.sessions) {
+      const item = session.queue.find((value) => value.delivery !== "steer" && !value.held);
+      if (!item || item.command || item.origin || item.automation || item.scheduledPromptId || item.lifecycle || this.repositoryBindDiagnostics.has(item.id) ||
+        !homeChat(session) || session.kind !== "agent" || session.parentSessionId || session.orchestrator || session.controls.env !== "Local" ||
+        isAskMoguriSession(session) || this.groupPreparations.has(session.id)) continue;
+      try {
+        if (sessionSubtree(this.projection.sessions, session.id).some((value) => this.repositoryBindBlocker(value))) continue;
+        const project = linkedProject(item.text, this.projection.projects);
+        if (!project) continue;
+        if (!session.homeRoot) this.commit([this.event(session, "session.home_bound", { root: this.platform.sessions.homeRoot() })]);
+        const configuration = this.platform.sessions.projects.configuration(project.id);
+        const mode = readOnlySource(project) ? "worktree" : configuration.values.repo.workspaceMode ?? (this.projection.settings.values.workspace?.mode === "direct" ? "checkout" : "worktree");
+        if (mode === "checkout") this.commit(this.repositoryBindEvents(this.session(session.id), project, sourceRootSync(project.path), "service"));
+        else this.moveLinkedChat(session.id, item.id, project, configuration.revision);
+      } catch (error) { this.linkedMoveSkipped(item.id, error); }
+    }
+  }
+  private moveLinkedChat(sessionId: string, itemId: string, project: Project, revision: number): void {
+    this.groupPreparations.set(sessionId, new AbortController());
+    void (async () => {
+      try {
+        const session = this.session(sessionId);
+        const plan = await this.platform.managed.defaultSession(project.id, session.titleSource === "factory" ? "New task" : session.title, session.id);
+        const move = (workspaceId: string | null) => {
+          const current = this.session(sessionId);
+          if (this.shuttingDown || !current.queue.some((value) => value.id === itemId) || this.platform.sessions.projects.configuration(project.id).revision !== revision) {
+            throw new MoguriError("chat_repository_changed", "The prompt or the project changed while the chat was moving. It was not moved.", 409);
+          }
+          return this.repositoryBindEvents(current, this.projectRequired(project.id), sourceRootSync(project.path), "service", workspaceId !== null).flatMap((event): EventInput[] =>
+            workspaceId === null ? [event] : [event, { event_type: "session.workspace_bound", profile_id: this.profileId, project_id: project.id, session_id: event.session_id,
+              payload: { workspaceId, workspaceOrigin: "default-worktree" } }]);
+        };
+        if (!plan) this.commit(move(null));
+        else await this.platform.managed.execute(plan, (events, result) => {
+          if (!result?.id) throw new MoguriError("workspace_intent", "The new worktree has no identity. The chat was not moved.", 409);
+          this.commit([...events, ...move(result.id)]);
+          return result;
+        });
+      } catch (error) { this.linkedMoveSkipped(itemId, error); }
+      this.groupPreparations.delete(sessionId);
+      if (!this.shuttingDown) this.pumpAll();
+    })();
+  }
+  private linkedMoveSkipped(itemId: string, error: unknown): void {
+    this.repositoryBindDiagnostics.add(itemId);
+    console.error("Moving a chat to the project its prompt links to was skipped:", error instanceof MoguriError ? `${error.code}: ${error.message}` : error);
   }
   /**
    * D114. Whether this chat may ask for a new repository, and the local folder it would get. Checked before the user is asked and again
@@ -6554,6 +6608,7 @@ export class ControlPlane extends EventEmitter {
     this.settleHomeBackgroundWriters();
     this.bindObservedRepositories();
     this.moveCreatedRepositories();
+    this.moveLinkedChats();
     if (!this.provider.discovering) this.pumpRetries();
     for (let session of this.projection.sessions) {
       if (session.workspaceId && this.projection.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId)?.status === "creating") continue;
