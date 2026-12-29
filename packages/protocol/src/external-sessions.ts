@@ -1,6 +1,7 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { HOST_PATH_LINE, insideHostPath } from "./core.ts";
+import { ExternalChatQuerySchemas, type ExternalChatResponse } from "./external-chat.ts";
 
 /**
  * Protocol 143 (D127): Claude Code sessions started outside Moguri, watched and steered from Moguri
@@ -176,7 +177,7 @@ const PHONE_EXTERNAL_FIELDS = {
 } as const satisfies Record<string, readonly string[]>;
 export const PHONE_EXTERNAL_COMMAND_TYPES = Object.keys(PHONE_EXTERNAL_FIELDS) as (keyof typeof PHONE_EXTERNAL_FIELDS)[];
 /** What a phone may read beyond the snapshot. The hook preview holds the listener's token and is never among them. */
-export const PHONE_EXTERNAL_QUERY_TYPES = ["external.status", "external.activity", "external.transcript"] as const;
+export const PHONE_EXTERNAL_QUERY_TYPES = ["external.status", "external.activity", "external.transcript", "external.chat", "external.git", "external.files", "external.file"] as const;
 /** Why a phone may not send this external session command, or null when it is in scope or not an external command. */
 export function phoneExternalViolation(command: { type: string } & Record<string, unknown>): string | null {
   if (!command.type.startsWith("external.")) return null;
@@ -321,6 +322,7 @@ export const ExternalSessionQuerySchema = Type.Union([
   object({ type: Type.Literal("external.hooks.preview"), action: Type.Union([Type.Literal("install"), Type.Literal("remove")]) }),
   object({ type: Type.Literal("external.activity"), id, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: EXTERNAL_LIMITS.activity })) }),
   object({ type: Type.Literal("external.transcript"), id, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: EXTERNAL_LIMITS.transcriptEntries })) }),
+  ...ExternalChatQuerySchemas,
 ]);
 export type ExternalSessionQuery = Static<typeof ExternalSessionQuerySchema>;
 export const isExternalSessionQuery = (value: unknown): value is ExternalSessionQuery => Value.Check(ExternalSessionQuerySchema, value);
@@ -355,7 +357,8 @@ export type ExternalSessionResponse =
   | { type: "external.status"; status: ExternalStatus }
   | { type: "external.hooks.preview"; preview: ExternalHooksPreview }
   | { type: "external.activity"; activity: ExternalActivity[] }
-  | { type: "external.transcript"; entries: ExternalTranscriptEntry[]; truncated: boolean };
+  | { type: "external.transcript"; entries: ExternalTranscriptEntry[]; truncated: boolean }
+  | ExternalChatResponse;
 
 /** One entry of `claude agents --json`, reduced to the documented fields. Unknown fields are ignored. */
 export interface ListedClaudeSession {
@@ -466,6 +469,6 @@ export function externalSessionActions(session: ExternalSession, context: Extern
       session.state === "working" || session.state === "waiting" ? no("Wait until Claude Code is idle in this session, or stop it first. Taking it over while it works would leave two copies doing the same work.") :
       !session.nativeId ? no("Claude Code has not reported this session's id yet.") :
       !session.projectId ? no("Add this session's folder to Moguri as a project first.") : yes),
-    transcript: off ?? (session.transcriptPath ? yes : no("Claude Code tells Moguri where the transcript is once the hook is installed and the session is active.")),
+    transcript: off ?? (session.transcriptPath || session.nativeId ? yes : no("Claude Code has not reported this session's id yet.")),
   };
 }

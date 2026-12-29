@@ -722,7 +722,8 @@ test("the action helper says what is possible for a session and why not", async 
     assert.equal(externalSessionActions({ ...session, adoptedSessionId: "generated" }, on).adopt.reason, "This session was already taken over into a Moguri chat.");
     assert.match(externalSessionActions({ ...session, state: "working" }, on).adopt.reason ?? "", /Wait until Claude Code is idle/);
     assert.equal(externalSessionActions({ ...session, nativeId: null }, on).prompt.reason, "Claude Code has not reported this session's id yet.");
-    assert.equal(externalSessionActions({ ...session, transcriptPath: null }, on).transcript.available, false);
+    assert.equal(externalSessionActions({ ...session, transcriptPath: null }, on).transcript.available, true, "the session id is enough to find it");
+    assert.equal(externalSessionActions({ ...session, transcriptPath: null, nativeId: null }, on).transcript.available, false);
     assert.deepEqual(externalActionContext(fixture.snapshot()), { enabled: false, hooksInstalled: false });
   } finally { await fixture.close(); }
 });

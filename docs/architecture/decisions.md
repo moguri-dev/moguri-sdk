@@ -4727,3 +4727,44 @@ system packages were identical and 19 MB of the npm layer had changed.
   layer, and the SendBox installer (18 MB) is rebuilt in every release. An app
   older than this change patches with its own rules, so its next update is large
   once more.
+
+## D136. An external session reads as a chat
+
+**Decision, 2026-12-29, requested by the project owner.** Protocol 148.
+
+A client could only show an external session's transcript as plain text with
+`[tool: Bash]` in place of every tool call, which looked nothing like a chat.
+
+- **Structured pages.** `external.chat` reads Claude Code's own file backwards and
+  returns chat turns. A page is never cut between a tool call and its result.
+  Transcripts reach 100 MB, mostly records that are not part of the chat, so those
+  are skipped unparsed and one read looks through at most 48 MB.
+- **Live without copies.** A client asks again with the version it shows and gets
+  null while the file is unchanged. Nothing is stored, as in D127.
+- **No hook needed.** The session id and folder name the transcript file, so the
+  chat works before the hook is installed.
+- **The folder.** `external.git`, `external.files` and `external.file` read the
+  session's folder with the rules of a chat's workspace. They write nothing.
+- **Phone.** A paired phone may use the new reads, as it may read a chat and its
+  folder.
+- **Limits.** Messages are cut at 64 K characters, tool arguments and results at
+  8 K. Usage and tasks cover the pages that were read, not the whole session.
+
+## D137. A chat moves to the project its prompt links to
+
+**Decision, 2026-12-29, requested by the project owner.** Protocol 148.
+
+A project-free chat asked about an issue of a repository that already is a
+project stayed in Home. It then worked without the project's settings, folder
+and worktree until it happened to write code there.
+
+- **Before the turn.** When the next prompt of a project-free chat links to the
+  repository of exactly one project, the service moves the chat there and only
+  then runs the prompt. It gets a worktree or the project's folder, whichever a
+  new chat of that project would get.
+- **What counts as a link.** A web address of the repository or anything in it,
+  or `owner/repository#12`. It is compared with the remotes in the project's own
+  Git configuration, `origin` first. No name is guessed, nothing is sent to
+  GitHub, and only the user's own prompt counts, not model text or tool output.
+- **When in doubt, Home.** Two matching projects or an unknown repository leave
+  the chat where it is. So does a failed move, which is logged once.

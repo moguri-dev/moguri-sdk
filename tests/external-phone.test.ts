@@ -28,7 +28,7 @@ test("a phone may answer, note, prompt and stop an external session, and nothing
     { type: "external.prompt.send", id: "ext_a", text: "generated", cwd: "/generated" }, { type: "external.stop", id: "ext_a", force: true }, { type: "external.generated" }]) {
     assert.ok(phoneScopeViolation(refused), JSON.stringify(refused));
   }
-  assert.deepEqual([...PHONE_EXTERNAL_QUERY_TYPES], ["external.status", "external.activity", "external.transcript"]);
+  assert.deepEqual([...PHONE_EXTERNAL_QUERY_TYPES], ["external.status", "external.activity", "external.transcript", "external.chat", "external.git", "external.files", "external.file"]);
   for (const type of PHONE_EXTERNAL_QUERY_TYPES) assert.equal(phoneQueryViolation({ type, id: "ext_a" }), null, type);
   assert.ok(phoneQueryViolation({ type: "external.hooks.preview", action: "install" }), "the preview holds the listener token and stays on the computer");
 });

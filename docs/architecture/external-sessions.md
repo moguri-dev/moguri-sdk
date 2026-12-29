@@ -312,6 +312,7 @@ use a generated `claude` and a temporary home.
 | Steering | Done for notes; prompt and stop for background sessions only | `deliver`, `act`, `sendPrompt`, `stopSession` |
 | Take over | Done, not run against a real Claude Code | `adoptExternal` in `apps/service/src/controller.ts`, `forkFrom` in the Claude Agent worker |
 | Phone scope | Done in the SDK | `PHONE_EXTERNAL_COMMAND_TYPES`, `phoneExternalViolation`, [phone gateway](phone-gateway.md#external-sessions-protocol-143-d127) |
+| Chat view | Done in the SDK (protocol 148, D136) | `apps/service/src/external-chat.ts`, `packages/protocol/src/external-chat.ts` |
 | Clients | Not done | Desktop view, TUI `/external` wiring, phone client scope and view |
 
 Names: [SDK](../sdk.md#external-claude-code-sessions-protocol-143-d127).
