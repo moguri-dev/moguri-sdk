@@ -18,12 +18,14 @@ const weight = (entry: Entry): number => entry.type === "assistant" || entry.typ
 
 /**
  * Reads whole lines backwards from `before` until the page is full. A page is only cut where no result on it waits for a tool call on
- * the page before, so a call and its result stay together.
+ * the page before, so a call and its result stay together. With `from` it also ends there.
  */
-export async function readTranscriptPage(file: Pick<FileHandle, "read">, before: number, limit: number, scanBytes: number = EXTERNAL_CHAT_LIMITS.scanBytes): Promise<TranscriptPage> {
+export async function readTranscriptPage(file: Pick<FileHandle, "read">, before: number, limit: number, options: { from?: number; scanBytes?: number } = {}): Promise<TranscriptPage> {
+  const from = options.from !== undefined && options.from < before ? options.from : -1, scanBytes = options.scanBytes ?? EXTERNAL_CHAT_LIMITS.scanBytes;
   const entries: TranscriptPage["entries"] = [], waiting = new Set<string>();
   let position = before, rest: Buffer[] = [], count = 0, readable = false, empty = true, cut = before;
-  const take = (line: Buffer, offset: number): boolean => {
+  const take = (line: Buffer, offset: number): boolean => read(line, offset) || offset === from;
+  const read = (line: Buffer, offset: number): boolean => {
     cut = offset;
     if (!line.length) return false;
     empty = false;
@@ -51,7 +53,7 @@ export async function readTranscriptPage(file: Pick<FileHandle, "read">, before:
     for (;;) {
       const newline = end > 0 ? buffer.lastIndexOf(NEWLINE, end - 1) : -1;
       if (newline < 0) break;
-      if (take(buffer.subarray(newline + 1, end), start + newline + 1)) return { entries: entries.reverse(), nextBefore: cut, readable, empty };
+      if (take(buffer.subarray(newline + 1, end), start + newline + 1)) return { entries: entries.reverse(), nextBefore: cut || null, readable, empty };
       end = newline;
     }
     if (start === 0) take(buffer.subarray(0, end), 0);

@@ -332,7 +332,7 @@ export class MoguriSdk extends TransportClient {
     /** The end of Claude Code's own transcript, read on demand and never stored by Moguri. */
     transcript: async (id: string, limit?: number) => { const { entries, truncated } = await this.query({ type: "external.transcript", id, ...(limit ? { limit } : {}) }); return { entries, truncated }; },
     /** One page of the session as a chat; null when `known` is still the current version. Never stored. */
-    chat: async (id: string, options: { before?: number; known?: string; limit?: number } = {}) => (await this.query({ type: "external.chat", id, ...options })).chat,
+    chat: async (id: string, options: { before?: number; from?: number; known?: string; limit?: number } = {}) => (await this.query({ type: "external.chat", id, ...options })).chat,
     /** Read-only looks into the session's own folder. */
     git: (id: string, diff = true) => this.query({ type: "external.git", id, diff }),
     files: (id: string, path = ".") => this.query({ type: "external.files", id, path }),

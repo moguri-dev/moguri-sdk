@@ -77,9 +77,21 @@ test("pages never split a call from its result and join back into the whole chat
 test("a half-written last line and a scan that reaches its limit are not errors", async () => {
   await withFile(`${lines(session)}{"type":"assistant","mess`, async (file, size) => assert.equal(fold(await readTranscriptPage(file, size, 200)).turns.length, 2));
   await withFile(lines(session), async (file, size) => {
-    const page = await readTranscriptPage(file, size, 200, 1024);
+    const page = await readTranscriptPage(file, size, 200, { scanBytes: 1024 });
     assert.ok(page.nextBefore !== null && page.nextBefore > 0);
     assert.equal(fold(page).turns[0]?.prompt?.automatic ?? null, null, "the page starts inside the first turn");
+  });
+});
+
+test("a refresh from the shown start keeps earlier pages in place while the transcript grows", async () => {
+  await withFile(lines(session), async (file, size) => {
+    const shown = await readTranscriptPage(file, size, 3), from = shown.nextBefore!;
+    assert.ok(from > 0);
+    const grown = await readTranscriptPage(file, size, 500, { from });
+    assert.deepEqual([grown.nextBefore, grown.entries.length], [from, shown.entries.length]);
+    assert.equal((await readTranscriptPage(file, size, 500, { from: 0 })).nextBefore, null);
+    const earlier = await readTranscriptPage(file, from, 500, { from: 0 });
+    assert.equal(joinExternalChat(fold(earlier), fold(grown)).turns.length, 2);
   });
 });
 

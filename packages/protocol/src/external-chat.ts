@@ -16,8 +16,11 @@ export const EXTERNAL_CHAT_LIMITS = {
 const id = Type.String({ minLength: 1, maxLength: 128 });
 const object = <T extends Parameters<typeof Type.Object>[0]>(properties: T) => Type.Object(properties, { additionalProperties: false });
 export const ExternalChatQuerySchemas = [
-  /** One page of the chat, newest first page by default. `before` is an earlier page's `nextBefore`; `known` is the `version` already shown. */
-  object({ type: Type.Literal("external.chat"), id, before: Type.Optional(Type.Integer({ minimum: 1 })), known: Type.Optional(Type.String({ maxLength: 64 })),
+  /**
+   * One page of the chat, newest first page by default. `before` is an earlier page's `nextBefore`; `known` is the `version` already shown.
+   * `from` is where the shown page starts (its `nextBefore`, or 0): a refresh then begins at the same place, so earlier pages still fit.
+   */
+  object({ type: Type.Literal("external.chat"), id, before: Type.Optional(Type.Integer({ minimum: 1 })), from: Type.Optional(Type.Integer({ minimum: 0 })), known: Type.Optional(Type.String({ maxLength: 64 })),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: EXTERNAL_CHAT_LIMITS.pageMax })) }),
   object({ type: Type.Literal("external.git"), id, diff: Type.Boolean() }),
   object({ type: Type.Literal("external.files"), id, path: Type.String({ minLength: 1, maxLength: 4096 }) }),

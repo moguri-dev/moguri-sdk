@@ -599,7 +599,7 @@ export class ExternalSessions {
     try {
       const { size, mtimeMs } = await file.stat(), running = session.state === "working" || session.state === "waiting", version = `${size}-${Math.round(mtimeMs)}-${Number(running)}`;
       if (query.known === version) return null;
-      const page = await readTranscriptPage(file, Math.min(size, query.before ?? size), query.limit ?? EXTERNAL_CHAT_LIMITS.page);
+      const page = await readTranscriptPage(file, Math.min(size, query.before ?? size), query.limit ?? (query.from === undefined ? EXTERNAL_CHAT_LIMITS.page : EXTERNAL_CHAT_LIMITS.pageMax), { from: query.from });
       if (!page.empty && !page.readable) throw unreadableTranscript();
       return foldTranscript(page, { version, cwd: session.cwd, running: running && query.before === undefined });
     } finally { await file.close(); }
