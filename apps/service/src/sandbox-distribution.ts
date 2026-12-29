@@ -56,7 +56,9 @@ function tarHeader(path: string, size: number): Buffer {
 async function* imageLayoutArchive(root: string, signal: AbortSignal): AsyncGenerator<Buffer> {
   const plain = async (path: string, kind: "isFile" | "isDirectory") => {
     const metadata = await lstat(path);
-    if (!metadata[kind]() || metadata.mode & 0o022 || await realpath(path) !== path) throw invalidLayout();
+    // Windows reports every file as writable by others, because it has no such permission bits.
+    const writable = process.platform !== "win32" && (metadata.mode & 0o022) !== 0;
+    if (!metadata[kind]() || writable || await realpath(path) !== path) throw invalidLayout();
     return metadata.size;
   };
   for (const path of [root, join(root, "blobs"), join(root, "blobs/sha256")]) await plain(path, "isDirectory");
