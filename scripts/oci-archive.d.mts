@@ -8,6 +8,7 @@ export interface OciImage {
   config: { os: string; architecture: string; config?: Record<string, unknown> } & Record<string, unknown>;
   blobs: string[];
 }
+export function extractLayout(archive: string, directory: string, signal?: AbortSignal): Promise<void>;
 export function readOciImage(options: { archive: string; directory: string; signal?: AbortSignal }): Promise<OciImage>;
 export function readImageFiles(image: OciImage, paths: string[], signal?: AbortSignal): Promise<Map<string, Buffer>>;
 export function writeOciArchive(options: { output: string; directory: string; images: { image: OciImage; reference: string }[] }): Promise<void>;

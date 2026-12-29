@@ -423,7 +423,8 @@ and requests normal OS launch without removing quarantine or bypassing warnings.
 retained journal/digest at next startup. A failed launch still retains known
 installed bytes and explicit launch failure. After startup reconciliation the
 service deletes the download, installer copy and previous app of every completed,
-failed or cancelled update. Unconfirmed and ready updates keep theirs, and only
+failed or cancelled update. A newer download replaces a waiting one the same
+way, without a restart (D134). Unconfirmed and ready updates keep theirs, and only
 directories named after a recorded update ID are touched, never user data. Tests exercise a real copied helper and
 standalone Node with generated bundles/PIDs, while suppressing OS application
 launch and all personal credentials.

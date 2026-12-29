@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { create } from "tar";
-import { OCI_INDEX, OCI_MANIFEST, readOciImage, writeOciArchive } from "../scripts/oci-archive.mjs";
+import { extractLayout, OCI_INDEX, OCI_MANIFEST, readOciImage, writeOciArchive } from "../scripts/oci-archive.mjs";
+import { sandboxImageArchive } from "../apps/service/src/sandbox-distribution.ts";
 import { verifyPrebuiltWorkerImage, workerImageFiles, workerImageRepository, workerManifest, type WorkerImagePayload } from "../scripts/worker-image-payload.mjs";
 
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
@@ -28,7 +29,7 @@ async function generated(root: string, shape: Shape = {}) {
       await mkdir(dirname(join(source, path)), { recursive: true });
       if (value === null) await writeFile(join(source, path), "");
       else if (typeof value === "string") await writeFile(join(source, path), value);
-      else { const { symlink } = await import("node:fs/promises"); await symlink(value.target, join(source, path)); }
+      else { await symlink(value.target, join(source, path)); }
       names.push(path);
     }
     await create({ file: join(root, `layer-${index}.tar`), cwd: source, portable: true }, names);
@@ -51,7 +52,7 @@ async function generated(root: string, shape: Shape = {}) {
   return { archive, receipt, payload, digest, write };
 }
 async function scratch<T>(work: (root: string) => Promise<T>): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), "moguri-generated-image-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "moguri-generated-image-")));
   try { return await work(root); } finally { await rm(root, { recursive: true, force: true }); }
 }
 
@@ -107,4 +108,23 @@ test("worker image manifests leave out the decision package its bundles contain 
   const kept = { name: "generated", version: "1.0.0", dependencies: { typebox: "1.3.27" } };
   assert.deepEqual(JSON.parse(workerManifest(JSON.stringify(manifest))), kept);
   assert.deepEqual(JSON.parse(workerManifest(JSON.stringify(lock))), { ...lock, packages: { "": kept, "node_modules/typebox": { version: "1.3.27" } } });
+});
+
+test("the layer files the app carries become the same loadable archive every time, and anything else in their folder is refused", async () => {
+  await scratch(async (root) => {
+    const image = await generated(root), layout = join(root, "worker.oci"), signal = AbortSignal.timeout(30_000);
+    await extractLayout(image.archive, layout);
+    const measured = await sandboxImageArchive(layout, signal), archive = join(root, "loaded.tar");
+    assert.deepEqual(await sandboxImageArchive(layout, signal, archive), measured); assert.equal((await stat(archive)).size, measured.bytes);
+    assert.equal(createHash("sha512").update(await readFile(archive)).digest("hex"), measured.sha512);
+    assert.equal((await readOciImage({ archive, directory: join(root, "again") })).digest, image.digest);
+
+    const blob = join(layout, "blobs/sha256", "a".repeat(64));
+    await writeFile(blob, "generated"); assert.notEqual((await sandboxImageArchive(layout, signal)).sha512, measured.sha512, "an added layer changes the archive");
+    if (process.platform !== "win32") {
+      await chmod(blob, 0o666); await assert.rejects(sandboxImageArchive(layout, signal), /plain, canonical/);
+      await rm(blob); await symlink(join(layout, "index.json"), blob); await assert.rejects(sandboxImageArchive(layout, signal), /plain, canonical/);
+    }
+    await rm(blob, { force: true }); await writeFile(join(layout, "blobs/sha256/README"), "generated"); await assert.rejects(sandboxImageArchive(layout, signal), /plain, canonical/);
+  });
 });

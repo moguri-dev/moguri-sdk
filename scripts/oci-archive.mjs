@@ -26,7 +26,7 @@ function descriptor(value, mediaTypes) {
   return value;
 }
 /** Extracts only OCI layout files into a new private directory. Links, other paths, duplicates and oversized archives are refused first. */
-async function extractLayout(archive, directory, signal) {
+export async function extractLayout(archive, directory, signal) {
   const names = new Set();
   let total = 0;
   for await (const entry of entries(createReadStream(archive, { signal }), { strict: true, file: archive })) {

@@ -17,12 +17,10 @@ const { installer, ...vendor } = definition.distribution.vendor;
 assert.deepEqual(vendor, PINNED_SENDBOX, "The actual app must contain the exact current pinned release, not an old cached installer.");
 assert.equal(vendor.version, defaultSandboxManagement().version);
 assert.equal(createHash("sha256").update(await readFile(join(definition.root, "AppleContainerization.LICENSE"))).digest("hex"), APPLE_INIT.licenseSha256);
-const runtimeIndex = JSON.parse(execFileSync("tar", ["-xOf", join(definition.root, definition.distribution.worker.archive.path), "index.json"], {
-  encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024,
-}));
+const runtimeIndex = JSON.parse(await readFile(join(definition.root, definition.distribution.worker.archive.path, "index.json"), "utf8"));
 assert.deepEqual(runtimeIndex.manifests.map((value) => value.digest).sort(),
   [definition.distribution.worker.image.slice(definition.distribution.worker.image.lastIndexOf("@") + 1), APPLE_INIT.indexDigest].sort(),
-  "The actual runtime archive must contain both exact worker and qualified Apple init images, not require a cold network fetch.");
+  "The bundled image layout must contain both exact worker and qualified Apple init images, not require a cold network fetch.");
 for (const [name, expected] of [["worker", definition.distribution.worker.workerDigest],
   ["remote-bridge", definition.distribution.worker.bridgeDigest], ["mcp-worker", definition.distribution.worker.mcpWorkerDigest]]) {
   assert.equal(createHash("sha256").update(await readFile(join(runtime, "dist", `${name}.mjs`))).digest("hex"), expected);

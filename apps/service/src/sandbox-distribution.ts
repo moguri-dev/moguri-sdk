@@ -1,7 +1,8 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { entries, extract } from "tar";
 import {
   isRecord, MoguriError, parse, PROTOCOL_VERSION, SandboxDistributionSchema,
@@ -40,6 +41,54 @@ export async function distributionArtifact(root: string, artifact: { path: strin
   }
   return path;
 }
+const invalidLayout = () => new MoguriError("sandbox_distribution", "The bundled worker image is not a plain, canonical and non-writable OCI layout. No image import was started.", 409);
+function tarHeader(path: string, size: number): Buffer {
+  const header = Buffer.alloc(512), octal = (value: number, length: number) => `${value.toString(8).padStart(length - 1, "0")}\0`;
+  header.write(path, 0); header.write(octal(0o644, 8), 100); header.write(octal(0, 8), 108); header.write(octal(0, 8), 116);
+  header.write(octal(size, 12), 124); header.write(octal(0, 12), 136); header.write("        0", 148); header.write("ustar\u000000", 257);
+  header.write(`${octal(header.reduce((sum, byte) => sum + byte, 0), 7)} `, 148);
+  return header;
+}
+/**
+ * The worker image as the one tar archive `container image load` takes. The app carries its layers as separate files, so an update
+ * reuses the unchanged ones. The same files always give the same bytes, which is what the distribution's size and SHA-512 describe.
+ */
+async function* imageLayoutArchive(root: string, signal: AbortSignal): AsyncGenerator<Buffer> {
+  const plain = async (path: string, kind: "isFile" | "isDirectory") => {
+    const metadata = await lstat(path);
+    // Windows reports every file as writable by others, because it has no such permission bits.
+    const writable = process.platform !== "win32" && (metadata.mode & 0o022) !== 0;
+    if (!metadata[kind]() || writable || await realpath(path) !== path) throw invalidLayout();
+    return metadata.size;
+  };
+  for (const path of [root, join(root, "blobs"), join(root, "blobs/sha256")]) await plain(path, "isDirectory");
+  const blobs = (await readdir(join(root, "blobs/sha256"))).sort();
+  if (!blobs.length || blobs.length > 1024 || blobs.some((name) => !/^[a-f0-9]{64}$/.test(name))) throw invalidLayout();
+  for (const path of ["oci-layout", "index.json", ...blobs.map((name) => `blobs/sha256/${name}`)]) {
+    const file = join(root, path), size = await plain(file, "isFile"); let bytes = 0;
+    yield tarHeader(path, size);
+    for await (const chunk of createReadStream(file, { signal })) { bytes += (chunk as Buffer).length; yield chunk as Buffer; }
+    if (bytes !== size) throw invalidLayout();
+    yield Buffer.alloc((512 - size % 512) % 512);
+  }
+  yield Buffer.alloc(1024);
+}
+/** Size and SHA-512 of the archive an OCI layout folder stands for, written to `output` when given. */
+export async function sandboxImageArchive(root: string, signal: AbortSignal, output?: string): Promise<{ bytes: number; sha512: string }> {
+  const hash = createHash("sha512"); let bytes = 0;
+  const measured = async function* () { for await (const chunk of imageLayoutArchive(root, signal)) { hash.update(chunk); bytes += chunk.length; yield chunk; } };
+  if (output) await pipeline(measured, createWriteStream(output, { flags: "wx", mode: 0o600 }), { signal });
+  else for await (const _chunk of measured()) signal.throwIfAborted();
+  return { bytes, sha512: hash.digest("hex") };
+}
+/** Verifies the bundled worker image: an OCI layout folder, or the single archive earlier versions prepared. */
+async function distributionImage(root: string, artifact: { path: string; bytes: number; sha512: string }, signal: AbortSignal): Promise<void> {
+  relativeArtifact(artifact.path);
+  const path = join(root, artifact.path);
+  if (!(await lstat(path)).isDirectory()) { await distributionArtifact(root, artifact, signal); return; }
+  const actual = await sandboxImageArchive(path, signal);
+  if (actual.bytes !== artifact.bytes || actual.sha512 !== artifact.sha512) throw new MoguriError("sandbox_distribution", "The bundled worker image's size or SHA-512 differs from its exact distribution. No image import was started.", 409);
+}
 export async function readSandboxDistribution(root: string, signal: AbortSignal): Promise<{ root: string; digest: string; distribution: SandboxDistribution }> {
   signal.throwIfAborted();
   const directory = await lstat(root);
@@ -50,7 +99,7 @@ export async function readSandboxDistribution(root: string, signal: AbortSignal)
   const distribution = parse(SandboxDistributionSchema, JSON.parse(bytes.toString("utf8")));
   if (distribution.protocol !== PROTOCOL_VERSION) throw new MoguriError("sandbox_protocol", "The bundled worker image does not match this Moguri protocol. Install a complete matching app; no mutable image or previous worker was substituted.", 409);
   await distributionArtifact(root, distribution.vendor.installer, signal);
-  await distributionArtifact(root, distribution.worker.archive, signal);
+  await distributionImage(root, distribution.worker.archive, signal);
   return { root, distribution, digest: createHash("sha256").update(bytes).digest("hex") };
 }
 export const sandboxInstallationRoot = (version: string) => `/opt/moguri/sendbox/${version}`;

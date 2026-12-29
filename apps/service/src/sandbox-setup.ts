@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, mkdir, open, realpath, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import semver from "semver";
 import {
@@ -9,7 +10,7 @@ import {
   type SandboxSetupCommand, type SandboxSetupOperation, type SandboxSetupQuery, type SandboxSetupResponse, type SandboxSetupReview, type SandboxSetupStatus, type Snapshot,
 } from "../../../packages/protocol/src/index.ts";
 import {
-  readSandboxDistribution, distributionConfiguration, installedSandboxRelease, sandboxInstallationRoot, sandboxFileHash,
+  readSandboxDistribution, distributionConfiguration, installedSandboxRelease, sandboxImageArchive, sandboxInstallationRoot, sandboxFileHash,
   extractSandboxRelease, inspectSandboxRelease, buildSandboxInstaller,
 } from "./sandbox-distribution.ts";
 import { installSandboxRuntime, type SandboxInstallRequest } from "./sandbox-installer.ts";
@@ -269,8 +270,7 @@ export class SandboxSetup {
       }
       this.update(operation.id, { status: "importing" });
       if (this.options.importImage) await this.options.importImage(review.imageArchivePath, signal);
-      else await runProgram("container", ["image", "load", "--input", review.imageArchivePath], { cwd: dirname(review.imageArchivePath), signal,
-          env: sandboxHostEnvironment(), label: "Exact bundled native worker image import", timeoutMs: 120_000, maxBytes: 256 * 1024 });
+      else await this.loadImage(review, signal);
       signal.throwIfAborted();
       if (this.host.busy()) throw new MoguriError("sandbox_setup_busy", "Native work began while setup was pending. The installed version/image is retained but no running policy was replaced.", 409);
       this.host.configure(review.configuration, review.management, review.settingsRevision);
@@ -280,6 +280,18 @@ export class SandboxSetup {
       this.update(operation.id, { status: "completed", diagnostic: "Managed Sandbox is enabled with verified bundled worker/runtime and owned VM cleanup. Private workspaces and selected-provider aliases are automatic under the approved policy." });
     });
     return { id: operation.id };
+  }
+  /** Apple container loads one tar archive, so the bundled layer files are first written, and verified, as one in a private folder. */
+  private async loadImage(review: SandboxSetupReview, signal: AbortSignal): Promise<void> {
+    const load = (path: string) => runProgram("container", ["image", "load", "--input", path], { cwd: dirname(path), signal,
+      env: sandboxHostEnvironment(), label: "Exact bundled native worker image import", timeoutMs: 120_000, maxBytes: 256 * 1024 });
+    if (!(await lstat(review.imageArchivePath)).isDirectory()) { await load(review.imageArchivePath); return; }
+    const directory = await mkdtemp(join(tmpdir(), "moguri-worker-image-"));
+    try {
+      const archive = join(directory, "worker.oci.tar"), written = await sandboxImageArchive(review.imageArchivePath, signal, archive);
+      if (written.bytes !== review.imageArchiveBytes || written.sha512 !== review.imageArchiveSha512) throw new MoguriError("sandbox_distribution", "The bundled worker image changed after its review. Nothing was imported.", 409);
+      await load(archive);
+    } finally { await rm(directory, { recursive: true, force: true }); }
   }
   private async automaticCheck(): Promise<void> {
     if (this.closed || this.active || !this.management().automaticUpdates || !this.bundled) return;
@@ -355,9 +367,10 @@ export class SandboxSetup {
     const { stat } = await import("node:fs/promises");
     const installer = { path: `sendbox-${release.version}.pkg`, bytes: (await stat(pkg)).size, sha512: await sandboxFileHash(pkg, "sha512", signal) };
     const worker = this.bundled!.distribution.worker;
-    await copyFile(join(this.bundled!.root, worker.archive.path), join(root, "worker.oci.tar"), constants.COPYFILE_FICLONE);
+    const source = join(this.bundled!.root, worker.archive.path), path = (await lstat(source)).isDirectory() ? "worker.oci" : "worker.oci.tar";
+    await cp(source, join(root, path), { recursive: true, mode: constants.COPYFILE_FICLONE });
     const distribution: SandboxDistribution = { ...this.bundled!.distribution, vendor: { ...vendor, installer },
-      worker: { ...worker, archive: { ...worker.archive, path: "worker.oci.tar" } } };
+      worker: { ...worker, archive: { ...worker.archive, path } } };
     await writeFile(join(root, "manifest.json"), JSON.stringify(distribution, null, 2), { flag: "wx", mode: 0o600 });
     const verified = await readSandboxDistribution(root, signal);
     this.update(id, { status: "review", distributionDigest: verified.digest,

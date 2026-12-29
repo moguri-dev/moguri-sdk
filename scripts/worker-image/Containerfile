@@ -2,13 +2,17 @@ FROM docker.io/library/node@sha256:3f1389bfb6b39d3df0859f58606a2d6757a900a123f58
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates nftables python3 make g++ ripgrep jq \
-    && rm -r /var/lib/apt/lists
+    && rm -r /var/lib/apt/lists \
+    # Logs and caches carry build times. Without them the same packages give the same layer, which an app update then reuses.
+    && rm -rf /var/log/apt /var/log/dpkg.log /var/log/alternatives.log /var/cache/ldconfig/aux-cache
 
 WORKDIR /opt/moguri
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm rebuild node-pty --ignore-scripts=false --no-fund \
-    && npm audit --audit-level=moderate
+    && npm audit --audit-level=moderate \
+    # The hidden lockfile names this SDK's version and Node's compile cache differs in every build, so both would change the layer.
+    && rm -rf /root/.npm /root/.cache /tmp/node-compile-cache node_modules/.package-lock.json
 
 COPY dist ./dist
 COPY --chmod=0444 payload.json ./payload.json

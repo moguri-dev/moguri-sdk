@@ -133,7 +133,7 @@ await gate("artifacts", [], async () => {
     assert.equal(hash(await readFile(`dist/${file}.mjs`)), distribution.worker[field]);
   }
   assert.equal(await sandboxFileHash(join(verified.root, "AppleContainerization.LICENSE"), "sha256"), APPLE_INIT.licenseSha256);
-  const runtimeIndex = JSON.parse(run("tar", ["-xOf", join(verified.root, distribution.worker.archive.path), "index.json"]));
+  const runtimeIndex = JSON.parse(await readFile(join(verified.root, distribution.worker.archive.path, "index.json"), "utf8"));
   assert.deepEqual(runtimeIndex.manifests.map((value) => value.digest).sort(), [workload.digest, APPLE_INIT.indexDigest].sort(),
     "Native qualification requires both exact runtime images in the actual reviewed archive.");
   assert.equal(await sandboxFileHash(resolve(values.archive), "sha256"), vendor.archiveSha256);
