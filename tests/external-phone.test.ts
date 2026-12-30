@@ -141,11 +141,11 @@ test("the SDK, the slash command and a paired phone drive external sessions thro
     const activity = await (await query(origin, device.token, { type: "external.activity", id: terminal.id })).json() as { activity: { kind: string }[] };
     assert.deepEqual(activity.activity.map((entry) => entry.kind), ["permission", "permission", "stop"]);
     assert.deepEqual((await sdk.external.activity(terminal.id, 1)).map((entry) => entry.kind), ["stop"]);
-    assert.match(await executeExternalCommand(sdk, `show ${terminal.id.slice(4, 12)}`), /Folder: \/generated\/work\/app[\s\S]*Bash: npm publish: Allowed[\s\S]*prompt: Claude Code has no way to put a prompt/);
+    assert.match(await executeExternalCommand(sdk, `show ${terminal.id.slice(4, 12)}`), /Folder: \/generated\/work\/app[\s\S]*Bash: npm publish: Allowed[\s\S]*prompt: This session is open in a terminal/);
 
     const refusedPrompt = await command(origin, device.token, { type: "external.prompt.send", id: terminal.id, text: "generated" });
     assert.deepEqual([refusedPrompt.status, await errorCode(refusedPrompt)], [409, "external_unavailable"]);
-    await assert.rejects(executeExternalCommand(sdk, `prompt ${terminal.id.slice(4, 12)} generated`), /no way to put a prompt into a session that runs in a terminal/);
+    await assert.rejects(executeExternalCommand(sdk, `prompt ${terminal.id.slice(4, 12)} generated`), /open in a terminal, so it takes a message/);
     assert.equal((await command(origin, device.token, { type: "external.prompt.send", id: background.id, text: "Generated prompt from the phone" })).status, 200);
     assert.match(await executeExternalCommand(sdk, `prompt ${background.id.slice(4, 12)} Generated prompt from the computer`), /Sent the prompt to Generated background/);
     assert.equal((await command(origin, device.token, { type: "external.stop", id: background.id })).status, 200);
