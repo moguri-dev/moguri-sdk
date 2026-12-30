@@ -10,6 +10,7 @@ import { digest } from "../apps/service/src/store.ts";
 import { EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, defaultSettings, externalActionContext, externalSessionActions, externalSessionsEnabled, externalStatusLine, externalSessionTitle, listedSessionState, parseClaudeAgents,
   type ExternalStatus } from "../packages/protocol/src/index.ts";
 import { NATIVE, externalFixture, freePort, listed } from "./fixtures/external-sessions.ts";
+import { ciTime } from "./fixtures/time-scale.ts";
 
 const status = async (fixture: Awaited<ReturnType<typeof externalFixture>>): Promise<ExternalStatus> => {
   const response = await fixture.runtime.query({ type: "external.status" });
@@ -644,7 +645,7 @@ test("a listing asked for during another one starts after it, so it never answer
 });
 
 test("a prompt and a stop reach a background session through Claude Code's own commands", async () => {
-  const fixture = await externalFixture({ actionTimeoutMs: 700 });
+  const fixture = await externalFixture({ actionTimeoutMs: ciTime(700) });
   try {
     fixture.runtime.start();
     await fixture.list([listed(), { ...BACKGROUND, cwd: fixture.home }]);
