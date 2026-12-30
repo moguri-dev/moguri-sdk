@@ -153,6 +153,7 @@ export interface ExternalSessionEventPayloads {
   "external.approval_expired": { requestId: string; reason: ExternalApprovalExpiry; at: string };
   "external.note_queued": { note: ExternalNote };
   "external.note_withdrawn": { noteId: string; at: string };
+  /** `stop`: at a stop, or by waking the idle session after one. `prompt`: as added context of a running turn, with a prompt or a tool result. */
   "external.note_delivered": { noteId: string; via: "stop" | "prompt"; at: string };
   "external.prompt_sent": { action: ExternalAction };
   "external.stop_sent": { action: ExternalAction };
@@ -301,10 +302,10 @@ export const ExternalSessionCommandSchema = Type.Union([
   object({ type: Type.Literal("external.refresh") }),
   /** Answers one waiting permission request of an external session. The answer goes to that hook call and nowhere else. */
   object({ type: Type.Literal("external.approval.respond"), requestId: Type.String({ minLength: 1, maxLength: 64 }), allow: Type.Boolean() }),
-  /** Queues a note the session reads when it next stops or takes a prompt. The result's `id` is the note's. */
+  /** Sends a message to a session in a terminal: it wakes an idle one, and a working one reads it after its current step. The result's `id` is the note's. */
   object({ type: Type.Literal("external.note.queue"), id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.noteBytes }) }),
   object({ type: Type.Literal("external.note.withdraw"), noteId: id }),
-  /** Continues a Claude Code background session with a new prompt (`claude --resume <id> --bg`). Never replayed. */
+  /** Continues a Claude Code background session, or any that has ended, with a new prompt (`claude --resume <id> --bg`). Never replayed. */
   object({ type: Type.Literal("external.prompt.send"), id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.promptBytes }) }),
   /** Stops a Claude Code background session (`claude stop <id>`). */
   object({ type: Type.Literal("external.stop"), id }),
@@ -461,7 +462,7 @@ export function externalSessionActions(session: ExternalSession, context: Extern
   return {
     respond: off ?? hook ?? ended ?? yes,
     note: off ?? hook ?? ended ?? (session.notes.length >= EXTERNAL_LIMITS.notes ? no(`${EXTERNAL_LIMITS.notes} notes are already waiting for this session.`) : yes),
-    prompt: off ?? (!session.background ? no("Claude Code has no way to put a prompt into a session that runs in a terminal. Queue a note instead: Claude reads it when it next stops.") :
+    prompt: off ?? (!session.background && !ended ? no("This session is open in a terminal, so it takes a message through Moguri's hook instead of a prompt.") :
       !session.nativeId ? no("Claude Code has not reported this session's id yet.") : yes),
     stop: off ?? (!session.background ? no("Claude Code only stops background sessions from outside. Stop this one in its terminal.") :
       !session.shortId ? no("Claude Code has not reported this session's id yet.") : ended ? no("This session is not running.") : yes),

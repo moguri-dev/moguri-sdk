@@ -235,7 +235,7 @@ whole prompt, the hook token or any part of the user's settings file.
 | `external.session_observed` | First sight of a session, or a change of its state, name, folder or source. |
 | `external.activity_observed` | One hook call as a bounded, redacted summary. |
 | `external.approval_requested`, `external.approval_answered`, `external.approval_expired` | A permission request held open for the user, the user's answer written to that hook call, or the request ending without a decision (`timeout`, `closed`, `restart`, `disabled`). |
-| `external.note_queued`, `external.note_withdrawn`, `external.note_delivered` | A note waiting for the session, taken back, or handed to Claude Code at a `Stop` or prompt hook. |
+| `external.note_queued`, `external.note_withdrawn`, `external.note_delivered` | A note waiting for the session, taken back, or handed to Claude Code: `via` is `stop` at a stop or when it woke the idle session after one, `prompt` as added context of a running turn, with a prompt or a tool result. |
 | `external.prompt_sent`, `external.stop_sent` | A `claude --resume <id> --bg` or `claude stop <id>` command: recorded as `started` before it runs, then `exited` or `unconfirmed`. |
 | `external.session_adopted` | The session was taken over into a Moguri chat. |
 | `external.hooks_recorded` | The hook was installed or removed; digests only. |

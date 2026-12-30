@@ -4768,3 +4768,26 @@ and worktree until it happened to write code there.
   GitHub, and only the user's own prompt counts, not model text or tool output.
 - **When in doubt, Home.** Two matching projects or an unknown repository leave
   the chat where it is. So does a failed move, which is logged once.
+
+## D138. A message wakes an idle external session
+
+**Decision, 2026-12-30, requested by the project owner.** Extends D127. No
+protocol change.
+
+A note to a Claude Code session in a terminal was read only when that session
+next stopped or got a prompt. A finished, idle session does neither, so the note
+was never read.
+
+- **One message, whatever the state.** An idle session wakes and takes it as its
+  next prompt. A working one reads it with its next tool result, or when it
+  stops. An ended one continues in the background with `external.prompt.send`.
+- **Documented ways only.** Waking uses a background hook with `asyncRewake`.
+  The per-session inbox socket was rejected while the format of its messages is
+  not documented.
+- **Same consent.** The waiting hook is part of the reviewed settings change. An
+  earlier install keeps working as before and is offered the change again; it is
+  never extended silently.
+- **Still observed.** Moguri owns no process of the session, and a message can
+  approve nothing.
+
+Details and limits: [external sessions](external-sessions.md#waking-and-steering-d138).

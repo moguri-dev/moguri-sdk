@@ -388,7 +388,7 @@ The snapshot and the events never hold the hook listener's token.
 | Command | Fields | What it does |
 |---|---|---|
 | `external.approval.respond` | `requestId`, `allow` | Answers one waiting permission request. Refused once it was answered, expired, or Claude Code stopped waiting. |
-| `external.note.queue` | `id`, `text` | Queues a note Claude reads at its next stop or prompt. |
+| `external.note.queue` | `id`, `text` | Sends a message to a session open in a terminal: wakes an idle one, and a working one reads it after its current step (D138). |
 | `external.note.withdraw` | `noteId` | Takes a waiting note back. |
 | `external.prompt.send` | `id`, `text` | Continues a Claude Code background session. A terminal session refuses it with the reason. |
 | `external.stop` | `id` | Stops a Claude Code background session. |

@@ -78,7 +78,8 @@ export async function executeExternalCommand(sdk: MoguriSdk, argument: string): 
       if (!text) throw new ClientError("external_command", "Write the note after the ID.");
       if (actions && !actions.note.available) throw refusal(actions.note);
       await sdk.external.note(session.id, text);
-      return `Claude reads your note in ${externalSessionTitle(session)} when it next stops or takes a prompt.`;
+      return session.state === "working" || session.state === "waiting" ? `Claude reads your message in ${externalSessionTitle(session)} after its current step.` :
+        `Sent your message to ${externalSessionTitle(session)}. If it stays under "Note waiting", review the hook again with /external hook install.`;
     case "prompt":
       if (!text) throw new ClientError("external_command", "Write the prompt after the ID.");
       if (actions && !actions.prompt.available) throw refusal(actions.prompt);
