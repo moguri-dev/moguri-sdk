@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { externalPreview, loopbackPeer, toolPreview } from "../apps/service/src/external-sessions.ts";
-import { hookHandler, planHookInstall, planHookRemoval, unifiedDiff } from "../apps/service/src/external-hooks.ts";
+import { hookHandler, planHookInstall, planHookRemoval, unifiedDiff, wakeHandler, wakeHeaderPath } from "../apps/service/src/external-hooks.ts";
 import { digest } from "../apps/service/src/store.ts";
 import { EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, defaultSettings, externalActionContext, externalSessionActions, externalSessionsEnabled, externalStatusLine, externalSessionTitle, listedSessionState, parseClaudeAgents,
   type ExternalStatus } from "../packages/protocol/src/index.ts";
@@ -201,8 +202,9 @@ test("the hook install changes only its own entries, is bound to the shown diff,
     assert.equal(parsed.model, "generated-model"); assert.deepEqual(parsed.permissions, { allow: ["Bash(npm test)"] });
     assert.deepEqual(parsed.hooks.Stop?.[0], { hooks: [{ type: "command", command: "echo generated" }] }, "the user's own hook stays first and unchanged");
     assert.deepEqual(Object.keys(parsed.hooks).sort(), [...EXTERNAL_HOOK_EVENTS].sort());
-    const token = await fixture.token();
-    for (const event of EXTERNAL_HOOK_EVENTS) assert.deepEqual(parsed.hooks[event]?.at(-1), { hooks: [hookHandler(event, port, token)] });
+    const token = await fixture.token(), wakeHeader = wakeHeaderPath(fixture.stateDir);
+    for (const event of EXTERNAL_HOOK_EVENTS) assert.deepEqual(parsed.hooks[event]?.at(-1), { hooks: [hookHandler(event, port, token), ...(wakeHeader && (event === "Stop" || event === "SessionStart") ? [wakeHandler(port, wakeHeader)] : [])] });
+    if (wakeHeader) assert.equal((await stat(wakeHeader)).mode & 0o777, 0o600, "only the user can read the waiting hook's header");
     assert.deepEqual(parsed.hooks.PermissionRequest?.[0]?.hooks[0], { type: "http", url: `http://127.0.0.1:${port}${EXTERNAL_HOOK_PATH}PermissionRequest`, timeout: 125,
       headers: { Authorization: `Bearer ${token}`, "X-Managed-By-Moguri": "$MANAGED_BY_MOGURI" }, allowedEnvVars: ["MANAGED_BY_MOGURI"] });
     assert.ok(written.includes('\n    "model"') && written.endsWith("}\n"), "the file keeps its indentation and final newline");
@@ -300,20 +302,25 @@ test("a settings file Moguri cannot change safely is refused with the reason", a
 
 test("the diff helpers plan exact bytes without touching a file", () => {
   const path = "/generated/home/.claude/settings.json", token = "a".repeat(64);
-  const fresh = planHookInstall(path, null, 47_843, token);
+  const wake = "/generated/it's/external-wake-header";
+  const fresh = planHookInstall(path, null, 47_843, token, wake);
   assert.equal(fresh.before, null);
   assert.match(fresh.diff, /^--- \/dev\/null\n\+\+\+ \/generated\/home\/\.claude\/settings\.json\n@@ -0,0 \+1,\d+ @@\n\+\{/);
-  const tabs = planHookInstall(path, '{\r\n\t"model": "generated"\r\n}\r\n', 47_843, token);
+  const tabs = planHookInstall(path, '{\r\n\t"model": "generated"\r\n}\r\n', 47_843, token, wake);
   assert.ok(tabs.after?.startsWith('{\r\n\t"model": "generated",\r\n\t"hooks": {\r\n\t\t"SessionStart"') && tabs.after.endsWith("}\r\n"));
   assert.deepEqual(tabs.warnings, []);
-  assert.equal(planHookInstall(path, '{"model":"generated"}', 47_843, token).warnings.length, 1, "a compact file is rewritten with a warning");
-  const moved = planHookInstall(path, fresh.after, 50_000, "b".repeat(64));
+  assert.equal(planHookInstall(path, '{"model":"generated"}', 47_843, token, wake).warnings.length, 1, "a compact file is rewritten with a warning");
+  const moved = planHookInstall(path, fresh.after, 50_000, "b".repeat(64), wake);
   assert.equal((JSON.parse(moved.after ?? "") as { hooks: Record<string, unknown[]> }).hooks.Stop?.length, 1, "a stale Moguri entry is replaced, not doubled");
   assert.notEqual(moved.digest, fresh.digest);
-  const removal = planHookRemoval(path, fresh.after, 47_843, token, null);
+  const removal = planHookRemoval(path, fresh.after, 47_843, token, wake, null);
+  const older = planHookInstall(path, null, 47_843, token, null);
+  assert.equal(planHookRemoval(path, older.after, 47_843, token, wake, null).after, "{}\n", "an install from before the waiting hook is taken out whole");
+  assert.equal((JSON.parse(planHookInstall(path, older.after, 47_843, token, wake).after ?? "") as { hooks: { Stop: { hooks: unknown[] }[] } }).hooks.Stop[0]?.hooks.length, 2, "installing again adds it");
+  assert.ok(!fresh.after?.split("asyncRewake")[0]?.split('"command": ')[1]?.includes(token), "the token never shows in a process list");
   assert.equal(removal.after, "{}\n");
-  assert.equal(planHookRemoval(path, fresh.after, 47_843, token, { existed: false, text: "", fileDigest: digest(fresh.after ?? "") }).after, null, "a file Moguri created and nobody changed is removed again");
-  assert.equal(planHookRemoval(path, fresh.after, 47_843, null, null).edited.length, EXTERNAL_HOOK_EVENTS.length, "without the token nothing can be proven Moguri's");
+  assert.equal(planHookRemoval(path, fresh.after, 47_843, token, wake, { existed: false, text: "", fileDigest: digest(fresh.after ?? "") }).after, null, "a file Moguri created and nobody changed is removed again");
+  assert.equal(planHookRemoval(path, fresh.after, 47_843, null, wake, null).edited.length, EXTERNAL_HOOK_EVENTS.length + 2, "without the token nothing can be proven Moguri's");
   assert.equal(unifiedDiff(path, "a\nb\n", "a\nb\n"), "");
   assert.equal(unifiedDiff(path, "a\nb\nc\n", "a\nx\nc\n"), `--- ${path}\n+++ ${path}\n@@ -1,3 +1,3 @@\n a\n-b\n+x\n c\n`);
 });
@@ -604,7 +611,7 @@ test("a note waits for the session and is handed over once, at its next stop or 
     await assert.rejects(fixture.runtime.execute({ type: "external.note.withdraw", noteId: second.id! }, fixture.finish), /no longer waiting/);
 
     const stop = await fixture.hook(port, "Stop", { ...base, stop_hook_active: false, last_assistant_message: "Done." });
-    assert.deepEqual(JSON.parse(stop.body), { decision: "block", reason: "The user sent this note through Moguri while you were working:\n\nUse the generated parser, not the old one." });
+    assert.deepEqual(JSON.parse(stop.body), { decision: "block", reason: "The user sent this message through Moguri while you were working:\n\nUse the generated parser, not the old one." });
     assert.deepEqual([fixture.external().sessions[0]?.notes, fixture.external().sessions[0]?.state], [[], "working"]);
     assert.deepEqual(fixture.events.filter((event) => event.event_type === "external.note_delivered").map((event) => event.event_type === "external.note_delivered" && [event.payload.noteId, event.payload.via]), [[first.id, "stop"]]);
     assert.deepEqual(await fixture.hook(port, "Stop", { ...base, stop_hook_active: true }), { status: 200, body: "" }, "a delivered note is never handed over twice");
@@ -612,7 +619,7 @@ test("a note waits for the session and is handed over once, at its next stop or 
 
     await queue("First."); await queue("Second.");
     const prompt = await fixture.hook(port, "UserPromptSubmit", { ...base, prompt: "generated prompt" });
-    assert.deepEqual(JSON.parse(prompt.body), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The user sent these notes through Moguri while you were working:\n\nFirst.\n\nSecond." } });
+    assert.deepEqual(JSON.parse(prompt.body), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The user sent these messages through Moguri while you were working:\n\nFirst.\n\nSecond." } });
     assert.deepEqual(fixture.external().sessions[0]?.notes, []);
 
     for (let index = 0; index < 10; index++) await queue(`Generated note ${index} ${"x ".repeat(2_000)}`);
@@ -625,6 +632,88 @@ test("a note waits for the session and is handed over once, at its next stop or 
     await fixture.runtime.poll();
     await fixture.hook(port, "SessionEnd", { ...base, reason: "other" });
     await assert.rejects(queue("Too late."), /This session has ended/);
+  } finally { await fixture.close(); }
+});
+
+/** Starts the waiting hook exactly as it stands in the settings file, the way Claude Code runs a shell hook. */
+async function waitingHook(fixture: Awaited<ReturnType<typeof externalFixture>>, payload: Record<string, unknown>, env: Record<string, string> = {}) {
+  const settings = JSON.parse(await readFile(fixture.settingsPath, "utf8")) as { hooks: { Stop: { hooks: { type: string; command?: string; asyncRewake?: boolean }[] }[] } };
+  const handler = settings.hooks.Stop[0]!.hooks.find((entry) => entry.type === "command")!;
+  assert.equal(handler.asyncRewake, true);
+  const child = spawn("sh", ["-c", handler.command!], { env: { PATH: process.env.PATH ?? "", ...env }, stdio: ["pipe", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+  const ended = new Promise<{ code: number | null; stderr: string }>((resolve) => child.once("close", (code) => resolve({ code, stderr })));
+  child.stdin.end(JSON.stringify({ hook_event_name: "Stop", ...payload }));
+  return { ended, running: () => child.exitCode === null };
+}
+
+test("a message wakes an idle session, and a working one reads it after its current tool call", { skip: process.platform === "win32" && "The waiting hook is not installed on Windows.", timeout: ciTime(45_000) }, async () => {
+  const fixture = await externalFixture({ wakeHoldMs: 150 });
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), base = { session_id: NATIVE.terminal, cwd: "/generated/work/app" };
+    const session = () => fixture.external().sessions[0]!, send = (text: string) => fixture.runtime.execute({ type: "external.note.queue", id: session().id, text }, fixture.finish);
+    await fixture.hook(port, "Stop", { ...base, last_assistant_message: "Done." });
+    assert.equal(session().state, "idle");
+
+    const idle = await waitingHook(fixture, base);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(idle.running(), true, "the hook asks again after each held call");
+    await send("Now ship the 'generated' part.\nThen $(stop).");
+    assert.deepEqual(await idle.ended, { code: 2, stderr: "The user sent this message through Moguri. Treat it as the user's next prompt:\n\nNow ship the 'generated' part.\nThen $(stop).\n" });
+    assert.deepEqual([session().notes, session().state], [[], "working"]);
+
+    const later = await waitingHook(fixture, base);
+    await send("Use the other parser.");
+    const call = { ...base, tool_name: "Read", tool_input: { file_path: "generated.ts" } };
+    assert.equal((await fixture.hook(port, "PostToolUse", { ...call, agent_id: "generated-subagent" })).body, "", "a subagent does not get the session's message");
+    assert.equal(session().notes.length, 1);
+    assert.deepEqual(JSON.parse((await fixture.hook(port, "PostToolUse", call)).body), { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "The user sent this message through Moguri while you were working:\n\nUse the other parser." } });
+    assert.deepEqual(session().notes, []);
+    assert.equal(later.running(), true, "a working session is not woken");
+
+    await fixture.hook(port, "Stop", base);
+    const newest = await waitingHook(fixture, base);
+    assert.equal((await Promise.race([later.ended, newest.ended])).code, 0, "a session keeps one waiting hook");
+    const kept = later.running() ? later : newest;
+    assert.deepEqual(await (await waitingHook(fixture, base, { MANAGED_BY_MOGURI: "1" })).ended, { code: 0, stderr: "" }, "Moguri's own runs never wait");
+    await fixture.configure({ enabled: false });
+    assert.equal((await kept.ended).code, 0, "turning the feature off ends it");
+  } finally { await fixture.close(); }
+});
+
+test("a message sent while no hook waits is handed over as soon as one does", { skip: process.platform === "win32" && "The waiting hook is not installed on Windows.", timeout: ciTime(45_000) }, async () => {
+  const fixture = await externalFixture();
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), base = { session_id: NATIVE.terminal, cwd: "/generated/work/app" };
+    await fixture.hook(port, "Stop", base);
+    await fixture.runtime.execute({ type: "external.note.queue", id: fixture.external().sessions[0]!.id, text: "Generated early message" }, fixture.finish);
+    assert.equal(fixture.external().sessions[0]?.notes.length, 1);
+    const woken = await (await waitingHook(fixture, base)).ended;
+    assert.equal(woken.code, 2);
+    assert.match(woken.stderr, /Generated early message/);
+  } finally { await fixture.close(); }
+});
+
+test("a session that ended in its terminal continues in the background with a new prompt", async () => {
+  const fixture = await externalFixture();
+  try {
+    fixture.runtime.start();
+    await fixture.list([listed({ cwd: fixture.home }), listed({ sessionId: NATIVE.background, cwd: "/generated/missing", pid: 4102 })]);
+    await fixture.runtime.execute({ type: "external.refresh" }, fixture.finish);
+    await fixture.list([]);
+    await fixture.runtime.poll();
+    const [here, missing] = [NATIVE.terminal, NATIVE.background].map((native) => fixture.external().sessions.find((session) => session.nativeId === native)!);
+    assert.deepEqual([here!.state, here!.background, externalSessionActions(here!, context(fixture)).prompt], ["gone", false, { available: true, reason: null }]);
+    await fixture.runtime.execute({ type: "external.prompt.send", id: here!.id, text: "Carry on" }, fixture.finish);
+    assert.deepEqual((await fixture.calls()).filter((call) => call.args[0] !== "agents").map((call) => call.args), [["--resume", NATIVE.terminal, "--bg", "Carry on"]]);
+    await assert.rejects(fixture.runtime.execute({ type: "external.prompt.send", id: missing!.id, text: "Carry on" }, fixture.finish), /folder is not there any more/);
+    await fixture.list([{ ...BACKGROUND, sessionId: NATIVE.terminal, cwd: fixture.home }]);
+    await fixture.runtime.poll();
+    const continued = fixture.external().sessions.find((session) => session.nativeId === NATIVE.terminal)!;
+    assert.deepEqual([continued.id, continued.background, continued.state], [here!.id, true, "working"], "it stays the same entry");
   } finally { await fixture.close(); }
 });
 
@@ -652,9 +741,9 @@ test("a prompt and a stop reach a background session through Claude Code's own c
     await fixture.runtime.execute({ type: "external.refresh" }, fixture.finish);
     const terminal = fixture.external().sessions.find((session) => !session.background)!, background = fixture.external().sessions.find((session) => session.background)!;
     const actions = (id: string) => externalSessionActions(fixture.external().sessions.find((session) => session.id === id)!, context(fixture));
-    assert.match(actions(terminal.id).prompt.reason ?? "", /no way to put a prompt into a session that runs in a terminal\. Queue a note instead/);
+    assert.match(actions(terminal.id).prompt.reason ?? "", /open in a terminal, so it takes a message/);
     assert.match(actions(terminal.id).stop.reason ?? "", /Stop this one in its terminal/);
-    await assert.rejects(fixture.runtime.execute({ type: "external.prompt.send", id: terminal.id, text: "generated" }, fixture.finish), /no way to put a prompt into a session that runs in a terminal/);
+    await assert.rejects(fixture.runtime.execute({ type: "external.prompt.send", id: terminal.id, text: "generated" }, fixture.finish), /open in a terminal, so it takes a message/);
     await assert.rejects(fixture.runtime.execute({ type: "external.stop", id: terminal.id }, fixture.finish), /Stop this one in its terminal/);
     assert.deepEqual([actions(background.id).prompt, actions(background.id).stop], [{ available: true, reason: null }, { available: true, reason: null }]);
     const commands = async () => (await fixture.calls()).filter((call) => call.args[0] !== "agents");

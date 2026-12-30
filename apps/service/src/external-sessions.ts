@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -17,6 +17,7 @@ import { foldTranscript, readTranscriptPage } from "./external-chat.ts";
 import {
   claudeSettingsLocation, ensureHookToken, hookBlockDigest, hookPreview, hookUrl, managedHookRefusal, planHookInstall, planHookRemoval, readClaudeSettings, readHookBackup,
   readHookToken, removeHookBackup, removeHookToken, writeClaudeSettings, writeHookBackup, type HookPlan, type SettingsFile,
+  WAKE_ROUTE, wakeHeaderPath, writeWakeHeader,
 } from "./external-hooks.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { digest } from "./store.ts";
@@ -42,11 +43,15 @@ export interface ExternalSessionsOptions {
   now?: () => number;
   /** How long a permission request waits for an answer, in place of the setting. Tests use it to wait less than the setting allows. */
   approvalWaitMs?: number;
+  /** How long one call of a waiting hook is held before it is told to ask again. */
+  wakeHoldMs?: number;
   /** How long `claude --resume --bg` or `claude stop` may take before its outcome is recorded as unconfirmed. */
   actionTimeoutMs?: number;
 }
+/** One idle session's waiting hook call: 200 with a text wakes the session, 202 asks it to call again, 204 ends it. */
+interface WaitingHook { answer(status: 200 | 202 | 204, text?: string): Promise<void> }
 interface PendingApproval { settle(reply: HookReply): void; open(): boolean }
-const ACTION_TIMEOUT_MS = 60_000, CONTEXT_CHARS = 9_000;
+const ACTION_TIMEOUT_MS = 60_000, CONTEXT_CHARS = 9_000, WAKE_HOLD_MS = 240_000;
 const EXPIRY_REASONS: Record<ExternalApprovalExpiry, string> = { timeout: "nobody answered in time", closed: "Claude Code stopped waiting for it", restart: "Moguri restarted", disabled: "external sessions were turned off" };
 const POLL_FAST_MS = 5_000, POLL_SLOW_MS = 60_000, LIST_TIMEOUT_MS = 3_000, FAILURES_BEFORE_SLOW = 3, HOOKED_ONLY_TTL_MS = 24 * 60 * 60_000;
 const SECRET = /\b(?:sk|pk|rk|ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|AIza)[A-Za-z0-9_-]{12,}|\b[A-Za-z0-9+_-]{40,}={0,2}|((?:token|secret|password|passwd|api[_-]?key|authorization)["'\s:=]{1,4}(?:(?:bearer|basic)\s+)?|\b(?:bearer|basic)\s+)[^\s"']{6,}/gi;
@@ -92,6 +97,7 @@ export class ExternalSessions {
   private listener: ExternalStatus["listener"];
   private readonly own = new Set<string>();
   private readonly pending = new Map<string, PendingApproval>();
+  private readonly waiting = new Map<string, WaitingHook>();
   private readonly acting = new Set<string>();
   private readonly recorded: number[] = [];
   private readonly dropped = { own: 0, unknownEvent: 0, rateLimited: 0, refused: 0 };
@@ -164,6 +170,7 @@ export class ExternalSessions {
     if (!this.enabled()) {
       if (this.timer) clearTimeout(this.timer);
       this.timer = null; this.failures = 0;
+      await Promise.all([...this.waiting.values()].map((hook) => hook.answer(204)));
       await this.stopListening();
       this.disabled();
       await this.removeWhenOff();
@@ -218,6 +225,7 @@ export class ExternalSessions {
     this.failures = 0;
     const report: ExternalWatchReport[] = this.state().watch?.status === "ok" ? [] : [{ status: "ok", diagnostic: null, at: this.iso() }];
     this.commit([...report.map((value) => ({ event_type: "external.watch_reported" as const, payload: { report: value } })), ...this.reconcile(parsed.sessions)]);
+    for (const nativeId of [...this.waiting.keys()]) this.wake(nativeId);
   }
   /** The reason is recorded once: on the third failure in a row, or at once when there is no Claude Code to ask. */
   private failed(status: "failing" | "unavailable", diagnostic: string): void {
@@ -307,6 +315,7 @@ export class ExternalSessions {
       if (request.headers.host !== `127.0.0.1:${port}` || request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined) return deny(403);
       const event = request.method === "POST" && request.url?.startsWith(EXTERNAL_HOOK_PATH) ? request.url.slice(EXTERNAL_HOOK_PATH.length) : null;
       if (!event || !/^[A-Za-z]{1,40}$/.test(event)) return deny(404);
+      const waits = event === WAKE_ROUTE;
       if (!request.headers["content-type"]?.startsWith("application/json")) return deny(415);
       if (!tokenMatches(request.headers.authorization, `Bearer ${token}`)) return deny(401);
       const chunks: Buffer[] = [];
@@ -320,8 +329,9 @@ export class ExternalSessions {
       let payload: unknown;
       try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return deny(400); }
       const nativeId = isRecord(payload) ? text(payload.session_id, 128) : null;
-      if (!isRecord(payload) || payload.hook_event_name !== event || !nativeId) return deny(400);
-      if (request.headers[MOGURI_HARNESS_HEADER] === "1" || this.own.has(nativeId)) { this.dropped.own++; return end(200); }
+      if (!isRecord(payload) || !waits && payload.hook_event_name !== event || !nativeId) return deny(400);
+      if (request.headers[MOGURI_HARNESS_HEADER] === "1" || this.own.has(nativeId)) { this.dropped.own++; return end(waits ? 204 : 200); }
+      if (waits) return this.hold(nativeId, response);
       if (!(EXTERNAL_HOOK_EVENTS as readonly string[]).includes(event)) { this.dropped.unknownEvent++; return end(200); }
       if (!this.enabled()) return end(200);
       const now = this.now();
@@ -329,10 +339,40 @@ export class ExternalSessions {
       if (this.recorded.length >= EXTERNAL_LIMITS.eventsPerMinute) { this.dropped.rateLimited++; return end(200); }
       this.recorded.push(now);
       end(200, await this.hook(event as ExternalHookEvent, nativeId, payload, response, (reply) => end(200, reply)));
+      this.wake(nativeId);
     } catch (error) {
       console.error("An external session hook call failed:", error instanceof Error ? error.message : "unknown error");
       end(500);
     }
+  }
+  /** Keeps an idle session's waiting hook on the line. A newer one of the same session replaces it. */
+  private hold(nativeId: string, response: ServerResponse): void {
+    void this.waiting.get(nativeId)?.answer(204);
+    const release = () => { clearTimeout(timer); response.off("close", release); if (this.waiting.get(nativeId) === hook) this.waiting.delete(nativeId); };
+    const hook: WaitingHook = { answer: (status, text) => {
+      release();
+      if (response.destroyed || response.writableEnded) return Promise.resolve();
+      return new Promise((resolve) => {
+        response.once("close", resolve);
+        response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
+        response.end(text);
+      });
+    } };
+    const timer = setTimeout(() => void hook.answer(202), this.options.wakeHoldMs ?? WAKE_HOLD_MS);
+    timer.unref();
+    response.once("close", release);
+    if (!this.enabled()) return void hook.answer(204);
+    this.waiting.set(nativeId, hook);
+    this.wake(nativeId);
+  }
+  /** Starts a new turn in an idle session that has messages waiting. A working one reads them at its next tool call or stop. */
+  private wake(nativeId: string): void {
+    const hook = this.waiting.get(nativeId), session = hook && this.state().sessions.find((entry) => entry.nativeId === nativeId);
+    if (!hook || !session || session.state !== "idle" && session.state !== "done") return;
+    const notes = this.deliver(session.id, "stop", "Treat it as the user's next prompt");
+    if (!notes) return;
+    this.commit(this.observation({ ...observed(session), state: "working", waitingFor: null, lastSeenAt: this.iso() }, session));
+    void hook.answer(200, notes);
   }
   /** The record a hook payload belongs to, created on first sight. The watcher fills in the rest when it lists the session. */
   private hooked(nativeId: string, payload: Record<string, unknown>, state: ExternalSessionState | null, waitingFor: string | null = null): ExternalObservation {
@@ -360,9 +400,13 @@ export class ExternalSessions {
         const notes = this.deliver(session.id, "prompt");
         return notes ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: notes } } : null;
       }
-      case "PostToolUse": case "PostToolUseFailure":
-        this.activity(this.hooked(nativeId, payload, "working"), "tool", { tool, preview: toolPreview(payload.tool_input), outcome: event === "PostToolUse" ? "ok" : "failed" });
-        return null;
+      case "PostToolUse": case "PostToolUseFailure": {
+        const session = this.hooked(nativeId, payload, "working");
+        this.activity(session, "tool", { tool, preview: toolPreview(payload.tool_input), outcome: event === "PostToolUse" ? "ok" : "failed" });
+        // A subagent's tool call would hand the message to the subagent instead of the session the user wrote to.
+        const notes = payload.agent_id === undefined ? this.deliver(session.id, "prompt") : null;
+        return notes ? { hookSpecificOutput: { hookEventName: event, additionalContext: notes } } : null;
+      }
       case "PermissionRequest": {
         const session = this.hooked(nativeId, payload, "waiting", "permission prompt"), preview = toolPreview(payload.tool_input);
         this.activity(session, "permission", { tool, preview });
@@ -446,7 +490,7 @@ export class ExternalSessions {
     }
   }
   /** Hands the session its waiting notes, oldest first, as far as they fit in what Claude Code accepts from one hook. */
-  private deliver(externalSessionId: string, via: "stop" | "prompt"): string | null {
+  private deliver(externalSessionId: string, via: "stop" | "prompt", woken?: string): string | null {
     const notes = this.state().sessions.find((session) => session.id === externalSessionId)?.notes ?? [], taken: typeof notes = [];
     let size = 0;
     for (const note of notes) {
@@ -456,7 +500,7 @@ export class ExternalSessions {
     if (!taken.length) return null;
     const at = this.iso();
     this.commit(taken.map((note) => ({ event_type: "external.note_delivered" as const, payload: { noteId: note.id, via, at } })));
-    return `The user sent ${taken.length === 1 ? "this note" : "these notes"} through Moguri while you were working:\n\n${taken.map((note) => note.text.slice(0, CONTEXT_CHARS)).join("\n\n")}`;
+    return `The user sent ${taken.length === 1 ? "this message" : "these messages"} through Moguri${woken ? `. ${woken}` : " while you were working"}:\n\n${taken.map((note) => note.text.slice(0, CONTEXT_CHARS)).join("\n\n")}`;
   }
   private context() { return externalActionContext(this.host.snapshot(), { status: { listener: this.listener } }); }
   private allowed(id: string, action: "note" | "prompt" | "stop"): ExternalSession {
@@ -468,7 +512,9 @@ export class ExternalSessions {
     const session = this.allowed(command.id, "note"), text = command.text.trim();
     if (!text) throw new MoguriError("external_note_empty", "Write the note first. Nothing was queued.", 400);
     const note = { id: randomUUID(), externalSessionId: session.id, text, queuedAt: this.iso() };
-    return finish([{ event_type: "external.note_queued", profile_id: this.host.snapshot().profileId, payload: { note } }], { id: note.id });
+    const result = finish([{ event_type: "external.note_queued", profile_id: this.host.snapshot().profileId, payload: { note } }], { id: note.id });
+    if (session.nativeId) this.wake(session.nativeId);
+    return result;
   }
   private withdrawNote(command: Extract<ExternalSessionCommand, { type: "external.note.withdraw" }>, finish: WorkspaceFinish): CommandResult {
     if (!this.state().sessions.some((session) => session.notes.some((note) => note.id === command.noteId))) {
@@ -508,9 +554,10 @@ export class ExternalSessions {
         `Claude Code refused${done.exitCode === null ? "" : ` (exit ${done.exitCode})`}: ${done.diagnostic ?? "it gave no reason"}`, 502);
     } finally { this.acting.delete(session.id); void this.poll(); }
   }
-  private sendPrompt(command: Extract<ExternalSessionCommand, { type: "external.prompt.send" }>, finish: WorkspaceFinish): Promise<CommandResult> {
+  private async sendPrompt(command: Extract<ExternalSessionCommand, { type: "external.prompt.send" }>, finish: WorkspaceFinish): Promise<CommandResult> {
     const session = this.allowed(command.id, "prompt"), text = command.text.trim();
     if (!text || !session.nativeId) throw new MoguriError("external_prompt_empty", "Write the prompt first. Nothing was sent.", 400);
+    if (!await stat(session.cwd).then((entry) => entry.isDirectory(), () => false)) throw new MoguriError("external_folder_missing", "This session's folder is not there any more, so Claude Code can't continue it. Nothing was sent.", 409);
     // A prompt that starts with a dash would be read as an option of `claude`.
     return this.act(session, "prompt", ["--resume", session.nativeId, "--bg", text.startsWith("-") ? ` ${text}` : text], externalPreview(text), finish);
   }
@@ -524,16 +571,16 @@ export class ExternalSessions {
     const location = this.location(), file = await readClaudeSettings(location), record = this.state().hooks;
     if (action === "remove") {
       const port = record?.port ?? externalHookPort(this.settings()), token = await readHookToken(this.stateDir);
-      return { plan: planHookRemoval(location.settingsPath, file.text, port, token, record?.installed ? await readHookBackup(this.stateDir) : null), file, port, token, warnings: [] };
+      return { plan: planHookRemoval(location.settingsPath, file.text, port, token, wakeHeaderPath(this.stateDir), record?.installed ? await readHookBackup(this.stateDir) : null), file, port, token, warnings: [] };
     }
     const port = externalHookPort(this.settings()), refusal = await managedHookRefusal(location.managedDir, hookUrl(port, "Stop"));
     if (refusal) throw new MoguriError("external_hooks_policy", refusal, 409);
     const token = await ensureHookToken(this.stateDir);
-    return { plan: planHookInstall(location.settingsPath, file.text, port, token), file, port, token, warnings: file.warnings };
+    return { plan: planHookInstall(location.settingsPath, file.text, port, token, wakeHeaderPath(this.stateDir)), file, port, token, warnings: file.warnings };
   }
   private hooksEvent(installed: boolean, port: number, token: string | null, fileDigest: string): ExternalSessionEvent {
     return { event_type: "external.hooks_recorded", payload: { hooks: { installed, settingsPath: this.location().settingsPath, port, tokenDigest: token ? digest(token) : "",
-      blockDigest: token ? hookBlockDigest(port, token) : "", fileDigest, events: [...EXTERNAL_HOOK_EVENTS], at: this.iso() } } };
+      blockDigest: token ? hookBlockDigest(port, token, wakeHeaderPath(this.stateDir)) : "", fileDigest, events: [...EXTERNAL_HOOK_EVENTS], at: this.iso() } } };
   }
   private async changeHooks(command: Extract<ExternalSessionCommand, { type: "external.hooks.install" | "external.hooks.remove" }>, finish: WorkspaceFinish): Promise<CommandResult> {
     const install = command.type === "external.hooks.install";
@@ -546,6 +593,8 @@ export class ExternalSessions {
       throw new MoguriError("external_hooks_edited", `These entries were changed after Moguri wrote them, so Moguri left the file alone: ${plan.edited.join("; ")}. Remove them yourself.`, 409);
     }
     if (install) await writeHookBackup(this.stateDir, { existed: plan.before !== null, text: plan.before ?? "", fileDigest: digest(plan.after ?? "") });
+    const wakeHeader = wakeHeaderPath(this.stateDir);
+    if (install && token && wakeHeader) await writeWakeHeader(wakeHeader, token);
     if (plan.after !== plan.before) await writeClaudeSettings(file, plan.after);
     if (!install) { await removeHookBackup(this.stateDir); await removeHookToken(this.stateDir); }
     const result = finish([{ ...this.hooksEvent(install, port, install ? token : null, digest(plan.after ?? "")), profile_id: this.host.snapshot().profileId }]);

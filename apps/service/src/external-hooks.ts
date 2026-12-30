@@ -13,7 +13,7 @@ import { digest } from "./store.ts";
  * bytes first, shown as a diff, bound to a digest, and written only when the file still is what was shown.
  */
 const SETTINGS_BYTES = 2 * 1024 * 1024;
-const TOKEN_FILE = "external-hook-token", BACKUP_FILE = "external-hook-backup.json";
+const TOKEN_FILE = "external-hook-token", WAKE_FILE = "external-wake-header", BACKUP_FILE = "external-hook-backup.json";
 const refuse = (message: string): never => { throw new MoguriError("external_hooks", message, 409); };
 const missing = (error: unknown): boolean => error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
 
@@ -43,7 +43,18 @@ export async function ensureHookToken(stateDir: string): Promise<string> {
   try { await file.writeFile(token); await file.sync(); } finally { await file.close(); }
   return token;
 }
-export const removeHookToken = (stateDir: string): Promise<void> => rm(join(stateDir, TOKEN_FILE), { force: true });
+/** Removes the token and the waiting hook's header file. A waiting hook that finds the file gone ends by itself. */
+export async function removeHookToken(stateDir: string): Promise<void> {
+  await rm(join(stateDir, WAKE_FILE), { force: true });
+  await rm(join(stateDir, TOKEN_FILE), { force: true });
+}
+/** The header file of the waiting hook, so the token never shows in a process list. Null on Windows, where that hook is not installed. */
+export const wakeHeaderPath = (stateDir: string, platform: NodeJS.Platform = process.platform): string | null => platform === "win32" ? null : join(stateDir, WAKE_FILE);
+export async function writeWakeHeader(path: string, token: string): Promise<void> {
+  await rm(path, { force: true });
+  const file = await open(path, "wx", 0o600);
+  try { await file.writeFile(`Authorization: Bearer ${token}\n`); await file.sync(); } finally { await file.close(); }
+}
 
 export const hookUrl = (port: number, event: ExternalHookEvent): string => `http://127.0.0.1:${port}${EXTERNAL_HOOK_PATH}${event}`;
 /**
@@ -55,10 +66,31 @@ export function hookHandler(event: ExternalHookEvent, port: number, token: strin
   return { type: "http", url: hookUrl(port, event), timeout,
     headers: { Authorization: `Bearer ${token}`, "X-Managed-By-Moguri": `$${MOGURI_HARNESS_VARIABLE}` }, allowedEnvVars: [MOGURI_HARNESS_VARIABLE] };
 }
+/** The listener route a waiting hook asks. It is not a Claude Code event. */
+export const WAKE_ROUTE = "Wake";
+const WAKE_EVENTS: readonly ExternalHookEvent[] = ["SessionStart", "Stop"], WAKE_TIMEOUT_SECONDS = 24 * 60 * 60;
+/**
+ * The hook that lets Moguri wake an idle session. Claude Code runs it in the background after a stop and starts a new turn when it
+ * exits with code 2, with what it wrote to stderr. It asks Moguri again and again for a message, and ends by itself when the session's
+ * process or the header file is gone.
+ */
+export function wakeHandler(port: number, headerPath: string): Record<string, unknown> {
+  const url = `http://127.0.0.1:${port}${EXTERNAL_HOOK_PATH}${WAKE_ROUTE}`, header = `'${headerPath.replaceAll("'", "'\\''")}'`;
+  const command = [`[ -z "$${MOGURI_HARNESS_VARIABLE}" ] && command -v curl >/dev/null || exit 0`, "input=$(cat)",
+    `while [ -r ${header} ] && kill -0 $PPID 2>/dev/null; do reply=$(printf %s "$input" | curl -s --noproxy '*' -m 330 -H @${header} -H 'Content-Type: application/json' --data-binary @- -w ' %{http_code}' ${url})`,
+    `case "\${reply##* }" in 200) printf '%s\\n' "\${reply% *}" >&2; exit 2;; 202) ;; 000) sleep 15;; *) exit 0;; esac`, "done"].join("; ");
+  return { type: "command", command, asyncRewake: true, timeout: WAKE_TIMEOUT_SECONDS };
+}
+/** Everything Moguri writes for one event. */
+const eventHandlers = (event: ExternalHookEvent, port: number, token: string, wakeHeader: string | null): Record<string, unknown>[] =>
+  [hookHandler(event, port, token), ...(wakeHeader && WAKE_EVENTS.includes(event) ? [wakeHandler(port, wakeHeader)] : [])];
 /** Digest of everything Moguri writes for this port and token. */
-export const hookBlockDigest = (port: number, token: string): string => digest(JSON.stringify(EXTERNAL_HOOK_EVENTS.map((event) => [event, hookHandler(event, port, token)])));
+export const hookBlockDigest = (port: number, token: string, wakeHeader: string | null): string =>
+  digest(JSON.stringify(EXTERNAL_HOOK_EVENTS.map((event) => [event, ...eventHandlers(event, port, token, wakeHeader)])));
 const moguriUrl = new RegExp(`^http://127\\.0\\.0\\.1:\\d{1,5}${EXTERNAL_HOOK_PATH.replaceAll("/", "\\/")}[A-Za-z]{1,40}$`);
-const isMoguriHandler = (value: unknown): value is Record<string, unknown> => isRecord(value) && value.type === "http" && typeof value.url === "string" && moguriUrl.test(value.url);
+const moguriWake = new RegExp(` http://127\\.0\\.0\\.1:\\d{1,5}${EXTERNAL_HOOK_PATH.replaceAll("/", "\\/")}${WAKE_ROUTE}\\)`);
+const isMoguriHandler = (value: unknown): value is Record<string, unknown> => isRecord(value) &&
+  (value.type === "http" ? typeof value.url === "string" && moguriUrl.test(value.url) : value.type === "command" && typeof value.command === "string" && moguriWake.test(value.command));
 
 interface Layout { indent: string; eol: string; trailing: string; bom: string }
 function layoutOf(text: string | null): Layout {
@@ -112,7 +144,7 @@ const planDigest = (action: string, path: string, before: string | null, after: 
   digest([action, path, before === null ? "absent" : digest(before), after === null ? "absent" : digest(after)].join("\0"));
 
 /** The settings file with Moguri's handlers added. Handlers left by an earlier install (another port or token) are replaced. */
-export function planHookInstall(path: string, before: string | null, port: number, token: string): HookPlan {
+export function planHookInstall(path: string, before: string | null, port: number, token: string, wakeHeader: string | null): HookPlan {
   const root = parseSettings(before, path), layout = layoutOf(before), warnings: string[] = [];
   if (root.disableAllHooks === true) refuse(`Hooks are turned off in ${path} ("disableAllHooks"), so Claude Code would never call Moguri. Turn hooks on there first.`);
   if (Array.isArray(root.allowedHttpHookUrls) && !root.allowedHttpHookUrls.some((pattern) => typeof pattern === "string" && urlAllowed(pattern, hookUrl(port, "Stop")))) {
@@ -120,7 +152,7 @@ export function planHookInstall(path: string, before: string | null, port: numbe
   }
   const groups = hookGroups(root, path);
   if (before !== null && serialize(root, layout) !== before) warnings.push("This file is not laid out the way standard JSON tools write it, so its spacing changes. Every key and value is kept.");
-  for (const event of EXTERNAL_HOOK_EVENTS) groups[event] = [...withoutHandlers(groups[event] ?? [], isMoguriHandler), { hooks: [hookHandler(event, port, token)] }];
+  for (const event of EXTERNAL_HOOK_EVENTS) groups[event] = [...withoutHandlers(groups[event] ?? [], isMoguriHandler), { hooks: eventHandlers(event, port, token, wakeHeader) }];
   const after = serialize({ ...root, hooks: groups }, layout);
   return { action: "install", before, after, digest: planDigest("install", path, before, after), diff: unifiedDiff(path, before, after), warnings, edited: [] };
 }
@@ -128,16 +160,17 @@ export function planHookInstall(path: string, before: string | null, port: numbe
  * The settings file without what Moguri wrote. A file nobody changed since the install goes back to its exact earlier bytes; otherwise
  * only handlers identical to Moguri's are taken out.
  */
-export function planHookRemoval(path: string, before: string | null, port: number, token: string | null, backup: HookBackup | null): HookPlan {
+export function planHookRemoval(path: string, before: string | null, port: number, token: string | null, wakeHeader: string | null, backup: HookBackup | null): HookPlan {
   const done = (after: string | null, edited: string[] = [], warnings: string[] = []): HookPlan =>
     ({ action: "remove", before, after, digest: planDigest("remove", path, before, after), diff: unifiedDiff(path, before, after), warnings, edited });
   if (before === null) return done(null);
   if (backup && digest(before) === backup.fileDigest) return done(backup.existed ? backup.text : null);
   const root = parseSettings(before, path), layout = layoutOf(before), groups = hookGroups(root, path), edited: string[] = [];
   for (const [event, value] of Object.entries(groups)) {
-    const own = (EXTERNAL_HOOK_EVENTS as readonly string[]).includes(event) && token ? hookHandler(event as ExternalHookEvent, port, token) : null;
-    for (const handler of value.flatMap(handlersOf)) if (isMoguriHandler(handler) && !isDeepStrictEqual(handler, own)) edited.push(`${event}: ${String(handler.url)}`);
-    const kept = withoutHandlers(value, (handler) => own !== null && isDeepStrictEqual(handler, own));
+    const own = (EXTERNAL_HOOK_EVENTS as readonly string[]).includes(event) && token ? eventHandlers(event as ExternalHookEvent, port, token, wakeHeader) : [];
+    const isOwn = (handler: unknown) => own.some((entry) => isDeepStrictEqual(handler, entry));
+    for (const handler of value.flatMap(handlersOf)) if (isMoguriHandler(handler) && !isOwn(handler)) edited.push(`${event}: ${String(handler.url ?? "the waiting hook")}`);
+    const kept = withoutHandlers(value, isOwn);
     if (kept.length) groups[event] = kept; else delete groups[event];
   }
   if (edited.length) return done(before, edited, ["These entries point at Moguri's listener but are not what Moguri wrote. Remove them yourself if you no longer want them."]);

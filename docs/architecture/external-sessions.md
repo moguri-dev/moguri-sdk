@@ -198,6 +198,9 @@ at the computer. Moguri cannot tell which is the case, so the user chooses.
 
 ### Steering
 
+The first two points are the original design. [Waking and steering](#waking-and-steering-d138)
+is what the code does.
+
 - **Note to a running session.** `external.note.queue { id, text }` stores a
   note. The next `Stop` hook for that session returns `decision: "block"` with
   the note as the reason, so the agent continues with it. A
@@ -309,7 +312,7 @@ use a generated `claude` and a temporary home.
 |---|---|---|
 | Watch | Done | `packages/protocol/src/external-sessions.ts`, `apps/service/src/external-sessions.ts`, `apps/service/src/external-hooks.ts` |
 | Approvals | Done | `requestApproval`, `respond` and `expire` in `apps/service/src/external-sessions.ts` |
-| Steering | Done for notes; prompt and stop for background sessions only | `deliver`, `act`, `sendPrompt`, `stopSession` |
+| Steering | Done: a message for open sessions, a prompt for background and ended ones, stop for background ones | `deliver`, `hold`, `wake`, `act`, `sendPrompt`, `stopSession` |
 | Take over | Done, not run against a real Claude Code | `adoptExternal` in `apps/service/src/controller.ts`, `forkFrom` in the Claude Agent worker |
 | Phone scope | Done in the SDK | `PHONE_EXTERNAL_COMMAND_TYPES`, `phoneExternalViolation`, [phone gateway](phone-gateway.md#external-sessions-protocol-143-d127) |
 | Chat view | Done in the SDK (protocol 148, D136) | `apps/service/src/external-chat.ts`, `packages/protocol/src/external-chat.ts` |
@@ -343,10 +346,9 @@ Names: [SDK](../sdk.md#external-claude-code-sessions-protocol-143-d127).
 
 ### What is not possible, and what the code does instead
 
-- **A prompt or a stop for a session running in a terminal.** Claude Code
-  documents no way in. `externalSessionActions` says so and the commands are
-  refused with the same words. A note still works: Claude reads it at its next
-  stop.
+- **A stop for a session running in a terminal.** Claude Code documents no way
+  in. `externalSessionActions` says so and the command is refused with the same
+  words. A message works, see [Waking and steering](#waking-and-steering-d138).
 - **Knowing that the terminal already answered.** Claude Code does not tell a
   pending hook that its request was answered elsewhere, other than by closing
   the connection. When it closes, the request expires as `closed`. Whether the
@@ -366,6 +368,48 @@ Names: [SDK](../sdk.md#external-claude-code-sessions-protocol-143-d127).
   Removing the hook from a file nobody touched since restores its exact
   earlier bytes.
 
+### Waking and steering (D138)
+
+What a text sent from Moguri does depends on the session's state:
+
+| Session | How it arrives | Command |
+|---|---|---|
+| Working | As `additionalContext` of the next `PostToolUse` or `PostToolUseFailure`, else at the next `Stop` | `external.note.queue` |
+| Waiting for a permission | After the answer, as for a working one | `external.note.queue` |
+| Idle, open in a terminal | The waiting hook ends with code 2, and Claude Code starts a turn with the text | `external.note.queue` |
+| Background, or ended | `claude --resume <id> --bg "<text>"` | `external.prompt.send` |
+
+**The waiting hook.** Next to the `http` handler, `SessionStart` and `Stop` get
+a `command` handler with `asyncRewake: true`. Claude Code runs it in the
+background and, when it exits with code 2, wakes the idle session and shows
+Claude its stderr. The command is a few lines of `sh` in the settings file, so
+the reviewed diff shows all of it. It calls the listener's `Wake` route with
+`curl` and is held there for up to four minutes per call:
+
+- `200` carries the text: print it to stderr and exit 2.
+- `202` means nothing yet: ask again.
+- No connection means Moguri is closed: try again after 15 seconds.
+- Anything else ends it. A newer waiting hook of the same session gets the older
+  one a `204`.
+
+It also ends when the session's process is gone, when Moguri's header file is
+gone (the hook was removed or the feature turned off), or after 24 hours. It
+does nothing in Moguri's own runs. The token is read from a `0600` file in
+Moguri's state folder, so it never shows in a process list.
+
+**Limits.**
+
+- A hook installed before this has no waiting part. `hooks.preview("install")`
+  then reports `changes: true`; installing again adds it. Until the session's
+  next stop after that, a message stays queued.
+- A session idle for more than 24 hours is not woken. The message waits for its
+  next prompt.
+- Not installed on Windows, where the command would need Git Bash. A message
+  there waits for the next prompt, tool call or stop.
+- A subagent's tool call never takes the message: it is for the main session.
+- Claude Code also has an inbox socket per session. Its documentation gives the
+  sign-in line but not the format of a message, so Moguri does not use it.
+
 ### Not verified by running
 
 No real Claude Code session was started, so these rest on the documentation
@@ -373,7 +417,9 @@ alone: that an unset variable listed in `allowedEnvVars` becomes an empty
 header value, the deny answer of `PermissionRequest`
 (`decision: { behavior: "deny", message }`, taken from the field table), the
 `session_id: ""` of the first stream-json user message of a forked session,
-and that `--resume <id> --fork-session` finds a session from another folder.
+that `--resume <id> --fork-session` finds a session from another folder, and
+that a waiting hook that exits with code 2 wakes a real idle session. The tests
+run that hook's own command from the settings file, without Claude Code.
 
 ### How the listener keeps others out
 
