@@ -4792,6 +4792,50 @@ was never read.
 
 Details and limits: [external sessions](external-sessions.md#waking-and-steering-d138).
 
+## D139. Open Claude Code sessions do not block its update
+
+**Decision, 2026-12-31, requested by the project owner.** Changes the update
+rules of D130. No protocol change: `ClaudeInstallation.update.waiting` is an
+optional addition and `confirmNoSessions` keeps its name.
+
+Every session `claude agents --json` listed blocked an update, sessions outside
+Moguri included. Someone who always has a few open never got one, and chats were
+then refused with a message that blamed the account.
+
+- **Native installer: sessions outside Moguri never matter.** It adds a version
+  beside the others and moves a link. Claude Code's own documentation says such
+  updates install while it runs and apply at the next start.
+- **npm, Homebrew, WinGet: a warning.** They replace files and nothing documents
+  what an open session then does. The user may update anyway; an automatic update
+  waits instead.
+- **Moguri's own chats: wait.** The update runs when they finish.
+- **The account is blamed last.** Only when Claude Code is known to be up to date.
+  One function, `claudeModelRefusal`, words it for the service and every client.
+- **Looking at a file, not running a program.** That is how an update made outside
+  Moguri is noticed, so it costs nothing to do often.
+- **Rejected.** Renaming `confirmNoSessions`: it needs a protocol bump for a word.
+
+Not verified by running: a real update with real sessions open. On the owner's Mac
+the versions from before an update made with sessions open were still in place.
+
+## D140. Say "wakes" only when something is waiting to be woken
+
+**Decision, 2026-12-31, requested by the project owner.** Extends D138. No
+protocol change: `ExternalSession.source.wakes` is an optional addition.
+
+Claude Code starts the waiting hook when a session starts or stops. A session
+that was already idle when the hook was installed has none, and nothing can wake
+it from outside. Moguri still promised to, and the message sat there.
+
+- **The connection is the proof.** `source.wakes` is set only while the
+  session's waiting hook is on the line, or about to call again.
+- **One wording for all clients.** `externalMessageEffect` and
+  `externalMessageHint`, so the app, the terminal and the phone agree.
+- **Claude quotes the message.** Its chat does not show what a hook hands over,
+  which looked as if nothing had arrived.
+- **Bigger payloads.** Tool results over 256 KiB were refused with 413, and with
+  them the message that call would have delivered. The limit is now 16 MiB.
+
 ## D141. A dead terminal broker does not block new consoles
 
 Date: 2026-12-31. Status: accepted (owner report: Run on a command in a chat

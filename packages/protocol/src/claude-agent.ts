@@ -16,7 +16,7 @@ export const ClaudeAgentSettingsSchema = Type.Object({
   enabled: Type.Boolean(),
   transport: ClaudeAgentTransportSchema,
   executablePath: Type.Union([Type.String({ minLength: 1, maxLength: 4096, pattern: HOST_PATH }), Type.Null()]),
-  /** Protocol 145 (D130): update Claude Code by itself when it is outdated and no Claude session is running. Absent means off. */
+  /** Protocol 145 (D130): update Claude Code by itself when it is outdated. Absent means off. */
   autoUpdate: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type ClaudeAgentSettings = Static<typeof ClaudeAgentSettingsSchema>;
@@ -144,8 +144,27 @@ export interface ClaudeInstallation {
     /** Whether `harness.update` can run it. `reason` says why not. */
     available: boolean; reason: string | null;
     running: boolean;
+    /** Why an update that was asked for, or is due by itself, has not started yet (D139). Absent when none waits. */
+    waiting?: { reason: string; automatic: boolean };
     last: ClaudeUpdateResult | null;
   };
+}
+/**
+ * Why a chat pinned to an exact version cannot start (D139). The service refuses with these words and clients show them before sending.
+ * The account is blamed only when Claude Code is known to be up to date.
+ */
+export function claudeModelRefusal(installation: ClaudeInstallation | null | undefined, pinned: string): string {
+  const nothing = "Nothing was started and no other model was used.";
+  if (installation?.models !== "reported") return `Claude Code's model list could not be read, so Moguri cannot confirm that it still offers ${pinned}. Press Refresh next to the installed version in Settings, Models, Providers, or choose another model. ${nothing}`;
+  const { version, latest, outdated } = installation;
+  if (outdated) return `Claude Code ${version} doesn't list ${pinned}. Update to ${latest}, then try again. ${nothing}`;
+  if (!latest) return `Claude Code ${version} doesn't list ${pinned}, and the newest version is not known. Check for a Claude Code update or choose another Claude Agent model for this chat. ${nothing}`;
+  return `Claude Code no longer offers ${pinned} for your account. Choose another Claude Agent model for this chat. ${nothing}`;
+}
+/** Set when a saved path names one version of the native installer, which stays on it after every update (D139). `launcher` follows updates. */
+export function claudeFixedVersion(path: string | null | undefined): { version: string; launcher: string } | null {
+  const found = /^(.*)\/\.local\/share\/claude\/versions\/(?:bundles\/)?(\d+\.\d+\.\d+)(?:@[^/]*\/.+)?$/.exec(path ?? "");
+  return found ? { version: found[2]!, launcher: `${found[1]}/.local/bin/claude` } : null;
 }
 /** The notice for an outdated Claude Code, or null when there is nothing to say. */
 export function claudeUpdateNotice(installation: ClaudeInstallation | null | undefined): string | null {
@@ -156,6 +175,9 @@ export function claudeUpdateNotice(installation: ClaudeInstallation | null | und
     [installation.update.reason, installation.update.command ? `Run: ${installation.update.command}` : null].filter(Boolean).join(" ")}`;
 }
 export const HarnessUpdateCommandSchema = Type.Object({ type: Type.Literal("harness.update"), harness: Type.Literal(CLAUDE_AGENT_HARNESS),
-  /** The user says no Claude session is running. Needed only when Claude Code cannot list its sessions; it never overrides a listed one. */
+  /**
+   * The user was told that Claude Code sessions are open, or that Moguri cannot tell, and wants the update anyway. Needed only for an
+   * install whose files are replaced (D139), after `claude_update_sessions` or `claude_update_unlisted`.
+   */
   confirmNoSessions: Type.Optional(Type.Literal(true)) }, { additionalProperties: false });
 export type HarnessUpdateCommand = Static<typeof HarnessUpdateCommandSchema>;

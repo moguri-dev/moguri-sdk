@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { envelope } from "../apps/service/src/controller.ts";
 import { startService } from "../apps/service/src/server.ts";
 import type { ClaudeAgentOptions } from "../apps/service/src/claude-agent.ts";
-import { defaultClaudeAgentSettings, MoguriSdk, type ClaudeAgentSettings, type ClaudeAgentTransport, type Snapshot } from "../packages/sdk/src/index.ts";
+import { claudeModelRefusal, defaultClaudeAgentSettings, MoguriSdk, type ClaudeAgentSettings, type ClaudeAgentTransport, type Snapshot } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { removeGenerated } from "./fixtures/access.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
@@ -24,7 +24,7 @@ const before = { version: "9.0.1", models: models("claude-opus-9-1", "claude-opu
 interface Logged { args?: string[]; claude?: "models" | "update"; pid?: number; safeMode?: string | null; prompt?: string; stdin?: string; subtype?: string }
 
 /** A generated Claude Code at the native installer's own location, whose version, models and updater a test changes through one file. */
-async function listFixture(state: Record<string, unknown>, settings: Partial<ClaudeAgentSettings> = {}, extra: Partial<ClaudeAgentOptions> = {}, environment: Record<string, string> = {}, native = true) {
+async function listFixture(state: Record<string, unknown>, settings: Partial<ClaudeAgentSettings> = {}, extra: Partial<ClaudeAgentOptions> = {}, environment: Record<string, string> = {}, native: boolean | "npm" = true) {
   const home = await mkdtemp(join(tmpdir(), "moguri-generated-claude-list-")), log = join(home, "claude.log"), stateFile = join(home, "claude-state.json"), listing = join(home, "agents.json");
   writeFileSync(listing, "[]");
   const set = (value: Record<string, unknown>) => writeFileSync(stateFile, JSON.stringify(value));
@@ -34,8 +34,18 @@ async function listFixture(state: Record<string, unknown>, settings: Partial<Cla
   const program = { node: fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url)), env: { FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_STATE: stateFile, FAKE_CLAUDE_AGENTS: listing } };
   let executable: string;
   if (!native) executable = generatedProgram(join(home, "generated-claude"), program);
+  else if (native === "npm") {
+    const folder = join(home, "lib", "node_modules", "@anthropic-ai", "claude-code", "bin");
+    mkdirSync(folder, { recursive: true }); executable = generatedProgram(join(folder, "claude.exe"), program);
+  }
   else if (process.platform === "win32") executable = generatedProgram(join(bin, "claude"), program);
   else { executable = join(bin, "claude"); symlinkSync(generatedProgram(join(versions, "9.0.1"), program), executable); }
+  /** What `claude update` does from 2.1.358 on: the version is a link into `bundles`, and the launcher moves to it. */
+  const bundle = (version: string) => {
+    const folder = join(versions, "bundles", `${version}@generated.1`, "claude.app", "Contents", "MacOS");
+    mkdirSync(folder, { recursive: true }); symlinkSync(generatedProgram(join(folder, "claude"), program), join(versions, version));
+    rmSync(executable); symlinkSync(join(versions, version), executable);
+  };
   const platform = { claudeAgent: { executable, environment: { PATH: process.env.PATH, HOME: home, ...environment }, latestVersion: async () => "9.0.2", ...extra } };
   const fixture = await setupFixture({ platform }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   const update = async (change: Partial<ClaudeAgentSettings>) => {
@@ -49,7 +59,7 @@ async function listFixture(state: Record<string, unknown>, settings: Partial<Cla
   const choose = (modelId: string) => sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelId });
   const settled = () => waitFor(() => { const current = fixture.session(); return !current.turnId && current.messages.length ? current : false; }, 20_000);
   const updated = () => waitFor(() => { const installation = provider().installation; return installation && !installation.update.running && installation.update.last && provider().status !== "connecting" ? installation : false; }, 20_000);
-  return { ...fixture, modelProvider: fixture.provider, sdk, home, platform, set, update, snapshot, provider, ids, choose, settled, updated, listing: (value: string) => writeFileSync(listing, value), log: () => readJsonLines<Logged>(log),
+  return { ...fixture, modelProvider: fixture.provider, sdk, home, platform, set, update, snapshot, provider, ids, choose, settled, updated, bundle, listing: (value: string) => writeFileSync(listing, value), log: () => readJsonLines<Logged>(log),
     close: async () => { await fixture.close(); await removeGenerated(home); } };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -181,22 +191,100 @@ test("a failed update shows the updater's own error and keeps the working versio
   } finally { await fixture.close(); }
 });
 
-test("an update is refused while a Claude session runs, or while Claude Code cannot say", options, async () => {
+const external = (count: number) => JSON.stringify(Array.from({ length: count }, (_, index) => ({ kind: "interactive", cwd: "/generated", sessionId: `00000000-0000-4000-8000-00000000000${index}`, status: "idle", pid: 90_000 + index })));
+const updates = async (fixture: Awaited<ReturnType<typeof listFixture>>) => (await fixture.log()).filter((entry) => entry.claude === "update").length;
+
+test("sessions outside Moguri never stop a native update, and are still listed afterwards", options, async () => {
+  const fixture = await listFixture({ ...before, update: { set: after } });
+  try {
+    await waitFor(() => fixture.provider().installation?.outdated, 10_000);
+    fixture.listing(external(8));
+    const settings = fixture.sdk.settings.get()!;
+    await fixture.sdk.settings.update({ ...settings.values, externalSessions: { ...settings.values.externalSessions!, enabled: true } }, settings.revision);
+    const listed = () => fixture.snapshot().external?.sessions.length;
+    await waitFor(() => listed() === 8, 10_000);
+    await fixture.sdk.models.updateClaude();
+    assert.equal((await fixture.updated()).version, "9.0.2");
+    assert.equal(listed(), 8);
+  } finally { await fixture.close(); }
+});
+
+test("a native update does not need the session list", options, async () => {
+  const fixture = await listFixture({ ...before, update: { set: after } });
+  try {
+    await waitFor(() => fixture.provider().installation?.outdated, 10_000);
+    fixture.listing("!fail");
+    await fixture.sdk.models.updateClaude();
+    assert.equal((await fixture.updated()).version, "9.0.2");
+  } finally { await fixture.close(); }
+});
+
+test("an update waits for Moguri's own Claude Agent chat and runs when it finishes", options, async () => {
   const fixture = await listFixture({ ...before, update: { set: after } });
   try {
     await waitFor(() => fixture.provider().installation?.outdated, 10_000);
     await fixture.choose("claude-agent.opus"); await fixture.send("generated claude hang");
     await waitFor(() => fixture.session().turnId, 10_000);
-    await assert.rejects(fixture.sdk.models.updateClaude({ confirmNoSessions: true }), { code: "claude_update_busy" });
+    await fixture.sdk.models.updateClaude();
+    assert.match(fixture.provider().installation!.update.waiting!.reason, /1 Claude Agent chat/);
+    assert.equal(fixture.provider().installation?.update.running, false);
+    assert.equal(await updates(fixture), 0);
     await fixture.sdk.sessions.stop(fixture.sessionId); await fixture.settled();
-    fixture.listing(JSON.stringify([{ kind: "interactive", cwd: fixture.home, sessionId: "generated", status: "idle" }]));
-    await assert.rejects(fixture.sdk.models.updateClaude({ confirmNoSessions: true }), { code: "claude_update_busy" });
+    const done = await fixture.updated();
+    assert.deepEqual([done.version, done.update.last?.outcome, done.update.waiting ?? null], ["9.0.2", "updated", null]);
+    assert.equal(await updates(fixture), 1);
+  } finally { await fixture.close(); }
+});
+
+test("an install whose files are replaced warns about open sessions and can be updated anyway", { ...options, skip: process.platform === "win32" }, async () => {
+  const fixture = await listFixture({ ...before, update: { set: after } }, {}, {}, {}, "npm");
+  try {
+    await waitFor(() => fixture.provider().installation?.outdated, 10_000);
+    fixture.listing(external(2));
+    await assert.rejects(fixture.sdk.models.updateClaude(), (error: Error & { code?: string }) => error.code === "claude_update_sessions" && /2 Claude Code sessions/.test(error.message));
     fixture.listing("!fail");
     await assert.rejects(fixture.sdk.models.updateClaude(), { code: "claude_update_unlisted" });
-    assert.ok(!(await fixture.log()).some((entry) => entry.claude === "update"));
-    assert.equal(fixture.provider().installation?.update.running, false);
+    fixture.listing(external(2));
+    // By itself Moguri never takes that risk: it waits, says why, and looks again.
+    await fixture.sdk.models.setClaudeAutoUpdate(true);
+    await waitFor(() => fixture.provider().installation?.update.waiting?.automatic, 10_000);
+    assert.equal(await updates(fixture), 0);
     await fixture.sdk.models.updateClaude({ confirmNoSessions: true });
     assert.equal((await fixture.updated()).version, "9.0.2");
+  } finally { await fixture.close(); }
+});
+
+test("an automatic update that waited for sessions runs once they are closed", { ...options, skip: process.platform === "win32" }, async () => {
+  const fixture = await listFixture({ ...before, update: { set: after } }, {}, { updateRetryMs: 100 }, {}, "npm");
+  try {
+    await waitFor(() => fixture.provider().installation?.outdated, 10_000);
+    fixture.listing(external(1));
+    await fixture.sdk.models.setClaudeAutoUpdate(true);
+    await waitFor(() => fixture.provider().installation?.update.waiting, 10_000);
+    fixture.listing("[]");
+    const done = await fixture.updated();
+    assert.deepEqual([done.version, done.update.last?.automatic], ["9.0.2", true]);
+  } finally { await fixture.close(); }
+});
+
+test("an update made outside Moguri is noticed without a refresh, in both native layouts", { ...options, skip: process.platform === "win32" }, async () => {
+  const fixture = await listFixture(before, {}, { watchMs: 100 });
+  try {
+    await waitFor(() => fixture.provider().status === "connected", 10_000);
+    fixture.set(after); fixture.bundle("9.0.2");
+    await waitFor(() => fixture.ids().includes("claude-opus-9-1 (older)") && fixture.provider().installation?.version === "9.0.2", 10_000);
+    assert.deepEqual([fixture.provider().installation?.update.method, fixture.provider().installation?.outdated], ["claude-update", false]);
+  } finally { await fixture.close(); }
+});
+
+test("a pinned version an outdated Claude Code does not list asks for the update", options, async () => {
+  const fixture = await listFixture(before);
+  try {
+    await waitFor(() => fixture.provider().installation?.outdated, 10_000);
+    await fixture.choose("claude-agent.claude-opus-8");
+    fixture.set({ ...before, models: models("claude-opus-9-1") }); await fixture.sdk.models.refresh();
+    await waitFor(() => fixture.provider().installation?.outdated && fixture.provider().status === "connected", 10_000);
+    await assert.rejects(fixture.send("Generated refused turn."), { code: "claude_agent_model", message: claudeModelRefusal(fixture.provider().installation!, "claude-opus-8") });
   } finally { await fixture.close(); }
 });
 
@@ -258,7 +346,7 @@ test("the list follows the selected account", options, async () => {
   } finally { await fixture.close(); }
 });
 
-test("profiles that share one Claude Code share its update: a turn in one refuses it in the other, and both read the new list", options, async () => {
+test("profiles that share one Claude Code share its update: a turn in one delays it in the other, and both read the new list", options, async () => {
   const home = await mkdtemp(join(tmpdir(), "moguri-generated-claude-shared-")), stateFile = join(home, "claude-state.json"), versions = join(home, "share", "claude", "versions");
   mkdirSync(versions, { recursive: true }); writeFileSync(stateFile, JSON.stringify({ ...before, update: { set: after } }));
   const windows = process.platform === "win32", folder = windows ? join(home, ".local", "bin") : versions;
@@ -277,10 +365,10 @@ test("profiles that share one Claude Code share its update: a turn in one refuse
     await client.command({ type: "draft.save", sessionId: id!, expectedRevision: 0, text: "generated claude hang", attachments: [] });
     await client.command({ type: "message.send", sessionId: id!, expectedRevision: 1, delivery: "queue" });
     await waitFor(() => client.getState().snapshot!.sessions.find((session) => session.id === id)!.turnId, 10_000);
-    await assert.rejects(profiles.sdk.models.updateClaude(), { code: "claude_update_busy" });
+    await profiles.sdk.models.updateClaude();
+    assert.match(provider(profiles.sdk)!.installation!.update.waiting!.reason, /1 Claude Agent chat/);
     await client.sessions.stop(id!);
     await waitFor(() => !client.getState().snapshot!.sessions.find((session) => session.id === id)!.turnId, 20_000);
-    await profiles.sdk.models.updateClaude();
     for (const sdk of sdks) await waitFor(() => provider(sdk)?.installation?.version === "9.0.2" && sdk.getState().snapshot!.provider.models.some((model) => model.id === OLD && model.older), 20_000);
   } finally { await profiles.close(); await removeGenerated(home); }
 });
