@@ -1973,11 +1973,15 @@ Reconnection/restoration never creates a replacement or replays input.
 
 `terminal.run(sessionId, command, signal?)` is the `!COMMAND` composer shortcut:
 it types one line plus Return into the chat's running user console (project
-folder, managed worktree or captured Home), opening one only when none is
-running, and returns `{ terminalId, root, opened }`. It never creates a message,
+folder, managed worktree or captured Home) that no command holds, opening one
+when none is free, and returns `{ terminalId, root, opened }`. It never creates a message,
 steer, queue item or model call. `parseShellCommand(text)` returns the command
 for a draft that starts with `!`, or null. Details:
 [shell lines](architecture/terminal-reattachment.md#shell-lines-from-the-composer).
+
+`terminal.busy(id)` says whether a command runs in a console now, or null when
+that can't be told (Windows, Remote host). `terminal.idle(ids)` returns the first
+of those consoles that is free, or null. Protocol 149, D142.
 
 `sessions.organize(id, changes, expectedRevision?, confirmDetach?)` requires
 the final `true` acknowledgement when removing an existing parent and this

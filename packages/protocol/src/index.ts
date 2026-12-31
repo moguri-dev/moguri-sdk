@@ -174,7 +174,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 147 (D132): the `review-run` Inbox reason and `Attention.review` for a review that finished, failed or was interrupted. */
 /** Protocol 148 (D136): `external.chat`, `external.git`, `external.files` and `external.file`: an external session's transcript as a chat, and read-only looks into its folder, for a phone too. */
 /** Protocol 148 (D137): `session.workspace_bound` with `default-worktree`, for a chat that moves into the project its prompt links to. */
-export const PROTOCOL_VERSION = 148;
+/** Protocol 149 (D142): `terminal.foreground`, whether a user console runs a command now. */
+export const PROTOCOL_VERSION = 149;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */

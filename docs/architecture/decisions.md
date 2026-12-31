@@ -4835,3 +4835,21 @@ it from outside. Moguri still promised to, and the message sat there.
   which looked as if nothing had arrived.
 - **Bigger payloads.** Tool results over 256 KiB were refused with 413, and with
   them the message that call would have delivered. The limit is now 16 MiB.
+
+## D142. A busy console is left alone
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149.
+
+`!command` typed into whatever console was running. If a dev server or a prompt
+held it, the line went to that program instead of a shell.
+
+- **Ask the system, not the screen.** `terminal.foreground` compares the
+  console's foreground process group with its shell. Nothing is read from the
+  output, and no command text is looked at.
+- **Newest idle console first, then a new one.** `sdk.terminal.idle` picks for
+  every client, so the app and the terminal behave the same.
+- **Unknown counts as free.** Windows and Remote hosts can't be asked this way.
+  They keep reusing the running console, as before.
+
+There is a short gap between asking and typing. A command started by hand in that
+moment still gets the line.

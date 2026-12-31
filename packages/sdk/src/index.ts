@@ -1353,12 +1353,19 @@ export class MoguriSdk extends TransportClient {
     },
     resize: (terminalId: string, cols: number, rows: number) => this.terminalInput({ action: "resize", terminalId, cols, rows }),
     read: (terminalId: string, offset = 0, limit = 65536) => this.query({ type: "terminal.read", terminalId, offset, limit }),
+    /** Protocol 149 (D142): whether a command runs in this console now; null when that can't be told (Windows, Remote host). */
+    busy: async (terminalId: string): Promise<boolean | null> => (await this.query({ type: "terminal.foreground", terminalId })).busy,
+    /** The first of these consoles that no command holds, or null. One that can't be told counts as free, as before protocol 149. */
+    idle: async (terminalIds: readonly string[]): Promise<string | null> => {
+      for (const id of terminalIds) if (await this.terminal.busy(id) !== true) return id;
+      return null;
+    },
     close: (terminalId: string) => this.command({ type: "terminal.close", terminalId }),
     reconcile: (terminalId: string) => this.command({ type: "terminal.reconcile", terminalId }),
     reconcileOwner: (ownerId: string) => this.command({ type: "terminal.owner.reconcile", ownerId }),
     acknowledge: (terminalId: string, confirmInspection: true) => this.command({ type: "terminal.acknowledge", terminalId, confirmInspection }),
     acknowledgeOwner: (ownerId: string, confirmInspection: true) => this.command({ type: "terminal.owner.acknowledge", ownerId, confirmInspection }),
-    /** `!command`: type one line plus Enter into this chat's user console, opening one only when none is running. No model call. */
+    /** `!command`: type one line plus Enter into this chat's user console, opening one when none is running or all are busy. No model call. */
     run: (sessionId: string, command: string, signal?: AbortSignal) => runInTerminal(this, sessionId, command, signal),
   };
   slash(sessionId: string, text: string, client: "desktop" | "tui" | "cli" = "desktop"): Promise<SlashResult> { return executeSlash(this, sessionId, text, client); }

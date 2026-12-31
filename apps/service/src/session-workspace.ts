@@ -302,6 +302,7 @@ export class SessionWorkspace {
         const file = await readProjectFile(project.path, settings.planPath);
         return { type: query.type, path: file.path, text: file.text, digest: file.digest, exists: true };
       }
+      case "terminal.foreground": return { type: query.type, terminalId: query.terminalId, busy: await this.terminals.busy(query.terminalId) };
       case "terminal.read": {
         const terminal = this.snapshot().terminals.find((terminal) => terminal.id === query.terminalId);
         if (!terminal) throw new MoguriError("terminal_missing", "Terminal is outside this profile.", 404);
