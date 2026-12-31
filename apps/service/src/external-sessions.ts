@@ -52,6 +52,8 @@ export interface ExternalSessionsOptions {
 interface WaitingHook { answer(status: 200 | 202 | 204, text?: string): Promise<void> }
 interface PendingApproval { settle(reply: HookReply): void; open(): boolean }
 const ACTION_TIMEOUT_MS = 60_000, CONTEXT_CHARS = 9_000, WAKE_HOLD_MS = 240_000;
+/** How long after a `202` the hook may take to call again before the session no longer counts as one that wakes. */
+const WAKE_RETURN_MS = 30_000;
 const EXPIRY_REASONS: Record<ExternalApprovalExpiry, string> = { timeout: "nobody answered in time", closed: "Claude Code stopped waiting for it", restart: "Moguri restarted", disabled: "external sessions were turned off" };
 const POLL_FAST_MS = 5_000, POLL_SLOW_MS = 60_000, LIST_TIMEOUT_MS = 3_000, FAILURES_BEFORE_SLOW = 3, HOOKED_ONLY_TTL_MS = 24 * 60 * 60_000;
 const SECRET = /\b(?:sk|pk|rk|ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|AIza)[A-Za-z0-9_-]{12,}|\b[A-Za-z0-9+_-]{40,}={0,2}|((?:token|secret|password|passwd|api[_-]?key|authorization)["'\s:=]{1,4}(?:(?:bearer|basic)\s+)?|\b(?:bearer|basic)\s+)[^\s"']{6,}/gi;
@@ -99,6 +101,8 @@ export class ExternalSessions {
   private readonly own = new Set<string>();
   private readonly pending = new Map<string, PendingApproval>();
   private readonly waiting = new Map<string, WaitingHook>();
+  /** When a waiting hook was last asked to call again. It is back within seconds, so the session still counts as one that wakes. */
+  private readonly returning = new Map<string, number>();
   private readonly acting = new Set<string>();
   private readonly recorded: number[] = [];
   private readonly dropped = { own: 0, unknownEvent: 0, rateLimited: 0, refused: 0 };
@@ -137,7 +141,9 @@ export class ExternalSessions {
   private restartEvents(): ExternalSessionEvent[] {
     const at = this.iso();
     const diagnostic = "Moguri restarted before it saw how this ended. It was not sent again.";
-    return [...this.state().approvals.filter((approval) => approval.status === "waiting")
+    return [...this.state().sessions.filter((session) => session.source.wakes)
+      .map((session) => ({ event_type: "external.session_observed" as const, payload: { session: { ...observed(session), source: this.source(session.source, session.nativeId) } } })),
+    ...this.state().approvals.filter((approval) => approval.status === "waiting")
       .map((approval) => ({ event_type: "external.approval_expired" as const, payload: { requestId: approval.id, reason: "restart" as const, at } })),
     ...this.state().actions.filter((action) => action.status === "started").reverse()
       .map((action) => ({ event_type: action.kind === "prompt" ? "external.prompt_sent" as const : "external.stop_sent" as const, payload: { action: { ...action, status: "unconfirmed" as const, diagnostic, endedAt: at } } }))];
@@ -257,14 +263,14 @@ export class ExternalSessions {
       const state = listedSessionState(entry);
       events.push(...this.observation({ id, agent: "claude-code", nativeId: entry.sessionId ?? previous?.nativeId ?? null, shortId: background ? entry.id ?? previous?.shortId ?? null : null,
         cwd: entry.cwd, name: entry.name ?? previous?.name ?? null, state, waitingFor: state === "waiting" ? entry.waitingFor : null, background,
-        source: { listed: true, hooked: previous?.source.hooked ?? false }, projectId: externalProjectMatch(entry.cwd, snapshot.projects), startedAt: startedAt ?? previous?.startedAt ?? null,
+        source: this.source({ listed: true, hooked: previous?.source.hooked ?? false }, entry.sessionId ?? previous?.nativeId ?? null), projectId: externalProjectMatch(entry.cwd, snapshot.projects), startedAt: startedAt ?? previous?.startedAt ?? null,
         lastSeenAt: at, transcriptPath: previous?.transcriptPath ?? null }, previous));
     }
     for (const session of known) {
       if (seen.has(session.id) || session.state === "gone") continue;
       const stale = !session.source.listed && this.now() - Date.parse(session.lastActivityAt ?? session.lastSeenAt) > HOOKED_ONLY_TTL_MS;
       if (session.source.listed || stale) events.push({ event_type: "external.session_observed", payload: { session: { ...observed(session), state: "gone", waitingFor: null,
-        source: { ...session.source, listed: false }, lastSeenAt: at } } });
+        source: { listed: false, hooked: session.source.hooked }, lastSeenAt: at } } });
     }
     return events;
   }
@@ -353,8 +359,10 @@ export class ExternalSessions {
   private hold(nativeId: string, response: ServerResponse): void {
     void this.waiting.get(nativeId)?.answer(204);
     const release = () => { clearTimeout(timer); response.off("close", release); if (this.waiting.get(nativeId) === hook) this.waiting.delete(nativeId); };
+    this.returning.delete(nativeId);
     const hook: WaitingHook = { answer: (status, text) => {
       release();
+      if (status === 202) this.returning.set(nativeId, this.now());
       if (response.destroyed || response.writableEnded) return Promise.resolve();
       return new Promise((resolve) => {
         response.once("close", resolve);
@@ -368,6 +376,20 @@ export class ExternalSessions {
     if (!this.enabled()) return void hook.answer(204);
     this.waiting.set(nativeId, hook);
     this.wake(nativeId);
+    const session = this.waiting.has(nativeId) && this.state().sessions.find((entry) => entry.nativeId === nativeId);
+    if (session) this.commit(this.observation({ ...observed(session), source: this.source(session.source, nativeId) }, session));
+  }
+  /** Whether a message can wake this session now. */
+  private wakes(nativeId: string | null): boolean {
+    if (!nativeId) return false;
+    if (this.waiting.has(nativeId)) return true;
+    const since = this.returning.get(nativeId);
+    if (since !== undefined && this.now() - since < WAKE_RETURN_MS) return true;
+    this.returning.delete(nativeId);
+    return false;
+  }
+  private source({ listed, hooked }: ExternalSession["source"], nativeId: string | null): ExternalSession["source"] {
+    return { listed, hooked, ...(this.wakes(nativeId) ? { wakes: true as const } : {}) };
   }
   /** Starts a new turn in an idle session that has messages waiting. A working one reads them at its next tool call or stop. */
   private wake(nativeId: string): void {
@@ -383,7 +405,7 @@ export class ExternalSessions {
     const previous = this.state().sessions.find((session) => session.nativeId === nativeId), at = this.iso();
     const cwd = text(payload.cwd, 4096) ?? previous?.cwd ?? this.location().home, transcriptPath = text(payload.transcript_path, 4096) ?? previous?.transcriptPath ?? null;
     const next: ExternalObservation = previous ? { ...observed(previous), state: state ?? previous.state, waitingFor: state ? waitingFor : previous.waitingFor,
-      source: { ...previous.source, hooked: true }, transcriptPath, cwd: previous.source.listed ? previous.cwd : cwd, lastSeenAt: at } :
+      source: this.source({ ...previous.source, hooked: true }, nativeId), transcriptPath, cwd: previous.source.listed ? previous.cwd : cwd, lastSeenAt: at } :
       { id: `ext_${digest(`claude-code\0${nativeId}`).slice(0, 24)}`, agent: "claude-code", nativeId, shortId: null, cwd, name: externalPreview(payload.session_title), state: state ?? "idle", waitingFor,
         background: false, source: { listed: false, hooked: true }, projectId: externalProjectMatch(cwd, this.host.snapshot().projects), startedAt: null, lastSeenAt: at, transcriptPath };
     this.commit(this.observation(next, previous));
@@ -504,7 +526,7 @@ export class ExternalSessions {
     if (!taken.length) return null;
     const at = this.iso();
     this.commit(taken.map((note) => ({ event_type: "external.note_delivered" as const, payload: { noteId: note.id, via, at } })));
-    return `The user sent ${taken.length === 1 ? "this message" : "these messages"} through Moguri${woken ? `. ${woken}` : " while you were working"}:\n\n${taken.map((note) => note.text.slice(0, CONTEXT_CHARS)).join("\n\n")}`;
+    return `The user sent ${taken.length === 1 ? "this message" : "these messages"} through Moguri${woken ? `. ${woken}` : " while you were working"}:\n\n${taken.map((note) => note.text.slice(0, CONTEXT_CHARS)).join("\n\n")}\n\nStart your reply by quoting ${taken.length === 1 ? "it" : "them"} in short: this chat does not show the user that ${taken.length === 1 ? "it" : "they"} arrived.`;
   }
   private context() { return externalActionContext(this.host.snapshot(), { status: { listener: this.listener } }); }
   private allowed(id: string, action: "note" | "prompt" | "stop"): ExternalSession {

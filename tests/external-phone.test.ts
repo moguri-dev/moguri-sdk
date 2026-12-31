@@ -136,7 +136,7 @@ test("the SDK, the slash command and a paired phone drive external sessions thro
     assert.match(await executeExternalCommand(sdk, `note ${terminal.id.slice(4, 12)} And one from the computer.`), /Claude reads your message/);
     assert.equal((await command(origin, device.token, { type: "external.note.withdraw", noteId: ((await note.json()) as { id: string }).id })).status, 200);
     assert.deepEqual(JSON.parse((await post(hookPort, token, { hook_event_name: "Stop", session_id: NATIVE.terminal, cwd: "/generated/work/app" })).body),
-      { decision: "block", reason: "The user sent this message through Moguri while you were working:\n\nAnd one from the computer." });
+      { decision: "block", reason: "The user sent this message through Moguri while you were working:\n\nAnd one from the computer.\n\nStart your reply by quoting it in short: this chat does not show the user that it arrived." });
 
     const activity = await (await query(origin, device.token, { type: "external.activity", id: terminal.id })).json() as { activity: { kind: string }[] };
     assert.deepEqual(activity.activity.map((entry) => entry.kind), ["permission", "permission", "stop"]);
