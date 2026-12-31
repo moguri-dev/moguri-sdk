@@ -294,7 +294,7 @@ export class WorkspaceRuntime {
     this.refreshing.set(projectId, { id, background });
     return id;
   }
-  async query(query: Exclude<WorkspaceQuery, { type: "github.card" }>): Promise<WorkspaceResponse> {
+  async query(query: Exclude<WorkspaceQuery, { type: "github.card" | "github.feed" }>): Promise<WorkspaceResponse> {
     switch (query.type) {
       case "github.connection": return { type: query.type, connection: await this.integrations.githubConnection(this.stateDir, AbortSignal.timeout(15_000)) };
       case "linear.connection": return { type: query.type, connection: await this.integrations.linearConnection(query.verify, AbortSignal.timeout(15_000)) };

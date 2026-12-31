@@ -1,3 +1,5 @@
+import { isRoundupAuthor } from "../../../packages/protocol/src/dependency-roundups.ts";
+import type { GithubFeedItem, GithubFeedProblem } from "../../../packages/protocol/src/workspace.ts";
 import { randomUUID } from "node:crypto";
 import { stripMarkdownComments } from "../../../packages/protocol/src/markdown.ts";
 import { githubItemIdentity, isRecord, observedPrReadiness, MoguriError, type GithubCard, type PrActivity, type GitHubConnection, type GithubBoardSource, type LinearConnection, type IssueBoard, type LocalIssue, type PullRequestLink } from "../../../packages/protocol/src/index.ts";
@@ -345,6 +347,36 @@ export class ProjectIntegrations {
     const checks = options.checks && state === "open" && head ? summarizeChecks(await this.headChecks(`repos/${moved ? pullRequestLink(moved).repo : current.repo}`, head, board.githubAccess, root, signal)) : undefined;
     return { ...current, state, draft: result.draft, checkedAt: new Date().toISOString(), diagnostic: null,
       ...(readiness !== undefined && head ? { readyToMerge: readiness, headSha: head } : {}), ...(checks ? { checks } : {}), ...(moved ? { movedTo: moved } : {}) };
+  }
+  /** D151. A project's open pull requests and security alerts. Each list fails on its own, with a reason. */
+  async feed(projectId: string, repository: string, bots: readonly string[], access: "public" | "gh-cli", root: string, signal: AbortSignal): Promise<{ items: GithubFeedItem[]; problems: GithubFeedProblem[] }> {
+    const items: GithubFeedItem[] = [], problems: GithubFeedProblem[] = [], prefix = `https://github.com/${repository}/`.toLowerCase();
+    const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : null;
+    const entry = (value: unknown) => {
+      if (!isRecord(value)) return null;
+      const url = text(value.html_url, 2048), at = Date.parse(String(value.updated_at ?? value.created_at));
+      return url && url.toLowerCase().startsWith(prefix) && Number.isSafeInteger(value.number) && Number.isFinite(at) ? { value, base: { projectId, repository, number: Number(value.number), url, updatedAt: new Date(at).toISOString() } } : null;
+    };
+    const list = async (kind: GithubFeedProblem["list"], endpoint: string, add: (value: unknown) => GithubFeedItem | null) => {
+      try {
+        const values = await this.githubRequest(endpoint, access, root, signal);
+        if (!Array.isArray(values)) throw new MoguriError("github_feed", "GitHub returned an unexpected list.");
+        items.push(...values.flatMap((value) => add(value) ?? []));
+      } catch (error) { signal.throwIfAborted(); problems.push({ projectId, list: kind, message: error instanceof Error ? error.message : "The list could not be read." }); }
+    };
+    await Promise.all([
+      list("pulls", `repos/${repository}/pulls?state=open&sort=updated&direction=desc&per_page=50`, (raw) => {
+        const found = entry(raw), title = text(found?.value.title, 512); if (!found || !title) return null;
+        const author = isRecord(found.value.user) ? text(found.value.user.login, 255) : null;
+        return { kind: isRoundupAuthor(author, bots) ? "dependency" : "pull", ...found.base, title, author, draft: found.value.draft === true };
+      }),
+      access === "gh-cli" ? list("vulnerabilities", `repos/${repository}/dependabot/alerts?state=open&per_page=50`, (raw) => {
+        const found = entry(raw), advisory = found && isRecord(found.value.security_advisory) ? found.value.security_advisory : null, title = text(advisory?.summary, 512); if (!found || !advisory || !title) return null;
+        const dependency = isRecord(found.value.dependency) && isRecord(found.value.dependency.package) ? text(found.value.dependency.package.name, 214) : null, severity = (["critical", "high", "medium", "low"] as const).find((value) => value === advisory.severity);
+        return { kind: "vulnerability", ...found.base, title, author: null, ...(dependency ? { package: dependency } : {}), ...(severity ? { severity } : {}) };
+      }) : problems.push({ projectId, list: "vulnerabilities", message: "Security alerts need the GitHub CLI account. Allow it in this project's settings." }),
+    ]);
+    return { items, problems };
   }
   private readonly cards = new Map<string, { at: number; card: Promise<GithubCard> }>();
   /** D145. One pull request or issue at a glance. A read serves repeats for 30 seconds, so hovering never floods GitHub. */

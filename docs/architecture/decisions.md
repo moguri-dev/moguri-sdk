@@ -5019,3 +5019,30 @@ Design and threat model: [host-access.md](host-access.md).
   store for the data key.
 - **A handoff to a host needs a pushed branch.** The host has its own copy, so
   anything uncommitted would be lost without a word.
+
+## D151. One chat that hands work to the right project
+
+**Decision, 2026-12-31, requested by the project owner** (moguri issue 188).
+Protocol 150. Experimental and off by default.
+
+- **A router, not an orchestrator.** The feed chat has one tool, `route_work`. It
+  sees the user's message, project names with one line each, and the titles and
+  states of recent tasks. It sees no file and no transcript, and it never retells a
+  result. The user reads each agent's own last reply.
+- **A task is an ordinary session in its own worktree**, not a child of the chat.
+  Stopping the chat stops no task, and turning the mode off leaves normal chats.
+- **Session, first prompt and record are one commit**, so there is never a task
+  without a card. One refused route stops no other.
+- **A project's chat is a view of its tasks.** Nothing extra shows in standard
+  mode. A new task gets how the last five ended, so the context carries over.
+- **Turning it on is permission to start work in any imported project.** Deny and
+  ask rules still win, and approvals inside a task do not change. Clients have to
+  say this at the switch.
+- **Kupo with Dynamic workflow, without a choice.**
+- **`settings.experiments` is a service setting**, because the service has to know.
+- **Assumed until the owner decides:** four tasks at once, a check for shared files
+  every 30 seconds, and the task that started later adapts. A task without its own
+  worktree is not compared, since only one of those writes at a time.
+- **`github.feed` names the lists it could not read**, so an empty feed is never
+  mistaken for "nothing open". Security alerts need the GitHub CLI account.
+- **A task notifies when its turn ends.** If CI fails later, that is a second entry.

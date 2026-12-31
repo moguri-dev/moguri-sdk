@@ -203,6 +203,12 @@ export function authorizeTool(settings: UserSettings, call: ToolCall, root: stri
     if (context?.projectNamedByUser && !ask && defaultDecision !== "deny") return { decision: "allow", actor: "policy", ruleId: "native:named-project", reason: "Your prompt names this project." };
     return { decision: "ask", ...(ask ? { ruleId: ask.id } : {}), reason: "Starting a session in a project your prompt doesn't name needs your approval." };
   }
+  // D151: turning the single chat on is the standing permission to start work in imported projects. Deny and ask rules still win.
+  if (call.name === "route_work") {
+    const ask = matched.find((rule) => rule.decision === "ask");
+    if (defaultDecision === "deny") return { decision: "deny", reason: "The default tool policy denies starting work in projects." };
+    return ask ? { decision: "ask", ruleId: ask.id, reason: "Your tool rules ask before work starts in a project." } : { decision: "allow", actor: "policy", ruleId: "native:one-chat", reason: "The single chat may start work in your projects." };
+  }
   // D114: creating a repository is outward-facing. It always asks, whatever the autonomy level, remembered approvals or allow rules, and
   // the approval shows the call's owner, name and visibility. Public is only ever asked for when the user's own prompt says public.
   if (call.name === "create_repository") {

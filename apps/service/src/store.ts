@@ -126,6 +126,8 @@ export const reviewInboxSchemaMarker = "review_inbox_schema";
 export const externalChatSchemaMarker = "external_chat_schema";
 /** Protocol 149 marker (D142, D144, D146, D147, D148, D150): busy consoles, early continue-at-reset choices, ideas, event automations and handoffs. */
 export const protocol149SchemaMarker = "protocol_149_schema";
+/** Protocol 150 marker (D151): the single chat and its setting. */
+export const protocol150SchemaMarker = "protocol_150_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1110,6 +1112,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=149; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 150 (D151) adds events and one optional setting; no stored row changes.
+      if (version < 150) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(protocol150SchemaMarker);
+          this.db.exec("PRAGMA user_version=150; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1517,6 +1527,12 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 150) require(protocol150SchemaMarker, "Protocol 150");
+      if (version >= 4 && version < 150 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('one_chat.opened','one_chat.routed','one_chat.overlapped') LIMIT 1").get() ||
+        this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='settings.updated' ORDER BY seq").iterate(), true, version < 10)
+          .some((event) => event.event_type === "settings.updated" && event.payload.settings.experiments !== undefined))) {
+        throw new Error("The single chat's records or settings cannot become a pre-150 lineage. Original state was preserved.");
       }
       if (version >= 149) require(protocol149SchemaMarker, "Protocol 149");
       if (version >= 4 && version < 149 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('session.limit_choice_recorded','idea.recorded','session.handed_off','application.host_access_configured','application.host_client_paired','application.host_client_revoked','application.host_command_admitted','application.host_saved','application.host_removed') OR json_extract(data,'$.payload.automation.schedule.kind')='event' LIMIT 1").get()) {

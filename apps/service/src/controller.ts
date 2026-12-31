@@ -8,9 +8,11 @@ import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
 import { executeIdea } from "./ideas.ts";
+import { changedPaths } from "./project-git.ts";
+import { isOneChatFeed, OneChatOverlaps, routedEvent, taskMustWait, taskPrompt } from "./one-chat.ts";
 import { HANDOFF_NOTE_BYTES, handoffPrompt, type HandoffCommand } from "../../../packages/protocol/src/handoff.ts";
 import { linkedProject } from "./linked-project.ts";
-import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { oneChatEnabled, ONE_CHAT_CONTROLS, RouteWorkSchema, isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { claudeAgentModelId, externalActionContext, externalSessionActions, externalSessionTitle, type ExternalAdoptCommand } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
@@ -363,6 +365,7 @@ export class ControlPlane extends EventEmitter {
   readonly projectWork: ProjectWorkRuntime;
   private readonly groupPrs: GroupPullRequests;
   private readonly watches: SessionWatchRuntime;
+  private readonly oneChatOverlaps: OneChatOverlaps;
   private readonly reviewNotes: ReviewNotes;
   private readonly reviewPullRequest: ReviewPullRequest;
   private readonly reviewPrNotes: ReviewPrNotes;
@@ -762,6 +765,13 @@ export class ControlPlane extends EventEmitter {
       scopes: (session, signal) => this.platform.githubCheckouts(session, signal), followUp: (session, watch) => this.watchFollowUp(session, watch),
       startScript: (session, watch) => this.startTimerScript(session, watch), wake: () => this.intake.changed(), closed: () => this.shuttingDown,
     });
+    this.oneChatOverlaps = new OneChatOverlaps({
+      snapshot: () => this.snapshot(), commit: (events) => this.commit(events), closed: () => this.shuttingDown,
+      changed: async (session, signal) => { const checkout = await this.platform.managed.reviewCheckout(session, signal); return changedPaths(checkout.root, checkout.baseRefs, signal, checkout.filters); },
+      branch: (session) => this.projection.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId)?.branch ?? null,
+      steer: (sessionId, text) => { this.enqueuePrompt(this.session(sessionId), { text, attachments: [] }, "steer", false, false, Object.assign((events: EventInput[], result: CommandResult = {}) => { this.commit(events); return result; }, {})); },
+    });
+    this.oneChatOverlaps.start();
     this.reviewNotes = new ReviewNotes({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(),
       checkout: (session, signal) => this.platform.managed.reviewCheckout(session, signal),
@@ -2180,6 +2190,50 @@ export class ControlPlane extends EventEmitter {
     const member = memberIds.map((id) => this.projectRequired(id)).find((project) => held.some((root) => localRootsOverlap(root, project.path)));
     return member && `The calling turn is still working in ${member.name}, so a group session could not start until it ends.`;
   }
+  /** Kupo's mode exists only with automatic workflows; a Kupo the user pinned to one workflow keeps it. */
+  private oneChatControls() { return this.projection.settings.values.kupo.workflow === "auto" ? ONE_CHAT_CONTROLS : { modelId: ONE_CHAT_CONTROLS.modelId }; }
+  /** D151. The profile's single chat: Kupo with Dynamic workflow, without a project. */
+  private async openOneChat(finish: WorkspaceFinish): Promise<CommandResult> {
+    if (!oneChatEnabled(this.projection)) throw new MoguriError("one_chat_off", "Turn on the single chat in Settings > Experiments first.", 409);
+    const existing = this.projection.oneChat.sessionId;
+    if (existing && this.session(existing).status !== "archived") return finish([], { id: existing });
+    return this.createSession({ type: "session.create", projectId: null, title: "Moguri", overrides: { ...this.oneChatControls(), env: "Local" } }, Object.assign((events: EventInput[], result?: CommandResult, forget?: ForgetRequest) =>
+      finish(result?.id ? [...events, { event_type: "one_chat.opened", profile_id: this.profileId, payload: { sessionId: result.id } }] : events, result, forget), { intent: finish.intent, ownerId: finish.ownerId }));
+  }
+  /** D151. Each route is one commit (session, first prompt and record), so a task never exists without its card. A refused route stops no other. */
+  private async routeWork(feed: Session, args: ToolCall["arguments"], intentId: string, signal: AbortSignal): Promise<{ text: string; isError: boolean }> {
+    const input = parse(RouteWorkSchema, args), words = userTurnText(this.history, feed.id, feed.turnId!), results: Record<string, unknown>[] = [];
+    const attachments = this.history.flatMap((event) => event.event_type === "turn.started" && event.session_id === feed.id && event.turn_id === feed.turnId ? event.payload.item.attachments : []);
+    const at = new Date().toISOString(), internal = (key: string, more: (id: string) => EventInput[] = () => []): WorkspaceFinish => Object.assign((events: EventInput[], result: CommandResult = {}) => {
+      this.commit([...events, ...(result.id ? more(result.id) : [])]); return result;
+    }, { intent: { id: frameDigest(["route-work", intentId, key]), digest: frameDigest([feed.id, input, key]) } });
+    for (const [index, route] of input.routes.entries()) {
+      signal.throwIfAborted();
+      try {
+        if (route.action === "start") {
+          const matches = this.projectsNamed(route.project), project = matches[0];
+          if (matches.length !== 1 || !project) throw new MoguriError("route_project", matches.length ? `More than one project is named ${route.project}. Use its ID.` : `No project is named ${route.project}.`, 404);
+          const item = { id: randomUUID(), text: taskPrompt(this.snapshot(), project.id, route.task, words, false), attachments, delivery: "queue" as const };
+          const created = await this.createSession({ type: "session.create", projectId: project.id, title: route.title, overrides: this.oneChatControls() }, internal(`start:${index}`, (id) => [
+            { event_type: "queue.enqueued", profile_id: this.profileId, project_id: project.id, session_id: id, payload: { item } },
+            routedEvent(this.profileId, undefined, { sessionId: id, projectId: project.id, feedSessionId: feed.id }, item.id, at)]));
+          results.push({ started: created.id, project: project.name, title: route.title });
+        } else {
+          const task = this.projection.oneChat.tasks.find((value) => value.sessionId === route.taskId);
+          if (!task) throw new MoguriError("route_task", "That is not a task of this chat. Use a taskId from the list.", 404);
+          this.enqueuePrompt(this.session(task.sessionId), { text: taskPrompt(this.snapshot(), task.projectId, route.task, words, true), attachments }, "queue", false, false,
+            internal(`continue:${index}`, (itemId) => [routedEvent(this.profileId, task, { sessionId: task.sessionId, projectId: task.projectId, feedSessionId: feed.id }, itemId, at)]));
+          results.push({ continued: task.sessionId });
+        }
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (!(error instanceof MoguriError)) console.error("The single chat could not route work:", error);
+        results.push({ refused: route.action === "start" ? route.project : route.taskId, reason: error instanceof MoguriError ? error.message : "The task could not be started." });
+      }
+    }
+    queueMicrotask(() => this.pumpAll());
+    return { text: JSON.stringify({ routes: results }), isError: results.every((value) => value.refused !== undefined) };
+  }
   private async startProjectSessionTool(session: Session, args: ToolCall["arguments"], origin: CoordinationOrigin, intentId: string, signal: AbortSignal) {
     const input = parse(StartProjectSessionSchema, args), matches = this.projectsNamed(input.project);
     if (matches.length !== 1) throw new MoguriError("project_spawn_target", matches.length ? `More than one project is named ${input.project}. Use its project ID.` :
@@ -2654,7 +2708,7 @@ export class ControlPlane extends EventEmitter {
       const item = session.queue.find((value) => value.delivery !== "steer" && !value.held);
       if (!item || item.command || item.origin || item.automation || item.scheduledPromptId || item.lifecycle || this.repositoryBindDiagnostics.has(item.id) ||
         !homeChat(session) || session.kind !== "agent" || session.parentSessionId || session.orchestrator || session.controls.env !== "Local" ||
-        isAskMoguriSession(session) || this.groupPreparations.has(session.id)) continue;
+        isAskMoguriSession(session) || isOneChatFeed(this.projection, session.id) || this.groupPreparations.has(session.id)) continue;
       try {
         if (sessionSubtree(this.projection.sessions, session.id).some((value) => this.repositoryBindBlocker(value))) continue;
         const project = linkedProject(item.text, this.projection.projects);
@@ -4127,7 +4181,7 @@ export class ControlPlane extends EventEmitter {
     const draft = this.platform.inputs.normalizePaste(session.draft.text, session.draft.attachments, false);
     if (draft.text || draft.attachments.length) messages.push(this.contextItem({ ...draft, clock: this.promptClock() }));
     const settings = this.platform.sessions.projects.values(project?.id);
-    const tools = effectiveTools(this.projection.settings.values, session.kind === "subagent", session.pendingMode === "read-only" ? "read-only" : session.mode, folderPolicy(settings), { project: Boolean(project || session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), env: session.controls.env, pasteFiles: draft.attachments.some((item) => item.kind === "paste_file") || this.hasPasteFiles(session), documents: draft.attachments.some((item) => item.kind === "document") || this.hasDocuments(session) });
+    const tools = effectiveTools(this.projection.settings.values, session.kind === "subagent", session.pendingMode === "read-only" ? "read-only" : session.mode, folderPolicy(settings), { project: Boolean(project || session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), feed: isOneChatFeed(this.projection, session.id), env: session.controls.env, pasteFiles: draft.attachments.some((item) => item.kind === "paste_file") || this.hasPasteFiles(session), documents: draft.attachments.some((item) => item.kind === "document") || this.hasDocuments(session) });
     const systemPrompt = await this.platform.effectivePrompt(session);
     const pooled = model?.synthetic && this.projection.settings.values.kupo.workflow !== "compound" ? this.poolOptions(session.id) : null;
     const windows = pooled?.available ? pooled.windows : model && !model.synthetic ? modelContextWindows(model) : null;
@@ -4397,7 +4451,7 @@ export class ControlPlane extends EventEmitter {
   private nativeCatalog(session: Session) {
     const configuration = this.platform.sessions.projects.values(session.projectId);
     return effectiveTools(this.projection.settings.values, session.kind === "subagent", this.toolMode(session),
-      folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), env: session.controls.env,
+      folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), feed: isOneChatFeed(this.projection, session.id), env: session.controls.env,
         pasteFiles: this.hasPasteFiles(session), documents: this.hasDocuments(session) });
   }
   private toolingQuery(query: ToolingQuery): ToolingResponse | Promise<ToolingResponse> {
@@ -5548,6 +5602,7 @@ export class ControlPlane extends EventEmitter {
     if (isRoundupCommand(command)) return this.roundups.execute(command, finish);
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);
     if (isIdeaCommand(command)) return executeIdea(command, this.snapshot(), finish);
+    if (command.type === "one_chat.open") return this.openOneChat(finish);
     if (isHarnessAccountCommand(command)) return this.accounts.execute(command, finish);
     if (command.type === "harness.update") { await this.claudeAgent.startUpdate({ confirmNoSessions: command.confirmNoSessions === true }); return finish([]); }
     if (command.type === "session.side.prompt") return this.askSide(command, finish, owner);
@@ -5867,7 +5922,7 @@ export class ControlPlane extends EventEmitter {
         const mode = run.yieldedTo ? "read-only" : this.toolMode(session);
         const hook = run.hooks?.calls.get(approval.call.id);
         if (command.allow && hook) this.platform.extensions.assertHook(session, hook);
-        if (command.allow && !effectiveTools(this.projection.settings.values, session.kind === "subagent", mode, folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), env: session.controls.env, pasteFiles: this.hasPasteFiles(session), documents: this.hasDocuments(session), coordinator: Boolean(run.yieldedTo && session.mode === "agent" && session.pendingMode !== "read-only") }).some((tool) => tool.name === approval.call.name)) throw new MoguriError("read_only", "This capability is no longer permitted by session/project policy.", 403);
+        if (command.allow && !effectiveTools(this.projection.settings.values, session.kind === "subagent", mode, folderPolicy(configuration), { project: session.projectId !== null || Boolean(session.repositories), workspace: homeWorkspace(session), multiRepository: Boolean(session.repositories), restrictedRepositories: this.restrictedRepositories(session), metachat: session.kind === "metachat", askMoguri: isAskMoguriSession(session), feed: isOneChatFeed(this.projection, session.id), env: session.controls.env, pasteFiles: this.hasPasteFiles(session), documents: this.hasDocuments(session), coordinator: Boolean(run.yieldedTo && session.mode === "agent" && session.pendingMode !== "read-only") }).some((tool) => tool.name === approval.call.name)) throw new MoguriError("read_only", "This capability is no longer permitted by session/project policy.", 403);
         run.approvalResponse = approval.id;
         try {
           let scriptExecution: ScriptExecution | undefined, stainless: { stainlessExecutable?: string; stainlessDefault?: boolean } = {};
@@ -6692,6 +6747,7 @@ export class ControlPlane extends EventEmitter {
         continue;
       }
       if (session.kind === "subagent" && [...this.runs.values()].filter((run) => this.session(run.sessionId).kind === "subagent").length >= this.projection.settings.values.subagents.maxParallel) continue;
+      if (taskMustWait(this.snapshot(), session)) continue;
       let item = session.queue.find((item) => item.delivery !== "steer" && !item.held)!;
       if (this.groupPreparations.has(session.id)) continue;
       if (session.pendingRepositories && session.controls.env === "Local" && !item.command) {
@@ -8865,7 +8921,7 @@ export class ControlPlane extends EventEmitter {
         const project = this.projection.projects.find((project) => project.id === current.projectId);
         const projectSettings = this.platform.sessions.projects.values(project?.id);
         const effectiveMode = run.yieldedTo ? "read-only" : this.toolMode(current);
-        const nativeTools = effectiveTools(this.projection.settings.values, current.kind === "subagent", effectiveMode, folderPolicy(projectSettings), { project: Boolean(project || current.repositories), workspace: homeWorkspace(current), multiRepository: Boolean(current.repositories), restrictedRepositories: this.restrictedRepositories(current), metachat: current.kind === "metachat", askMoguri: isAskMoguriSession(current), env: current.controls.env, pasteFiles: this.hasPasteFiles(current), documents: this.hasDocuments(current), coordinator: Boolean(run.yieldedTo && current.mode === "agent" && current.pendingMode !== "read-only") });
+        const nativeTools = effectiveTools(this.projection.settings.values, current.kind === "subagent", effectiveMode, folderPolicy(projectSettings), { project: Boolean(project || current.repositories), workspace: homeWorkspace(current), multiRepository: Boolean(current.repositories), restrictedRepositories: this.restrictedRepositories(current), metachat: current.kind === "metachat", askMoguri: isAskMoguriSession(current), feed: isOneChatFeed(this.projection, current.id), env: current.controls.env, pasteFiles: this.hasPasteFiles(current), documents: this.hasDocuments(current), coordinator: Boolean(run.yieldedTo && current.mode === "agent" && current.pendingMode !== "read-only") });
         const directTools = nativeTools.some((tool) => tool.name === "mcp_gateway") ? (run.directMcpTools ?? []).filter((tool) => {
           const call: ToolCall = { id: "captured-direct-binding", name: "mcp_gateway", arguments: { action: "call", serverId: tool.binding.serverId, tool: tool.binding.tool, schemaDigest: tool.binding.schemaDigest } };
           try { return this.directMcpBindingMatches(current, call, tool.binding.bindingDigest); }
@@ -9406,6 +9462,18 @@ export class ControlPlane extends EventEmitter {
         } catch (error) {
           if (!(error instanceof MoguriError)) console.error("Creating a repository for a chat failed:", error);
           this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The repository request failed before anything was created.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
+        }
+        return;
+      }
+      if (request.call.name === "route_work") {
+        try {
+          await this.assertCurrentTool(session, request.call);
+          if (!isOneChatFeed(this.projection, session.id)) throw new MoguriError("one_chat_scope", "Only the single chat can hand work to projects.", 403);
+          if (this.authorization(session, request.call, null).decision === "deny") throw new MoguriError("tool_denied", "Current policy denies starting work in projects.", 403);
+          const outcome = await this.routeWork(session, request.call.arguments, frameDigest([run.turnId, request.stepId, request.call.id]), run.abort.signal);
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { ...outcome, outcome: outcome.isError ? "failed" : "completed" } });
+        } catch (error) {
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { text: error instanceof Error ? error.message : "The work could not be handed over.", isError: true, outcome: run.abort.signal.aborted ? "stopped" : "failed" } });
         }
         return;
       }
@@ -10039,6 +10107,7 @@ export class ControlPlane extends EventEmitter {
   }
   async close(options: RuntimeCloseOptions = {}): Promise<void> {
     this.shuttingDown = true;
+    await this.oneChatOverlaps.close();
     this.flushDeltas();
     this.platform.sessions.terminals.beginClose();
     this.providerStartupAbort.abort();

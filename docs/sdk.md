@@ -4891,3 +4891,20 @@ await sdk.handoff.toHost(sessionId, "codex", "server");     // continue a task t
 asks every host whether it is there and gives the reason when it is not. A command
 that belongs to the host itself fails with `host_scope`, an unreachable host with
 `host_unreachable`. Slash command: `/hosts`.
+
+## One chat for every project (experimental)
+
+`sdk.oneChat` is one conversation that hands each message to the right project
+(D151). It is off by default, and turning it on lets Moguri start work in any
+imported project without asking first.
+
+```ts
+await sdk.oneChat.setEnabled(true);
+await sdk.oneChat.send("Add a menu to the mobile app and fix CI in the tools repo");
+sdk.oneChat.view();                 // messages, a card per task and a chat per project
+await sdk.oneChat.reply(taskId, "Use the blue icon");   // straight to that agent
+const { items, problems } = await sdk.oneChat.inbox();  // pull requests, dependency updates, security alerts
+arrangeGithubFeed(items, { group: "project", sort: "severity" });
+```
+
+`oneChatView(snapshot)` and `oneChatSuggestions(snapshot)` are pure functions.

@@ -121,6 +121,22 @@ export async function readWorkspaceGit(root: string, policy: { deniedFolders: st
 
 export interface ReviewDiffRead { base: string; baseRef: string; files: (Omit<ReviewDiffEntry, "included"> & { diff: string })[] }
 const overLimit = (error: unknown) => error instanceof MoguriError && error.code === "program_partial" && error.message.includes("Output limit exceeded");
+async function mergeBase(read: (args: string[]) => Promise<string>, baseRefs: readonly string[], signal: AbortSignal): Promise<{ base: string; baseRef: string }> {
+  let base = "", baseRef = "";
+  for (const candidate of baseRefs) {
+    try { base = (await read(["merge-base", "HEAD", (await read(["rev-parse", "--verify", "--end-of-options", `${candidate}^{commit}`])).trim()])).trim(); baseRef = candidate; break; }
+    catch (error) { if (signal.aborted || !(error instanceof MoguriError)) throw error; }
+  }
+  if (!baseRef) throw new MoguriError("review_base", `This checkout has no merge base with ${baseRefs.join(" or ")}. Set the project's main branch; no other base was guessed.`, 409);
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) throw new MoguriError("review_base", "Git returned no exact merge base. No diff was read.", 409);
+  return { base, baseRef };
+}
+/** Paths this checkout changed since its merge base: committed, uncommitted and new files. */
+export async function changedPaths(root: string, baseRefs: readonly string[], signal: AbortSignal, checkoutFilters?: string[]): Promise<string[]> {
+  const filters = checkoutFilters ?? await gitReadFilters(root, signal), read = (args: string[]) => git(root, args, signal, filters), { base } = await mergeBase(read, baseRefs, signal);
+  const lists = await Promise.all([read(["diff", "--name-only", "-z", "--no-renames", base, "--"]), read(["ls-files", "--others", "--exclude-standard", "-z"])]);
+  return [...new Set(lists.flatMap((list) => list.split("\0").filter(Boolean)))];
+}
 /**
  * The checkout's change against the merge base of HEAD and the first of `baseRefs` that names a commit: committed, staged and unstaged edits of tracked files, and
  * untracked text files as additions. One diff per file, so a caller can bound the whole and let the user pick files.
@@ -129,13 +145,7 @@ export async function readReviewDiff(root: string, policy: { deniedFolders: stri
   const filters = checkoutFilters ?? await gitReadFilters(root, signal), read = (args: string[]) => git(root, args, signal, filters);
   const top = (await read(["rev-parse", "--path-format=absolute", "--show-toplevel"])).replace(/\n$/, "");
   if (await realpath(top) !== await realpath(root)) throw new MoguriError("workspace_git_root", "Git's working tree does not match the approved workspace. No diff was read from another root.", 409);
-  let base = "", baseRef = "";
-  for (const candidate of baseRefs) {
-    try { base = (await read(["merge-base", "HEAD", (await read(["rev-parse", "--verify", "--end-of-options", `${candidate}^{commit}`])).trim()])).trim(); baseRef = candidate; break; }
-    catch (error) { if (signal.aborted || !(error instanceof MoguriError)) throw error; }
-  }
-  if (!baseRef) throw new MoguriError("review_base", `This checkout has no merge base with ${baseRefs.join(" or ")}. Set the project's main branch; no other base was guessed.`, 409);
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) throw new MoguriError("review_base", "Git returned no exact merge base. No diff was read.", 409);
+  const { base, baseRef } = await mergeBase(read, baseRefs, signal);
   const names = (await read(["diff", "--name-status", "-z", "--no-renames", base, "--"])).split("\0").filter(Boolean);
   const tracked: { path: string; status: ReviewDiffEntry["status"] }[] = [];
   for (let index = 0; index + 1 < names.length; index += 2) {

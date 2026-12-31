@@ -63,6 +63,25 @@ export interface PullRequestLink {
   movedTo?: string;
 }
 /** Protocol 149 (D145): one GitHub pull request or issue at a glance, read by its address. It needs no project and links nothing. */
+/** D151. One open pull request, dependency update or security alert of a project. */
+export interface GithubFeedItem {
+  kind: "pull" | "dependency" | "vulnerability"; projectId: string; repository: string; number: number; url: string; title: string; updatedAt: string; author: string | null;
+  draft?: boolean; severity?: "critical" | "high" | "medium" | "low"; package?: string;
+}
+/** A list that could not be read, so an empty feed is never mistaken for "nothing open". */
+export interface GithubFeedProblem { projectId: string; list: "pulls" | "vulnerabilities"; message: string }
+export type GithubFeedGroup = "project" | "kind" | "none";
+export interface GithubFeedOptions { group?: GithubFeedGroup; sort?: "newest" | "oldest" | "severity"; kinds?: GithubFeedItem["kind"][]; projectIds?: string[]; text?: string }
+const SEVERITY = { critical: 0, high: 1, medium: 2, low: 3 } as const;
+/** Filters, sorts and groups a feed the same way in every client. Groups keep the order of their first item. */
+export function arrangeGithubFeed(items: readonly GithubFeedItem[], options: GithubFeedOptions = {}): { key: string; items: GithubFeedItem[] }[] {
+  const wanted = options.text?.trim().toLowerCase(), groups = new Map<string, GithubFeedItem[]>(), rank = (item: GithubFeedItem) => item.severity ? SEVERITY[item.severity] : 4;
+  const sorted = items.filter((item) => (!options.kinds?.length || options.kinds.includes(item.kind)) && (!options.projectIds?.length || options.projectIds.includes(item.projectId)) &&
+    (!wanted || `${item.title} ${item.repository}#${item.number} ${item.author ?? ""} ${item.package ?? ""}`.toLowerCase().includes(wanted)))
+    .sort((a, b) => (options.sort === "severity" ? rank(a) - rank(b) : 0) || (options.sort === "oldest" ? a.updatedAt.localeCompare(b.updatedAt) : b.updatedAt.localeCompare(a.updatedAt)) || a.url.localeCompare(b.url));
+  for (const item of sorted) { const key = options.group === "none" ? "" : options.group === "kind" ? item.kind : item.projectId; groups.set(key, [...groups.get(key) ?? [], item]); }
+  return [...groups].map(([key, items]) => ({ key, items }));
+}
 export interface GithubCard {
   kind: "pull" | "issue"; url: string; repository: string; number: number;
   title: string; state: "open" | "closed" | "merged"; author: string | null; updatedAt: string | null;
@@ -147,6 +166,7 @@ export type WorkspaceCommand = Static<typeof WorkspaceCommandSchema>;
 export const isWorkspaceCommand = (value: unknown): value is WorkspaceCommand => Value.Check(WorkspaceCommandSchema, value);
 export const WorkspaceQuerySchema = Type.Union([
   object({ type: Type.Literal("github.connection") }),
+  object({ type: Type.Literal("github.feed"), projectIds: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 20, uniqueItems: true }) }),
   object({ type: Type.Literal("github.card"), url: Type.String({ minLength: 1, maxLength: 2048 }) }),
   object({ type: Type.Literal("linear.connection"), verify: Type.Boolean() }),
   object({ type: Type.Literal("board.get"), projectId: id }),
@@ -182,6 +202,7 @@ export interface WorkspaceSnapshot { boards: IssueBoard[]; issues: LocalIssue[];
 export type WorkspaceResponse =
   | { type: "github.connection"; connection: GitHubConnection }
   | { type: "github.card"; card: GithubCard }
+  | { type: "github.feed"; items: GithubFeedItem[]; problems: GithubFeedProblem[]; readAt: string }
   | { type: "linear.connection"; connection: LinearConnection }
   | { type: "board.get"; board: IssueBoard; issues: LocalIssue[] }
   | { type: "cache.inspect"; plan: DependencyPlan }

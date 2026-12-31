@@ -107,6 +107,7 @@ import { BudgetCommandSchema, BudgetQuerySchema, BudgetSettingsSchema, type Budg
 import type { BudgetPlan } from "./budget-plans.ts";
 import { ProfileCommandSchema, ProfileImportCommandSchema, ProfileImportQuerySchema, ProfileQuerySchema, type ProfileImportResponse, type ProfileResponse } from "./profiles.ts";
 import { KupoDecisionModelsQuerySchema, type KupoDecisionModelsResponse } from "./kupo-decision.ts";
+import { ExperimentSettingsSchema } from "./one-chat.ts";
 import { KupoSettingsSchema, defaultKupoSettings, type KupoCapability, type RoutingTurn } from "./routing.ts";
 import { CompactionCommandSchema, CompactionQuerySchema, CompactionSettingsSchema, type CompactionResponse, type ContextCompaction } from "./compaction.ts";
 import { PlanSaveCommandSchema, PlanSaveQuerySchema, type PlanSaveResponse, type RemotePlanSave } from "./plan-saves.ts";
@@ -298,6 +299,8 @@ export const SettingsSchema = object({
     deleteChildren: Type.Optional(Type.Union([Type.Literal("delete"), Type.Literal("detach")])),
   }),
   artifacts: object({ retainAnswers: Type.Boolean() }),
+  /** Protocol 150 (D151): features still being tried out that the service has to know about. Absent means all off. */
+  experiments: Type.Optional(ExperimentSettingsSchema),
   chatTitles: Type.Optional(ChatTitleSettingsSchema),
   budgets: BudgetSettingsSchema,
   kupo: KupoSettingsSchema,
@@ -425,7 +428,7 @@ export function normalizeSettings(settings: Partial<UserSettings>): UserSettings
 export type SettingsSection = Exclude<keyof UserSettings, "hostedProviders" | "hostedDeviceId" | "hostedProviderOptions">;
 const section = Type.Union([
   Type.Literal("all"), Type.Literal("appearance"), Type.Literal("interactions"), Type.Literal("systemPrompt"), Type.Literal("permissions"),
-  Type.Literal("memory"), Type.Literal("subagents"), Type.Literal("evolution"), Type.Literal("mcpServers"), Type.Literal("toolPreferences"), Type.Literal("skillSources"), Type.Literal("skillSwitches"),
+  Type.Literal("memory"), Type.Literal("subagents"), Type.Literal("evolution"), Type.Literal("experiments"), Type.Literal("mcpServers"), Type.Literal("toolPreferences"), Type.Literal("skillSources"), Type.Literal("skillSwitches"),
   Type.Literal("voice"), Type.Literal("sandbox"), Type.Literal("sandboxManagement"), Type.Literal("retention"),
   Type.Literal("instructions"), Type.Literal("notifications"),
   Type.Literal("localModels"), Type.Literal("modelPreferences"), Type.Literal("startup"),
@@ -702,6 +705,8 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   personas: import("./personas.ts").Persona[];
   /** Protocol 149 (D146): the user's notes for later; deleted ones are omitted. */
   ideas: import("./ideas.ts").Idea[];
+  /** Protocol 150 (D151): the single chat, its tasks and the overlaps it reported. */
+  oneChat: import("./one-chat.ts").OneChatState;
   /** Recent persona runs (every active run included), also after their persona is deleted. */
   personaRuns: import("./personas.ts").PersonaRun[];
   /** Protocol 142 (D126): review notes of live sessions, and their review runs (running ones and the latest ended ones). */

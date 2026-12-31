@@ -23,6 +23,7 @@ import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
 import { createIdeasApi } from "./ideas.ts";
+import { createOneChatApi } from "./one-chat.ts";
 import { createHandoffApi } from "./handoff.ts";
 import { AUTOMATION_WEBHOOK_PATH } from "../../protocol/src/automation-triggers.ts";
 import { createWatchesApi } from "./watches.ts";
@@ -220,6 +221,7 @@ export class MoguriSdk extends TransportClient {
   readonly personas = createPersonasApi(this);
   /** Notes for later (protocol 149): no model reads one until `start`. */
   readonly ideas = createIdeasApi(this);
+  readonly oneChat = createOneChatApi(this);
   readonly handoff = createHandoffApi(this);
   /** D150. Other computers this one is paired with, each reached through this computer's own service. */
   readonly hosts = createHostsApi(this, (connection, profileId) => new MoguriSdk(connection(), async () => connection(), profileId));
