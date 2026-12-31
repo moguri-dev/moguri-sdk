@@ -4836,6 +4836,31 @@ it from outside. Moguri still promised to, and the message sat there.
 - **Bigger payloads.** Tool results over 256 KiB were refused with 413, and with
   them the message that call would have delivered. The limit is now 16 MiB.
 
+## D141. A dead terminal broker does not block new consoles
+
+Date: 2026-12-31. Status: accepted (owner report: Run on a command in a chat
+opened no terminal). Extends D118.
+
+A Local owner whose broker had exited stayed `unconfirmed` until the user
+acknowledged each console, and every new console in the profile was refused with
+`terminal_owner_unconfirmed`. Now the service closes that record by itself when
+both are proven:
+
+- **The broker is gone**, by the check of D118.
+- **Every console it ran is gone**: no process is left in the console's process
+  group (on Windows, its process ID is free), or the computer restarted since the
+  owner was created.
+
+The consoles become `closed`, the owner `stopped`, and its key and private folder
+are removed. If that removal fails, the owner becomes `acknowledged` so leftover
+files do not block new consoles. The check runs after a failed automatic reconcile
+and again when a console is opened. While a console may still run, or its process ID
+was never recorded, nothing changes and the user still inspects it. As with an
+ordinary close, a process that detached from its console is not proven stopped.
+Remote owners are unchanged. No protocol or schema change.
+
+Tests: `tests/terminal-recovery.test.ts`, `tests/terminal-channel-resilience.test.ts`.
+
 ## D142. A busy console is left alone
 
 **Decision, 2026-12-31, requested by the project owner.** Protocol 149.

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFile, fork, type ChildProcess } from "node:child_process";
 import { readFile, realpath, rmdir } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { terminalEnvironment, terminalShell } from "./terminal-shell.ts";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -52,6 +52,14 @@ async function brokerGone(owner: TerminalOwner): Promise<boolean> {
     return false;
   }
 }
+/** True only when a console's own process group has certainly ended: its processes are gone, or the computer restarted since. */
+function shellGone(owner: TerminalOwner, terminal: TerminalState): boolean {
+  if (Date.parse(owner.createdAt) < Date.now() - uptime() * 1000) return true;
+  if (terminal.pid === null) return false;
+  if (process.platform === "win32") return !processMayExist(terminal.pid);
+  try { process.kill(-terminal.pid, 0); return false; }
+  catch (error) { return error instanceof Error && "code" in error && error.code === "ESRCH"; }
+}
 export class TerminalManager {
   private readonly clientId = randomUUID();
   private readonly vault: SecretVault;
@@ -59,6 +67,7 @@ export class TerminalManager {
   private readonly attached = new Map<string, Attached>();
   private creating = new Map<string, Promise<TerminalOwner>>();
   private recovering = new Map<string, Promise<void>>();
+  private settling = new Map<string, Promise<boolean>>();
   private closing = false;
   private readonly autoReconcile = new Map<string, { attempts: number; timer?: ReturnType<typeof setTimeout> }>();
   private readonly admissionAbort = new AbortController();
@@ -118,10 +127,37 @@ export class TerminalManager {
   private async retryReconcile(owner: TerminalOwner): Promise<void> {
     if (this.closing) return;
     if (await brokerGone(owner)) {
-      console.error("Terminal owner is not reconciled automatically: its process has exited. Inspect and acknowledge its terminals; no shell or input was replayed.");
+      if (this.closing || await this.settleGone(owner.id)) return;
+      console.error("Terminal owner process has exited, but one of its consoles may still run. Inspect and acknowledge its terminals; no shell or input was replayed.");
+      this.scheduleReconcile(owner.id);
       return;
     }
     if (!this.closing) await this.reconcileOwner(owner.id);
+  }
+  /**
+   * Closes the record of a Local owner whose broker has exited together with every console it ran, so a new console can open (D141).
+   * False, with nothing changed, while any of them may still run. The caller has proven that the broker is gone.
+   */
+  private settleGone(id: string): Promise<boolean> {
+    const existing = this.settling.get(id); if (existing) return existing;
+    const work = (async () => {
+      const owner = this.owner(id);
+      if (["stopped", "acknowledged"].includes(owner.status)) return true;
+      const open = this.snapshot().terminals.filter((terminal) => terminal.ownerId === id && !["closed", "failed", "acknowledged"].includes(terminal.status));
+      if (!open.every((terminal) => shellGone(owner, terminal))) return false;
+      const diagnostic = "The terminal helper process ended, and its consoles ended with it. Open a new console; nothing was replayed.";
+      for (const terminal of open) this.host.changed({ ...terminal, status: "closed", diagnostic });
+      const stopped: TerminalOwner = { ...owner, status: "stopped", updatedAt: new Date().toISOString(), diagnostic };
+      try { await this.cleanupStoppedOwner(stopped); }
+      catch (error) {
+        console.error("Private files of an ended terminal owner were kept:", error instanceof MoguriError ? error.code : "terminal_cleanup");
+        // Nothing runs under this owner any more, so its leftover files must not keep new consoles from opening.
+        this.host.ownerChanged({ ...stopped, status: "acknowledged", diagnostic: `${diagnostic} Its private files could not be removed.` });
+      }
+      this.resetAutoReconcile(id);
+      return true;
+    })().finally(() => this.settling.delete(id));
+    this.settling.set(id, work); return work;
   }
   private resetAutoReconcile(id?: string): void {
     for (const [key, entry] of this.autoReconcile) {
@@ -331,6 +367,11 @@ export class TerminalManager {
     if (this.closing) throw new MoguriError("terminal_closing", "The terminal controller is closing; no new shell was admitted.", 409);
     const scope = admission ? `Remote:${admission.boundary.peerDigest}` : "Local", creating = this.creating.get(scope);
     if (creating) return creating;
+    for (const owner of this.snapshot().terminalOwners) {
+      if (!owner.remote && !["running", "stopped", "acknowledged"].includes(owner.status) && !this.attached.has(owner.id) && await brokerGone(owner)) await this.settleGone(owner.id);
+    }
+    const started = this.creating.get(scope);
+    if (started) return started;
     if (this.snapshot().terminalOwners.some((owner) => owner.status === "stopped" && owner.cleanup !== "removed")) throw new MoguriError("terminal_cleanup_pending", "A proven-stopped owner still has pending private-resource cleanup. Inspect its diagnostic and retry service stop before opening another owner.", 409);
     const owners = this.snapshot().terminalOwners.filter((owner) => !["stopped", "acknowledged"].includes(owner.status) &&
       (admission ? owner.remote?.peerDigest === admission.boundary.peerDigest : !owner.remote));

@@ -80,7 +80,9 @@ terminal close retain owned-group stop semantics. Stop refuses while an owner's
 broker runs and can't be authenticated. Once that broker has exited (its process
 ID is free or belongs to a program without the owner ID in its arguments), nothing
 can answer for it, so stop finishes and keeps the owner's unconfirmed record
-([D118](decisions.md#d118-a-dead-terminal-broker-does-not-block-quitting)). Closing or hiding the
+([D118](decisions.md#d118-a-dead-terminal-broker-does-not-block-quitting)).
+Once its consoles are proven gone too, its record closes and a new console can
+open ([D141](decisions.md#d141-a-dead-terminal-broker-does-not-block-new-consoles)). Closing or hiding the
 desktop panel detaches its view, not the shell.
 
 Explicit **Quit Moguri** is different from hiding its terminal panel or closing
