@@ -415,6 +415,7 @@ and inspect its original receipt rather than sending a replacement.
 | `savedModelProblem(providerState, modelId)` | Protocol 149. Why a saved model cannot run (`reason`, `message`), which setting fixes it (`setting`) and for which provider, or null. Pure. |
 | `integrations.githubCard(url)`, `createdPullRequests(session)` | Protocol 149. One pull request or issue at a glance by address, without a project; and the pull requests a chat opened with `gh pr create`, latest last. |
 | `ideas.list()`, `get`, `create(text, projectId?)`, `update`, `start(id, { sessionId? })`, `reopen`, `delete` | Protocol 149. Notes for later that no model reads until `start` sends one to a chat ([ideas](architecture/ideas.md)). |
+| `handoff.note(id, { kind?, note? })`, `start(id, target, { note?, full? })`, `advise(...)`, `useAdvice(adviceId)` | Protocol 149. Let another agent, model or custom agent continue a chat's task, or give a read-only second opinion. See [handoff](architecture/handoff.md). |
 
 `settings.interactions.continueInterrupted` (`ask` or `always`) controls
 whether the service continues interrupted chats automatically after a restart.

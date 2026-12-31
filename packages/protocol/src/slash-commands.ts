@@ -98,6 +98,8 @@ export const slashCommands = [
   { name: "continue", description: "Continue the actual retained task after an error or interruption, without replaying unknown effects" },
   { name: "orchestrate", description: "Coordinate the explicit task across actual owned child sessions within existing limits", argument: "PROMPT" },
   { name: "spawn", description: "Create an actual agent child and atomically queue its exact assignment", argument: "PROMPT" },
+  { name: "handoff", description: "Let another agent, model or custom agent continue this task in the same folder and branch", argument: "AGENT|MODEL_ID|@HANDLE [NEXT STEPS]" },
+  { name: "advisor", description: "Ask another agent, model or custom agent for a read-only second opinion", argument: "AGENT|MODEL_ID|@HANDLE [QUESTION]" },
   { name: "spar", description: "Ask focused questions to understand the request, then work on the agreed direction", argument: "PROMPT" },
   { name: "critique", description: "Critique an idea's assumptions, edge cases and failure modes without edits", argument: "PROMPT" },
   { name: "roast-me", description: "Give a sharper constructive critique of the work, never personal abuse", argument: "PROMPT" },

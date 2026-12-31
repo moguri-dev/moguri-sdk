@@ -4930,3 +4930,18 @@ request too, and an external chat works in a folder Moguri may not know.
   never writes the secret to its history or a receipt.
 - **Events wait instead of being skipped.** A timed run that overlaps is worthless
   later; a failed check is not.
+
+## D148. Handing a task to another agent
+
+**Decision, 2026-12-31, requested by the project owner** (issue 29). Protocol 149.
+
+- **The new chat is a linked child**, so its spending stays inside the first chat's
+  budget. A separate chat would have started with a fresh one.
+- **It gets a note, not the conversation.** The other provider sees only what the
+  user can read before sending.
+- **The note is assembled, not generated.** It costs nothing, works at a usage limit,
+  and cannot invent a state.
+- **Autonomy carries over**, unlike for a spawned child, because the user hands over
+  this very task. Approvals for one chat do not.
+- **Only an advisor reports back.** Calling the old chat again would start the work
+  twice.

@@ -129,8 +129,10 @@ import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentR
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
+import { HandoffCommandSchema, SessionHandoffSchema, type HandoffEventPayloads, type SessionHandoff } from "./handoff.ts";
 import { IdeaCommandSchema, projectIdea, type Idea, type IdeaEventPayloads } from "./ideas.ts";
 export * from "./ideas.ts";
+export * from "./handoff.ts";
 export * from "./personas.ts";
 import { ReviewCommandSchema, projectReviewNote, projectReviewRun, recentReviewRuns, reviewEventOwner, reviewEventTypes, type ReviewEventPayloads, type ReviewNote, type ReviewRun } from "./review.ts";
 export * from "./review.ts";
@@ -235,6 +237,7 @@ export const CommandSchema = object({
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
     IdeaCommandSchema,
+    HandoffCommandSchema,
     ReviewCommandSchema,
     RepositoryCreationCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
@@ -481,6 +484,10 @@ export interface Session {
   agentSession?: AgentSessionBinding;
   /** Protocol 143 (D127): this chat took over an external Claude Code session; its first turn resumes a fork of that conversation. */
   adoptedFrom?: { agent: "claude-code"; externalSessionId: string; nativeSessionId: string };
+  /** Protocol 149 (D148): the chat that took this task over. Gone once this chat works again. */
+  handedOff?: SessionHandoff;
+  /** Protocol 149 (D148): the chat whose task this one took over, or that asked for its opinion. */
+  handoffFrom?: { sessionId: string; kind: SessionHandoff["kind"] };
   /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
   agentContext?: AgentContext;
 }
@@ -534,7 +541,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
+export interface EventPayloads extends HandoffEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -792,7 +799,7 @@ export const eventTypes: readonly EventType[] = [
   "session.interruption_recorded", "session.limit_choice_recorded",
   ...harnessAccountEventTypes,
   ...roundupEventTypes,
-  ...personaEventTypes, "idea.recorded",
+  ...personaEventTypes, "idea.recorded", "session.handed_off",
   ...reviewEventTypes,
   ...repositoryCreationEventTypes,
   ...agentEventTypes,
@@ -2618,6 +2625,15 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         if (interruption) session.interruption = interruption; else delete session.interruption;
         break;
       }
+      case "session.handed_off": {
+        const handoff = event.payload.handoff, target = sessions.get(handoff?.targetSessionId);
+        if (!Value.Check(SessionHandoffSchema, handoff) || !target || target.createdParentSessionId !== session.id || target.handoffFrom || target.turnId || session.kind !== "agent") {
+          throw new MoguriError("handoff_corrupt", "A handoff lost its source or its own new chat. State was preserved.", 409);
+        }
+        target.handoffFrom = { sessionId: session.id, kind: handoff.kind };
+        if (handoff.kind === "handoff") session.handedOff = structuredClone(handoff);
+        break;
+      }
       case "session.limit_choice_recorded":
         if (typeof event.payload.automatic !== "boolean") throw new MoguriError("limit_choice_corrupt", "A continue-at-reset choice lost its value. State was preserved.", 409);
         session.continueAtReset = event.payload.automatic; break;
@@ -2685,6 +2701,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         break;
       }
       case "turn.started":
+        delete session.handedOff;
         delete session.toolRecovery;
         if (event.payload.sideContext) {
           const capture = event.payload.sideContext;

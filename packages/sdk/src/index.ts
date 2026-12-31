@@ -22,6 +22,7 @@ import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
 import { createIdeasApi } from "./ideas.ts";
+import { createHandoffApi } from "./handoff.ts";
 import { AUTOMATION_WEBHOOK_PATH } from "../../protocol/src/automation-triggers.ts";
 import { createWatchesApi } from "./watches.ts";
 import { createReviewApi } from "./review.ts";
@@ -216,6 +217,7 @@ export class MoguriSdk extends TransportClient {
   readonly personas = createPersonasApi(this);
   /** Notes for later (protocol 149): no model reads one until `start`. */
   readonly ideas = createIdeasApi(this);
+  readonly handoff = createHandoffApi(this);
   /** What sessions wait for: CI, a workflow run, a release or a time (D103). */
   readonly watches = createWatchesApi(this);
   /** Review notes and the review agent (protocol 142, D126). */

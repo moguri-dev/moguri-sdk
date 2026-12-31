@@ -76,6 +76,8 @@ independent distribution/VM evidence below, not a relabelled spike result.
 | `/suggestions` | Preview bounded prior prompts in the actual project, or prior project-free chats for a project-free owner. Source/model review precedes generation; `/suggestions all` explicitly widens the scope. |
 | `/orchestrate PROMPT` | Retain actual-user delegation for this owning turn, create actual scoped child sessions with normal tool authorization, dispatch bounded tasks, yield shared writers and integrate results. This does not enable optional tool-less subagents globally. |
 | `/spawn PROMPT` | Atomically create an owned Manual agent child, retain its original actual-user assignment, capture its root/Env/context and consume only the exact original draft when requested. |
+| `/handoff AGENT\|MODEL_ID\|@HANDLE [NEXT STEPS]` | Another agent continues the task in the same folder and branch ([handoff](handoff.md)) |
+| `/advisor AGENT\|MODEL_ID\|@HANDLE [QUESTION]` | A read-only second opinion that reports back |
 | `/spar PROMPT` | Ask one real structured question at a time, then work from actual answers. An answer does not approve a subsequent edit/tool. |
 | `/critique PROMPT` | Evidence-backed proposal/edge-case critique with service-enforced read-only tools. |
 | `/roast-me PROMPT` | Sharper constructive criticism of the work, never personal abuse; the same read-only enforcement. |

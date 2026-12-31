@@ -20,6 +20,7 @@ import { autonomyLabel } from "../../protocol/src/controls.ts";
 import { myWorkSlash } from "./my-work-slash.ts";
 import { roundupsSlash } from "./roundups.ts";
 import { personasSlash } from "./personas.ts";
+import { handoffSlash } from "./handoff.ts";
 import { clockSlash, timerSlash, waitsSlash } from "./watches.ts";
 import { reviewNotesSlash } from "./review.ts";
 import { groupSlash } from "./session-groups.ts";
@@ -1257,6 +1258,8 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       const result = await sdk.sessions.spawn(sessionId, "agent", command.argument || undefined);
       return { kind: "session", sessionId: result.id!, side: false };
     }
+    case "handoff": return handoffSlash(sdk, sessionId, "handoff", command.argument);
+    case "advisor": return handoffSlash(sdk, sessionId, "advice", command.argument);
     case "spawn": {
       if (!command.argument.trim()) throw new ClientError("spawn_prompt", "Use /spawn PROMPT. An empty child assignment was not created.");
       const result = await sdk.sessions.spawnPrompt(sessionId, command.argument,
