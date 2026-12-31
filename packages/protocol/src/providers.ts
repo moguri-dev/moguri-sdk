@@ -1,10 +1,10 @@
 import { Type, type Static } from "typebox";
-import type { ModelInfo } from "./index.ts";
+import type { ModelInfo, ProviderState } from "./index.ts";
 import { MoguriError } from "./core.ts";
 import { LocalRuntimeConfigurationSchema, ModelRequirementsSchema } from "./model-readiness.ts";
 import type { HostedAccountState } from "./hosted-providers.ts";
 import type { ClaudeInstallation } from "./claude-agent.ts";
-import { type ModelPrice } from "@moguri-dev/decision/shared";
+import { KUPO_MODEL_ID, type ModelPrice } from "@moguri-dev/decision/shared";
 export type { ModelPrice };
 
 const providerId = Type.String({ minLength: 1, maxLength: 128 });
@@ -143,4 +143,33 @@ export function preferredModelSource(catalogue: ModelCatalogue | undefined, mode
 export function validateModelPreferences(preferences: ModelPreferences): void {
   if (new Set(preferences.sources.map((entry) => entry.apiModelId)).size !== preferences.sources.length) throw new MoguriError("model_source", "Choose at most one source for each exact upstream model ID.");
   if (preferences.sources.some((entry) => entry.modelId === "kupo") || preferences.disabledOfferings?.includes("kupo")) throw new MoguriError("model_source", "Kupo is controlled by its routing policy, not a concrete provider preference.");
+}
+/** Where a saved model's problem is solved: the `models` list or the `providers` list in Settings, Models. */
+export interface SavedModelProblem {
+  reason: "model-off" | "provider-off" | "disconnected" | "checking" | "not-offered";
+  message: string; setting: "models" | "providers" | null; providerId: string | null;
+}
+/**
+ * Why a chat's saved model can't be used now, or null when it can (D143). The service refuses with these words and every client shows
+ * them, so nobody has to guess between a switch in Settings, a sign-in and a model that is gone. Kupo reports its own diagnostics.
+ */
+export function savedModelProblem(state: Pick<ProviderState, "status" | "models" | "diagnostic" | "catalogue">, modelId: string | null | undefined): SavedModelProblem | null {
+  if (!modelId || modelId === KUPO_MODEL_ID || state.models.some((model) => model.id === modelId)) return null;
+  const catalogue = state.catalogue, entry = catalogue?.models.find((value) => value.offerings.some((offering) => offering.model.id === modelId));
+  const offering = entry?.offerings.find((value) => value.model.id === modelId), providers = catalogue?.providers ?? [];
+  const provider = offering ? providers.find((value) => value.id === offering.model.providerId) :
+    providers.filter((value) => modelId.startsWith(`${value.id}.`)).sort((a, b) => b.id.length - a.id.length)[0] ??
+    (/^(hosted|local)\./.test(modelId) ? undefined : providers.find((value) => value.scope === "copilot"));
+  const name = offering?.model.name ?? modelId, providerName = provider?.name ?? "Its provider", providerId = provider?.id ?? null;
+  const problem = (reason: SavedModelProblem["reason"], setting: SavedModelProblem["setting"], message: string): SavedModelProblem => ({ reason, message, setting, providerId });
+  const status = provider?.status ?? (catalogue ? "disconnected" : state.status);
+  if (provider && !provider.enabled) return problem("provider-off", "providers", `${providerName} is turned off in Settings, so ${name} can't be used. Turn ${providerName} on or choose another model.`);
+  if (entry && !entry.enabled) return problem("model-off", "models", `${name} is turned off in Settings. Turn it on or choose another model.`);
+  if (offering?.disabled) return problem("model-off", "models", `${name} from ${providerName} is turned off in Settings. Turn it on or choose another model.`);
+  if (status === "connecting") return problem("checking", null, `Still checking whether ${provider ? providerName : "a provider"} offers ${name}. This updates by itself.`);
+  if (status !== "connected") {
+    const why = (provider ? provider.diagnostic : state.diagnostic)?.trim();
+    return problem("disconnected", "providers", `${providerName} is not connected, so ${name} can't be used${why ? `: ${why}${/[.!?]$/.test(why) ? "" : "."}` : "."} Connect it or choose another model.`);
+  }
+  return problem("not-offered", null, `${providerName} no longer offers ${name}. Choose another model.`);
 }

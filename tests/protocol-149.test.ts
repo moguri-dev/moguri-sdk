@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { PROTOCOL_VERSION } from "../packages/protocol/src/index.ts";
-import { EventStore, terminalForegroundSchemaMarker, externalChatSchemaMarker } from "../apps/service/src/store.ts";
+import { EventStore, protocol149SchemaMarker, externalChatSchemaMarker } from "../apps/service/src/store.ts";
 
 async function generatedStore() {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-protocol-149-"))), path = join(directory, "state.sqlite"), key = randomBytes(32);
@@ -21,14 +21,14 @@ test("protocol 149 adds its marker straight from 147 and 148 without touching hi
     assert.ok(PROTOCOL_VERSION >= 149);
     const rows = store.db.prepare("SELECT * FROM events ORDER BY seq").all(); store.close(); store = undefined;
     for (const earlier of [147, 148]) {
-      generated.raw(`DELETE FROM retention_metadata WHERE id='${terminalForegroundSchemaMarker}'; PRAGMA user_version=${earlier};`);
+      generated.raw(`DELETE FROM retention_metadata WHERE id='${protocol149SchemaMarker}'; PRAGMA user_version=${earlier};`);
       store = generated.open();
       const marker = (id: string) => store!.db.prepare("SELECT value FROM retention_metadata WHERE id=?").get(id)?.value;
-      assert.deepEqual([store.db.prepare("PRAGMA user_version").get()?.user_version, marker(terminalForegroundSchemaMarker), marker(externalChatSchemaMarker)], [PROTOCOL_VERSION, "1", "1"], `from ${earlier}`);
+      assert.deepEqual([store.db.prepare("PRAGMA user_version").get()?.user_version, marker(protocol149SchemaMarker), marker(externalChatSchemaMarker)], [PROTOCOL_VERSION, "1", "1"], `from ${earlier}`);
       assert.deepEqual(store.db.prepare("SELECT * FROM events ORDER BY seq").all(), rows);
       store.close(); store = undefined;
     }
-    generated.raw(`DELETE FROM retention_metadata WHERE id='${terminalForegroundSchemaMarker}'`);
-    assert.throws(() => generated.open(), /Console foreground schema marker/);
+    generated.raw(`DELETE FROM retention_metadata WHERE id='${protocol149SchemaMarker}'`);
+    assert.throws(() => generated.open(), /Protocol 149 schema marker/);
   } finally { store?.close(); await rm(generated.directory, { recursive: true, force: true }); }
 });

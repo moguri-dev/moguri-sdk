@@ -20,6 +20,7 @@ import { agentWorkerMessage, HARNESS_INPUT_BYTES, type AgentParentMessage, type 
 import { MOGURI_CLAUDE_INSTRUCTIONS } from "./claude-agent-stream.ts";
 import { HARNESS_WAIT_LIMIT_MS, HarnessControlSchema, HarnessWaitSchema, harnessSessionCallName, harnessSessionTool } from "./harness-session-tools.ts";
 import { harnessLimit, type HarnessLimitReport } from "./harness-limits.ts";
+import { savedModelProblem } from "../../../packages/protocol/src/providers.ts";
 import { describeHarnessLimit, limitContinuesAtReset, limitResumeRefusal } from "../../../packages/protocol/src/interrupted-sessions.ts";
 import { PlanUsage } from "./plan-usage.ts";
 import { HarnessAccounts } from "./harness-accounts.ts";
@@ -2414,9 +2415,9 @@ export class ControlPlane extends EventEmitter {
   private recordHarnessLimit(run: Run, outcome: "completed" | "stopped" | "failed" | "partial", diagnostic: string | null): string | null {
     const agent = run.agent!, session = this.session(run.sessionId);
     if (!agent.limit || agent.unapproved || run.abort.signal.aborted || outcome === "completed" || outcome === "stopped" || session.status === "archived" || !["agent", "metachat"].includes(session.kind)) return diagnostic;
-    const now = this.intake.clock.now(), limit = harnessLimit(agent.harness, agent.limit, now, !run.granted.size);
+    const now = this.intake.clock.now(), limit = { ...harnessLimit(agent.harness, agent.limit, now, !run.granted.size), ...(session.continueAtReset === undefined ? {} : { automatic: session.continueAtReset }) };
     this.commit([this.event(session, "session.interruption_recorded", { actor: "service", interruption: { cause: "limit", turnId: run.turnId, queuedItemIds: [], at: new Date(now).toISOString(), limit } })]);
-    const automatic = this.projection.settings.values.interactions.continueAfterLimit !== false;
+    const automatic = limit.automatic ?? this.projection.settings.values.interactions.continueAfterLimit !== false;
     return `${diagnostic ? `${diagnostic} ` : ""}${describeHarnessLimit(limit, automatic)}. ${limit.resumeAt && automatic ?
       "Dismiss the interruption, stop the chat or send another prompt to cancel that." : "Use Continue when you want Moguri to carry on."}`;
   }
@@ -5065,7 +5066,7 @@ export class ControlPlane extends EventEmitter {
     if (harness) { this.agentHarnessAvailable(harness, controls, requireModel, session); return; }
     const model = this.snapshot().provider.models.find((model) => model.id === controls.modelId);
     if (requireModel && !model || controls.modelId !== null && !model) {
-      throw new MoguriError("model_unavailable", "Connect Copilot or configure a local endpoint, then explicitly select an available model. No provider was substituted.", 409);
+      throw new MoguriError("model_unavailable", `${savedModelProblem(this.snapshot().provider, controls.modelId)?.message ?? "Choose a model for this chat first."} Nothing was started and no other model was used.`, 409);
     }
     if (model?.environments && !model.environments.includes(controls.env)) throw new MoguriError("model_env", "This model has not been discovered/approved in the selected environment. No endpoint or execution location was substituted.", 409);
     if (controls.modelId !== KUPO_MODEL_ID) validateModelOptions(model, controls.modelOptions);
@@ -5625,11 +5626,13 @@ export class ControlPlane extends EventEmitter {
         return finish(session.interruption ? [this.event(session, "session.interruption_recorded", { interruption: null, actor: "user" })] : []);
       case "session.limit.continue_at_reset": {
         const interruption = session.interruption, limit = interruption?.limit;
-        if (!interruption || !limit) throw new MoguriError("limit_missing", "This chat is not waiting on a usage limit. Nothing was changed.", 409);
+        // D144: before a limit is reached the choice is kept on the chat and copied to the limit when one stops it.
+        const choice = session.continueAtReset === command.automatic ? [] : [this.event(session, "session.limit_choice_recorded", { automatic: command.automatic })];
+        if (!interruption || !limit) return finish(choice);
         const refusal = command.automatic ? limitResumeRefusal(limit) : null;
         if (refusal) throw new MoguriError("limit_not_resumable", refusal, 409);
         return finish(limit.automatic === command.automatic ? [] :
-          [this.event(session, "session.interruption_recorded", { actor: "user", interruption: { ...interruption, limit: { ...limit, automatic: command.automatic } } })]);
+          [...choice, this.event(session, "session.interruption_recorded", { actor: "user", interruption: { ...interruption, limit: { ...limit, automatic: command.automatic } } })]);
       }
       case "session.resume":
         this.assertCommandsInspected(session);

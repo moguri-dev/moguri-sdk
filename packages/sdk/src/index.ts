@@ -3,7 +3,7 @@ import { CLAUDE_AGENT_PROVIDER_ID, defaultClaudeAgentSettings, UPDATE_INSTALL_RE
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
-import { modelProviderChoices } from "../../protocol/src/providers.ts";
+import { savedModelProblem, modelProviderChoices } from "../../protocol/src/providers.ts";
 import type { ClaudeInstallation, DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
@@ -579,7 +579,7 @@ export class MoguriSdk extends TransportClient {
       const snapshot = this.getState().snapshot, session = snapshot?.sessions.find((session) => session.id === sessionId);
       if (!session) throw new ClientError("session_missing", "Choose an existing model-selection session.");
       const model = modelId === null ? null : snapshot?.provider.models.find((model) => model.id === modelId);
-      if (modelId !== null && !model) throw new ClientError("model_unavailable", "Explicitly choose an available model. No other model or provider was substituted.");
+      if (modelId !== null && !model) throw new ClientError("model_unavailable", `${savedModelProblem(snapshot!.provider, modelId)?.message ?? "This model is not available right now."} Nothing was changed.`);
       return this.sessions.configure(sessionId, selectModelControls(session.controls, model ?? null), expectedRevision, true);
     },
     env: (sessionId: string, env: Controls["env"], expectedRevision = this.sessionRevision(sessionId)) => {

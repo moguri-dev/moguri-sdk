@@ -175,6 +175,7 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 148 (D136): `external.chat`, `external.git`, `external.files` and `external.file`: an external session's transcript as a chat, and read-only looks into its folder, for a phone too. */
 /** Protocol 148 (D137): `session.workspace_bound` with `default-worktree`, for a chat that moves into the project its prompt links to. */
 /** Protocol 149 (D142): `terminal.foreground`, whether a user console runs a command now. */
+/** Protocol 149 (D144): `session.limit_choice_recorded` and `Session.continueAtReset`, the continue-at-reset choice before a limit is reached. */
 export const PROTOCOL_VERSION = 149;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
@@ -384,6 +385,8 @@ export type SessionStatus = "idle" | "queued" | "running" | "waiting_input" | "s
 export interface Session {
   /** Protocol 115: work a quit, restart or crash interrupted, until it is continued, dismissed or replaced by a new turn (D51). */
   interruption?: SessionInterruption;
+  /** Protocol 149 (D144): this chat's choice for usage limits still to come. Absent follows `settings.interactions.continueAfterLimit`. */
+  continueAtReset?: boolean;
   workspaceOrigin?: SessionWorkspaceOrigin;
   toolRecovery?: ToolRecovery;
   id: string;
@@ -781,7 +784,7 @@ export const eventTypes: readonly EventType[] = [
   "pricing.catalog_recorded",
   ...automationEventTypes,
   ...sessionWatchEventTypes,
-  "session.interruption_recorded",
+  "session.interruption_recorded", "session.limit_choice_recorded",
   ...harnessAccountEventTypes,
   ...roundupEventTypes,
   ...personaEventTypes,
@@ -2604,6 +2607,9 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         if (interruption) session.interruption = interruption; else delete session.interruption;
         break;
       }
+      case "session.limit_choice_recorded":
+        if (typeof event.payload.automatic !== "boolean") throw new MoguriError("limit_choice_corrupt", "A continue-at-reset choice lost its value. State was preserved.", 409);
+        session.continueAtReset = event.payload.automatic; break;
       case "session.blocked": session.status = "waiting_input"; session.lastError = event.payload.diagnostic; break;
       case "draft.saved": {
         const source = event.payload.source, owner = source ? commandExecutions.get(source.executionId) : undefined;

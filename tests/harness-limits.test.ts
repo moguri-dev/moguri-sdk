@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { envelope } from "../apps/service/src/controller.ts";
 import { claudeLimit, codexLimit, harnessLimit, LIMIT_RESUME_MARGIN_MS } from "../apps/service/src/harness-limits.ts";
 import { startService } from "../apps/service/src/server.ts";
-import { MoguriSdk, describePlanLimits, executeInterruptedCommand, limitResetFor, limitResumeRefusal, sessionPlanLimits, type PlanSubscription, type Session } from "../packages/sdk/src/index.ts";
+import { MoguriSdk, describeLimitApproach, describePlanLimits, limitApproaching, executeInterruptedCommand, limitResetFor, limitResumeRefusal, sessionPlanLimits, type PlanSubscription, type Session } from "../packages/sdk/src/index.ts";
 import { waitFor } from "./fixture.ts";
 import { harnessFixture, type Harness } from "./fixtures/harness.ts";
 import { GeneratedIntakeClock } from "./fixtures/intake-clock.ts";
@@ -174,12 +174,52 @@ test("a chat's own continue-at-reset choice overrides the profile setting both w
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
+test("a choice made before the limit is the one the limit follows", { timeout: ciTime(120_000) }, async () => {
+  const fixture = await limitFixture("claude stream-json"), { clock } = fixture;
+  const sdk = await new MoguriSdk(fixture.service.connection).ready();
+  try {
+    await sdk.settings.update({ ...sdk.settings.get()!.values, interactions: { ...sdk.settings.get()!.values.interactions, continueAfterLimit: false } }, sdk.settings.get()!.revision);
+    await sdk.sessions.setContinueAtReset(fixture.sessionId, true);
+    assert.equal(fixture.session().continueAtReset, true);
+    const revision = fixture.session().revision;
+    await sdk.sessions.setContinueAtReset(fixture.sessionId, true);
+    assert.equal(fixture.session().revision, revision, "the same choice records nothing");
+    await fixture.limited(clock.now() + HOUR);
+    assert.equal(fixture.session().interruption?.limit?.automatic, true);
+    assert.match(fixture.session().lastError ?? "", /Continues automatically at/);
+    clock.advanceBy(2 * HOUR);
+    await waitFor(() => fixture.session().status === "completed" && !fixture.session().interruption, 20_000);
+    assert.equal((await fixture.prompts()).length, 2, "the profile setting is off, but this chat had asked to continue");
+    assert.equal(fixture.session().continueAtReset, true, "it holds for the next limit too, until it is turned off");
+    await sdk.sessions.setContinueAtReset(fixture.sessionId, false);
+    assert.equal(fixture.session().continueAtReset, false);
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("limitApproaching names the fullest limit near its end that this chat runs into", () => {
+  const now = Date.parse("2026-01-02T10:00:00.000Z"), at = (hours: number) => new Date(now + hours * HOUR).toISOString();
+  const window = (id: string, minutes: number, usedPercent: number | null, extra: object = {}) => ({ id, model: null, minutes, status: "allowed" as const, usedPercent, resetsAt: at(2), observedAt: at(0), ...extra });
+  const usage = (...windows: PlanSubscription["windows"]) => ({ planUsage: [{ id: "claude-agent", name: "Claude", plan: null, source: "generated", windows, refreshable: false, error: null } satisfies PlanSubscription] });
+  const session = { controls: { modelId: "claude-agent.opus" }, interruption: undefined, agentSession: undefined } as unknown as Session;
+  assert.equal(limitApproaching(usage(window("five", 300, 79)), session, now), null);
+  const five = limitApproaching(usage(window("five", 300, 85), window("week", 10080, 91, { resetsAt: at(48) })), session, now);
+  assert.deepEqual([five?.label, five?.used, five?.resetsAt], ["Weekly limit", 91, at(48)]);
+  assert.equal(limitApproaching(usage(window("five", 300, 60)), session, now, 50)?.used, 60, "the user's own warning threshold");
+  assert.equal(limitApproaching(usage(window("five", 300, null, { status: "warning" })), session, now)?.used, null, "flagged by the provider without a share");
+  assert.equal(limitApproaching(usage(window("five", 300, 100, { status: "rejected" })), session, now), null, "reached, not approaching");
+  assert.equal(limitApproaching(usage(window("five", 300, 90, { resetsAt: at(-1) })), session, now), null, "already reset");
+  assert.equal(limitApproaching(usage(window("five", 300, 90, { resetsAt: null })), session, now), null, "nothing to wait for");
+  assert.equal(limitApproaching(usage(window("s", 10080, 90, { model: "Sonnet" })), session, now), null, "another model's limit");
+  assert.equal(limitApproaching(usage(window("five", 300, 90)), { ...session, controls: { modelId: "generated-model" } } as unknown as Session, now), null, "not a plan's model");
+  assert.match(describeLimitApproach(five!, true), /^Weekly limit 91% used\. .*continues by itself when it resets/);
+  assert.match(describeLimitApproach(five!, false), /waits for you after it resets/);
+});
+
 test("continue-at-reset is refused without a limit or a usable reset, and continueAllAtReset reports what it changed", { timeout: ciTime(120_000) }, async () => {
   const fixture = await limitFixture("claude stream-json"), { controller } = fixture.service, { clock } = fixture;
   const sdk = await new MoguriSdk(fixture.service.connection).ready();
   let service: Awaited<ReturnType<typeof startService>> | undefined;
   try {
-    await assert.rejects(() => sdk.sessions.setContinueAtReset(fixture.sessionId, true), /not waiting on a usage limit/);
     assert.deepEqual(await sdk.sessions.continueAllAtReset(), { changed: [], skipped: [] });
     await fixture.limited(clock.now() + HOUR, " overage"); await sdk.refresh();
     await assert.rejects(() => sdk.sessions.setContinueAtReset(fixture.sessionId, true), /needs more credit or spend/);

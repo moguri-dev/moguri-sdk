@@ -4853,3 +4853,36 @@ held it, the line went to that program instead of a shell.
 
 There is a short gap between asking and typing. A command started by hand in that
 moment still gets the line.
+
+## D143. Say why a saved model can't be used
+
+**Decision, 2026-12-31, requested by the project owner.** No protocol change.
+
+"Saved model … is unavailable" had five causes and one sentence. The user had to
+try each of them.
+
+- **One function, `savedModelProblem`.** It reads the provider state clients
+  already have. The service refuses with its words and clients show them.
+- **Five reasons.** The model or this one offering is turned off, its provider is
+  turned off, the provider is not connected (with its own reason when it gave
+  one), Moguri is still checking, or the provider no longer offers it.
+- **A link only when there is something to press.** `setting` is null while
+  checking and when the model is gone.
+
+## D144. Choose "continue at reset" before the limit hits
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149. Extends
+D92 and D125.
+
+The choice existed only once a limit had already stopped a chat, which is often
+when nobody is looking.
+
+- **Same command, earlier.** `session.limit.continue_at_reset` without a limit
+  records `session.limit_choice_recorded`. The next limit copies it.
+- **It stays.** `Session.continueAtReset` holds for every later limit of that
+  chat until it is turned off. The profile setting covers all other chats.
+- **`limitApproaching` says when to offer it.** It uses the user's own warning
+  percentage (80 by default) and only limits this chat counts against, on the
+  account it runs on.
+- **No promise it can't keep.** A limit with no reset time, or one that needs
+  more credit, still waits for the user.
