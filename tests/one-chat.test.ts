@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { KUPO_MODEL_ID, oneChatView, projectOneChat, type OneChatState, type OneChatTask } from "../packages/sdk/src/index.ts";
-import { findOverlaps, projectDescription, routerPrompt, taskMustWait } from "../apps/service/src/one-chat.ts";
+import { findOverlaps, OneChatOverlaps, projectDescription, routerPrompt, taskMustWait } from "../apps/service/src/one-chat.ts";
 import { effectiveTools } from "../apps/service/src/tools.ts";
 import { changedPaths } from "../apps/service/src/project-git.ts";
 import { waitFor } from "./fixture.ts";
@@ -54,11 +54,10 @@ test("the mode is off by default, routes a message to the right project, and lea
     assert.equal(effectiveTools(state().settings.values, false).some((tool) => tool.name === "route_work"), false, "no other chat can route");
     const prompt = routerPrompt(state()); assert.match(prompt, /A generated mobile app/); assert.match(prompt, /Generated build tools/); assert.ok(Buffer.byteLength(prompt) <= 16 * 1024);
     // The generated models answer Kupo's plan, then the router's turn, then the task's own.
-    let routed = false;
+    let route: Record<string, unknown>[] | null = [{ action: "start", project: "generated-app", title: "Add a menu", task: "Add a menu to the app." }, { action: "start", project: "generated-missing", title: "Nowhere", task: "Nothing." }];
     const answer = (request: Record<string, any>) => {
       const text = JSON.stringify(request.messages), last = request.messages.at(-1);
-      if (request.tools?.some((tool: any) => tool.function?.name === "route_work") && last.role !== "tool" && !routed) { routed = true; return { tool: { name: "route_work", args: { routes: [
-        { action: "start", project: "generated-app", title: "Add a menu", task: "Add a menu to the app." }, { action: "start", project: "generated-missing", title: "Nowhere", task: "Nothing." }] } } }; }
+      if (request.tools?.some((tool: any) => tool.function?.name === "route_work") && last.role !== "tool" && route) { const routes = route; route = null; return { tool: { name: "route_work", args: { routes } } }; }
       return { text: /complexity/.test(text) && !request.tools ? JSON.stringify({ pattern: "single", modelId: fixture.modelId, complexity: "simple", confidence: 0.95, reason: "Generated" }) : text.includes("moguri-single-chat") ? "Generated: the menu is there." : "Handed over." };
     };
     fixture.options.respond = answer as never; fixture.solverOptions.respond = answer as never;
@@ -77,6 +76,24 @@ test("the mode is off by default, routes a message to the right project, and lea
     assert.equal(session(card.sessionId).parentSessionId, undefined, "stopping the chat does not stop its tasks");
     assert.ok(session(card.sessionId).workspaceId, "it works in its own worktree");
     await assert.rejects(async () => sdk.oneChat.reply(feed, "x"), /Choose a task/);
+
+    const now = () => fixture.service.controller.snapshot(), live = (id: string) => now().sessions.find((value) => value.id === id)!;
+    route = [{ action: "continue", taskId: card.sessionId, task: "Make the menu blue." }];
+    await sdk.oneChat.send("Make it blue");
+    await waitFor(() => now().oneChat.tasks[0]!.itemIds.length === 2 && live(card.sessionId).messages.filter((message) => message.role === "assistant").length === 2 && !live(card.sessionId).turnId && !live(feed).turnId, ciTime(60_000));
+    assert.equal(now().oneChat.tasks.length, 1, "the same task goes on");
+    assert.match(live(card.sessionId).messages.findLast((message) => message.role === "user")!.text, /Make the menu blue\.[\s\S]*Make it blue/);
+
+    // Turning the mode on is permission to start work, but the user's own tool rules still win.
+    const rule = async (decision: "ask" | "deny") => { await sdk.refresh(); const settings = sdk.settings.get()!; await sdk.settings.update({ ...settings.values, permissions: { ...settings.values.permissions, tools: [{ id: "generated-rule", tool: "route_work", decision, pathPrefix: "" }] } }, settings.revision); };
+    await rule("deny"); route = [{ action: "start", project: "generated-tools", title: "Denied", task: "Nothing." }];
+    await sdk.oneChat.send("Work on the tools"); await waitFor(() => route === null && !live(feed).turnId && !live(feed).queue.length, ciTime(60_000));
+    assert.equal(now().oneChat.tasks.length, 1, "a deny rule stops routing");
+    await rule("ask"); route = [{ action: "start", project: "generated-tools", title: "Asked", task: "Nothing." }];
+    await sdk.oneChat.send("Work on the tools"); await waitFor(() => live(feed).pendingApproval, ciTime(60_000));
+    assert.equal(now().oneChat.tasks.length, 1, "an ask rule waits for the user");
+    await sdk.sessions.stop(feed); await waitFor(() => !live(feed).turnId, ciTime(60_000));
+    assert.equal(now().oneChat.tasks.length, 1);
     await sdk.oneChat.setEnabled(false); await sdk.refresh();
     assert.deepEqual([session(card.sessionId).status, session(feed).messages.length > 0, state().oneChat.sessionId], ["completed", true, feed], "nothing is lost");
     await sdk.oneChat.setEnabled(true); await sdk.refresh(); assert.equal(await sdk.oneChat.open(), feed);
@@ -84,7 +101,7 @@ test("the mode is off by default, routes a message to the right project, and lea
   } finally { await fixture.close(); }
 });
 
-test("a fifth task waits for one of four running ones, and a deny rule stops routing", { timeout: ciTime(60_000) }, async () => {
+test("a fifth task waits for one of four running ones", { timeout: ciTime(60_000) }, async () => {
   const fixture = await routedFixture({ configured: false, legacy: false, toolInput: true }), { sdk } = fixture;
   try {
     const base = sdk.getState().snapshot!, own = base.sessions[0]!, sessions = ["a", "b", "c", "d", "e"].map((id, index) => ({ ...own, id, messages: [], turnId: index < 4 ? `turn-${id}` : null }));
@@ -93,6 +110,22 @@ test("a fifth task waits for one of four running ones, and a deny rule stops rou
     assert.equal(taskMustWait({ ...snapshot, sessions: sessions.map((value) => value.id === "a" ? { ...value, turnId: null } : value) }, sessions[4]!), false);
     assert.equal(taskMustWait({ ...snapshot, oneChat: { ...snapshot.oneChat, tasks: snapshot.oneChat.tasks.slice(0, 4) } }, sessions[4]!), false, "other chats never wait");
     assert.equal(oneChatView({ ...snapshot, sessions: sessions.map((value) => ({ ...value, lastError: "Generated failure", turnId: null, status: "failed" as const, queue: [] })) }).cards[0]!.reason, "Generated failure");
+  } finally { await fixture.close(); }
+});
+
+test("two running tasks that change the same file are both told once, and the later one adapts", async () => {
+  const fixture = await routedFixture({ configured: false, legacy: false }), { sdk } = fixture;
+  try {
+    const base = sdk.getState().snapshot!, own = base.sessions[0]!, told: [string, string][] = [], reported: OneChatState["overlaps"] = [];
+    const sessions = ["early", "late"].map((id) => ({ ...own, id, title: `Generated ${id}`, projectId: "one", workspaceId: `workspace-${id}`, turnId: `turn-${id}` }));
+    const snapshot = () => ({ ...base, sessions, settings: { ...base.settings, values: { ...base.settings.values, experiments: { oneChat: true } } },
+      oneChat: { ...empty, overlaps: reported, tasks: [{ ...task("early"), createdAt: "2030-01-01T09:00:00.000Z" }, task("late")] } });
+    const overlaps = new OneChatOverlaps({ snapshot, closed: () => false, changed: async () => ["src/app.ts"], branch: (session) => `generated/${session.id}`, steer: (id, text) => { told.push([id, text]); },
+      commit: (events) => { for (const event of events) if (event.event_type === "one_chat.overlapped") reported.push(event.payload.overlap); } });
+    await overlaps.check(); await overlaps.check(); await overlaps.close();
+    assert.deepEqual(told.map(([id]) => id), ["late", "early"], "each is told once");
+    assert.match(told[0]![1], /Generated early[\s\S]*generated\/early[\s\S]*src\/app\.ts[\s\S]*adapt/); assert.match(told[1]![1], /continue as planned/);
+    assert.equal(reported.length, 1);
   } finally { await fixture.close(); }
 });
 
