@@ -1,7 +1,8 @@
+import { removeGenerated } from "./fixtures/access.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OwnedDebugRuntime } from "../apps/service/src/owned-debug.ts";
@@ -53,5 +54,5 @@ test("DAP cleanup disconnects launched targets but never implicitly terminates a
       assert.deepEqual(JSON.parse(await readFile(record, "utf8")), { terminateDebuggee: target === "launch", suspendDebuggee: false });
     } finally { await runtime.close(); }
   }
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await removeGenerated(root); }
 });
