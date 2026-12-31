@@ -1,3 +1,4 @@
+import type { TriggerReader } from "./automation-triggers.ts";
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -1078,6 +1079,15 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     return prStatus(url, activity, branch, new Date().toISOString());
   }
   /** D103. The session's own checkouts that live on GitHub, each with the read access of the session's PR view: this Mac's GitHub CLI account unless hard policy excludes it. */
+  /** D147. Automations read their event sources with this computer's GitHub account, unless a hard policy excludes it; then only public ones. */
+  automationEvents(): TriggerReader {
+    const access = () => this.github.controllerAccountAllowed() ? "gh-cli" as const : "public" as const, root = dirname(this.store.path);
+    return {
+      github: (endpoint, signal) => this.workspace.integrations.githubRequest(endpoint, access(), root, signal),
+      checks: (repository, sha, signal) => this.workspace.integrations.headChecks(`repos/${repository}`, sha, access(), root, signal),
+      linear: (signal) => this.workspace.integrations.linearAccess(signal),
+    };
+  }
   async githubCheckouts(session: Session, signal: AbortSignal): Promise<{ repository: string; head: string; root: string; access: "public" | "gh-cli" }[]> {
     if (session.controls.env !== "Local") return [];
     const bindings = session.repositories ?? (session.projectId ? [{ projectId: session.projectId, workspaceId: session.workspaceId }] : []);

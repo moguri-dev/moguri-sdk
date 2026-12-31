@@ -22,6 +22,7 @@ import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
 import { createIdeasApi } from "./ideas.ts";
+import { AUTOMATION_WEBHOOK_PATH } from "../../protocol/src/automation-triggers.ts";
 import { createWatchesApi } from "./watches.ts";
 import { createReviewApi } from "./review.ts";
 import { createSessionGroupsApi } from "./session-groups.ts";
@@ -47,7 +48,8 @@ export { parseShellCommand } from "./terminal-run.ts";
 export * from "./slash-catalog.ts";
 export { executeOtlpCommand } from "./telemetry-export.ts";
 export { executeStainlessCommand, type StainlessCommandOutput } from "./stainless.ts";
-export { automationsSummary, executeAutomationsCommand } from "./automations.ts";
+import { webhookSecret } from "./automations.ts";
+export { automationsSummary, executeAutomationsCommand, webhookSecret } from "./automations.ts";
 export { roundupSummary, roundupsSlash } from "./roundups.ts";
 export { clockSlash, timerSlash, waitsSlash, watchesSummary, watchStatus, watchWhen, type WatchesApi } from "./watches.ts";
 export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from "./personas.ts";
@@ -146,6 +148,15 @@ export class MoguriSdk extends TransportClient {
       expectedRevision: options.expectedRevision ?? this.automationRecord(id).revision, ...(options.stopRunning ? { stopRunning: true as const } : {}) }),
     runNow: (id: string, expectedRevision = this.automationRecord(id).revision) => this.command({ type: "automation.run_now", automationId: id, expectedRevision }),
     stopRun: (runId: string) => this.command({ type: "automation.stop_run", runId }),
+    /** Protocol 149 (D147): automations that start from events. */
+    triggers: (projectId?: string | null) => this.automations.list(projectId).filter((automation) => automation.schedule.kind === "event"),
+    /** A new webhook secret. Put `digest` in the definition and give `secret` to the caller: Moguri keeps only the digest and can't show it again. */
+    webhookSecret,
+    /** The address a webhook automation answers on, or null for any other automation. */
+    webhookUrl: (id: string) => {
+      const { schedule } = this.automationRecord(id);
+      return schedule.kind === "event" && schedule.source.type === "webhook" ? `http://127.0.0.1:${schedule.source.port}${AUTOMATION_WEBHOOK_PATH}${id}` : null;
+    },
   };
   private automationRecord(id: string) {
     const automation = this.getState().snapshot?.automations.find((automation) => automation.id === id);

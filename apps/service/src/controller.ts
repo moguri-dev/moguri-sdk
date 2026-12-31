@@ -752,6 +752,7 @@ export class ControlPlane extends EventEmitter {
           this.projection.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId)?.status !== "creating";
       },
       closing: (projectId) => this.shuttingDown || projectId !== null && this.deletingProjects.has(projectId),
+      events: this.platform.automationEvents(), timer: () => this.intake.changed(),
     });
     this.watches = new SessionWatchRuntime({
       snapshot: () => this.snapshot(), commit: (events) => this.commit(events), now: () => this.intake.clock.now(), timeZone: systemTimeZone,
@@ -1069,6 +1070,7 @@ export class ControlPlane extends EventEmitter {
     this.platform.telemetryExport.start(this.projection.telemetryExport);
     this.candidateCleanup.start();
     this.personas.start();
+    this.automations.start();
     this.intake.start();
     this.platform.checkpoints.ready();
     void this.providerStartup.then(() => { this.limitsReady = true; this.autoContinueInterrupted(); this.intake.changed(); void this.accounts.refresh(); });
@@ -9988,6 +9990,7 @@ export class ControlPlane extends EventEmitter {
     this.providerStartupAbort.abort();
     for (const preparation of this.groupPreparations.values()) preparation.abort();
     this.intake.close(); this.watches.close(); this.reviewRuns.close();
+    const webhooks = this.automations.close();
     const commands = this.queuedCommands.close();
     const candidateCleanup = this.candidateCleanup.close();
     const admissions = [...this.nativeAdmissions.values(), ...this.checkpointAdmissions.values()];
@@ -10006,7 +10009,7 @@ export class ControlPlane extends EventEmitter {
     const preparations = this.sandboxWorkspaces.close();
     const setup = this.sandboxSetup.close();
     const native = this.sandbox.close();
-    const local = await Promise.allSettled([commands, candidateCleanup, preparations, setup, ...admissions.map((admission) => admission.done), this.recoveryRoundWork, this.historyAudit, this.planUsage.close(), this.accounts.close(), this.provider.close(), this.providerStartup, this.platform.close(options)]);
+    const local = await Promise.allSettled([commands, webhooks, candidateCleanup, preparations, setup, ...admissions.map((admission) => admission.done), this.recoveryRoundWork, this.historyAudit, this.planUsage.close(), this.accounts.close(), this.provider.close(), this.providerStartup, this.platform.close(options)]);
     const deadline = Date.now() + 6000;
     while ((this.runs.size || this.externalEffects.size || this.projection.sessions.some((session) => this.decisions.owns(session.id))) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     const stopped = await Promise.allSettled([this.remote.close(), native]);

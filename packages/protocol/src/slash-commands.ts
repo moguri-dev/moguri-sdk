@@ -229,7 +229,7 @@ export const tuiSlashCommands = [] = [
   { name: "exit", description: "Save drafts and leave this TUI; the shared service keeps running" },
   { name: "otlp", description: "Review profile-owned metadata export; never sends model data", argument: "status|review INPUT_JSON|apply REVIEW_JSON confirm-reviewed|credential set|remove ENDPOINT NAME" },
   { name: "stainless", description: "Stainless browser status, compatibility check, or open this session's Local preview", argument: "status|check|open [URL]" },
-  { name: "automations", description: "List waits, automations and runs, or enable, pause, run, stop or delete one", argument: "[list|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
+  { name: "automations", description: "List waits, automations and runs, or enable, pause, run, stop or delete one", argument: "[list|triggers|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
   { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask|at-reset ID [off]|at-reset all|alternatives ID|switch ID account ACCOUNT_ID|switch ID model MODEL_ID]" },
   { name: "external", description: "Watch and steer Claude Code sessions started outside Moguri", argument: "[list|show ID|allow REQUEST|deny REQUEST|note ID TEXT|prompt ID TEXT|stop ID|adopt ID|refresh|on|off|hook status|hook install [DIGEST]|hook remove [DIGEST]]" },
 ] as const satisfies readonly { name: string; description: string; argument?: string }[];

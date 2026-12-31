@@ -537,6 +537,7 @@ and `/interrupted switch ID account|model VALUE`. With several accounts,
 | `automations.enable(id)` / `pause(id)` | Turn scheduling on from now, or stop future occurrences (an active run continues). |
 | `automations.runNow(id)` | Start one run now in a new chat (a project-free chat with the captured Home binding when Local and `projectId` is null); refused while a run is active. |
 | `automations.stopRun(runId)` / `delete(id, { stopRunning? })` | Stop a run's chat so later steps never run; delete refuses an active run unless `stopRunning`. |
+| `automations.triggers(projectId?)`, `webhookSecret()`, `webhookUrl(id)` | Protocol 149: automations that start from events, a new webhook secret with the digest to put in the definition, and a webhook's address. See [event triggers](architecture/automations.md#event-triggers-protocol-149). |
 | `attention.list({ type: "automation" })` | Protocol 117 Inbox entries for each run's start and outcome. `Attention.automation` holds `{ automationId, runId, runRevision, name, status }`; `sessionId` is the run's chat or null; `automationAttentionText` renders it. `attention.acknowledge` only marks an entry read. |
 
 `AutomationDefinition` is `{ name, schedule, steps }`; `parseAutomationWorkflow`

@@ -115,8 +115,9 @@ import type { PromptClock } from "./local-clock.ts";
 export * from "./local-clock.ts";
 import { WatchCommandSchema, projectSessionWatch, recentWatches, sessionWatchEventTypes, type SessionWatch, type SessionWatchEventPayloads } from "./session-watches.ts";
 export * from "./session-watches.ts";
-import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
+import { automationRunPrompt, AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
+export * from "./automation-triggers.ts";
 import { PlanUsageCommandSchema, type PlanSubscription } from "./plan-usage.ts";
 import { HarnessAccountCommandSchema, harnessAccountEventTypes, projectHarnessAccounts, type HarnessAccountEventPayloads, type HarnessAccountsState, type HarnessAccountsView } from "./harness-accounts.ts";
 export * from "./harness-accounts.ts";
@@ -1098,7 +1099,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const run = event.payload.run, owner = automations.get(run.automationId), previous = automationRuns.get(run.id);
       if (run.profileId !== profileId || (event.project_id ?? null) !== run.projectId || event.session_id || event.turn_id || !owner ||
         owner.projectId !== run.projectId || run.automationRevision > owner.revision ||
-        !previous && (owner.status === "deleted" || run.trigger === "schedule" && owner.status !== "active")) {
+        !previous && (owner.status === "deleted" || run.trigger !== "manual" && owner.status !== "active")) {
         throw new MoguriError("automation_corrupt", "An automation run lost its exact original automation, profile or activation. No step was replayed.", 409);
       }
       automationRuns.set(run.id, projectAutomationRun(previous, run));
@@ -2642,7 +2643,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           const item = event.payload.item, marker = item.automation!, run = automationRuns.get(marker.runId), step = run?.steps[marker.step];
           if (!Value.Check(AutomationItemSchema, marker) || !run || run.status !== "running" || run.sessionId !== session.id || run.automationId !== marker.automationId ||
             run.step !== marker.step || step?.kind !== "prompt" || run.progress[marker.step]?.status !== "queued" || run.progress[marker.step]?.itemId !== item.id ||
-            item.text !== step.text || item.attachments.length || item.delivery !== "queue" || item.command || item.scheduledPromptId || item.origin || item.workflow ||
+            item.text !== automationRunPrompt(run, marker.step) || item.attachments.length || item.delivery !== "queue" || item.command || item.scheduledPromptId || item.origin || item.workflow ||
             session.queue.some((queued) => queued.id === item.id)) {
             throw new MoguriError("automation_corrupt", "A queued automation step lost its exact original run, chat or prompt. No step was replayed.", 409);
           }

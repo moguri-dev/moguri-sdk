@@ -4915,3 +4915,18 @@ request too, and an external chat works in a folder Moguri may not know.
 - **An ambiguous mention matches nothing.** The user picks.
 - **Starting is an ordinary chat** with the idea as its first prompt; it adds no
   permission and no new way to run a turn. See [ideas](ideas.md).
+
+## D147. Automations that start from events
+
+**Decision, 2026-12-31, requested by the project owner** (issue 28). Protocol 149.
+
+- **An event is another kind of schedule**, so runs, history, controls, Stop and
+  Inbox entries work as they do for a timed automation.
+- **Polling first.** It needs no public address and no GitHub App. GitHub webhooks
+  can arrive later through the local webhook and a forwarder.
+- **Text from outside never joins the instructions**, because anybody can write a
+  pull request title. It follows the prompt as data and cannot tag an agent.
+- **The client makes the webhook secret** and sends its digest, so the service
+  never writes the secret to its history or a receipt.
+- **Events wait instead of being skipped.** A timed run that overlaps is worthless
+  later; a failed check is not.

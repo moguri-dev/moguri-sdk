@@ -1,7 +1,7 @@
 import { ClientError } from "../../client/src/index.ts";
 import {
   ROUNDUP_DEFAULT_BOTS, RoundupFiltersSchema, activeRoundupRun, describeAutomationSchedule, parse,
-  type AutomationSchedule, type RoundupFilters, type RoundupResponse, type RoundupRun, type SlashResult,
+  type AutomationTimeSchedule, type RoundupFilters, type RoundupResponse, type RoundupRun, type SlashResult,
 } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
@@ -18,7 +18,7 @@ export function createRoundupsApi(sdk: MoguriSdk) {
   return {
     settings, runs,
     /** Saves the explicit sources (My Work source IDs), update bots and optional schedule. */
-    configure: (input: { sourceIds: string[]; bots?: string[]; schedule?: AutomationSchedule | null; scheduleEnabled?: boolean },
+    configure: (input: { sourceIds: string[]; bots?: string[]; schedule?: AutomationTimeSchedule | null; scheduleEnabled?: boolean },
       expectedRevision: number | null = settings()?.revision ?? null) => sdk.command({ type: "dependency_roundup.configure",
       bots: input.bots ?? [...ROUNDUP_DEFAULT_BOTS], sourceIds: input.sourceIds, schedule: input.schedule ?? null,
       scheduleEnabled: input.scheduleEnabled ?? false, expectedRevision }),
