@@ -71,6 +71,7 @@ API.
 
 - [Build your own app on the SDK](docs/standalone.md) and the [starter](examples/starter/README.md)
 - [SDK reference](docs/sdk.md)
+- [Moguri on another computer](docs/headless-host.md): run it without a window on a server, VM or container and work with it from here
 - [Platform support](docs/platform-support.md): which hosts can import the client and which can run the local runtime
 - [Architecture](docs/architecture/overview.md) and [decisions](docs/architecture/decisions.md)
 - [Development](docs/development.md) and [releasing](docs/releasing.md)

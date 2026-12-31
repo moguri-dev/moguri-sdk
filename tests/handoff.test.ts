@@ -67,7 +67,7 @@ test("nothing is lost silently: a waiting prompt, an archived chat or an unknown
     const source = fixture.session().id, count = () => fixture.service.controller.snapshot().sessions.length, before = count();
     await assert.rejects(() => sdk.handoff.start(source, { modelId: "generated/missing" }, { full: "Note" }), /no longer offered/);
     await assert.rejects(() => sdk.handoff.start(source, { personaId: "generated-missing" }, { full: "Note" }), /not enabled/);
-    await assert.rejects(() => executeSlash(sdk, source, `/handoff ${fixture.modelId} --host generated`, "tui"), /another computer/);
+    await assert.rejects(() => executeSlash(sdk, source, `/handoff ${fixture.modelId} --host generated`, "tui"), /No paired host is named "generated"/);
     await assert.rejects(() => executeSlash(sdk, source, "/advisor", "tui"), /Use \/advisor/);
     const waiting = await sdk.prompts.add(source, "Generated waiting prompt", { held: true });
     await assert.rejects(() => sdk.handoff.start(source, { modelId: fixture.modelId }, { full: "Note" }), /still waiting/);

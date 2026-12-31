@@ -124,7 +124,7 @@ export const pullRequestReviewsSchemaMarker = "pull_request_reviews_schema";
 export const reviewInboxSchemaMarker = "review_inbox_schema";
 /** Protocol 148 marker (D136): external sessions read as chats. */
 export const externalChatSchemaMarker = "external_chat_schema";
-/** Protocol 149 marker (D142, D144, D146, D147, D148): busy consoles, early continue-at-reset choices, ideas, event automations and handoffs. */
+/** Protocol 149 marker (D142, D144, D146, D147, D148, D150): busy consoles, early continue-at-reset choices, ideas, event automations and handoffs. */
 export const protocol149SchemaMarker = "protocol_149_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
@@ -1519,8 +1519,8 @@ export class EventStore {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
       }
       if (version >= 149) require(protocol149SchemaMarker, "Protocol 149");
-      if (version >= 4 && version < 149 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('session.limit_choice_recorded','idea.recorded','session.handed_off') OR json_extract(data,'$.payload.automation.schedule.kind')='event' LIMIT 1").get()) {
-        throw new Error("Continue-at-reset choices made before a limit, ideas, event automations or handoffs cannot become a pre-149 lineage. Original state was preserved.");
+      if (version >= 4 && version < 149 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('session.limit_choice_recorded','idea.recorded','session.handed_off','application.host_access_configured','application.host_client_paired','application.host_client_revoked','application.host_command_admitted','application.host_saved','application.host_removed') OR json_extract(data,'$.payload.automation.schedule.kind')='event' LIMIT 1").get()) {
+        throw new Error("Continue-at-reset choices made before a limit, ideas, event automations, handoffs or paired computers cannot become a pre-149 lineage. Original state was preserved.");
       }
       if (version >= 148) require(externalChatSchemaMarker, "External chat");
       if (version >= 147) require(reviewInboxSchemaMarker, "Review Inbox");

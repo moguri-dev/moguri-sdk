@@ -112,10 +112,11 @@ export async function readWorkspaceGit(root: string, policy: { deniedFolders: st
     if (code.includes("R") || code.includes("C")) index++;
     if (readablePath(name, policy)) allowed.push({ name, code });
   }
-  const repository = await githubRepository(read);
+  // How many commits are only here; null without a branch to push to. Left out of a read with changes, which clients repeat.
+  const [repository, unpushed] = await Promise.all([githubRepository(read), includeDiff ? undefined : read(["rev-list", "--count", "@{upstream}..HEAD"]).then((count) => Number(count.trim()), () => { signal.throwIfAborted(); return null; })]);
   const tracked = allowed.filter((entry) => entry.code !== "??").map((entry) => entry.name);
   const diff = includeDiff && tracked.length ? await read(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", ...tracked]) : "";
-  return { type: "project.git", branch, repository, status: allowed.map((entry) => `${entry.code} ${entry.name}`).join("\n"), diff };
+  return { type: "project.git", branch, repository, status: allowed.map((entry) => `${entry.code} ${entry.name}`).join("\n"), diff, ...(unpushed === undefined ? {} : { unpushed }) };
 }
 
 export interface ReviewDiffRead { base: string; baseRef: string; files: (Omit<ReviewDiffEntry, "included"> & { diff: string })[] }

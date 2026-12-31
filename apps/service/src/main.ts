@@ -37,7 +37,8 @@ if (import.meta.main) {
       configHome: installedConfigHome(process.env),
       updates: { version: version ?? runtimeBuildVersion(), installationRoot: installed?.root, linux },
       // D86: the built mobile client the phone gateway serves, bundled with the app or pointed to explicitly.
-      phone: { staticDir: process.env.MOGURI_PHONE_CLIENT_DIR || (resources && join(resources, "moguri-phone")), appVersion: version } });
+      phone: { staticDir: process.env.MOGURI_PHONE_CLIENT_DIR || (resources && join(resources, "moguri-phone")), appVersion: version },
+      hostAccess: { container: process.env.MOGURI_CONTAINER === "1" } });
     console.error(`Moguri service ready on loopback (protocol ${service.connection.protocolVersion}).`);
     let closing = false;
     const close = () => {

@@ -1,13 +1,13 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { chmod, lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import { ControlPlane } from "./controller.ts";
 import { digest, EventStore } from "./store.ts";
 import type { ProviderAdapter } from "./provider.ts";
-import { CommandSchema, GLOBAL_PROFILE_ID, isApplicationCommand, isApplicationQuery, isUpdateQuery, isProfileCommand, isProfileQuery, MoguriError, parse, PROFILE_ID, PROTOCOL_VERSION, queryTimeoutMs, QUERY_ID_PATTERN, QueryCancellationSchema, QuerySchema, SpeechCaptureRequestSchema, StorageMoveRequestSchema, UpdateInstallRequestSchema, isRecord, TerminalInputSchema, type Connection, type StoredEvent, type RuntimeCloseOptions } from "../../../packages/protocol/src/index.ts";
+import { CommandSchema, GLOBAL_PROFILE_ID, isApplicationCommand, isApplicationQuery, isUpdateQuery, isProfileCommand, isProfileQuery, MoguriError, parse, PROFILE_ID, PROTOCOL_VERSION, queryTimeoutMs, QUERY_ID_PATTERN, QueryCancellationSchema, QuerySchema, SpeechCaptureRequestSchema, StorageMoveRequestSchema, UpdateInstallRequestSchema, isRecord, TerminalInputSchema, hostScopeViolation, type HostClient, type Connection, type StoredEvent, type RuntimeCloseOptions } from "../../../packages/protocol/src/index.ts";
 import type { PlatformOptions } from "./platform.ts";
 import { retentionKey } from "./retention-key.ts";
 import { ProfileRuntime } from "./profiles.ts";
@@ -24,6 +24,9 @@ import { assertOwnedServiceFile, readPrivateServiceFile, readServiceGeneration, 
 import { processMayExist } from "../../../packages/client/src/process-exists.ts";
 import { LoopDelay } from "./loop-delay.ts";
 import { PhoneGateway, queryCancelled, type PhoneGatewayOptions } from "./phone-gateway.ts";
+import { HostAccess, type HostAccessOptions } from "./host-access.ts";
+import { PairedHosts, type PairedHostsOptions } from "./paired-hosts.ts";
+import { McpKeychain } from "./gateway.ts";
 import { SettingsFileRuntime } from "./settings-file.ts";
 import { isUserPrivate, makePrivateDirectory, replaceFile } from "../../../packages/client/src/private-files.ts";
 
@@ -40,6 +43,7 @@ function missingPathError(error: unknown): unknown {
   if (!(error instanceof Error) || !("code" in error) || !["ENOENT", "ENOTDIR"].includes(String(error.code)) || !("path" in error) || typeof error.path !== "string") return error;
   return new MoguriError("path_missing", `A required local path no longer exists: ${error.path}. Restore or relocate it, then retry; no success was recorded.`, 409);
 }
+const HOST_ROUTE = /^\/v1\/hosts\/([a-f0-9-]{36})(\/v1\/[a-z-]+)$/;
 function tokenMatches(value: string | undefined, expected: string): boolean {
   if (!value) return false;
   const a = Buffer.from(value);
@@ -99,6 +103,10 @@ export interface ServiceOptions {
   virtualDisk?: VirtualDiskOptions;
   /** D86. The phone gateway listener: a port override (0 in tests) and the built mobile client it serves. */
   phone?: PhoneGatewayOptions;
+  /** D150. The listener for paired computers: a port override (0 in tests) and whether this service runs in a container. */
+  hostAccess?: HostAccessOptions;
+  /** D150. The keychain and network used for other computers this one is paired with. */
+  pairedHosts?: Partial<PairedHostsOptions>;
   /** D102. The home whose `.moguri` folder holds the global settings and instructions files; omitted leaves that folder alone. */
   configHome?: string;
 }
@@ -139,6 +147,7 @@ export async function startService(options: ServiceOptions) {
   let application: ApplicationRuntime | undefined;
   let virtualDisk: VirtualDiskRuntime | undefined;
   let phone: PhoneGateway | undefined;
+  let hostAccess: HostAccess | undefined, pairedHosts: PairedHosts | undefined;
   let releaseIdentity: (() => Promise<void>) | undefined;
   let closeEndpoints: (() => Promise<void>) | undefined;
   let publishedConnection: PrivateServiceFile | undefined;
@@ -292,8 +301,20 @@ export async function startService(options: ServiceOptions) {
       startup: async (profileId, projectId, overrides) => (await rootProfiles.control(profileId)).assertStartup(projectId, overrides),
     }, () => changed(GLOBAL_PROFILE_ID, []), options.phone);
     const phoneGateway = phone;
+    const keyId = store.db.prepare("SELECT value FROM retention_metadata WHERE id='key_id'").get()?.value;
+    const hosts = pairedHosts = new PairedHosts(store.view(GLOBAL_PROFILE_ID), () => changed(GLOBAL_PROFILE_ID, []),
+      { ...options.pairedHosts, vault: options.pairedHosts?.vault ?? new McpKeychain(`dev.moguri.application.hosts.${String(keyId)}`) });
+    const access = hostAccess = new HostAccess(store.view(GLOBAL_PROFILE_ID), {
+      profileReady: ready,
+      request: (request, response, client) => respond(request, response, client),
+      upgrade: (request, socket, head) => websockets.handleUpgrade(request, socket, head, (ws) => accept(ws, async (auth) => {
+        const profileId = auth.profileId ?? PROFILE_ID;
+        access.socket(ws, request, auth.token, profileId);
+        return profileId;
+      })),
+    }, () => changed(GLOBAL_PROFILE_ID, []), options.hostAccess);
     application = new ApplicationRuntime(store, () => changed(GLOBAL_PROFILE_ID, []), {
-      resourceBase, storage, updates: options.updates, facts: () => rootProfiles.maintenanceFacts(), disk, phone: phoneGateway, configHome: options.configHome,
+      resourceBase, storage, updates: options.updates, facts: () => rootProfiles.maintenanceFacts(), disk, phone: phoneGateway, hostAccess: access, pairedHosts: hosts, configHome: options.configHome,
       quiesce: () => { quiescing ??= rootProfiles.close({ preserveTerminals: true }); void quiescing.catch((error: unknown) => console.error("Relocation quiescence is unconfirmed:", error instanceof Error ? error.message : "owned profile cleanup failed")); },
     });
     const rootApplication = application;
@@ -339,6 +360,8 @@ export async function startService(options: ServiceOptions) {
           query.type === "application.settings.export" ? { type: query.type, export: settingsFile.export() } :
           query.type === "application.settings.preview" ? { type: query.type, preview: await settingsFile.preview(query.path) } :
           query.type === "application.phone.status" ? { type: query.type, gateway: phoneGateway.status(profileId) } :
+          query.type === "application.host_access.status" ? { type: query.type, access: access.status(profileId) } :
+          query.type === "application.hosts.status" ? { type: query.type, hosts: await hosts.status(query.check) } :
           { type: query.type, configuration: rootApplication.configuration() };
       } else if (isProfileQuery(query)) {
         if (!rootProfiles.catalog().profiles.some((profile) => profile.id === profileId && profile.status === "ready")) throw new MoguriError("profile_missing", "This profile is missing/unready. No registry fallback was used.", 404);
@@ -357,7 +380,7 @@ export async function startService(options: ServiceOptions) {
     const acceptable = (request: IncomingMessage) => request.headers.host === expectedHost &&
       (request.headers.origin === undefined || request.headers.origin === "moguri://app");
     const responsiveness = new LoopDelay();
-    const server = createServer((request, response) => {
+    const respond = (request: IncomingMessage, response: ServerResponse, client?: HostClient) => {
       const began = performance.now();
       const json = (value: unknown) => {
         const body = JSON.stringify(value);
@@ -369,14 +392,20 @@ export async function startService(options: ServiceOptions) {
         response.setHeader("Content-Type", "application/json");
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
-        if (!acceptable(request)) throw new MoguriError("origin_denied", "Host or Origin is not an authorized Moguri client.", 403);
-        if (!tokenMatches(request.headers.authorization, `Bearer ${token}`)) throw new MoguriError("unauthorized", "A valid local connection token is required.", 401);
+        // A paired computer was authenticated by its own listener.
+        if (!client) {
+          if (!acceptable(request)) throw new MoguriError("origin_denied", "Host or Origin is not an authorized Moguri client.", 403);
+          if (!tokenMatches(request.headers.authorization, `Bearer ${token}`)) throw new MoguriError("unauthorized", "A valid local connection token is required.", 401);
+          const relayed = HOST_ROUTE.exec(request.url ?? "");
+          if (relayed) { await hosts.forward(relayed[1]!, relayed[2]!, request, response); return; }
+        }
         if (request.url === "/v1/health" && request.method === "GET") { json({ protocolVersion: PROTOCOL_VERSION, pid: process.pid, lifecycle }); return; }
         const suppliedProfile = request.headers["x-moguri-profile"];
         const profileId = suppliedProfile === undefined ? PROFILE_ID : typeof suppliedProfile === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(suppliedProfile) ? suppliedProfile : null;
         if (!profileId || profileId === GLOBAL_PROFILE_ID) throw new MoguriError("profile_scope", "Choose one explicit user profile. No Default fallback was used.", 403);
         if (request.url === "/v1/snapshot" && request.method === "GET") { json(await rootProfiles.snapshot(profileId)); return; }
         if (!["/v1/commands", "/v1/command-receipt", "/v1/query", "/v1/query-cancel", "/v1/terminal", "/v1/voice", "/v1/lifecycle", "/v1/application"].includes(request.url ?? "") || request.method !== "POST") throw new MoguriError("not_found", "Unknown protocol route.", 404);
+        if (client && ["/v1/voice", "/v1/lifecycle", "/v1/application"].includes(request.url ?? "")) throw new MoguriError("host_scope", "This can only be done on the host itself.", 403);
         if (!request.headers["content-type"]?.startsWith("application/json")) throw new MoguriError("content_type", "Commands require application/json.", 415);
         const chunks: Buffer[] = [];
         let bytes = 0;
@@ -388,6 +417,12 @@ export async function startService(options: ServiceOptions) {
         }
         let body: unknown;
         try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new MoguriError("invalid_json", "Command body is not valid JSON."); }
+        if (client) {
+          // Scope comes before the schema, so something out of scope never gets feedback about its shape.
+          const value = !isRecord(body) ? null : request.url === "/v1/query" ? body : ["/v1/commands", "/v1/command-receipt"].includes(request.url ?? "") ? body.command : null;
+          const violation = isRecord(value) && typeof value.type === "string" ? hostScopeViolation({ type: value.type }) : null;
+          if (violation) throw new MoguriError("host_scope", violation, 403);
+        }
         if (request.url === "/v1/voice") {
           json(await (await rootProfiles.control(profileId)).platform.captureVoice(parse(SpeechCaptureRequestSchema, body))); return;
         }
@@ -481,6 +516,7 @@ export async function startService(options: ServiceOptions) {
         context = failureContext(command.command);
         if (command.profileId !== profileId) throw new MoguriError("profile_scope", "Request scope and command profile differ. No foreign receipt or effect was used.", 403);
         if (request.url === "/v1/command-receipt") { json(await readReceipt(command)); return; }
+        if (client && (await readReceipt(command)).status === "unknown") access.admit(client, command);
         json(await executeCommand(command));
       };
       void handle().catch((caught: unknown) => {
@@ -489,14 +525,18 @@ export async function startService(options: ServiceOptions) {
         if (!known || error.code === "path_missing") console.error("Moguri command failed:", error instanceof Error && "code" in error ? error.code : "internal_error", context);
         if (response.destroyed) return;
         response.statusCode = known ? error.status : 500;
+        if (response.headersSent) { response.destroy(); return; }
         json({ error: { code: known ? error.code : "internal_error", message: known ? error.message : "The operation failed. Check local paths, permissions and service diagnostics; no success was recorded." } });
       });
-    });
+    };
+    const server = createServer((request, response) => respond(request, response));
     const websockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
     let socketsClosed = false, serverClosed = false;
     const closeServer = async () => {
       responsiveness.close();
       await phone?.close();
+      await hostAccess?.close();
+      pairedHosts?.close();
       if (!socketsClosed) {
         for (const socket of websockets.clients) socket.terminate();
         await new Promise<void>((resolve) => websockets.close(() => resolve()));
@@ -512,20 +552,29 @@ export async function startService(options: ServiceOptions) {
     };
     closeEndpoints = closeServer;
     server.on("upgrade", (request, socket, head) => {
-      if (!acceptable(request) || request.url !== "/v1/events") { socket.destroy(); return; }
-      websockets.handleUpgrade(request, socket, head, (ws) => websockets.emit("connection", ws));
+      const relayed = HOST_ROUTE.exec(request.url ?? "");
+      if (!acceptable(request) || (relayed ? relayed[2] : request.url) !== "/v1/events") { socket.destroy(); return; }
+      websockets.handleUpgrade(request, socket, head, (ws) => accept(ws, async (auth) => {
+        if (!tokenMatches(auth.token, token)) throw new Error("Authentication failed.");
+        const profileId = auth.profileId ?? PROFILE_ID;
+        if (!relayed) return profileId;
+        await hosts.link(relayed[1]!, ws, profileId, auth.after);
+        return null;
+      }));
     });
-    websockets.on("connection", (socket: WebSocket) => {
+    /** `admit` checks the first frame and names the profile to follow, or null when another host's stream was joined instead. */
+    const accept = (socket: WebSocket, admit: (auth: Static<typeof authenticateSchema>) => Promise<string | null>) => {
+      let relaying = false;
       const timer = setTimeout(() => socket.close(1008, "Authentication required."), 5000);
       socket.on("error", () => { console.error("Moguri event connection failed."); });
       socket.on("message", (data) => {
-        if (authenticated.has(socket) || authenticating.has(socket)) { socket.close(1008, "Unexpected client event."); return; }
+        if (relaying || authenticated.has(socket) || authenticating.has(socket)) { socket.close(1008, "Unexpected client event."); return; }
         authenticating.add(socket);
         void (async () => {
           try {
             const auth = parse(authenticateSchema, JSON.parse(data.toString()));
-            if (!tokenMatches(auth.token, token)) throw new Error("Authentication failed.");
-            const profileId = auth.profileId ?? PROFILE_ID;
+            const profileId = await admit(auth);
+            if (profileId === null) { relaying = true; clearTimeout(timer); return; }
             const scoped = await rootProfiles.control(profileId);
             if (socket.readyState !== WebSocket.OPEN) return;
             clearTimeout(timer);
@@ -538,7 +587,7 @@ export async function startService(options: ServiceOptions) {
         })();
       });
       socket.on("close", () => { clearTimeout(timer); authenticated.delete(socket); });
-    });
+    };
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Loopback binding failed.");
@@ -580,6 +629,7 @@ export async function startService(options: ServiceOptions) {
     publishedConnection = ownedConnection; pendingConnectionFile = undefined;
     await assertOwnedServiceFile(connectionPath, ownedConnection);
     await phoneGateway.start();
+    await access.start();
     commandEnvironment.resolve({ connection, command: executeCommand, query: (profileId, query, owner, signal) => executeQuery(profileId, query, signal, owner) });
     try {
       const health = startupHealth(store.historyHealth(), Date.now() - startedAt);

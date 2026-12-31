@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, open, stat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { isRecord, MoguriError, PROFILE_ID, PROTOCOL_VERSION, type ArtifactExport, type Connection, type RuntimeCloseOptions, type SkillSource } from "../../protocol/src/index.ts";
+import { isRecord, MoguriError, PROFILE_ID, PROTOCOL_VERSION, type ArtifactExport, type Connection, type HostAccessStatus, type RuntimeCloseOptions, type SkillSource } from "../../protocol/src/index.ts";
 import { writeArtifactExport } from "../../../apps/service/src/artifact-export.ts";
 import type { SecretVault } from "../../../apps/service/src/gateway.ts";
 import type { PlatformOptions } from "../../../apps/service/src/platform.ts";
@@ -130,6 +130,7 @@ export async function createRuntime(options: ServiceOptions & { secrets?: Runtim
   await (await open(marker, "a", 0o600)).close();
   return runtime.startService({ ...started, retentionKey: service.retentionKey ?? randomBytes(32),
     platform: memoryPlatform(started.platform, vault(PROFILE_ID)),
+    pairedHosts: { ...service.pairedHosts, vault: service.pairedHosts?.vault ?? vault("application")("hosts") },
     ...(service.updates ? { updates: { ...service.updates, vault: service.updates.vault ?? vault("application")("updates") } } : {}),
     profiles: { ...service.profiles,
       provider: (id: string) => {
@@ -150,6 +151,26 @@ export async function connectMoguri(options: { stateDir?: string; runtime?: stri
     runtime: options.runtime, confirmUpgrade: options.confirmUpgrade, servicePath: sdkServicePath(),
   });
   return new MoguriSdk(connection, () => readConnection(stateDir), options.profileId).ready();
+}
+export interface MoguriHost { sdk: MoguriSdk; access: HostAccessStatus; pairing: { code: string; expiresAt: string } | null; /** Whether this call started the service, so that stopping belongs to the caller. */ started: boolean }
+/**
+ * D150. Makes this computer a host: finds or starts the service, turns on access for paired computers and, with `pair`, makes a one-time
+ * code. It needs no window. `moguri serve` and `moguri-serve` are this function.
+ */
+export async function serveMoguri(options: { stateDir?: string; runtime?: string; profileId?: string; port?: number; pair?: boolean } = {}): Promise<MoguriHost> {
+  const started = await serviceFilesAbsent(options.stateDir ?? stateDirectory());
+  const sdk = await connectMoguri(options);
+  try {
+    const before = await sdk.application.hostAccess.status(), port = options.port ?? before.settings.port;
+    if (!before.settings.enabled || before.settings.port !== port || !before.listening) await sdk.application.hostAccess.configure({ enabled: true, port }, before.revision);
+    const access = await sdk.application.hostAccess.status();
+    if (!access.listening) throw new Error(access.diagnostic ?? "The listener for other computers did not start. Read service.log in the state folder.");
+    return { sdk, access, pairing: options.pair ? await sdk.application.hostAccess.pair() : null, started };
+  } catch (error) {
+    sdk.disconnect();
+    if (started) await stopMoguriService(options.stateDir).catch((failure: unknown) => console.error("The service that was just started could not be stopped:", failure instanceof Error ? failure.message : "unknown error"));
+    throw error;
+  }
 }
 async function serviceFilesAbsent(stateDir: string): Promise<boolean> {
   for (const name of ["connection.json", "service.lock", "service.lock.recovery"]) {

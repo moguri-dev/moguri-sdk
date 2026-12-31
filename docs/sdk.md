@@ -4872,3 +4872,22 @@ change without a digest prints the diff and the command that consents to it.
 [event catalog](architecture/event-catalog.md#external-sessions-protocol-143-d127).
 **Phone:** see the
 [phone gateway](architecture/phone-gateway.md#external-sessions-protocol-143-d127).
+
+## Other computers
+
+`sdk.hosts` works with Moguri on other computers, and `sdk.application.hostAccess`
+lets other computers work with this one ([setup](headless-host.md), D150).
+
+```ts
+const host = await serveMoguri({ pair: true });              // on the host, from "@moguri-dev/sdk/node"
+await sdk.hosts.pair("https://server.example.ts.net:8446", code, { clientName: "Laptop" });
+const attic = await sdk.hosts.connect("server");            // a MoguriSdk for that computer
+const all = await sdk.hosts.open();                         // this computer and every host, each reconnecting on its own
+all.sessions();                                             // one list, what needs you first
+await sdk.handoff.toHost(sessionId, "codex", "server");     // continue a task there, from the pushed branch
+```
+
+`combinedSessions(views)` is the same list as a pure function. `hosts.list(true)`
+asks every host whether it is there and gives the reason when it is not. A command
+that belongs to the host itself fails with `host_scope`, an unreachable host with
+`host_unreachable`. Slash command: `/hosts`.

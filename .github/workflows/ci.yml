@@ -169,6 +169,31 @@ jobs:
           if grep -E "^(not )?ok .* # SKIP" "$RUNNER_TEMP/linux-runtime.tap"; then
             echo "::error::A Linux host qualification was skipped. Every check in this job must run."; exit 1
           fi
+  # The image other computers pair with, built twice from nothing to show that the same commit gives the same contents, then used as a user would.
+  host-image:
+    name: Headless host image (ubuntu-latest)
+    needs: reuse
+    if: needs.reuse.outputs.verified != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          registry-url: https://npm.pkg.github.com
+          scope: "@moguri-dev"
+      - run: npm ci --no-fund --no-progress
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm run build
+      # Docker's own builder cannot set the file times that make two builds equal.
+      - run: docker buildx create --use --driver docker-container
+      - name: Build the image twice and compare
+        env:
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/build-container.mjs --check moguri-host:ci
+      - run: node scripts/verify-container.mjs moguri-host:ci
   # The same suite on Windows Server 2025 x64. Tests of features that have no Windows port skip themselves with a reason.
   # The native Cargo sits behind rustup proxies, as on macOS. The runner's TEMP is an 8.3 short path on its slow disk, so TEMP moves to the
   # work disk, closed to other accounts as a real user's is.

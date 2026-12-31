@@ -128,6 +128,7 @@ export * from "./git-push.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
+import { hostAccessEventTypes, type HostAccessEventPayloads } from "./host-access.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 import { HandoffCommandSchema, SessionHandoffSchema, type HandoffEventPayloads, type SessionHandoff } from "./handoff.ts";
 import { IdeaCommandSchema, projectIdea, type Idea, type IdeaEventPayloads } from "./ideas.ts";
@@ -279,6 +280,7 @@ export type CommandResult = { id?: string; revision?: number; commandClaim?: imp
   notice?: string;
   /** Protocol 127 (D86): a one-time phone pairing code. The code is only in the live reply; a receipt replay carries null. */
   phonePairing?: { code: string | null; expiresAt: string };
+  hostPairing?: { code: string | null; expiresAt: string };
   /** Protocol 135 (D111): what opening a group chat's pull requests did in each repository. */
   groupPrs?: import("./group-work.ts").GroupPrOutcome[] };
 
@@ -541,7 +543,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends HandoffEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
+export interface EventPayloads extends HandoffEventPayloads, HostAccessEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -806,7 +808,7 @@ export const eventTypes: readonly EventType[] = [
   ...workspaceFolderEventTypes,
   ...prAutomationEventTypes,
   "session.group_stop_requested", "session.group_stop_recorded",
-  ...phoneGatewayEventTypes,
+  ...phoneGatewayEventTypes, ...hostAccessEventTypes,
   ...externalSessionEventTypes,
 ];
 

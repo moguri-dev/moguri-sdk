@@ -27,6 +27,7 @@ import { createHandoffApi } from "./handoff.ts";
 import { AUTOMATION_WEBHOOK_PATH } from "../../protocol/src/automation-triggers.ts";
 import { createWatchesApi } from "./watches.ts";
 import { createReviewApi } from "./review.ts";
+import { createHostsApi } from "./hosts.ts";
 import { createSessionGroupsApi } from "./session-groups.ts";
 import { createGitApi } from "./git.ts";
 import { createLinearWorkflowApi } from "./linear.ts";
@@ -63,6 +64,7 @@ export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewPullR
 export { executeExternalCommand, externalSummary } from "./external.ts";
 export { ExternalChatFeed, type ExternalChatPage, type ExternalChatState } from "./external-chat-feed.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
+export { combinedSessions, HostSet, hostsSlash, type HostSession, type HostView } from "./hosts.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
 export { createLinearWorkflowApi };
@@ -219,6 +221,8 @@ export class MoguriSdk extends TransportClient {
   /** Notes for later (protocol 149): no model reads one until `start`. */
   readonly ideas = createIdeasApi(this);
   readonly handoff = createHandoffApi(this);
+  /** D150. Other computers this one is paired with, each reached through this computer's own service. */
+  readonly hosts = createHostsApi(this, (connection, profileId) => new MoguriSdk(connection(), async () => connection(), profileId));
   /** What sessions wait for: CI, a workflow run, a release or a time (D103). */
   readonly watches = createWatchesApi(this);
   /** Review notes and the review agent (protocol 142, D126). */
@@ -1443,6 +1447,18 @@ export class MoguriSdk extends TransportClient {
         return { code: result.phonePairing.code, expiresAt: result.phonePairing.expiresAt };
       },
       revoke: (deviceId: string) => this.command({ type: "application.phone.revoke", deviceId }),
+    },
+    /** D150. Lets paired computers work with this service through its own listener, each with its own revocable token. */
+    hostAccess: {
+      status: async () => (await this.query({ type: "application.host_access.status" })).access,
+      configure: (changes: { enabled?: boolean; port?: number }, expectedRevision: number) => this.command({ type: "application.host_access.configure", changes, expectedRevision }),
+      /** A one-time code for this profile. Only this reply has it; a lost reply means asking for a new one. */
+      pair: async (): Promise<{ code: string; expiresAt: string }> => {
+        const { hostPairing } = await this.command({ type: "application.host_access.pair" });
+        if (!hostPairing?.code) throw new ClientError("host_pairing_code", "The one-time pairing code was not delivered. Ask for a new code; nothing was paired.");
+        return { code: hostPairing.code, expiresAt: hostPairing.expiresAt };
+      },
+      revoke: (clientId: string) => this.command({ type: "application.host_access.revoke", clientId }),
     },
     /** D102. The main instructions file followed from a Git repository; set its source with `configure({ instructionsSource })`. */
     instructions: {

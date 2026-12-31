@@ -93,6 +93,7 @@ import { ApplicationCommandSchema, ApplicationQuerySchema, type ApplicationRespo
 import { StorageQuerySchema, type StorageResponse } from "./storage-location.ts";
 import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk.ts";
 import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
+import { HostAccessQuerySchema, PairedHostsQuerySchema, type HostAccessResponse } from "./host-access.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
 import { InstructionsQuerySchema, type InstructionsResponse } from "./instructions-source.ts";
 import { AskMoguriQuerySchema, type AskMoguriResponse } from "./ask-moguri.ts";
@@ -568,7 +569,7 @@ export const QuerySchema = Type.Union([
   UpdateQuerySchema,
   StorageQuerySchema,
   VirtualDiskQuerySchema,
-  PhoneGatewayQuerySchema,
+  PhoneGatewayQuerySchema, HostAccessQuerySchema, PairedHostsQuerySchema,
   ApplicationQuerySchema,
   InstructionsQuerySchema,
   SettingsFileQuerySchema,
@@ -798,6 +799,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | StorageResponse
   | VirtualDiskResponse
   | PhoneGatewayResponse
+  | HostAccessResponse
   | ApplicationResponse
   | InstructionsResponse
   | SettingsFileResponse

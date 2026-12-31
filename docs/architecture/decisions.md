@@ -4971,3 +4971,26 @@ Replaces the "no output bound" refusal of Jev and implements the Laya evaluation
 - **Keys live in the profile's secret storage.** A Laya key belongs to one address.
 - **Both stay "not checked on real work"** until recorded live runs exist. Advice still
   only applies inside what the user already allowed.
+
+## D150. Moguri on another computer
+
+**Decision, 2026-12-31, requested by the project owner** (issue 30). Protocol 149.
+Design and threat model: [host-access.md](host-access.md).
+
+- **A second listener with its own credentials**, like the phone gateway (D86), but
+  speaking the service's own `/v1` protocol. Every client works with a host
+  without a second implementation.
+- **The local service relays.** Clients on a computer connect only to their own
+  service, which adds the host's token. The token stays in one keyring, and the
+  desktop window needs no right to reach other addresses.
+- **What a paired computer may do is a list of groups, minus what belongs to the
+  host.** A new group of commands is refused until someone adds it.
+- **A paired computer can run code on the host**, because agents and terminals do.
+  The limits protect credentials, trust and the host's settings, not the files the
+  user can already reach. The documents say so instead of suggesting a sandbox.
+- **Loopback and Tailscale or SSH, never plain HTTP to another computer.** No relay
+  server of our own: it would be a paid service and another party to trust.
+- **The container needs a keyring password file.** There is still no plain-text
+  store for the data key.
+- **A handoff to a host needs a pushed branch.** The host has its own copy, so
+  anything uncommitted would be lost without a word.
