@@ -4791,3 +4791,21 @@ was never read.
   approve nothing.
 
 Details and limits: [external sessions](external-sessions.md#waking-and-steering-d138).
+
+## D140. Say "wakes" only when something is waiting to be woken
+
+**Decision, 2026-12-31, requested by the project owner.** Extends D138. No
+protocol change: `ExternalSession.source.wakes` is an optional addition.
+
+Claude Code starts the waiting hook when a session starts or stops. A session
+that was already idle when the hook was installed has none, and nothing can wake
+it from outside. Moguri still promised to, and the message sat there.
+
+- **The connection is the proof.** `source.wakes` is set only while the
+  session's waiting hook is on the line, or about to call again.
+- **One wording for all clients.** `externalMessageEffect` and
+  `externalMessageHint`, so the app, the terminal and the phone agree.
+- **Claude quotes the message.** Its chat does not show what a hook hands over,
+  which looked as if nothing had arrived.
+- **Bigger payloads.** Tool results over 256 KiB were refused with 413, and with
+  them the message that call would have delivered. The limit is now 16 MiB.

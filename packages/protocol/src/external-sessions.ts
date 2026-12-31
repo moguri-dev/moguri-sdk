@@ -27,7 +27,8 @@ export const EXTERNAL_LIMITS = {
   /** Characters of one stored preview: a prompt, a tool argument, a message. */
   preview: 240,
   /** One hook payload. */
-  payloadBytes: 256 * 1024,
+  /** A tool result carries whole files and images, and a refused call can deliver no message. Only bounded previews are kept. */
+  payloadBytes: 16 * 1024 * 1024,
   /** Seconds a permission request waits for Moguri before the terminal prompt takes over. */
   waitDefaultSeconds: 25, waitMinSeconds: 5, waitMaxSeconds: 120,
   /** Seconds Claude Code gives the permission hook; always above the longest wait. */
@@ -74,7 +75,9 @@ export interface ExternalSession {
   waitingFor: string | null;
   /** A Claude Code background session: it can take a new prompt and a stop. */
   background: boolean;
-  source: { listed: boolean; hooked: boolean };
+  source: { listed: boolean; hooked: boolean;
+    /** The session's waiting hook is connected, so a message wakes it while it is idle (D140). Absent: it reads a message with its next prompt. */
+    wakes?: true };
   /** The Moguri project whose folder contains `cwd`, when there is one. */
   projectId: string | null;
   startedAt: string | null;
@@ -450,6 +453,22 @@ export const externalActionContext = (snapshot: { settings: { values: WithExtern
 const ENDED: ReadonlySet<ExternalSessionState> = new Set(["done", "failed", "stopped", "gone"]);
 const yes: ExternalActionAvailability = { available: true, reason: null };
 const no = (reason: string): ExternalActionAvailability => ({ available: false, reason });
+/** What a message does in a session's present state: starts a prompt, steers a running turn, wakes an idle session, or waits for the user (D140). */
+export type ExternalMessageEffect = "continue" | "steer" | "wake" | "wait";
+export function externalMessageEffect(session: Pick<ExternalSession, "background" | "state" | "source">): ExternalMessageEffect {
+  if (session.background || ENDED.has(session.state)) return "continue";
+  if (session.state === "working" || session.state === "waiting") return "steer";
+  return session.source.wakes ? "wake" : "wait";
+}
+/** The same as one line next to a message box, so no client promises more than Moguri can do. */
+export function externalMessageHint(session: Pick<ExternalSession, "background" | "state" | "source">): string {
+  switch (externalMessageEffect(session)) {
+    case "continue": return session.background ? "Continues this background session with a new prompt." : "Continues this ended session in the background.";
+    case "steer": return "Claude reads this after its current step.";
+    case "wake": return "Wakes this session with your message.";
+    case "wait": return "Moguri can't wake this session yet. Claude reads this with the next prompt you type there. On macOS and Linux it can be woken after that reply.";
+  }
+}
 /**
  * What can be done with one external session right now, and in plain words why not. The service refuses with the same reasons, so a
  * client that follows this never offers an action that fails.

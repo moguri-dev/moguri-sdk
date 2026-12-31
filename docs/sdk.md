@@ -4833,7 +4833,7 @@ chat created by a take-over has `Session.adoptedFrom`.
 | `git(id, diff?)`, `files(id, path?)`, `file(id, path)` | `external.git`, `external.files`, `external.file` | Protocol 148. Read-only looks into the session's folder, with the denied folders of its project and the same protected files as a chat. |
 | `refresh()` | `external.refresh` | Lists now. |
 | `respond(requestId, allow)` | `external.approval.respond` | Refused when answered (`external_approval_answered`), expired (`external_approval_expired`) or unknown. |
-| `note(id, text)`, `withdrawNote(noteId)` | `external.note.queue`, `external.note.withdraw` | Needs the hook. For a session open in a terminal (D138): wakes an idle one, and a working one reads it after its current step. It stays in `notes` until Claude Code took it. At most 10 waiting, 8 KiB each. |
+| `note(id, text)`, `withdrawNote(noteId)` | `external.note.queue`, `external.note.withdraw` | Needs the hook. For a session open in a terminal (D138): wakes an idle one whose `source.wakes` is set (D140; `externalMessageEffect` and `externalMessageHint` say what a message does right now), and a working one reads it after its current step. It stays in `notes` until Claude Code took it. At most 10 waiting, 8 KiB each. |
 | `prompt(id, text)` | `external.prompt.send` | Background sessions, and any session that has ended: `claude --resume <id> --bg`. Never replayed. |
 | `stop(id)` | `external.stop` | Background sessions only: `claude stop <id>`. |
 | `adopt(id, { projectId?, modelId? })` | `external.adopt` | Computer only. A new Claude Agent chat whose first turn continues a copy (`--fork-session`). Only when the session is not working or waiting and its folder is in a project. |

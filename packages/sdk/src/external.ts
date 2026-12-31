@@ -1,5 +1,5 @@
 import { ClientError } from "../../client/src/index.ts";
-import { EXTERNAL_UNMETERED_NOTICE, externalApprovalStatusLabel, externalKindLabel, externalSessionTitle, externalStatusLine,
+import { EXTERNAL_UNMETERED_NOTICE, externalApprovalStatusLabel, externalKindLabel, externalMessageEffect, externalMessageHint, externalSessionTitle, externalStatusLine,
   type ExternalActionAvailability, type ExternalSession, type ExternalSnapshot, type ExternalStatus } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
@@ -79,7 +79,8 @@ export async function executeExternalCommand(sdk: MoguriSdk, argument: string): 
       if (actions && !actions.note.available) throw refusal(actions.note);
       await sdk.external.note(session.id, text);
       return session.state === "working" || session.state === "waiting" ? `Claude reads your message in ${externalSessionTitle(session)} after its current step.` :
-        `Sent your message to ${externalSessionTitle(session)}. If it stays under "Note waiting", review the hook again with /external hook install.`;
+        externalMessageEffect(session) === "wake" ? `Your message wakes ${externalSessionTitle(session)}.` :
+        `Your message waits for ${externalSessionTitle(session)}. ${externalMessageHint(session)}`;
     case "prompt":
       if (!text) throw new ClientError("external_command", "Write the prompt after the ID.");
       if (actions && !actions.prompt.available) throw refusal(actions.prompt);
