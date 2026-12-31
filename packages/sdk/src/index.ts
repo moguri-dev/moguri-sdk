@@ -21,6 +21,7 @@ import { createGithubApi } from "./github.ts";
 import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
+import { createIdeasApi } from "./ideas.ts";
 import { createWatchesApi } from "./watches.ts";
 import { createReviewApi } from "./review.ts";
 import { createSessionGroupsApi } from "./session-groups.ts";
@@ -202,6 +203,8 @@ export class MoguriSdk extends TransportClient {
   readonly roundups = createRoundupsApi(this);
   /** Taggable personas (protocol 119): start disabled; tagging an enabled @handle starts a linked subsession. */
   readonly personas = createPersonasApi(this);
+  /** Notes for later (protocol 149): no model reads one until `start`. */
+  readonly ideas = createIdeasApi(this);
   /** What sessions wait for: CI, a workflow run, a release or a time (D103). */
   readonly watches = createWatchesApi(this);
   /** Review notes and the review agent (protocol 142, D126). */

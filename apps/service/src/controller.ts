@@ -7,6 +7,7 @@ import { LIFECYCLE_LIMITS, lifecycleGuidance, lifecycleNotice, topicDrift, type 
 import { mergedPrDetachments } from "./session-prs.ts";
 import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapUpFacts } from "./session-wrap-up.ts";
 import { existingProjectFor } from "./project-identity.ts";
+import { executeIdea } from "./ideas.ts";
 import { linkedProject } from "./linked-project.ts";
 import { isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { claudeAgentModelId, externalActionContext, externalSessionActions, externalSessionTitle, type ExternalAdoptCommand } from "../../../packages/protocol/src/index.ts";
@@ -81,7 +82,7 @@ import {
   type RoleSequenceRecord, projectRoleSequence, successfulRoleEntry, decisionEvidence,
   type SessionChildrenAction, type SessionChildrenReview, sessionChildBindings, sessionSubtree,
   parseSlashApproval, repositoryImportRoots,
-  scheduledInstant, type ScheduledPrompt, type ScheduledPromptCommand, type Command, isAutomationCommand, isWatchCommand, SessionWatchToolSchema, clockHours, describeClock, type PromptClock, type SessionWatch, isRoundupCommand, isPersonaCommand, stricterBudget, type AutomationItem,
+  scheduledInstant, type ScheduledPrompt, type ScheduledPromptCommand, type Command, isAutomationCommand, isIdeaCommand, isWatchCommand, SessionWatchToolSchema, clockHours, describeClock, type PromptClock, type SessionWatch, isRoundupCommand, isPersonaCommand, stricterBudget, type AutomationItem,
   interruptedSessions, type SessionInterruption,
   RECOVERY_DELAYS_MS, type ModelFailure, type RecoveryCycle,
   concreteKupoModes, kupoModes, kupoThinking, type KupoModeAvailability, type KupoOptionsReport, type ModelOptions,
@@ -5491,6 +5492,7 @@ export class ControlPlane extends EventEmitter {
     if (isAutomationCommand(command)) return this.automations.execute(command, finish);
     if (isRoundupCommand(command)) return this.roundups.execute(command, finish);
     if (isPersonaCommand(command)) return this.personas.execute(command, finish);
+    if (isIdeaCommand(command)) return executeIdea(command, this.snapshot(), finish);
     if (isHarnessAccountCommand(command)) return this.accounts.execute(command, finish);
     if (command.type === "harness.update") { await this.claudeAgent.startUpdate({ confirmNoSessions: command.confirmNoSessions === true }); return finish([]); }
     if (command.type === "session.side.prompt") return this.askSide(command, finish, owner);

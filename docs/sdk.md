@@ -409,8 +409,12 @@ and inspect its original receipt rather than sending a replacement.
 | `sessions.continueInterrupted(sessionId)` | Release the recorded waiting prompts and, when a turn was running, queue the continue workflow ahead of them. Rechecks policy, Env and model. |
 | `sessions.continueAllInterrupted()` | Continue each interrupted chat; returns `{ sessionId, error }` per chat so one failure doesn't stop the rest. |
 | `sessions.dismissInterruption(sessionId)` | Forget the record without continuing; held prompts stay held. |
-| `sessions.setContinueAtReset(sessionId, on)` | Protocol 141. The chat's own choice to continue when its usage limit resets (`session.limit.continue_at_reset`). It overrides `interactions.continueAfterLimit` both ways. Refused without a limit interruption (`limit_missing`), or when turning it on for a limit with no `resumeAt` (`limit_not_resumable`, with the reason). |
+| `sessions.setContinueAtReset(sessionId, on)` | Protocol 141. The chat's own choice to continue when its usage limit resets (`session.limit.continue_at_reset`). It overrides `interactions.continueAfterLimit` both ways. Before a limit (protocol 149) it is kept as `Session.continueAtReset` and copied to the next one. Refused when turning it on for a limit with no `resumeAt` (`limit_not_resumable`, with the reason). |
 | `sessions.continueAllAtReset()` | Protocol 141. Turns the choice on for every limited chat that has a `resumeAt`. Returns `{ changed: string[], skipped: { sessionId, reason }[] }`; a chat already on is in neither list. |
+| `limitApproaching(snapshot, session, now, threshold)`, `describeLimitApproach(approach, automatic)` | Protocol 149. The plan limit this chat is close to (`label`, `used`, `resetsAt`, `window`) or null, and one sentence about it. Pure. |
+| `savedModelProblem(providerState, modelId)` | Protocol 149. Why a saved model cannot run (`reason`, `message`), which setting fixes it (`setting`) and for which provider, or null. Pure. |
+| `integrations.githubCard(url)`, `createdPullRequests(session)` | Protocol 149. One pull request or issue at a glance by address, without a project; and the pull requests a chat opened with `gh pr create`, latest last. |
+| `ideas.list()`, `get`, `create(text, projectId?)`, `update`, `start(id, { sessionId? })`, `reopen`, `delete` | Protocol 149. Notes for later that no model reads until `start` sends one to a chat ([ideas](architecture/ideas.md)). |
 
 `settings.interactions.continueInterrupted` (`ask` or `always`) controls
 whether the service continues interrupted chats automatically after a restart.

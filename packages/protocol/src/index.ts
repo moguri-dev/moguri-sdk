@@ -128,6 +128,8 @@ import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentR
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
+import { IdeaCommandSchema, projectIdea, type Idea, type IdeaEventPayloads } from "./ideas.ts";
+export * from "./ideas.ts";
 export * from "./personas.ts";
 import { ReviewCommandSchema, projectReviewNote, projectReviewRun, recentReviewRuns, reviewEventOwner, reviewEventTypes, type ReviewEventPayloads, type ReviewNote, type ReviewRun } from "./review.ts";
 export * from "./review.ts";
@@ -231,6 +233,7 @@ export const CommandSchema = object({
     GroupWorkCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
+    IdeaCommandSchema,
     ReviewCommandSchema,
     RepositoryCreationCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
@@ -530,7 +533,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
+export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -788,7 +791,7 @@ export const eventTypes: readonly EventType[] = [
   "session.interruption_recorded", "session.limit_choice_recorded",
   ...harnessAccountEventTypes,
   ...roundupEventTypes,
-  ...personaEventTypes,
+  ...personaEventTypes, "idea.recorded",
   ...reviewEventTypes,
   ...repositoryCreationEventTypes,
   ...agentEventTypes,
@@ -940,6 +943,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   let roundupSettings: RoundupSettings | null = null;
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
+  const ideas = new Map<string, Idea>();
   let harnessAccountState: HarnessAccountsState | undefined;
   const personaRuns = new Map<string, PersonaRun>();
   const reviewNotes = new Map<string, ReviewNote>();
@@ -1119,6 +1123,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "harness.accounts_changed") {
       if (event.project_id || event.session_id || event.turn_id) throw new MoguriError("harness_accounts_corrupt", "A harness account record lost its profile owner. State was preserved.", 409);
       harnessAccountState = projectHarnessAccounts(harnessAccountState, event.payload.state, event.payload.change);
+    }
+    if (event.event_type === "idea.recorded") {
+      const idea = event.payload.idea;
+      if (idea.profileId !== profileId || event.project_id || event.session_id || event.turn_id) throw new MoguriError("idea_corrupt", "An idea lost its profile owner. State was preserved.", 409);
+      ideas.set(idea.id, projectIdea(ideas.get(idea.id), idea));
     }
     if (event.event_type === "persona.recorded") {
       const persona = event.payload.persona;
@@ -2975,6 +2984,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     automationRuns: recentAutomationRuns([...automationRuns.values()].filter((run) => automations.get(run.automationId)?.status !== "deleted" || activeAutomationRun(run))),
     dependencyRoundup: roundupSettings, dependencyRoundupRuns: recentRoundupRuns([...roundupRuns.values()]),
     personas: [...personas.values()].filter((persona) => persona.status !== "deleted"),
+    // A removed project leaves its ideas without one; a deleted chat leaves a started idea started, with no chat to open.
+    ideas: [...ideas.values()].filter((idea) => idea.status !== "deleted").map((idea) => idea.projectId && !projects.has(idea.projectId) ? { ...idea, projectId: null } : idea),
     ...(harnessAccountState ? { harnessAccountState } : {}),
     // Runs stay visible after their persona is deleted: their kept chats remain attributed to the actual persona run.
     personaRuns: recentPersonaRuns([...personaRuns.values()]),

@@ -4904,3 +4904,14 @@ request too, and an external chat works in a folder Moguri may not know.
   output of `gh pr create`, never an address somebody mentioned. It is worked out
   from the transcript, so nothing new is stored.
 - **30 seconds of reuse**, so moving the pointer over a list does not flood GitHub.
+
+## D146. Ideas are notes no model reads
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149.
+
+- **Stored by the service, not a client**, so every client shows the same list.
+- **The service matches the project** from `@owner/repository`, `@name` or a
+  link. It asks no model, because an idea must stay unread until work starts.
+- **An ambiguous mention matches nothing.** The user picks.
+- **Starting is an ordinary chat** with the idea as its first prompt; it adds no
+  permission and no new way to run a turn. See [ideas](ideas.md).

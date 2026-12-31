@@ -699,6 +699,8 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   dependencyRoundupRuns: import("./dependency-roundups.ts").RoundupRun[];
   /** Protocol 119: taggable personas (#10, D67); deleted definitions are omitted. */
   personas: import("./personas.ts").Persona[];
+  /** Protocol 149 (D146): the user's notes for later; deleted ones are omitted. */
+  ideas: import("./ideas.ts").Idea[];
   /** Recent persona runs (every active run included), also after their persona is deleted. */
   personaRuns: import("./personas.ts").PersonaRun[];
   /** Protocol 142 (D126): review notes of live sessions, and their review runs (running ones and the latest ended ones). */
