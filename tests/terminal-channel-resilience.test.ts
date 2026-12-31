@@ -194,11 +194,11 @@ async function generatedBroker(t: TestContext) {
   const stop = async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, "exit"); child.kill("SIGKILL"); await exited; } };
   t.after(stop); return { id, pid: child.pid!, stop };
 }
-function managerFixture(broker: { id: string; pid: number }, options: { attempts?: number } = {}) {
+function managerFixture(broker: { id: string; pid: number }, options: { attempts?: number; shellPid?: number } = {}) {
   const owner = generatedOwner("/private/generated/mo-abcdef", broker.pid, broker.id);
   const binding = { profileId: PROFILE, sessionId: "generated-session", projectId: "generated-project", workspaceId: null, root: "/private/generated/root",
     env: "Local" as const, device: "1", inode: "2", digest: "c".repeat(64) };
-  const terminal: TerminalState = { id: randomUUID(), sessionId: binding.sessionId, projectId: binding.projectId, workspaceId: null, title: "Terminal", pid: 4343,
+  const terminal: TerminalState = { id: randomUUID(), sessionId: binding.sessionId, projectId: binding.projectId, workspaceId: null, title: "Terminal", pid: options.shellPid ?? 4343,
     cols: 80, rows: 24, status: "running", diagnostic: null, env: "Local", binding, ownerId: owner.id, commandId: randomUUID(), commandDigest: "d".repeat(64), launchDigest: "e".repeat(64) };
   let ownerSaves = 0;
   let snapshot = { profileId: PROFILE, terminalOwners: [owner as TerminalOwner], terminals: [terminal] } as unknown as Snapshot;
@@ -275,21 +275,31 @@ test("automatic reconcile is bounded, resets on success and never runs during sh
   assert.equal(fixture.state().status, "unconfirmed");
 });
 
-test("a console whose broker process has exited is checked once, not retried, and saves its unchanged state once", timeout, async (t) => {
-  const broker = await generatedBroker(t), fixture = managerFixture(broker, { attempts: 5 });
+test("a console that ended with its broker closes its record once, without another connection", timeout, async (t) => {
+  const broker = await generatedBroker(t), fixture = managerFixture(broker, { attempts: 5, shellPid: broker.pid });
+  let connects = 0;
+  t.mock.method(TerminalChannel, "connect", async () => { connects++; throw Object.assign(new Error("Generated refused endpoint."), { code: "ECONNREFUSED" }); });
+  t.mock.method(console, "error", () => {});
+  await broker.stop();
+  await fixture.manager.reconcileOwner(fixture.owner.id);
+  await until(() => fixture.ownerState().cleanup === "removed" || fixture.ownerState().status === "acknowledged");
+  assert.equal(fixture.state().status, "closed");
+  assert.match(fixture.state().diagnostic!, /ended/);
+  assert.equal(connects, 1, "nothing can answer for an exited broker");
+  await assert.rejects(fixture.manager.reconcileOwner(fixture.owner.id), { code: "terminal_owner_closed" });
+  fixture.manager.beginClose();
+});
+
+test("a console that may outlive its broker stays for the user to inspect", timeout, async (t) => {
+  const shell = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  t.after(async () => { const exited = once(shell, "exit"); shell.kill("SIGKILL"); await exited; });
+  const broker = await generatedBroker(t), fixture = managerFixture(broker, { attempts: 2, shellPid: shell.pid! });
   let connects = 0;
   t.mock.method(TerminalChannel, "connect", async () => { connects++; throw Object.assign(new Error("Generated refused endpoint."), { code: "ECONNREFUSED" }); });
   const errors = t.mock.method(console, "error", () => {});
   await broker.stop();
   await fixture.manager.reconcileOwner(fixture.owner.id);
-  await until(() => errors.mock.calls.some((call) => String(call.arguments[0]).includes("process has exited")));
-  await delay(ciTime(100));
-  assert.equal(connects, 1, "nothing can answer for an exited broker");
-  assert.equal(fixture.ownerState().status, "unconfirmed", "the record stays for the user to inspect");
-  assert.equal(fixture.state().status, "unconfirmed");
-  assert.equal(fixture.ownerSaves(), 1);
-  await fixture.manager.reconcileOwner(fixture.owner.id);
-  assert.equal(connects, 2, "an explicit reconcile still looks again");
-  assert.equal(fixture.ownerSaves(), 1, "the same result is not saved again");
+  await until(() => errors.mock.calls.some((call) => String(call.arguments[0]).includes("stopped after 2 attempts")));
+  assert.deepEqual([fixture.ownerState().status, fixture.state().status, connects, fixture.ownerSaves()], ["unconfirmed", "unconfirmed", 1, 1]);
   fixture.manager.beginClose();
 });
