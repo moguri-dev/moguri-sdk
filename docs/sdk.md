@@ -2314,9 +2314,10 @@ parent using version-2 `DecisionRecord`/`DecisionDocument` and
 `OwnedModelTransport`. Their `env`, exact execution/worker/peer or guest/root
 identity and `owned-role-acknowledged` cleanup cannot become a Local record or
 proof of parent exit. An unchanged readiness read starts no inference.
-The dedicated Jev contract remains unqualified because the current API cannot
-enforce a positive output-token bound. Remote/native Autopilot never executes on the
-Local controller as a fallback.
+`provider` can also be `jev` or `laya`, for Local chats: `decisions.providers(check?)`
+lists each provider with its reason and `decisions.setKey` / `clearKey` manage their
+keys. See [Jev and Laya](architecture/owned-decisions.md#jev-and-laya).
+Remote/native Autopilot never executes on the Local controller as a fallback.
 
 Existing `scheduledPrompts.create` can perform model-free native source
 preparation under the explicitly enabled managed policy before its atomic

@@ -6,7 +6,7 @@ import {
 import { matchesRepository, repositoryCoverage } from "./repository-telemetry.ts";
 import { effectivePriceCatalogs, estimateRateMicros as price, matchProviderRate } from "./provider-pricing.ts";
 
-interface ModelReservationInput {
+interface ModelReservationInput { /** Set when the provider has no output limit and `maxOutputTokens` is only a hold. */ outputEstimated?: true;
   stepId: string; turnId: string; providerId: string | null; apiModelId: string; role: ModelRole;
   inputEstimate: number; maxOutputTokens: number; modelId?: string; repositoryCapture?: RepositoryCapture;
 }
@@ -15,7 +15,7 @@ const integer = (value: number | null | undefined): value is number => value !==
 export const reportedModelUsage = (usage: Usage): usage is Usage & { totalTokens: number; outputTokens: number } =>
   usage.quality === "provider-reported" && integer(usage.totalTokens) && integer(usage.outputTokens) && usage.outputTokens <= usage.totalTokens;
 export const modelOutputExceeded = (entry: BudgetEntry, usage: Usage): boolean =>
-  reportedModelUsage(usage) && entry.outputLimit !== null && usage.outputTokens > entry.outputLimit;
+  reportedModelUsage(usage) && entry.outputEstimated !== true && entry.outputLimit !== null && usage.outputTokens > entry.outputLimit;
 const micros = (usd: number): number => Math.floor(usd * 1_000_000);
 const recorded = (entry: BudgetEntry, profileId: string): EventInput => ({ event_type: "budget.recorded", profile_id: profileId, payload: { entry } });
 const chargedTokens = (entry: BudgetEntry): number | null => entry.reportedTokens ?? entry.reservedTokens;
@@ -300,7 +300,7 @@ export class BudgetRuntime {
       estimatedUsdMicros: null, rate, requestMs: 0, outcome: "running", diagnostic: null,
       ...usageMetrics(), timeBasis: "admission", ownerTurnId: !owner || owner.id === session?.id ? input.turnId : owner.turnId,
       repository: input.repositoryCapture?.repository ?? null, repositoryDiagnostic: input.repositoryCapture ? input.repositoryCapture.repositoryDiagnostic : "not-configured",
-      ...(planned ? { planId: planned.id } : {}),
+      ...(planned ? { planId: planned.id } : {}), ...(input.outputEstimated ? { outputEstimated: true as const } : {}),
     };
     return { event: recorded(entry, snapshot.profileId), maxTokens: low };
   }

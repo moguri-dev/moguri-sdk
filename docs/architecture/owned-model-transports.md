@@ -90,9 +90,8 @@ Exact user technical/tool/steering delegation and hard policy remain separate
 from model advice. Native admission must include the explicitly configured
 decision model's exact credential-free resource in its reviewed provider
 scope; SSH preparation uses the captured peer/account boundary. No provider,
-model, credentials or endpoint is substituted. Jev/System One remains
-unavailable without an enforceable upstream output/accounting contract.
-The bounded-model alternative stays distinctly labeled.
+model, credentials or endpoint is substituted. Jev and Laya are called from
+this computer and are refused in Remote and Sandbox chats (D149).
 
 ## Finishing data
 
@@ -168,7 +167,7 @@ were disabled to obtain these results.
 | Protocol85 handoff gate | Owner/outcome at that delivery |
 | --- | --- |
 | Native rollback recovery | Actual user policy/review decision is still held by the coordinator. Scheduling cannot transfer or reconstruct a failed stage. |
-| Jev/System One | Unavailable upstream enforceable output-token/accounting wire. The explicit bounded-model alternative is not a Jev substitute. |
+| Jev and Laya | Local chats only (D149). The call leaves from this computer, so a Remote or Sandbox chat cannot use it. |
 | Remote/native accepted-work Git checkpoint | Implementation remains unqualified/unavailable. Metadata finishing cannot supply acceptance, Git policy or root transfer; the Local helper rejects these reports. Native source publication retains its existing separate exact user review. |
 | Live provider/model evidence | User review of actual compatible evaluation/reference-price sources remains required for Savings/Performance. Generated models do not establish live quality, training independence, calibration or billed cost. |
 | GitHub main-only CI | Jobs have no steps because GitHub reports an account payment/spending-limit eligibility gate. Keep checks and push-to-main-only triggers intact; no rerun hides it. Ubuntu26 migration and macOS arm64 capacity notices remain visible. |

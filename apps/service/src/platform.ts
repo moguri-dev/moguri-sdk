@@ -257,8 +257,8 @@ export interface PlatformHost {
   compoundCommand(command: CompoundCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   winddownQuery(query: WinddownQuery): Promise<WinddownResponse>;
   winddownCommand(command: WinddownCommand, finish: WorkspaceFinish): Promise<CommandResult>;
-  decisionQuery(query: DecisionQuery): DecisionResponse;
-  decisionCommand(command: DecisionCommand, finish: WorkspaceFinish): CommandResult;
+  decisionQuery(query: DecisionQuery): DecisionResponse | Promise<DecisionResponse>;
+  decisionCommand(command: DecisionCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleContract(query: import("../../../packages/protocol/src/role-contracts.ts").RoleContractQuery): import("../../../packages/protocol/src/role-contracts.ts").RoleContractRead;
   modelEvidence(id: string): Promise<import("../../../packages/protocol/src/index.ts").ModelEvidenceReport>;
   planSaveQuery(query: PlanSaveQuery): PlanSaveResponse;
@@ -299,6 +299,8 @@ export interface PlatformOptions extends WorkspaceOptions, SessionWorkspaceOptio
   toolSuggestionPollMs?: number;
   /** Fix broken CI's GitHub and GitHub Status access; tests supply generated responses. */
   prAutomation?: { transport?: CiRetryTransport };
+  /** D149. Network and key storage for Jev and Laya; tests supply generated ones. */
+  decisions?: import("./typed-decisions.ts").TypedDecisionOptions;
   /** D127. Where external Claude Code sessions are looked for; tests pass a temporary home and short intervals. */
   external?: ExternalSessionsOptions;
   /** Moguri's virtual disk for new session worktrees, shared by every profile (D47). */

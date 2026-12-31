@@ -4,6 +4,7 @@ import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../.
 import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import { savedModelProblem, modelProviderChoices } from "../../protocol/src/providers.ts";
+import type { DecisionProviderStatus, TypedDecisionProviderId } from "../../protocol/src/decisions.ts";
 import type { ClaudeInstallation, DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
@@ -1033,6 +1034,11 @@ export class MoguriSdk extends TransportClient {
     status: (sessionId: string) => this.query({ type: "decisions.status", sessionId }),
     read: (decisionId: string) => this.query({ type: "decisions.read", decisionId }),
     stop: (decisionId: string) => this.command({ type: "decisions.stop", decisionId }),
+    /** Every decision provider and why it can or cannot be used. `check` also asks a Laya server what it has loaded. */
+    providers: async (check = false): Promise<DecisionProviderStatus[]> => (await this.query({ type: "decisions.providers", check })).providers,
+    /** Save the key of Jev or of the configured Laya server in this profile's secret storage. It is never read back. */
+    setKey: (provider: TypedDecisionProviderId, key: string) => this.command({ type: "decisions.key.set", provider, key }),
+    clearKey: (provider: TypedDecisionProviderId) => this.command({ type: "decisions.key.clear", provider }),
     list: (sessionId?: string) => {
       const snapshot = this.getState().snapshot;
       if (!snapshot) throw new ClientError("not_ready", "Connect before reading retained decision-provider requests.");

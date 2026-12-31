@@ -27,20 +27,31 @@ and selected-probability thresholds. Network/hosted inputs need their own
 `allowHosted` consent. A local provider label is not a loopback boundary, and
 a loopback proxy is not proof that it never forwards data.
 
-The optional `jev` setting remains visibly unqualified. Its documented
-`POST /v1/systemone` request has no enforceable output-token-limit field.
-The controller cannot invent `max_tokens`, lift finite policy, reserve zero
-output or silently select a generative alternative. The dedicated generated
-Jev wire/schema prerequisite remains in
-[decision-primitives.md](decision-primitives.md); it is not a production
-adapter. SSH/native uses only the separately qualified bounded-model contract
-inside its original parent; it never executes a Jev substitute on the controller.
+## Jev and Laya
 
-[Laya's optional-provider evaluation](decisions.md#laya-optional-provider-evaluation)
-describes a separately installed loopback or user-managed HTTP alternative.
-It is not selectable in current settings and cannot use this generative
-worker/accounting path unchanged. No Laya installation, automatic fallback
-or Jev qualification is implied.
+`provider` can also be `jev` or `laya`. Both answer typed questions over
+`POST /v1/systemone`, have no output limit and work in Local chats only.
+
+| | Jev | Laya |
+| --- | --- | --- |
+| Where | `https://api.typesafe.ai` | A server the user installs and starts |
+| Settings | `modelId`, a version such as `jev-1.16.0`; `allowHosted` | `laya`: address, checkpoint, 40-character revision, window, thresholds, whether it needs a key |
+| Price | A current estimate under `budgets.rates` with output exactly 0 | Needed only under a USD limit |
+| Held before a call | 65,536 input and 1,024 output tokens | The window once per question and 1,024 output tokens |
+| Refused | Aliases, another version in the reply, input over 32,768 tokens a question | Another checkpoint or revision, input that was or might be shortened |
+
+The reported usage replaces the hold, even when it is higher. Without usage, or
+after a timeout or stop, the hold stays. There is no retry and no switch to
+another provider.
+
+Save a key with `sdk.decisions.setKey("jev", key)`. `sdk.decisions.providers()`,
+or `/decisions providers`, lists all three with the reason when one is not ready.
+With `check` it also asks the Laya server what it has loaded, which gives the
+revision to choose. Moguri never installs, looks for, starts or stops Laya.
+Turn `LAYA_JEV_STRICT` off on the server: it removes the fields Moguri checks.
+
+Neither has been checked on real work, and `qualified` says so. See
+[D149](decisions.md#d149-jev-and-laya-as-decision-providers).
 
 One decision binds the exact actual parent session/turn and solver step,
 pending request ID/revision, arguments, declared alternatives, user

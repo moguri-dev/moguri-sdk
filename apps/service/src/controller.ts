@@ -191,6 +191,7 @@ import { compoundPool } from "./compound-policy.ts";
 import { Winddowns } from "./winddown.ts";
 import { winddownCapability } from "./winddown-policy.ts";
 import { Decisions } from "./decisions.ts";
+import { TypedDecisions } from "./typed-decisions.ts";
 import { assertProjectFolder, boundSessions } from "./managed-workspaces.ts";
 import type { DecisionSource } from "../../../packages/protocol/src/decisions.ts";
 import type { HookBinding } from "../../../packages/protocol/src/extensions.ts";
@@ -630,7 +631,7 @@ export class ControlPlane extends EventEmitter {
       },
       winddownQuery: (query) => this.winddowns.query(query),
       winddownCommand: (command, finish) => this.winddowns.execute(command, finish),
-      decisionQuery: (query) => this.decisions.query(query),
+      decisionQuery: (query) => query.type === "decisions.providers" ? this.decisions.providers(query.check) : this.decisions.query(query),
       decisionCommand: (command, finish) => this.decisions.execute(command, finish),
       roleContract: (query) => this.ownedRoles.contract(query),
       modelEvidence: (id) => this.provider.evidence(id, AbortSignal.timeout(10_000)),
@@ -910,6 +911,7 @@ export class ControlPlane extends EventEmitter {
       globalLimit: () => this.profileHooks?.globalBudget().limit ?? null,
       projectRevision: (session) => session.projectId ? this.platform.sessions.projects.configuration(session.projectId).revision : 0,
       artifact: (session, text) => this.platform.artifacts.decision(session, text),
+      typed: new TypedDecisions(platformOptions.decisions?.vault ?? new McpKeychain(`dev.moguri.profile.${this.profileId}.decisions`), platformOptions.decisions?.fetch),
       transport: (session) => this.ownedModelTransport(session),
       ownedWorker: (session, id, source, handler) => this.ownedModelConnection(session, id, source, handler),
       prepareModel: (session, modelId, signal) => {

@@ -4,7 +4,7 @@ import { MoguriError } from "./core.ts";
 import { successfulRoleEntry } from "./role-sequences.ts";
 import type { BudgetEntry } from "./budgets.ts";
 import { OwnedModelTransportSchema } from "./owned-model-transports.ts";
-import { DecisionAdviceSchema, DecisionAnswerSchema, DecisionAnswersSchema, DecisionQuestionSchema, DecisionQuestionsSchema, type DecisionAdvice, type DecisionQuestions } from "@moguri-dev/decision/shared";
+import { LAYA_MAX_WINDOW, LAYA_MIN_WINDOW, DecisionAdviceSchema, DecisionAnswerSchema, DecisionAnswersSchema, DecisionQuestionSchema, DecisionQuestionsSchema, type DecisionAdvice, type DecisionQuestions } from "@moguri-dev/decision/shared";
 export { DecisionAdviceSchema, DecisionAnswerSchema, DecisionAnswersSchema, DecisionQuestionSchema, DecisionQuestionsSchema };
 export type { DecisionAdvice, DecisionQuestions };
 
@@ -12,13 +12,23 @@ const object = <T extends Record<string, TSchema>>(properties: T) => Type.Object
 const name = Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" });
 const probability = Type.Number({ minimum: 0, maximum: 1 });
 const id = Type.String({ minLength: 1, maxLength: 128 });
+/** Decision services that answer typed questions and are not chat models. */
+export type TypedDecisionProviderId = "jev" | "laya";
+export const LayaSettingsSchema = object({
+  baseUrl: Type.String({ minLength: 1, maxLength: 2048 }), checkpoint: Type.Union([Type.Literal("english"), Type.Literal("multilingual"), Type.Literal("typed-decisions")]), revision: Type.String({ pattern: "^(?:[a-f0-9]{40})?$" }),
+  windowTokens: Type.Integer({ minimum: LAYA_MIN_WINDOW, maximum: LAYA_MAX_WINDOW }), auth: Type.Boolean(), minimumConfidence: probability, minimumProbability: probability,
+});
+export type LayaSettings = Static<typeof LayaSettingsSchema>;
+export const defaultLayaSettings = (): LayaSettings => ({ baseUrl: "http://127.0.0.1:8000", checkpoint: "multilingual", revision: "", windowTokens: 1024, auth: false, minimumConfidence: 0.95, minimumProbability: 0.95 });
 export const DecisionSettingsSchema = object({
-  enabled: Type.Boolean(), provider: Type.Union([Type.Literal("bounded-model"), Type.Literal("jev")]), modelId: Type.Union([id, Type.Null()]),
+  enabled: Type.Boolean(), provider: Type.Union([Type.Literal("bounded-model"), Type.Literal("jev"), Type.Literal("laya")]), modelId: Type.Union([id, Type.Null()]),
   allowHosted: Type.Boolean(), outputTokens: Type.Integer({ minimum: 32, maximum: 4096 }), timeoutMs: Type.Integer({ minimum: 1000, maximum: 60000 }),
   maxCallsPerTurn: Type.Integer({ minimum: 1, maximum: 16 }), minimumConfidence: probability, minimumProbability: probability,
   reviewDelegatedTools: Type.Boolean(),
   technicalQuestions: Type.Array(object({ id, kind: Type.Literal("technical-choice"), question: Type.String({ minLength: 1, maxLength: 16384 }),
     choices: Type.Array(Type.String({ minLength: 1, maxLength: 240 }), { minItems: 2, maxItems: 8, uniqueItems: true }) }), { maxItems: 32 }),
+  /** Kept apart from the model ID and thresholds above, so switching providers loses neither. */
+  laya: Type.Optional(LayaSettingsSchema),
   steering: Type.Boolean(), steeringChoices: Type.Array(object({ id: name, text: Type.String({ minLength: 1, maxLength: 1024 }) }), { maxItems: 6 }),
 });
 export type DecisionSettings = Static<typeof DecisionSettingsSchema>;
@@ -125,12 +135,25 @@ export function validateDecisionLedger(records: DecisionRecord[], entries: Budge
 export const DecisionQuerySchema = Type.Union([
   object({ type: Type.Literal("decisions.status"), sessionId: id }),
   object({ type: Type.Literal("decisions.read"), decisionId: id }),
+  object({ type: Type.Literal("decisions.providers"), check: Type.Boolean() }),
 ]);
 export type DecisionQuery = Static<typeof DecisionQuerySchema>;
 export const isDecisionQuery = (value: unknown): value is DecisionQuery => Value.Check(DecisionQuerySchema, value);
-export const DecisionCommandSchema = object({ type: Type.Literal("decisions.stop"), decisionId: id });
+const typedProvider = Type.Union([Type.Literal("jev"), Type.Literal("laya")]);
+export const DecisionCommandSchema = Type.Union([
+  object({ type: Type.Literal("decisions.stop"), decisionId: id }),
+  object({ type: Type.Literal("decisions.key.set"), provider: typedProvider, key: Type.String({ minLength: 1, maxLength: 4096, pattern: "^[\\x21-\\x7e]+$" }) }),
+  object({ type: Type.Literal("decisions.key.clear"), provider: typedProvider }),
+]);
 export type DecisionCommand = Static<typeof DecisionCommandSchema>;
 export const isDecisionCommand = (value: unknown): value is DecisionCommand => Value.Check(DecisionCommandSchema, value);
+/** `qualified` stays false until recorded live runs show a provider's answers can be trusted for this work. */
+export interface DecisionProviderStatus {
+  provider: DecisionSettings["provider"]; name: string; selected: boolean; ready: boolean; reason: string; qualified: boolean; keySaved: boolean | null;
+  /** Laya only, after a check: each loaded checkpoint and its revision. */
+  loaded?: Record<string, string | null>;
+}
 export type DecisionResponse =
+  | { type: "decisions.providers"; providers: DecisionProviderStatus[] }
   | { type: "decisions.status"; ready: boolean; provider: DecisionSettings["provider"]; modelId: string | null; reason: string; outputBound: number | null }
   | { type: "decisions.read"; decision: DecisionRecord; input: DecisionDocument; result: string | null; advice: DecisionAdvice | null };

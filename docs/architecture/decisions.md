@@ -699,8 +699,8 @@ independent reports and real controller-loss recovery remain required.
 SDK, CLI, actual TUI and hidden desktop now share explicit configuration,
 service readiness, immutable evidence and real human override. Automated
 answers retain original copied evidence independently of both report and
-source retention. Jev stays unqualified because its current wire cannot enforce
-the required output bound; it never silently substitutes this alternative.
+source retention. Jev never silently substitutes this alternative; D149 describes
+how it is admitted without an output limit.
 The final generated full/packed/native sweep passes without changing factory
 defaults or qualified archives. Remote/native Max and live
 reliability/calibration remain distinct gates.
@@ -724,8 +724,8 @@ silently substituting for it. The user would choose the provider and exact
 checkpoint independently of the generative solver, kupo, Env and autonomy.
 The existing bounded-model alternative also remains separate. This is an
 evaluation, not an implemented adapter, an installation or automatic-decision
-qualification. Current settings accept only `bounded-model` and `jev`;
-Jev's output-bound restriction above is unchanged.
+qualification. D149 has since added both providers; the section below is the
+evaluation it was built from.
 
 **Evidence boundary.** Source review pins Laya to
 `b9fe351ce81e2d974bca2bf219c1e4030c0a05ea`, whose package declares `0.4.16`.
@@ -4945,3 +4945,29 @@ request too, and an external chat works in a folder Moguri may not know.
   this very task. Approvals for one chat do not.
 - **Only an advisor reports back.** Calling the old chat again would start the work
   twice.
+
+## D149. Jev and Laya as decision providers
+
+**Decision, 2026-12-31, requested by the project owner** (issue 95). Protocol 149.
+Replaces the "no output bound" refusal of Jev and implements the Laya evaluation.
+
+- **A hold replaces the missing output limit.** The full input limit plus 1,024
+  output tokens is reserved. The output part is marked `outputEstimated`: usage
+  above it is charged and is not a broken limit. This is safe for money only
+  because Jev's output price must be exactly zero, so any other price is refused.
+- **The price is the user's own dated estimate.** No price means no call.
+- **A missing or late result keeps the whole hold.** Nothing is retried, and a
+  stopped request is recorded as unconfirmed, since the server may still finish it.
+- **The service sends the request itself**, with the messages of the decision
+  worker, so there is one path for budgets, evidence and stopping. There is no
+  model code to isolate. Remote and Sandbox chats are refused, because the call
+  would leave from another computer than the chat's.
+- **Laya has its own settings and thresholds.** Its confidence is another measure
+  than Jev's. Switching keeps both.
+- **Laya shortens long options without reporting it**, so descriptions travel in the
+  instructions and anything that may not fit is refused first (moguri-decision 0.1.2).
+- **The chosen revision is read from Laya's health page after the answer.** That shows
+  what is loaded, not which weights answered. It is the best evidence the server gives.
+- **Keys live in the profile's secret storage.** A Laya key belongs to one address.
+- **Both stay "not checked on real work"** until recorded live runs exist. Advice still
+  only applies inside what the user already allowed.

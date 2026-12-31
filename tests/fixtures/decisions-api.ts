@@ -24,7 +24,7 @@ export async function setupRemoteDecisions(kupo = false) {
     return fixture;
   } catch (error) { await fixture.close(); throw error; }
 }
-export async function setupDecisions(options: { primary?: GeneratedProviderOptions; advice?: GeneratedProviderOptions; delegated?: boolean } = {}) {
+export async function setupDecisions(options: { primary?: Parameters<typeof setupFixture>[0]; advice?: GeneratedProviderOptions; delegated?: boolean } = {}) {
   const f = await setupFixture(options.primary), advice = await fixtureProvider({ modelId: "generated-decision-api", responseMode: "text", exposeModels: true, replyText: generatedAdvice(), ...options.advice });
   const sdk = await new MoguriSdk(f.service.connection).ready();
   try {

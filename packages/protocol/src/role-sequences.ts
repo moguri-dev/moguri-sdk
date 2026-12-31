@@ -96,7 +96,7 @@ export const successfulRoleEntry = (entry: BudgetEntry | undefined): boolean => 
   entry.reportedTokens !== null && Number.isSafeInteger(entry.reportedTokens) && entry.reportedTokens >= 0 &&
   typeof entry.outputTokens === "number" && Number.isSafeInteger(entry.outputTokens) && entry.outputTokens >= 0 &&
   typeof entry.outputLimit === "number" && Number.isSafeInteger(entry.outputLimit) && entry.outputLimit > 0 &&
-  entry.outputTokens <= entry.reportedTokens && entry.outputTokens <= entry.outputLimit && entry.outcome === "stop" && !entry.outputLimitViolation;
+  entry.outputTokens <= entry.reportedTokens && (entry.outputEstimated === true || entry.outputTokens <= entry.outputLimit) && entry.outcome === "stop" && !entry.outputLimitViolation;
 
 export function validateRoleSequenceLedger(records: RoleSequenceRecord[], plans: BudgetPlan[], entries: BudgetEntry[]): void {
   validateRoleLedger(records.map((record) => ({ ...record, active: record.status === "running", complete: record.status === "completed" })), plans, entries, corrupt);
