@@ -95,6 +95,26 @@ export function sessionPullRequestUrls(session: Session, snapshot: PrSources): s
   const primary = sessionPullRequestUrl(session, snapshot);
   return [...new Set([...(primary ? [primary] : []), ...(session.prAssociations ?? []).map((association) => association.scope.url)])];
 }
+/** The command of a tool call that runs one, whichever agent ran it. */
+function shellCommand(input: Record<string, unknown>): string {
+  const raw = input.rawInput && typeof input.rawInput === "object" ? Reflect.get(input.rawInput, "command") : undefined, value = input.command ?? raw;
+  return typeof value === "string" ? value : Array.isArray(value) ? value.join(" ") : "";
+}
+/**
+ * D145. The pull requests this chat itself opened with `gh pr create`, latest last, for a chat that has no repository to link them to.
+ * Only that command's own successful output counts: an address somebody mentioned or listed is not this chat's work.
+ */
+export function createdPullRequests(session: Pick<Session, "messages">): string[] {
+  const calls = new Set(session.messages.flatMap((message) => message.role === "assistant" ? (message.toolCalls ?? []).filter((call) => /\bgh\s+pr\s+create\b/.test(shellCommand(call.arguments))).map((call) => call.id) : []));
+  const urls: string[] = [];
+  for (const message of session.messages) if (message.role === "tool" && calls.has(message.id) && (message.outcome ?? "completed") === "completed") {
+    const url = message.text.match(/https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}\/pull\/[1-9]\d*\b/g)?.at(-1);
+    if (!url) continue;
+    if (urls.includes(url)) urls.splice(urls.indexOf(url), 1);
+    urls.push(url);
+  }
+  return urls;
+}
 /** When Moguri first saw a pull request of this session merged, if it has none left; its merge stays known after it was detached. */
 export function detachedMergeAt(session: Session, snapshot: PrSources): string | null {
   return sessionPullRequestUrls(session, snapshot).length ? null : session.prDetached?.findLast((entry) => entry.mergedAt)?.mergedAt ?? null;

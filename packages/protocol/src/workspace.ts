@@ -62,6 +62,16 @@ export interface PullRequestLink {
   /** GitHub's current URL when the repository was renamed or transferred after this link was recorded. */
   movedTo?: string;
 }
+/** Protocol 149 (D145): one GitHub pull request or issue at a glance, read by its address. It needs no project and links nothing. */
+export interface GithubCard {
+  kind: "pull" | "issue"; url: string; repository: string; number: number;
+  title: string; state: "open" | "closed" | "merged"; author: string | null; updatedAt: string | null;
+  /** The description as plain Markdown source, cut to 2,000 characters. */
+  text: string; labels: string[]; comments: number; readAt: string;
+  draft?: boolean; branch?: string; base?: string; additions?: number; deletions?: number; changedFiles?: number;
+  /** CI on an open pull request's head. Absent when none was read. */
+  checks?: PullRequestChecks;
+}
 export interface PullRequestChecks { total: number; failed: number; running: number; truncated: boolean }
 const count = Type.Integer({ minimum: 0, maximum: 100_000 });
 export const PullRequestChecksSchema = object({ total: count, failed: count, running: count, truncated: Type.Boolean() });
@@ -137,6 +147,7 @@ export type WorkspaceCommand = Static<typeof WorkspaceCommandSchema>;
 export const isWorkspaceCommand = (value: unknown): value is WorkspaceCommand => Value.Check(WorkspaceCommandSchema, value);
 export const WorkspaceQuerySchema = Type.Union([
   object({ type: Type.Literal("github.connection") }),
+  object({ type: Type.Literal("github.card"), url: Type.String({ minLength: 1, maxLength: 2048 }) }),
   object({ type: Type.Literal("linear.connection"), verify: Type.Boolean() }),
   object({ type: Type.Literal("board.get"), projectId: id }),
   object({ type: Type.Literal("cache.inspect"), projectId: id, workspaceId: Type.Optional(id), manager: PackageManagerSchema }),
@@ -170,6 +181,7 @@ export interface CacheReceipt {
 export interface WorkspaceSnapshot { boards: IssueBoard[]; issues: LocalIssue[]; dependencyCaches: CacheReceipt[]; dependencyRegistries: DependencyRegistry[] }
 export type WorkspaceResponse =
   | { type: "github.connection"; connection: GitHubConnection }
+  | { type: "github.card"; card: GithubCard }
   | { type: "linear.connection"; connection: LinearConnection }
   | { type: "board.get"; board: IssueBoard; issues: LocalIssue[] }
   | { type: "cache.inspect"; plan: DependencyPlan }

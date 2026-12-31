@@ -1453,6 +1453,8 @@ export class MoguriSdk extends TransportClient {
   };
   readonly integrations = {
     githubConnection: () => this.query({ type: "github.connection" }),
+    /** Protocol 149 (D145): one GitHub pull request or issue at a glance, by its address and without a project. */
+    githubCard: async (url: string) => (await this.query({ type: "github.card", url })).card,
     sqlStatus: () => this.query({ type: "integrations.sql.status" }),
   };
   readonly prompt = {

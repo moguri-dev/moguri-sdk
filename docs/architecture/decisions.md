@@ -4886,3 +4886,21 @@ when nobody is looking.
   account it runs on.
 - **No promise it can't keep.** A limit with no reset time, or one that needs
   more credit, still waits for the user.
+
+## D145. One look at a pull request or issue, by address
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149.
+
+The PR view needs a project with a Git repository. A free chat can open a pull
+request too, and an external chat works in a folder Moguri may not know.
+
+- **`github.card` takes an address and nothing else.** State, title, CI, size and
+  a cut description. It links nothing and writes nothing.
+- **This computer's GitHub account reads it**, unless a hard policy excludes that
+  account; then the read is public.
+- **Not for a phone.** A paired phone stays inside its session's repository. This
+  read would reach everything the account can see.
+- **`createdPullRequests` finds a chat's own PRs.** It trusts only the successful
+  output of `gh pr create`, never an address somebody mentioned. It is worked out
+  from the transcript, so nothing new is stored.
+- **30 seconds of reuse**, so moving the pointer over a list does not flood GitHub.

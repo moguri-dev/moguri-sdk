@@ -176,6 +176,7 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 148 (D137): `session.workspace_bound` with `default-worktree`, for a chat that moves into the project its prompt links to. */
 /** Protocol 149 (D142): `terminal.foreground`, whether a user console runs a command now. */
 /** Protocol 149 (D144): `session.limit_choice_recorded` and `Session.continueAtReset`, the continue-at-reset choice before a limit is reached. */
+/** Protocol 149 (D145): `github.card`, one pull request or issue at a glance by its address. A phone may not send it: it reads whatever the GitHub account of this computer can. */
 export const PROTOCOL_VERSION = 149;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;

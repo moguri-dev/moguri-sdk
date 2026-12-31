@@ -1208,6 +1208,8 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isAskMoguriQuery(query)) return this.askMoguri.query(query);
     if (isEngagementQuery(query)) return this.engagement.query(query);
     if (isSessionWorkspaceQuery(query)) return this.sessions.query(query);
+    if (query.type === "github.card") return { type: query.type, card: await this.workspace.integrations.card(query.url,
+      this.github.controllerAccountAllowed() ? "gh-cli" : "public", dirname(this.store.path), AbortSignal.timeout(25_000)) };
     if (isWorkspaceQuery(query)) return this.workspace.query(query);
     switch (query.type) {
       case "runtime.status": return { type: query.type, runtime: { directory: dirname(this.store.path), power: this.sessions.power.status() } };
