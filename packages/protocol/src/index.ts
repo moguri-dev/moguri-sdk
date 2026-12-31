@@ -131,6 +131,8 @@ import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersona
 import { hostAccessEventTypes, type HostAccessEventPayloads } from "./host-access.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
 import { HandoffCommandSchema, SessionHandoffSchema, type HandoffEventPayloads, type SessionHandoff } from "./handoff.ts";
+import { OneChatCommandSchema, projectOneChat, type OneChatEventPayloads, type OneChatState } from "./one-chat.ts";
+export * from "./one-chat.ts";
 import { IdeaCommandSchema, projectIdea, type Idea, type IdeaEventPayloads } from "./ideas.ts";
 export * from "./ideas.ts";
 export * from "./handoff.ts";
@@ -183,7 +185,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 149 (D142): `terminal.foreground`, whether a user console runs a command now. */
 /** Protocol 149 (D144): `session.limit_choice_recorded` and `Session.continueAtReset`, the continue-at-reset choice before a limit is reached. */
 /** Protocol 149 (D145): `github.card`, one pull request or issue at a glance by its address. A phone may not send it: it reads whatever the GitHub account of this computer can. */
-export const PROTOCOL_VERSION = 149;
+/** Protocol 150 (D151): the single chat (`one_chat.*`, `route_work`, `settings.experiments`). */
+export const PROTOCOL_VERSION = 150;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -238,6 +241,7 @@ export const CommandSchema = object({
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
     IdeaCommandSchema,
+    OneChatCommandSchema,
     HandoffCommandSchema,
     ReviewCommandSchema,
     RepositoryCreationCommandSchema,
@@ -543,7 +547,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends HandoffEventPayloads, HostAccessEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
+export interface EventPayloads extends OneChatEventPayloads, HandoffEventPayloads, HostAccessEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -801,7 +805,7 @@ export const eventTypes: readonly EventType[] = [
   "session.interruption_recorded", "session.limit_choice_recorded",
   ...harnessAccountEventTypes,
   ...roundupEventTypes,
-  ...personaEventTypes, "idea.recorded", "session.handed_off",
+  ...personaEventTypes, "idea.recorded", "session.handed_off", "one_chat.opened", "one_chat.routed", "one_chat.overlapped",
   ...reviewEventTypes,
   ...repositoryCreationEventTypes,
   ...agentEventTypes,
@@ -954,6 +958,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
   const ideas = new Map<string, Idea>();
+  let oneChat: OneChatState = { sessionId: null, tasks: [], overlaps: [] };
   let harnessAccountState: HarnessAccountsState | undefined;
   const personaRuns = new Map<string, PersonaRun>();
   const reviewNotes = new Map<string, ReviewNote>();
@@ -1138,6 +1143,10 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const idea = event.payload.idea;
       if (idea.profileId !== profileId || event.project_id || event.session_id || event.turn_id) throw new MoguriError("idea_corrupt", "An idea lost its profile owner. State was preserved.", 409);
       ideas.set(idea.id, projectIdea(ideas.get(idea.id), idea));
+    }
+    if (event.event_type === "one_chat.opened" || event.event_type === "one_chat.routed" || event.event_type === "one_chat.overlapped") {
+      if (event.project_id || event.session_id || event.turn_id) throw new MoguriError("one_chat_corrupt", "The single chat's record lost its profile owner. State was preserved.", 409);
+      oneChat = projectOneChat(oneChat, event);
     }
     if (event.event_type === "persona.recorded") {
       const persona = event.payload.persona;
@@ -3006,6 +3015,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     personas: [...personas.values()].filter((persona) => persona.status !== "deleted"),
     // A removed project leaves its ideas without one; a deleted chat leaves a started idea started, with no chat to open.
     ideas: [...ideas.values()].filter((idea) => idea.status !== "deleted").map((idea) => idea.projectId && !projects.has(idea.projectId) ? { ...idea, projectId: null } : idea),
+    oneChat: { sessionId: oneChat.sessionId && sessions.has(oneChat.sessionId) ? oneChat.sessionId : null, tasks: oneChat.tasks.filter((task) => sessions.has(task.sessionId)),
+      overlaps: oneChat.overlaps.filter((overlap) => sessions.has(overlap.earlierSessionId) && sessions.has(overlap.laterSessionId)) },
     ...(harnessAccountState ? { harnessAccountState } : {}),
     // Runs stay visible after their persona is deleted: their kept chats remain attributed to the actual persona run.
     personaRuns: recentPersonaRuns([...personaRuns.values()]),

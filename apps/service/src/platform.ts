@@ -1,3 +1,6 @@
+import { projectRemotes } from "./linked-project.ts";
+import type { ProjectIntegrations } from "./project-integrations.ts";
+import type { WorkspaceResponse } from "../../../packages/protocol/src/workspace.ts";
 import type { TriggerReader } from "./automation-triggers.ts";
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -38,6 +41,7 @@ import { cleanupSpeechSpool, withSpeechSpool } from "./voice-spool.ts";
 import { EventStore, type ForgetRequest } from "./store.ts";
 import { TelemetryExport } from "./telemetry-export.ts";
 import { isOtlpQuery } from "../../../packages/protocol/src/telemetry-export.ts";
+import { isOneChatFeed, routerPrompt } from "./one-chat.ts";
 import { authorizeTool, validateSettings } from "./permissions.ts";
 import { WorkspaceRuntime, type WorkspaceOptions } from "./workspace.ts";
 import { SessionWorkspace, type SessionWorkspaceHost, type SessionWorkspaceOptions, type WorkspaceFinish } from "./session-workspace.ts";
@@ -100,7 +104,7 @@ import { GitTools } from "./git-tools.ts";
 import { LinearWorkflows, type LinearWorkflowOptions } from "./linear-workflows.ts";
 import { isGithubCommand, isGithubQuery } from "../../../packages/protocol/src/github-workflows.ts";
 import { isMyWorkCommand, isMyWorkQuery } from "../../../packages/protocol/src/my-work.ts";
-import { isRoundupCommand, isRoundupQuery } from "../../../packages/protocol/src/dependency-roundups.ts";
+import { ROUNDUP_DEFAULT_BOTS, isRoundupCommand, isRoundupQuery } from "../../../packages/protocol/src/dependency-roundups.ts";
 import { isReviewPullRequestQuery, isReviewQuery, type ReviewQuery, type ReviewResponse } from "../../../packages/protocol/src/review.ts";
 import { MyWorkRuntime } from "./my-work.ts";
 import { isKanbanCommand, isKanbanQuery, type KanbanCommand, type KanbanQuery, type KanbanResponse } from "../../../packages/protocol/src/kanban.ts";
@@ -1001,6 +1005,26 @@ ${session?.kind === "metachat" ? "This is an explicit Moguri settings chat. Use 
 </moguri-execution-contract>${toolPreferenceGuidance(snapshot.settings.values.toolPreferences)}
 ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${skillMetadata}\n</enabled-skill-catalog>` : ""}${knowledge ? `\n<approved-project-knowledge>\n${knowledge}\n</approved-project-knowledge>` : ""}`;
   }
+  private readonly feeds = new Map<string, { at: number; read: ReturnType<ProjectIntegrations["feed"]> }>();
+  /** D151. Reads repeat at most once a minute per project, with the account that project allows. */
+  private async githubFeed(projectIds: string[]): Promise<Extract<WorkspaceResponse, { type: "github.feed" }>> {
+    const bots = this.snapshot().dependencyRoundup?.bots ?? ROUNDUP_DEFAULT_BOTS, now = Date.now();
+    const read = projectIds.map((id) => {
+      const project = this.snapshot().projects.find((value) => value.id === id);
+      if (!project) throw new MoguriError("project_missing", "Choose projects of this profile.", 404);
+      const known = this.feeds.get(id); if (known && now - known.at < 60_000) return known.read;
+      const repository = /^github\.com\/([^/]+\/[^/]+)$/.exec((projectRemotes(project.path).find((remote) => remote.name === "origin") ?? projectRemotes(project.path)[0])?.identity ?? "")?.[1];
+      if (!repository) return { items: [], problems: [] };
+      const access = this.github.controllerAccountAllowed() ? this.sessions.projects.values(id).repo.githubAccess : "public";
+      const reading = this.workspace.integrations.feed(id, repository, bots, access, project.path, AbortSignal.timeout(25_000));
+      this.feeds.set(id, { at: now, read: reading });
+      const forget = () => { if (this.feeds.get(id)?.read === reading) this.feeds.delete(id); };
+      reading.then((value) => { if (value.problems.length) forget(); }, forget);
+      return reading;
+    });
+    const results = await Promise.all(read);
+    return { type: "github.feed", items: results.flatMap((value) => value.items), problems: results.flatMap((value) => value.problems), readAt: new Date().toISOString() };
+  }
   private memoryEnabled(): void {
     if (!this.snapshot().settings.values.memory.enabled) throw new MoguriError("memory_disabled", "Enable repository memory explicitly before indexing or searching.", 409);
   }
@@ -1222,6 +1246,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isSessionWorkspaceQuery(query)) return this.sessions.query(query);
     if (query.type === "github.card") return { type: query.type, card: await this.workspace.integrations.card(query.url,
       this.github.controllerAccountAllowed() ? "gh-cli" : "public", dirname(this.store.path), AbortSignal.timeout(25_000)) };
+    if (query.type === "github.feed") return this.githubFeed(query.projectIds);
     if (isWorkspaceQuery(query)) return this.workspace.query(query);
     switch (query.type) {
       case "runtime.status": return { type: query.type, runtime: { directory: dirname(this.store.path), power: this.sessions.power.status() } };
@@ -1385,6 +1410,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     return { text: text.slice(offset, offset + limit), nextOffset: offset + limit < text.length ? offset + limit : null };
   }
   async effectivePrompt(session: Session, base = this.prompt(session), repositoryContext?: string, signal: AbortSignal = AbortSignal.timeout(15_000)): Promise<string> {
+    if (isOneChatFeed(this.snapshot(), session.id)) return routerPrompt(this.snapshot());
     const settings = this.snapshot().settings.values;
     const instructions = repositoryContext ?? await this.host.repositoryContext(session);
     const memory = session.projectId && settings.memory.enabled && settings.memory.useInContext ?

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ProjectIntegrations } from "../apps/service/src/project-integrations.ts";
-import { createdPullRequests, phoneQueryViolation, type PublicMessage } from "../packages/sdk/src/index.ts";
+import { arrangeGithubFeed, createdPullRequests, phoneQueryViolation, type PublicMessage } from "../packages/sdk/src/index.ts";
 
 const HEAD = "a".repeat(40), PULL = "https://github.com/generated-owner/generated-repo/pull/7", ISSUE = "https://github.com/generated-owner/generated-repo/issues/3";
 const vault = { read: async () => null, write: async () => {}, remove: async () => {} };
@@ -56,4 +56,20 @@ test("the pull requests a chat opened come from its own gh pr create output, lat
 });
 test("a paired phone cannot read cards, which reach everything this computer's GitHub account can", () => {
   assert.match(phoneQueryViolation({ type: "github.card", url: PULL }) ?? "", /cannot read that/);
+});
+
+test("a project's feed tells updates from other pull requests, keeps alerts, and says which list failed", async () => {
+  const base = "https://github.com/generated-owner/generated-repo", row = (number: number, login: string, day: number) => ({ number, html_url: `${base}/pull/${number}`, title: `Generated ${number}`, draft: number === 2, user: { login }, updated_at: `2026-01-0${day}T10:00:00Z` });
+  const answers: Record<string, unknown> = { "repos/generated-owner/generated-repo/pulls": [row(1, "generated-user", 1), row(2, "dependabot[bot]", 3), { ...row(3, "generated-user", 2), html_url: "https://github.com/other/repo/pull/3" }],
+    "repos/generated-owner/generated-repo/dependabot/alerts": [{ number: 4, html_url: `${base}/security/dependabot/4`, updated_at: "2026-01-02T10:00:00Z", security_advisory: { summary: "Generated advisory", severity: "high" }, dependency: { package: { name: "generated-package" } } }] };
+  const integrations = new ProjectIntegrations(vault, { githubCliRead: async (endpoint) => { const answer = answers[endpoint.split("?")[0]!]; if (!answer) throw new Error("Generated refusal."); return answer; } });
+  const read = () => integrations.feed("one", "generated-owner/generated-repo", ["dependabot[bot]"], "gh-cli", "/generated", AbortSignal.timeout(5000));
+  const { items, problems } = await read();
+  assert.deepEqual(problems, []); assert.deepEqual(items.map((item) => [item.kind, item.number]), [["pull", 1], ["dependency", 2], ["vulnerability", 4]], "another repository's address is dropped");
+  assert.deepEqual(arrangeGithubFeed(items, { group: "none" })[0]!.items.map((item) => item.number), [2, 4, 1]);
+  assert.deepEqual(arrangeGithubFeed(items, { group: "none", sort: "severity" })[0]!.items.map((item) => item.number), [4, 2, 1]);
+  assert.deepEqual(arrangeGithubFeed(items, { group: "kind", kinds: ["vulnerability", "pull"] }).map((group) => group.key), ["vulnerability", "pull"]);
+  assert.deepEqual(arrangeGithubFeed(items, { text: "generated-package" }).map((group) => [group.key, group.items.length]), [["one", 1]]);
+  delete answers["repos/generated-owner/generated-repo/dependabot/alerts"];
+  const partial = await read(); assert.equal(partial.items.length, 2); assert.deepEqual(partial.problems, [{ projectId: "one", list: "vulnerabilities", message: "Generated refusal." }]);
 });

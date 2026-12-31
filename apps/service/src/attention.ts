@@ -1,3 +1,4 @@
+import { handedOver, isOneChatFeed } from "../../../packages/protocol/src/one-chat.ts";
 import { randomUUID } from "node:crypto";
 import { terminalAutomationRun, type Attention, type AttentionAutomation, type EventInput, type PullRequestLink, type ReviewRun, type Session, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 import { scriptReviewNeedsApproval } from "../../../packages/protocol/src/script-reviews.ts";
@@ -174,6 +175,8 @@ export function attentionEvents(snapshot: Snapshot, events: StoredEvent[], autom
     if (event.event_type === "turn.finished") {
       if (event.payload.outcome === "completed") {
         if (session.queue.some((item) => !item.held && item.delivery !== "steer")) { clear(); continue; }
+        // D151: handing a message over is not a result. The task it started raises its own entry.
+        if (isOneChatFeed(snapshot, session.id) && handedOver(session, event.turn_id!)) { clear(); continue; }
         const message = session.messages.findLast((message) => message.role === "assistant");
         const question = likelyQuestion(message?.text ?? "");
         kind = question ? "question" : "done"; reason = question ? "question" : "completed"; source = question ? "heuristic" : "state"; messageId = message?.id ?? null;

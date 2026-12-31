@@ -13,7 +13,7 @@ export const HOST_MAX_HOSTS = 20;
 /** Everything a paired client may use, by the first part of the type. A new group stays refused until it is added here. */
 const CLIENT_GROUPS = new Set(["activity", "analytics", "approval", "artifact", "artifacts", "attachment", "attention", "automation", "board", "browser", "budget", "cache", "candidate",
   "capability", "chat", "checkpoint", "checkpoints", "compaction", "compound", "configuration", "containment", "coordination", "dashboard", "decisions", "dependency_roundup", "draft", "external",
-  "git", "github", "harness", "hook", "idea", "integrations", "issue", "issues", "job", "kanban", "knowledge", "linear", "marketplace", "mcp", "memory", "message", "metachat", "model", "models", "moguri",
+  "git", "github", "harness", "hook", "idea", "integrations", "issue", "issues", "job", "kanban", "knowledge", "linear", "marketplace", "mcp", "one_chat", "memory", "message", "metachat", "model", "models", "moguri",
   "my_work", "notification", "permissions", "persona", "plan", "plugin", "policy", "pr_automation", "pricing", "profile", "project", "projects", "prompt", "proposal", "provider", "question", "queue", "remote",
   "repository", "result", "retention", "review", "rewind", "role", "routing", "runtime", "sandbox", "script", "session", "sessions", "settings", "skill", "skills", "slash", "stainless", "subagent",
   "suggestions", "telemetry", "terminal", "tooling", "voice", "watch", "winddown", "workflow", "workspace"]);
