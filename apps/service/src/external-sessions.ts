@@ -12,7 +12,7 @@ import {
   type ExternalWatchReport, type ListedClaudeSession, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
 import { claudeCliEnvironment, claudeProjectSlugs, resolveClaudeExecutable, type ClaudeAgentOptions } from "./claude-agent.ts";
-import { claudeInstallUpdating } from "./claude-update.ts";
+import { claudeInstallUpdating, holdClaudeInstall } from "./claude-update.ts";
 import { foldTranscript, readTranscriptPage } from "./external-chat.ts";
 import {
   claudeSettingsLocation, ensureHookToken, hookBlockDigest, hookPreview, hookUrl, managedHookRefusal, planHookInstall, planHookRemoval, readClaudeSettings, readHookBackup,
@@ -85,6 +85,7 @@ const unreadableTranscript = () => new MoguriError("external_transcript", "This 
 
 export class ExternalSessions {
   private started = false;
+  private releaseInstall = () => {};
   private closed = false;
   private timer: NodeJS.Timeout | null = null;
   private polling: Promise<void> | null = null;
@@ -126,6 +127,8 @@ export class ExternalSessions {
   start(): void {
     if (this.started) return;
     this.started = true;
+    // An update moves Claude Code: the path found before it would keep listing with the old version.
+    this.releaseInstall = holdClaudeInstall({ executable: () => this.enabled() ? this.executable : null, running: () => 0, refresh: () => { this.executable = null; return this.poll(); } });
     for (const event of this.host.events()) this.bound(event);
     this.commit(this.restartEvents());
     void this.sync();
@@ -153,6 +156,7 @@ export class ExternalSessions {
   }
   async close(): Promise<void> {
     this.closed = true;
+    this.releaseInstall();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     await this.stopListening();

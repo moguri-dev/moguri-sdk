@@ -4791,3 +4791,29 @@ was never read.
   approve nothing.
 
 Details and limits: [external sessions](external-sessions.md#waking-and-steering-d138).
+
+## D139. Open Claude Code sessions do not block its update
+
+**Decision, 2026-12-31, requested by the project owner.** Changes the update
+rules of D130. No protocol change: `ClaudeInstallation.update.waiting` is an
+optional addition and `confirmNoSessions` keeps its name.
+
+Every session `claude agents --json` listed blocked an update, sessions outside
+Moguri included. Someone who always has a few open never got one, and chats were
+then refused with a message that blamed the account.
+
+- **Native installer: sessions outside Moguri never matter.** It adds a version
+  beside the others and moves a link. Claude Code's own documentation says such
+  updates install while it runs and apply at the next start.
+- **npm, Homebrew, WinGet: a warning.** They replace files and nothing documents
+  what an open session then does. The user may update anyway; an automatic update
+  waits instead.
+- **Moguri's own chats: wait.** The update runs when they finish.
+- **The account is blamed last.** Only when Claude Code is known to be up to date.
+  One function, `claudeModelRefusal`, words it for the service and every client.
+- **Looking at a file, not running a program.** That is how an update made outside
+  Moguri is noticed, so it costs nothing to do often.
+- **Rejected.** Renaming `confirmNoSessions`: it needs a protocol bump for a word.
+
+Not verified by running: a real update with real sessions open. On the owner's Mac
+the versions from before an update made with sessions open were still in place.

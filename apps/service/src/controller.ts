@@ -462,7 +462,7 @@ export class ControlPlane extends EventEmitter {
     });
     this.claudeAgent = new ClaudeAgentProvider(() => this.projection.settings.values.claudeAgent, { ...platformOptions.claudeAgent, account: () => this.accounts.environment("claude-agent"),
       accounts: () => (this.projection.harnessAccountState?.accounts ?? []).filter((account) => account.harness === "claude-agent").map((account) => this.accounts.environment("claude-agent", account.id)),
-      running: () => [...this.runs.values()].some((run) => run.agent?.harness === "claude-agent" && !run.done) });
+      running: () => [...this.runs.values()].filter((run) => run.agent?.harness === "claude-agent" && !run.done).length });
     this.codexAgent = new CodexAgentProvider(() => this.projection.settings.values.codexAgent, { ...platformOptions.codexAgent, account: () => this.accounts.environment("codex-agent") });
     this.acpAgents = Object.fromEntries(ACP_HARNESSES.map((harness) => [harness,
       new AcpAgentProvider(harness, () => this.projection.settings.values[ACP_AGENT_SPECS[harness].settingsKey], platformOptions.acpAgents?.[harness])])) as Record<AcpHarness, AcpAgentProvider>;

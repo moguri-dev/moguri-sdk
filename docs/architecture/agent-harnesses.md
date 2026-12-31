@@ -119,19 +119,39 @@ The install type comes from where the resolved executable lies:
 | apt, dnf, apk | nothing: needs administrator rights, the command is shown | `autoUpdatesChannel` |
 | Anything else (pnpm, a custom launcher) | nothing, with the reason | |
 
+The native installer is recognised in both of its layouts: a version file in
+`versions/`, and from 2.1.358 a link there into `versions/bundles/`. All its
+versions count as one install.
+
 `harness.update` starts it and returns; the snapshot then shows progress and the
-result. It is refused while a Claude Agent turn runs in any open profile or
-`claude agents --json` lists a running session, for any account. When Claude Code
-cannot list its sessions, the user has to confirm that none runs
-(`confirmNoSessions`). No Claude Agent turn starts during an update. Success is
+result. What else runs matters like this (D139):
+
+| Running | Native installer | npm, Homebrew, WinGet |
+| --- | --- | --- |
+| A Claude Agent chat of Moguri, in any open profile | waits, then updates (`update.waiting`) | the same |
+| Claude Code sessions outside Moguri | never matter, and are not even listed | the user is warned (`claude_update_sessions`) and may update anyway |
+| Claude Code cannot list its sessions | never matters | the same warning (`claude_update_unlisted`) |
+
+"Anyway" is `confirmNoSessions: true`. The native installer adds a version beside
+the others and moves a link, so an open session keeps the version it started
+with. The others replace files, and an open session may miss them until it is
+started again. No Claude Agent turn starts during an update. Success is
 judged by the version Claude Code reports afterwards, not by the updater's exit
 code alone. A failure keeps the end of the updater's output. The version and
-models are then read again in every profile on that install. An updater still
+models are then read again in every profile on that install, and the sessions
+outside Moguri are listed again. An updater still
 running when Moguri quits is left to finish.
 
 `settings.claudeAgent.autoUpdate` is off by default. When on, an outdated Claude
-Code is updated after a check (every refresh and every 6 hours), with the same
-refusals. A release that failed is not tried again until Moguri restarts.
+Code is updated after a check (every refresh and every 6 hours). It waits for
+Moguri's own chats, and never takes the "anyway" by itself: with sessions open on
+an install whose files are replaced it logs how many and tries again after 10
+minutes. A release that failed is not tried again until Moguri restarts.
+
+An update made outside Moguri is noticed within 30 seconds, by looking at the
+program file only, and at once when a pinned model is refused. A saved path to one
+version stays on it after every update; `claudeFixedVersion(path)` finds that and
+names the launcher to use instead.
 
 ## Turn lifecycle
 

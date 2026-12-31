@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
 import {
-  CLAUDE_AGENT_PROVIDER_ID, claudeAgentModels, claudeAgentPinnedModel, defaultClaudeAgentSettings, parseClaudeModels, isRecord, MoguriError, MOGURI_HARNESS_VARIABLE, ULTRACODE_CLAUDE_CODE_VERSION,
+  CLAUDE_AGENT_PROVIDER_ID, claudeAgentModels, claudeAgentPinnedModel, claudeFixedVersion, claudeModelRefusal, defaultClaudeAgentSettings, parseClaudeModels, isRecord, MoguriError, MOGURI_HARNESS_VARIABLE, ULTRACODE_CLAUDE_CODE_VERSION,
   type AgentAuthMethod, type ClaudeAgentSettings, type ClaudeInstallation, type ClaudeReportedModel, type ClaudeUpdateResult, type Controls, type ModelOffering, type ModelProvider, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
 import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
@@ -12,7 +12,7 @@ import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
 import { findWindowsProgram, hostProgram } from "./windows-programs.ts";
 import { environmentValue, hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 import { relative } from "../../../packages/client/src/host-paths.ts";
-import { claimClaudeInstall, claudeInstallBusy, claudeInstallUpdating, claudeReleaseChannel, claudeUpdatePlan, holdClaudeInstall, latestClaudeVersion, olderVersion, refreshClaudeInstall, runClaudeUpdater, runningClaudeSessions, type ClaudeUpdatePlan } from "./claude-update.ts";
+import { claimClaudeInstall, claudeInstallBusy, claudeInstallMark, claudeInstallUpdating, claudeReleaseChannel, claudeUpdatePlan, holdClaudeInstall, latestClaudeVersion, olderVersion, refreshClaudeInstall, runClaudeUpdater, runningClaudeSessions, type ClaudeUpdatePlan } from "./claude-update.ts";
 
 export interface ClaudeAgentOptions {
   /** Absolute executable used instead of discovery. Generated fixtures use this; product users set it in Settings. */
@@ -26,11 +26,14 @@ export interface ClaudeAgentOptions {
   account?: () => Record<string, string>;
   /** D130: the account variables of every account, to look for running sessions before an update. */
   accounts?: () => Record<string, string>[];
-  /** D130: whether a turn runs on Claude Code in this profile. */
-  running?: () => boolean;
+  /** D130: how many turns run on Claude Code in this profile. */
+  running?: () => number;
   /** D130: reads the newest released version. A generated `executable` asks nobody unless a test supplies this. */
   latestVersion?: (channel: "latest" | "stable", signal: AbortSignal) => Promise<string | null>;
   updateTimeoutMs?: number;
+  /** How often Moguri looks for a Claude Code that changed outside it (30 s), and tries a waiting automatic update again (10 min). */
+  watchMs?: number;
+  updateRetryMs?: number;
 }
 export interface ClaudeAgentReadiness { executable: string; version: string; authMethod: AgentAuthMethod;
   /** The subscription Claude Code names in its status, for example "max"; null for an API key or cloud account. */
@@ -172,7 +175,7 @@ export function supportedClaudeVersion(version: string, floor: readonly number[]
 export function claudeStartUltracode(controls: Pick<Controls, "ultracode">, version: string): { ultracode?: true } {
   if (!controls.ultracode) return {};
   if (!supportedClaudeVersion(version, ULTRACODE_CLAUDE_CODE_VERSION)) {
-    throw new MoguriError("claude_agent_ultracode", `Ultracode needs Claude Code ${ULTRACODE_CLAUDE_CODE_VERSION.join(".")} or later, and this is ${version}. Update Claude Code with its own installer and refresh Claude Agent, or turn Ultracode off with /ultracode off. Nothing was started.`, 409);
+    throw new MoguriError("claude_agent_ultracode", `Ultracode needs Claude Code ${ULTRACODE_CLAUDE_CODE_VERSION.join(".")} or later, and this is ${version}. Update Claude Code in Settings, Models, Providers, or turn Ultracode off with /ultracode off. Nothing was started.`, 409);
   }
   return { ultracode: true };
 }
@@ -210,10 +213,16 @@ export class ClaudeAgentProvider {
   /** The release an automatic update already failed to install; it is not tried again for the same one. */
   private failedAutomatic: string | null = null;
   private recheck?: ReturnType<typeof setInterval>;
+  private watch?: ReturnType<typeof setInterval>;
+  /** The program the last check read, so a change made outside Moguri is noticed. */
+  private mark: string | null = null;
+  private noticing = false;
+  private waiting: { reason: string; automatic: boolean; confirmNoSessions: boolean } | null = null;
+  private retry?: ReturnType<typeof setTimeout>;
   private readonly release: () => void;
   constructor(private readonly settings: () => ClaudeAgentSettings | undefined, private readonly options: ClaudeAgentOptions = {}) {
     this.signature = this.configurationSignature();
-    this.release = holdClaudeInstall({ executable: () => this.install?.executable ?? null, running: () => this.options.running?.() ?? false, refresh: () => this.refresh() });
+    this.release = holdClaudeInstall({ executable: () => this.install?.executable ?? null, running: () => this.options.running?.() ?? 0, refresh: () => this.refresh() });
   }
   get current(): ClaudeAgentSettings { return this.settings() ?? defaultClaudeAgentSettings(); }
   get enabled(): boolean { return this.current.enabled; }
@@ -234,7 +243,8 @@ export class ClaudeAgentProvider {
     const { version, executable, plan } = this.install, { method, command, run, channel } = plan;
     const reason = plan.reason ?? (this.updatesDisabled ? "Updates are turned off for this Claude Code (DISABLE_UPDATES)." : null);
     return { version, latest: this.latest, channel, outdated: this.latest !== null && olderVersion(version, this.latest), models: this.reported ? "reported" : "aliases", modelsDiagnostic: this.modelsDiagnostic,
-      update: { method, command, available: Boolean(run) && reason === null, reason, running: claudeInstallUpdating(executable), last: this.lastUpdate } };
+      update: { method, command, available: Boolean(run) && reason === null, reason, running: claudeInstallUpdating(executable),
+        ...(this.waiting ? { waiting: { reason: this.waiting.reason, automatic: this.waiting.automatic } } : {}), last: this.lastUpdate } };
   }
   private get updatesDisabled(): boolean { return /^(?:1|true|yes|on)$/i.test((this.options.environment ?? process.env).DISABLE_UPDATES ?? ""); }
   offerings(enabled: boolean): ModelOffering[] {
@@ -245,12 +255,12 @@ export class ClaudeAgentProvider {
   requireModel(modelId: string | null): void {
     const pinned = claudeAgentPinnedModel(modelId);
     if (!pinned || this.reported?.some((model) => model.value === pinned || model.resolvedModel === pinned)) return;
-    throw new MoguriError("claude_agent_model", this.reported ?
-      `Claude Code no longer offers ${pinned} for your account. Choose another Claude Agent model for this chat. Nothing was started and no other model was used.` :
-      `Claude Code's model list could not be read, so Moguri cannot confirm that it still offers ${pinned}. Refresh Claude Agent or choose another model. Nothing was started and no other model was used.`, 409);
+    void this.noticeChange();
+    throw new MoguriError("claude_agent_model", claudeModelRefusal(this.installed, pinned), 409);
   }
   synchronize(): void {
     this.scheduleRecheck(true);
+    if (this.waiting?.automatic && this.current.autoUpdate !== true) { this.stopWaiting(); this.onChange(); }
     const signature = this.configurationSignature();
     if (signature === this.signature || this.closed) return;
     this.signature = signature;
@@ -260,8 +270,8 @@ export class ClaudeAgentProvider {
     if (this.closed) return;
     this.abort.abort(); this.abort = new AbortController();
     const owned = this.abort.signal, combined = signal ? AbortSignal.any([signal, owned]) : owned;
-    this.reported = null; this.modelsDiagnostic = null; this.scheduleRecheck();
-    if (!this.enabled) { this.readiness = null; this.install = null; this.latest = null; this.status = "disconnected"; this.diagnostic = null; this.onChange(); return; }
+    this.reported = null; this.modelsDiagnostic = null; this.scheduleRecheck(); this.scheduleWatch();
+    if (!this.enabled) { this.stopWaiting(); this.mark = null; this.readiness = null; this.install = null; this.latest = null; this.status = "disconnected"; this.diagnostic = null; this.onChange(); return; }
     this.status = "connecting"; this.diagnostic = "Checking the installed Claude Code version and sign-in status. No session or model call is running."; this.readiness = null; this.onChange();
     const task = this.probe(combined).then((result) => {
       if (owned.aborted || this.closed) return;
@@ -278,6 +288,7 @@ export class ClaudeAgentProvider {
   }
   private async probe(signal: AbortSignal): Promise<{ readiness: ClaudeAgentReadiness | null; status: ModelProvider["status"]; diagnostic: string | null }> {
     const base = this.options.environment ?? process.env, executable = await resolveClaudeExecutable(this.current, this.options, base);
+    this.mark = await claudeInstallMark(executable);
     if (!executable) return { readiness: null, status: "disconnected", diagnostic: this.current.executablePath ?
       "The configured Claude Code executable is missing or not executable. Fix the path in Settings, then refresh." :
       "Claude Code was not found on PATH or its documented install locations. Install it from https://code.claude.com/docs/en/setup or set its absolute path in Settings, then refresh." };
@@ -312,6 +323,44 @@ export class ClaudeAgentProvider {
     this.recheck.unref();
     if (now) this.checkAgain();
   }
+  private scheduleWatch(): void {
+    if (this.enabled === Boolean(this.watch)) return;
+    clearInterval(this.watch); this.watch = undefined;
+    if (!this.enabled) return;
+    this.watch = setInterval(() => void this.noticeChange(), this.options.watchMs ?? 30_000);
+    this.watch.unref();
+  }
+  /** D139. Reads the version and models again when the program is another one than the last check read. Looks at files only. */
+  private async noticeChange(): Promise<void> {
+    if (this.noticing || this.closed || !this.enabled || this.task || this.install && claudeInstallUpdating(this.install.executable)) return;
+    this.noticing = true;
+    try {
+      const mark = await claudeInstallMark(await resolveClaudeExecutable(this.current, this.options, this.options.environment ?? process.env));
+      if (!mark || mark === this.mark || this.closed || this.task) return;
+      const known = this.install?.executable;
+      if (known) await refreshClaudeInstall(known); else await this.refresh();
+    } catch (error) { console.error("Claude Code change check failed:", error instanceof Error ? error.message : "unknown error"); }
+    finally { this.noticing = false; }
+  }
+  private stopWaiting(): void { clearTimeout(this.retry); this.retry = undefined; this.waiting = null; }
+  /** Keeps an update until `ready`, then starts it. An automatic one that cannot start then is tried again at the next check. */
+  private wait(reason: string, options: { automatic?: boolean; confirmNoSessions?: boolean }, everyMs: number, ready: () => boolean): void {
+    if (this.closed) return;
+    if (options.automatic && this.waiting?.reason !== reason) console.log(`Claude Code update waits: ${reason}`);
+    clearTimeout(this.retry);
+    this.waiting = { reason, automatic: options.automatic === true, confirmNoSessions: options.confirmNoSessions === true };
+    const again = () => {
+      if (!ready()) { this.retry = setTimeout(again, everyMs); this.retry.unref(); return; }
+      void this.startUpdate(options).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : "The update was not started.", { version } = this.install ?? {};
+        console.error("Claude Code update after waiting:", error instanceof MoguriError ? error.code : message);
+        if (version && !options.automatic) this.lastUpdate = { outcome: "failed", from: version, to: version, at: new Date().toISOString(), error: message, automatic: false };
+        this.stopWaiting(); if (!this.closed) this.onChange();
+      });
+    };
+    this.retry = setTimeout(again, everyMs); this.retry.unref();
+    this.onChange();
+  }
   private checkAgain(): void { if (this.install && !this.task) void this.checkRelease(this.abort.signal); }
   /** Compares the installed version with the newest release of its channel. Not awaited by a refresh, so being offline delays nothing. */
   private async checkRelease(signal: AbortSignal): Promise<void> {
@@ -328,37 +377,59 @@ export class ClaudeAgentProvider {
     }
   }
   /**
-   * D130. Starts the install's own updater after checking that no Claude session runs, and returns; `installation.update` then reports
-   * progress and the result. The working version stays in use when the update fails.
+   * D130, D139. Starts the install's own updater and returns; `installation.update` then reports progress and the result. It waits for
+   * Moguri's own Claude Agent chats. Sessions outside Moguri matter only when the install's files are replaced: the user is asked, and an
+   * automatic update waits. The working version stays in use when the update fails.
    */
   async startUpdate(options: { automatic?: boolean; confirmNoSessions?: boolean } = {}): Promise<void> {
     if (!this.enabled) throw new MoguriError("claude_agent_disabled", "Claude Agent is off. Enable it in Settings first.", 409);
     await this.task;
     const automatic = options.automatic === true, installed = this.installed;
     if (!this.install?.plan.run || !installed?.update.available) throw new MoguriError("claude_update_unavailable", `${installed?.update.reason ?? "No installed Claude Code was found to update."}${installed?.update.command ? ` Run: ${installed.update.command}` : ""}`, 409);
-    const { executable, version, plan } = this.install, run = plan.run!, release = claimClaudeInstall(executable);
+    const { executable, version, plan } = this.install, run = plan.run!;
+    if (claudeInstallUpdating(executable)) claimClaudeInstall(executable);
+    const chats = () => claudeInstallBusy(executable), waitForChats = () => {
+      const count = chats();
+      if (count) this.wait(`${count} Claude Agent ${count === 1 ? "chat is" : "chats are"} running. The update starts when ${count === 1 ? "it has" : "they have"} finished.`, options, 500, () => chats() === 0);
+      return count > 0;
+    };
+    if (waitForChats()) return;
+    const release = claimClaudeInstall(executable);
     let started = false;
     try {
-      const busy = () => { if (claudeInstallBusy(executable)) throw new MoguriError("claude_update_busy", "A Claude Agent chat is running. Wait for it or stop it, then update. Nothing was changed.", 409); };
-      busy(); this.onChange();
+      this.onChange();
       const base = this.options.environment ?? process.env, environment = claudeAgentEnvironment(base, executable);
-      const accounts = [{}, this.account(), ...this.options.accounts?.() ?? []].filter((entry, index, all) => all.findIndex((other) => JSON.stringify(other) === JSON.stringify(entry)) === index);
-      for (const account of accounts) {
-        const listed = await runClaudeProbe(executable, ["agents", "--json"], { ...environment, ...account }, new AbortController().signal, this.options.probeTimeoutMs, { limit: 8 * 1024 * 1024 }).catch(() => null);
-        const sessions = listed?.code === 0 ? runningClaudeSessions(listed.stdout) : null;
-        if (sessions) throw new MoguriError("claude_update_busy", `${sessions === 1 ? "A Claude Code session is" : `${sessions} Claude Code sessions are`} still running on this computer. Close ${sessions === 1 ? "it" : "them"}, then update. Nothing was changed.`, 409);
-        if (sessions === null && !options.confirmNoSessions) throw new MoguriError("claude_update_unlisted", "Claude Code could not list its running sessions. Close every Claude Code session and confirm that none is running, then update. Nothing was changed.", 409);
+      if (plan.replaces && !options.confirmNoSessions) {
+        const sessions = await this.openSessions(executable, environment);
+        if (sessions !== 0) {
+          const open = sessions === null ? "Claude Code could not list its open sessions." : `${sessions === 1 ? "1 Claude Code session is" : `${sessions} Claude Code sessions are`} open on this computer.`;
+          if (automatic) { this.wait(`${open} This update replaces files they may still need, so Moguri tries again later.`, options, this.options.updateRetryMs ?? 10 * 60_000, () => true); return; }
+          throw new MoguriError(sessions === null ? "claude_update_unlisted" : "claude_update_sessions",
+            `${open} This update replaces the files Claude Code runs from, so an open session may stop working until you start it again. Nothing was changed.`, 409);
+        }
       }
-      busy();
+      if (waitForChats()) return;
       if (this.closed) throw new MoguriError("claude_update_closed", "Moguri is closing. Nothing was changed.", 409);
       const updater = Object.fromEntries(Object.entries(base).filter(([key, value]) => plan.method === "homebrew" && key.startsWith("HOMEBREW_") && value !== undefined)) as Record<string, string>;
-      started = true;
+      started = true; this.stopWaiting();
       void this.finishUpdate(run, { ...environment, ...updater }, { executable, version, automatic, target: this.latest }).finally(async () => {
         release();
         await refreshClaudeInstall(executable);
       });
       this.onChange();
     } finally { if (!started) { release(); if (!this.closed) this.onChange(); } }
+  }
+  /** Open Claude Code sessions of every account on this computer, or null when Claude Code cannot say. */
+  private async openSessions(executable: string, environment: Record<string, string>): Promise<number | null> {
+    const accounts = [{}, this.account(), ...this.options.accounts?.() ?? []].filter((entry, index, all) => all.findIndex((other) => JSON.stringify(other) === JSON.stringify(entry)) === index);
+    let count = 0;
+    for (const account of accounts) {
+      const listed = await runClaudeProbe(executable, ["agents", "--json"], { ...environment, ...account }, new AbortController().signal, this.options.probeTimeoutMs, { limit: 8 * 1024 * 1024 }).catch(() => null);
+      const sessions = listed?.code === 0 ? runningClaudeSessions(listed.stdout) : null;
+      if (sessions === null) return null;
+      count += sessions;
+    }
+    return count;
   }
   private async finishUpdate(run: { program: string; args: string[] }, environment: Record<string, string>, from: { executable: string; version: string; automatic: boolean; target: string | null }): Promise<void> {
     let error: string | null = null, to = from.version;
@@ -372,6 +443,7 @@ export class ClaudeAgentProvider {
       if (result.timedOut) error = `The updater was stopped because it took too long.${said}`;
       else if (result.code !== 0) error = `The updater ended with ${result.code === null ? "a signal" : `code ${result.code}`}.${said}`;
       else if (!installed) error = `The updater finished, but Claude Code no longer reports its version.${said}`;
+      else if (installed === from.version && claudeFixedVersion(this.current.executablePath)) error = `The updater finished, but the saved path always starts Claude Code ${installed}. Use ${claudeFixedVersion(this.current.executablePath)!.launcher} instead, which follows updates.${said}`;
       else if (installed === from.version && from.target && olderVersion(installed, from.target)) error = `The updater finished, but Claude Code is still ${installed}. The package manager may not have ${from.target} yet.${said}`;
     } catch (failure) { error = `The updater could not run: ${failure instanceof Error ? failure.message : "unknown error"}`; }
     if (error) { console.error("Claude Code update failed:", error); if (from.automatic) this.failedAutomatic = from.target; }
@@ -382,7 +454,7 @@ export class ClaudeAgentProvider {
   ready(account: Record<string, string> = this.account()): ClaudeAgentReadiness & { environment: Record<string, string>; settings: ClaudeAgentSettings } {
     if (!this.enabled) throw new MoguriError("claude_agent_disabled", "Claude Agent is off. Enable it in Settings; no other model was substituted.", 409);
     if (!this.readiness || this.status !== "connected" || this.signature !== this.configurationSignature()) {
-      throw new MoguriError("claude_agent_unavailable", this.diagnostic ?? "Refresh Claude Agent before starting a turn. No other model was substituted.", 409);
+      throw new MoguriError("claude_agent_unavailable", this.diagnostic ?? "Press Refresh next to the installed version in Settings, Models, Providers, before starting a turn. No other model was substituted.", 409);
     }
     if (claudeInstallUpdating(this.readiness.executable)) throw new MoguriError("claude_update_running", "Claude Code is being updated. Try again when the update has finished. Nothing was started.", 409);
     return { ...this.readiness, environment: { ...claudeAgentEnvironment(this.options.environment ?? process.env, this.readiness.executable), ...account }, settings: this.current };
@@ -391,7 +463,7 @@ export class ClaudeAgentProvider {
     return claudeOwnOutputDirectories(nativeSessionId, root, { ...(this.options.environment ?? process.env), ...account });
   }
   /** A running updater is left to finish by itself: stopping it could leave Claude Code half replaced. */
-  async close(): Promise<void> { this.closed = true; this.abort.abort(); clearInterval(this.recheck); this.release(); await this.task?.catch(() => {}); }
+  async close(): Promise<void> { this.closed = true; this.abort.abort(); clearInterval(this.recheck); clearInterval(this.watch); this.stopWaiting(); this.release(); await this.task?.catch(() => {}); }
 }
 
 const readOnlyTools = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "TodoRead", "TaskOutput", "BashOutput", "ListMcpResourcesTool", "ReadMcpResourceTool"]);
