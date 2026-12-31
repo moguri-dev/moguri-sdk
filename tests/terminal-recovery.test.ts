@@ -206,7 +206,13 @@ test("ordinary stop finishes when a retained console's broker is gone, and still
     await fixture.terminalVault.write(slot, key!);
     restarted = await startService({ stateDir, provider: fixture.provider, retentionKey: fixture.retentionKey, platform: { terminal: { vault: fixture.terminalVault } } });
     peer = await new MoguriSdk(restarted.connection).ready();
-    assert.equal(peer.getState().snapshot!.terminalOwners[0]?.status, "unconfirmed", "the record stays for the user to inspect");
+    // The helper and its shell are both gone, so the record closes by itself and a new console opens.
+    const ended = () => peer!.getState().snapshot!;
+    await waitFor(() => ended().terminalOwners[0]?.status === "stopped" && ended().terminalOwners[0]?.cleanup === "removed" || null);
+    assert.deepEqual(ended().terminals.map((terminal) => terminal.status), ["closed"]);
+    assert.equal(await fixture.terminalVault.read(slot), null);
+    const next = await peer.terminal.open(fixture.sessionId);
+    assert.equal(ended().terminals.find((terminal) => terminal.id === next.id)?.status, "running");
   } finally { sdk.disconnect(); peer?.disconnect(); await restarted?.close(); await fixture.close(); }
 });
 
