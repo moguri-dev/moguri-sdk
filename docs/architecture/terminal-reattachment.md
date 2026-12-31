@@ -336,8 +336,8 @@ if the user typed it there:
 
 - It reuses the chat's latest running console whose root matches the project
   folder or managed worktree; a project-free chat uses its captured Home console.
-  Only when none is running does it open one through the ordinary
-  `terminal.open` path, then waits for the owner to report it running.
+  A console that runs a command is skipped (`terminal.foreground`, D142). Only
+  when none is free does it open one through the ordinary `terminal.open` path, then waits for the owner to report it running.
 - The service applies the usual console checks: exact authenticated owner and
   root, allowed-env policy and input scope. Sandbox chats have no interactive
   console, and multi-repository chats must pick a repository in Terminal first.

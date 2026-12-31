@@ -109,6 +109,48 @@ Node CLI so browser SDK entrypoints don't load a YAML parser.
 - **Once.** After a once automation fires, it stays active with no next time.
   Turning it on again needs a future time.
 
+## Event triggers (protocol 149)
+
+A schedule of `kind: event` starts a run when something happens (D147).
+
+| Source | Events | How |
+| --- | --- | --- |
+| `github` | `pr_opened`, `pr_updated`, `check_failed`, `review_requested`, `review_comment`, `issue_assigned`, `issue_labeled` | Read every 5 minutes with this computer's GitHub account. Filters: `branch`, `label`, `author`, `login`. |
+| `linear` | `issue_assigned` | Read every 5 minutes with the profile's Linear key. Filter: `team`. |
+| `webhook` | any call | `POST http://127.0.0.1:PORT/hooks/AUTOMATION_ID` with `Authorization: Bearer SECRET` and a JSON body up to 64 KB. |
+
+```yaml
+name: Fix CI on main
+schedule:
+  kind: event
+  source: { type: github, repository: owner/repository, events: [check_failed], branch: main }
+  maxPerHour: 6
+  timeZone: Europe/Rome
+steps:
+  - prompt: Find out why the checks of {{url}} fail and fix the cause.
+```
+
+- **Turning it on starts nothing.** The first read only remembers what is there.
+  Turning it on again after a pause does the same.
+- **Once per event.** The event is remembered in the commit that keeps it, so a
+  repeated delivery or a restart starts no second run. What happened while Moguri
+  was closed starts at the next read.
+- **A failed check is one event per commit**, once all its checks ended. Only the
+  20 most recently updated matching pull requests are checked, and the 50 most
+  recently updated entries of each list are read.
+- **One run at a time**, and at most `maxPerHour` (1 to 30) in 60 minutes. Up to
+  20 events wait. A newer commit replaces an older one of the same pull request.
+- **A failed read** shows on the automation and is retried after 5 minutes, then
+  less often, up to once an hour.
+- **Webhooks** answer only programs on this computer: exact `Host`, no browser
+  origin, and the automation's own secret. Moguri stores the secret's SHA-256.
+  `X-Moguri-Event-Id` marks a repeat. A paused webhook closes its port. A port
+  that is taken is reported and no other is tried.
+- **Outside text is data.** `{{event}}`, `{{url}}`, `{{repository}}`, `{{number}}`
+  and `{{sha}}` fill the saved prompt. Titles, bodies, branches and authors only
+  appear in the JSON after it, cannot tag a custom agent, and never reach a script.
+- **No extra permission.** A run has the automation's own captured controls.
+
 ## Runs
 
 Each run (`automation.run_recorded`) captures the definition revision, its

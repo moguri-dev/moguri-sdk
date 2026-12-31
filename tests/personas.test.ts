@@ -57,7 +57,7 @@ test("persona runs bind the exact child task and turn, settle from actual outcom
   assert.throws(() => projectPersonaRun(started, { ...started, revision: 2, status: "completed", childSessionId: "generated-other" }), /persona/i);
   assert.throws(() => projectPersonaRun(undefined, run({ trigger: "automation" })), /persona/i, "automation trigger keeps automation provenance");
   let snapshot = { profileId: "default", personas: [persona()], personaRuns: [] as PersonaRun[], sessions: [{ id: "generated-parent", kind: "agent", projectId: "generated-project" }], modelFailures: [],
-    automationRuns: [{ id: "generated-automation-run", steps: [{ kind: "prompt", text: "Generated saved step." }] }] } as unknown as Snapshot;
+    automationRuns: [{ id: "generated-automation-run", steps: [{ kind: "prompt", text: "@docs and @unknown please" }] }] } as unknown as Snapshot;
   const runtime = new PersonaRuntime({ snapshot: () => snapshot, commit: () => {}, finish: () => { throw new Error("unused"); }, now: () => Date.parse(at),
     sourceText: () => null, validate: () => {}, controls: (parent) => parent.controls, spawn: () => ({}), notice: () => [], stop: () => {}, closing: () => false });
   const event = (event_type: string, payload: unknown, extra: Record<string, unknown> = {}) =>

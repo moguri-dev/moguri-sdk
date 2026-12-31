@@ -409,8 +409,13 @@ and inspect its original receipt rather than sending a replacement.
 | `sessions.continueInterrupted(sessionId)` | Release the recorded waiting prompts and, when a turn was running, queue the continue workflow ahead of them. Rechecks policy, Env and model. |
 | `sessions.continueAllInterrupted()` | Continue each interrupted chat; returns `{ sessionId, error }` per chat so one failure doesn't stop the rest. |
 | `sessions.dismissInterruption(sessionId)` | Forget the record without continuing; held prompts stay held. |
-| `sessions.setContinueAtReset(sessionId, on)` | Protocol 141. The chat's own choice to continue when its usage limit resets (`session.limit.continue_at_reset`). It overrides `interactions.continueAfterLimit` both ways. Refused without a limit interruption (`limit_missing`), or when turning it on for a limit with no `resumeAt` (`limit_not_resumable`, with the reason). |
+| `sessions.setContinueAtReset(sessionId, on)` | Protocol 141. The chat's own choice to continue when its usage limit resets (`session.limit.continue_at_reset`). It overrides `interactions.continueAfterLimit` both ways. Before a limit (protocol 149) it is kept as `Session.continueAtReset` and copied to the next one. Refused when turning it on for a limit with no `resumeAt` (`limit_not_resumable`, with the reason). |
 | `sessions.continueAllAtReset()` | Protocol 141. Turns the choice on for every limited chat that has a `resumeAt`. Returns `{ changed: string[], skipped: { sessionId, reason }[] }`; a chat already on is in neither list. |
+| `limitApproaching(snapshot, session, now, threshold)`, `describeLimitApproach(approach, automatic)` | Protocol 149. The plan limit this chat is close to (`label`, `used`, `resetsAt`, `window`) or null, and one sentence about it. Pure. |
+| `savedModelProblem(providerState, modelId)` | Protocol 149. Why a saved model cannot run (`reason`, `message`), which setting fixes it (`setting`) and for which provider, or null. Pure. |
+| `integrations.githubCard(url)`, `createdPullRequests(session)` | Protocol 149. One pull request or issue at a glance by address, without a project; and the pull requests a chat opened with `gh pr create`, latest last. |
+| `ideas.list()`, `get`, `create(text, projectId?)`, `update`, `start(id, { sessionId? })`, `reopen`, `delete` | Protocol 149. Notes for later that no model reads until `start` sends one to a chat ([ideas](architecture/ideas.md)). |
+| `handoff.note(id, { kind?, note? })`, `start(id, target, { note?, full? })`, `advise(...)`, `useAdvice(adviceId)` | Protocol 149. Let another agent, model or custom agent continue a chat's task, or give a read-only second opinion. See [handoff](architecture/handoff.md). |
 
 `settings.interactions.continueInterrupted` (`ask` or `always`) controls
 whether the service continues interrupted chats automatically after a restart.
@@ -533,6 +538,7 @@ and `/interrupted switch ID account|model VALUE`. With several accounts,
 | `automations.enable(id)` / `pause(id)` | Turn scheduling on from now, or stop future occurrences (an active run continues). |
 | `automations.runNow(id)` | Start one run now in a new chat (a project-free chat with the captured Home binding when Local and `projectId` is null); refused while a run is active. |
 | `automations.stopRun(runId)` / `delete(id, { stopRunning? })` | Stop a run's chat so later steps never run; delete refuses an active run unless `stopRunning`. |
+| `automations.triggers(projectId?)`, `webhookSecret()`, `webhookUrl(id)` | Protocol 149: automations that start from events, a new webhook secret with the digest to put in the definition, and a webhook's address. See [event triggers](architecture/automations.md#event-triggers-protocol-149). |
 | `attention.list({ type: "automation" })` | Protocol 117 Inbox entries for each run's start and outcome. `Attention.automation` holds `{ automationId, runId, runRevision, name, status }`; `sessionId` is the run's chat or null; `automationAttentionText` renders it. `attention.acknowledge` only marks an entry read. |
 
 `AutomationDefinition` is `{ name, schedule, steps }`; `parseAutomationWorkflow`
@@ -1973,11 +1979,15 @@ Reconnection/restoration never creates a replacement or replays input.
 
 `terminal.run(sessionId, command, signal?)` is the `!COMMAND` composer shortcut:
 it types one line plus Return into the chat's running user console (project
-folder, managed worktree or captured Home), opening one only when none is
-running, and returns `{ terminalId, root, opened }`. It never creates a message,
+folder, managed worktree or captured Home) that no command holds, opening one
+when none is free, and returns `{ terminalId, root, opened }`. It never creates a message,
 steer, queue item or model call. `parseShellCommand(text)` returns the command
 for a draft that starts with `!`, or null. Details:
 [shell lines](architecture/terminal-reattachment.md#shell-lines-from-the-composer).
+
+`terminal.busy(id)` says whether a command runs in a console now, or null when
+that can't be told (Windows, Remote host). `terminal.idle(ids)` returns the first
+of those consoles that is free, or null. Protocol 149, D142.
 
 `sessions.organize(id, changes, expectedRevision?, confirmDetach?)` requires
 the final `true` acknowledgement when removing an existing parent and this
@@ -2304,9 +2314,10 @@ parent using version-2 `DecisionRecord`/`DecisionDocument` and
 `OwnedModelTransport`. Their `env`, exact execution/worker/peer or guest/root
 identity and `owned-role-acknowledged` cleanup cannot become a Local record or
 proof of parent exit. An unchanged readiness read starts no inference.
-The dedicated Jev contract remains unqualified because the current API cannot
-enforce a positive output-token bound. Remote/native Autopilot never executes on the
-Local controller as a fallback.
+`provider` can also be `jev` or `laya`, for Local chats: `decisions.providers(check?)`
+lists each provider with its reason and `decisions.setKey` / `clearKey` manage their
+keys. See [Jev and Laya](architecture/owned-decisions.md#jev-and-laya).
+Remote/native Autopilot never executes on the Local controller as a fallback.
 
 Existing `scheduledPrompts.create` can perform model-free native source
 preparation under the explicitly enabled managed policy before its atomic
@@ -4861,3 +4872,22 @@ change without a digest prints the diff and the command that consents to it.
 [event catalog](architecture/event-catalog.md#external-sessions-protocol-143-d127).
 **Phone:** see the
 [phone gateway](architecture/phone-gateway.md#external-sessions-protocol-143-d127).
+
+## Other computers
+
+`sdk.hosts` works with Moguri on other computers, and `sdk.application.hostAccess`
+lets other computers work with this one ([setup](headless-host.md), D150).
+
+```ts
+const host = await serveMoguri({ pair: true });              // on the host, from "@moguri-dev/sdk/node"
+await sdk.hosts.pair("https://server.example.ts.net:8446", code, { clientName: "Laptop" });
+const attic = await sdk.hosts.connect("server");            // a MoguriSdk for that computer
+const all = await sdk.hosts.open();                         // this computer and every host, each reconnecting on its own
+all.sessions();                                             // one list, what needs you first
+await sdk.handoff.toHost(sessionId, "codex", "server");     // continue a task there, from the pushed branch
+```
+
+`combinedSessions(views)` is the same list as a pure function. `hosts.list(true)`
+asks every host whether it is there and gives the reason when it is not. A command
+that belongs to the host itself fails with `host_scope`, an unreachable host with
+`host_unreachable`. Slash command: `/hosts`.

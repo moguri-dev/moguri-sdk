@@ -115,8 +115,9 @@ import type { PromptClock } from "./local-clock.ts";
 export * from "./local-clock.ts";
 import { WatchCommandSchema, projectSessionWatch, recentWatches, sessionWatchEventTypes, type SessionWatch, type SessionWatchEventPayloads } from "./session-watches.ts";
 export * from "./session-watches.ts";
-import { AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
+import { automationRunPrompt, AutomationCommandSchema, activeAutomationRun, recentAutomationRuns, AutomationItemSchema, automationEventTypes, projectAutomation, projectAutomationRun, type Automation, type AutomationEventPayloads, type AutomationItem, type AutomationRun } from "./automations.ts";
 export * from "./automations.ts";
+export * from "./automation-triggers.ts";
 import { PlanUsageCommandSchema, type PlanSubscription } from "./plan-usage.ts";
 import { HarnessAccountCommandSchema, harnessAccountEventTypes, projectHarnessAccounts, type HarnessAccountEventPayloads, type HarnessAccountsState, type HarnessAccountsView } from "./harness-accounts.ts";
 export * from "./harness-accounts.ts";
@@ -127,7 +128,12 @@ export * from "./git-push.ts";
 import { ROUNDUP_SETTINGS_ID, projectRoundupRun, projectRoundupSettings, recentRoundupRuns, roundupEventTypes, type RoundupEventPayloads, type RoundupRun, type RoundupSettings } from "./dependency-roundups.ts";
 export * from "./dependency-roundups.ts";
 import { PersonaCommandSchema, personaEventTypes, projectPersona, projectPersonaRun, recentPersonaRuns, type Persona, type PersonaEventPayloads, type PersonaRun } from "./personas.ts";
+import { hostAccessEventTypes, type HostAccessEventPayloads } from "./host-access.ts";
 import { phoneGatewayEventTypes, type PhoneGatewayEventPayloads, type PhoneHostVersions } from "./phone-gateway.ts";
+import { HandoffCommandSchema, SessionHandoffSchema, type HandoffEventPayloads, type SessionHandoff } from "./handoff.ts";
+import { IdeaCommandSchema, projectIdea, type Idea, type IdeaEventPayloads } from "./ideas.ts";
+export * from "./ideas.ts";
+export * from "./handoff.ts";
 export * from "./personas.ts";
 import { ReviewCommandSchema, projectReviewNote, projectReviewRun, recentReviewRuns, reviewEventOwner, reviewEventTypes, type ReviewEventPayloads, type ReviewNote, type ReviewRun } from "./review.ts";
 export * from "./review.ts";
@@ -174,7 +180,10 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 147 (D132): the `review-run` Inbox reason and `Attention.review` for a review that finished, failed or was interrupted. */
 /** Protocol 148 (D136): `external.chat`, `external.git`, `external.files` and `external.file`: an external session's transcript as a chat, and read-only looks into its folder, for a phone too. */
 /** Protocol 148 (D137): `session.workspace_bound` with `default-worktree`, for a chat that moves into the project its prompt links to. */
-export const PROTOCOL_VERSION = 148;
+/** Protocol 149 (D142): `terminal.foreground`, whether a user console runs a command now. */
+/** Protocol 149 (D144): `session.limit_choice_recorded` and `Session.continueAtReset`, the continue-at-reset choice before a limit is reached. */
+/** Protocol 149 (D145): `github.card`, one pull request or issue at a glance by its address. A phone may not send it: it reads whatever the GitHub account of this computer can. */
+export const PROTOCOL_VERSION = 149;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -228,6 +237,8 @@ export const CommandSchema = object({
     GroupWorkCommandSchema,
     InterruptedSessionCommandSchema,
     PersonaCommandSchema,
+    IdeaCommandSchema,
+    HandoffCommandSchema,
     ReviewCommandSchema,
     RepositoryCreationCommandSchema,
     object({ type: Type.Literal("draft.save"), ...sessionId, expectedRevision: revision, text, attachments }),
@@ -269,6 +280,7 @@ export type CommandResult = { id?: string; revision?: number; commandClaim?: imp
   notice?: string;
   /** Protocol 127 (D86): a one-time phone pairing code. The code is only in the live reply; a receipt replay carries null. */
   phonePairing?: { code: string | null; expiresAt: string };
+  hostPairing?: { code: string | null; expiresAt: string };
   /** Protocol 135 (D111): what opening a group chat's pull requests did in each repository. */
   groupPrs?: import("./group-work.ts").GroupPrOutcome[] };
 
@@ -383,6 +395,8 @@ export type SessionStatus = "idle" | "queued" | "running" | "waiting_input" | "s
 export interface Session {
   /** Protocol 115: work a quit, restart or crash interrupted, until it is continued, dismissed or replaced by a new turn (D51). */
   interruption?: SessionInterruption;
+  /** Protocol 149 (D144): this chat's choice for usage limits still to come. Absent follows `settings.interactions.continueAfterLimit`. */
+  continueAtReset?: boolean;
   workspaceOrigin?: SessionWorkspaceOrigin;
   toolRecovery?: ToolRecovery;
   id: string;
@@ -472,6 +486,10 @@ export interface Session {
   agentSession?: AgentSessionBinding;
   /** Protocol 143 (D127): this chat took over an external Claude Code session; its first turn resumes a fork of that conversation. */
   adoptedFrom?: { agent: "claude-code"; externalSessionId: string; nativeSessionId: string };
+  /** Protocol 149 (D148): the chat that took this task over. Gone once this chat works again. */
+  handedOff?: SessionHandoff;
+  /** Protocol 149 (D148): the chat whose task this one took over, or that asked for its opinion. */
+  handoffFrom?: { sessionId: string; kind: SessionHandoff["kind"] };
   /** Protocol 131 (D96): the harness's latest reported context filling and compactions for the bound native session. */
   agentContext?: AgentContext;
 }
@@ -525,7 +543,7 @@ export interface Connection {
   storeId?: string;
 }
 
-export interface EventPayloads extends RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
+export interface EventPayloads extends HandoffEventPayloads, HostAccessEventPayloads, RepositoryCreationEventPayloads, KnowledgeEventPayloads, GithubEventPayloads, MyWorkEventPayloads, LinearEventPayloads, WorkspaceEventPayloads, KanbanEventPayloads, PricingEventPayloads, AgentEventPayloads, WorkspaceFolderEventPayloads, PrAutomationEventPayloads, AutomationEventPayloads, SessionWatchEventPayloads, InterruptedSessionEventPayloads, RoundupEventPayloads, PersonaEventPayloads, IdeaEventPayloads, PhoneGatewayEventPayloads, ReviewEventPayloads, ExternalSessionEventPayloads, HarnessAccountEventPayloads {
   "repository.import_recorded": { batch: RepositoryImportBatch };
   "slash.command_recorded": { execution: CommandExecution };
   "slash.live_recorded": { control: LiveSlashControl };
@@ -780,17 +798,17 @@ export const eventTypes: readonly EventType[] = [
   "pricing.catalog_recorded",
   ...automationEventTypes,
   ...sessionWatchEventTypes,
-  "session.interruption_recorded",
+  "session.interruption_recorded", "session.limit_choice_recorded",
   ...harnessAccountEventTypes,
   ...roundupEventTypes,
-  ...personaEventTypes,
+  ...personaEventTypes, "idea.recorded", "session.handed_off",
   ...reviewEventTypes,
   ...repositoryCreationEventTypes,
   ...agentEventTypes,
   ...workspaceFolderEventTypes,
   ...prAutomationEventTypes,
   "session.group_stop_requested", "session.group_stop_recorded",
-  ...phoneGatewayEventTypes,
+  ...phoneGatewayEventTypes, ...hostAccessEventTypes,
   ...externalSessionEventTypes,
 ];
 
@@ -935,6 +953,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   let roundupSettings: RoundupSettings | null = null;
   const roundupRuns = new Map<string, RoundupRun>();
   const personas = new Map<string, Persona>();
+  const ideas = new Map<string, Idea>();
   let harnessAccountState: HarnessAccountsState | undefined;
   const personaRuns = new Map<string, PersonaRun>();
   const reviewNotes = new Map<string, ReviewNote>();
@@ -1089,7 +1108,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
       const run = event.payload.run, owner = automations.get(run.automationId), previous = automationRuns.get(run.id);
       if (run.profileId !== profileId || (event.project_id ?? null) !== run.projectId || event.session_id || event.turn_id || !owner ||
         owner.projectId !== run.projectId || run.automationRevision > owner.revision ||
-        !previous && (owner.status === "deleted" || run.trigger === "schedule" && owner.status !== "active")) {
+        !previous && (owner.status === "deleted" || run.trigger !== "manual" && owner.status !== "active")) {
         throw new MoguriError("automation_corrupt", "An automation run lost its exact original automation, profile or activation. No step was replayed.", 409);
       }
       automationRuns.set(run.id, projectAutomationRun(previous, run));
@@ -1114,6 +1133,11 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     if (event.event_type === "harness.accounts_changed") {
       if (event.project_id || event.session_id || event.turn_id) throw new MoguriError("harness_accounts_corrupt", "A harness account record lost its profile owner. State was preserved.", 409);
       harnessAccountState = projectHarnessAccounts(harnessAccountState, event.payload.state, event.payload.change);
+    }
+    if (event.event_type === "idea.recorded") {
+      const idea = event.payload.idea;
+      if (idea.profileId !== profileId || event.project_id || event.session_id || event.turn_id) throw new MoguriError("idea_corrupt", "An idea lost its profile owner. State was preserved.", 409);
+      ideas.set(idea.id, projectIdea(ideas.get(idea.id), idea));
     }
     if (event.event_type === "persona.recorded") {
       const persona = event.payload.persona;
@@ -2603,6 +2627,18 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         if (interruption) session.interruption = interruption; else delete session.interruption;
         break;
       }
+      case "session.handed_off": {
+        const handoff = event.payload.handoff, target = sessions.get(handoff?.targetSessionId);
+        if (!Value.Check(SessionHandoffSchema, handoff) || !target || target.createdParentSessionId !== session.id || target.handoffFrom || target.turnId || session.kind !== "agent") {
+          throw new MoguriError("handoff_corrupt", "A handoff lost its source or its own new chat. State was preserved.", 409);
+        }
+        target.handoffFrom = { sessionId: session.id, kind: handoff.kind };
+        if (handoff.kind === "handoff") session.handedOff = structuredClone(handoff);
+        break;
+      }
+      case "session.limit_choice_recorded":
+        if (typeof event.payload.automatic !== "boolean") throw new MoguriError("limit_choice_corrupt", "A continue-at-reset choice lost its value. State was preserved.", 409);
+        session.continueAtReset = event.payload.automatic; break;
       case "session.blocked": session.status = "waiting_input"; session.lastError = event.payload.diagnostic; break;
       case "draft.saved": {
         const source = event.payload.source, owner = source ? commandExecutions.get(source.executionId) : undefined;
@@ -2625,7 +2661,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
           const item = event.payload.item, marker = item.automation!, run = automationRuns.get(marker.runId), step = run?.steps[marker.step];
           if (!Value.Check(AutomationItemSchema, marker) || !run || run.status !== "running" || run.sessionId !== session.id || run.automationId !== marker.automationId ||
             run.step !== marker.step || step?.kind !== "prompt" || run.progress[marker.step]?.status !== "queued" || run.progress[marker.step]?.itemId !== item.id ||
-            item.text !== step.text || item.attachments.length || item.delivery !== "queue" || item.command || item.scheduledPromptId || item.origin || item.workflow ||
+            item.text !== automationRunPrompt(run, marker.step) || item.attachments.length || item.delivery !== "queue" || item.command || item.scheduledPromptId || item.origin || item.workflow ||
             session.queue.some((queued) => queued.id === item.id)) {
             throw new MoguriError("automation_corrupt", "A queued automation step lost its exact original run, chat or prompt. No step was replayed.", 409);
           }
@@ -2667,6 +2703,7 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         break;
       }
       case "turn.started":
+        delete session.handedOff;
         delete session.toolRecovery;
         if (event.payload.sideContext) {
           const capture = event.payload.sideContext;
@@ -2967,6 +3004,8 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
     automationRuns: recentAutomationRuns([...automationRuns.values()].filter((run) => automations.get(run.automationId)?.status !== "deleted" || activeAutomationRun(run))),
     dependencyRoundup: roundupSettings, dependencyRoundupRuns: recentRoundupRuns([...roundupRuns.values()]),
     personas: [...personas.values()].filter((persona) => persona.status !== "deleted"),
+    // A removed project leaves its ideas without one; a deleted chat leaves a started idea started, with no chat to open.
+    ideas: [...ideas.values()].filter((idea) => idea.status !== "deleted").map((idea) => idea.projectId && !projects.has(idea.projectId) ? { ...idea, projectId: null } : idea),
     ...(harnessAccountState ? { harnessAccountState } : {}),
     // Runs stay visible after their persona is deleted: their kept chats remain attributed to the actual persona run.
     personaRuns: recentPersonaRuns([...personaRuns.values()]),

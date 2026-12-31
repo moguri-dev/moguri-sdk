@@ -93,6 +93,7 @@ import { ApplicationCommandSchema, ApplicationQuerySchema, type ApplicationRespo
 import { StorageQuerySchema, type StorageResponse } from "./storage-location.ts";
 import { VirtualDiskQuerySchema, type VirtualDiskResponse } from "./virtual-disk.ts";
 import { PhoneGatewayQuerySchema, type PhoneGatewayResponse } from "./phone-gateway.ts";
+import { HostAccessQuerySchema, PairedHostsQuerySchema, type HostAccessResponse } from "./host-access.ts";
 import { UpdateQuerySchema, type UpdateResponse } from "./application-updates.ts";
 import { InstructionsQuerySchema, type InstructionsResponse } from "./instructions-source.ts";
 import { AskMoguriQuerySchema, type AskMoguriResponse } from "./ask-moguri.ts";
@@ -568,7 +569,7 @@ export const QuerySchema = Type.Union([
   UpdateQuerySchema,
   StorageQuerySchema,
   VirtualDiskQuerySchema,
-  PhoneGatewayQuerySchema,
+  PhoneGatewayQuerySchema, HostAccessQuerySchema, PairedHostsQuerySchema,
   ApplicationQuerySchema,
   InstructionsQuerySchema,
   SettingsFileQuerySchema,
@@ -699,6 +700,8 @@ export interface PlatformSnapshot extends WorkspaceSnapshot, SessionWorkspaceSna
   dependencyRoundupRuns: import("./dependency-roundups.ts").RoundupRun[];
   /** Protocol 119: taggable personas (#10, D67); deleted definitions are omitted. */
   personas: import("./personas.ts").Persona[];
+  /** Protocol 149 (D146): the user's notes for later; deleted ones are omitted. */
+  ideas: import("./ideas.ts").Idea[];
   /** Recent persona runs (every active run included), also after their persona is deleted. */
   personaRuns: import("./personas.ts").PersonaRun[];
   /** Protocol 142 (D126): review notes of live sessions, and their review runs (running ones and the latest ended ones). */
@@ -796,6 +799,7 @@ export type PlatformResponse = ProgressResponse | ActivityResponse | QueuedComma
   | StorageResponse
   | VirtualDiskResponse
   | PhoneGatewayResponse
+  | HostAccessResponse
   | ApplicationResponse
   | InstructionsResponse
   | SettingsFileResponse

@@ -149,10 +149,13 @@ export class PersonaRuntime {
         const item = event.payload.item, session = next.sessions.find((value) => value.id === event.session_id);
         if (!session || session.kind !== "agent" || !sourceItem(item) || !next.personas.some((persona) => persona.status === "enabled")) continue;
         // An automation counts only for its saved prompt steps; a script step's tool turn is service text.
-        if (item.automation && next.automationRuns.find((value) => value.id === item.automation!.runId)?.steps[item.automation.step]?.kind !== "prompt") continue;
+        const step = item.automation ? next.automationRuns.find((value) => value.id === item.automation!.runId)?.steps[item.automation.step] : undefined;
+        if (item.automation && step?.kind !== "prompt") continue;
+        // The saved text, not the sent one: an event's title or body may hold anybody's @mention.
+        const tagged = step?.kind === "prompt" ? step.text : item.text;
         const actor = item.automation ? "automation" as const : "user" as const;
         const automationRunId = item.automation?.runId ?? null;
-        for (const handle of personaMentions(item.text).slice(0, PERSONA_MENTION_LIMIT)) {
+        for (const handle of personaMentions(tagged).slice(0, PERSONA_MENTION_LIMIT)) {
           const persona = next.personas.find((value) => value.handle === handle && value.status === "enabled" && value.mention &&
             (value.projectId === null || value.projectId === session.projectId));
           if (!persona) continue;

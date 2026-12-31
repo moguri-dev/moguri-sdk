@@ -67,7 +67,7 @@ export const isManagedWorkspaceQuery = (value: unknown): value is ManagedWorkspa
 export type ManagedWorkspaceResponse =
   | { type: "workspace.discover"; registrations: GitWorkspaceRegistration[] }
   | { type: "workspace.inspect"; inspection: WorkspaceInspection }
-  | { type: "session.git"; branch: string; repository: string | null; status: string; diff: string }
+  | { type: "session.git"; branch: string; repository: string | null; status: string; diff: string; unpushed?: number | null }
   | { type: "session.files"; path: string; entries: string[] }
   | { type: "session.file"; path: string; text: string; digest: string; bytes: number }
   | { type: "session.media"; path: string; mimeType: string; data: string; bytes: number };

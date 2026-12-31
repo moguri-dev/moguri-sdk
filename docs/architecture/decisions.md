@@ -699,8 +699,8 @@ independent reports and real controller-loss recovery remain required.
 SDK, CLI, actual TUI and hidden desktop now share explicit configuration,
 service readiness, immutable evidence and real human override. Automated
 answers retain original copied evidence independently of both report and
-source retention. Jev stays unqualified because its current wire cannot enforce
-the required output bound; it never silently substitutes this alternative.
+source retention. Jev never silently substitutes this alternative; D149 describes
+how it is admitted without an output limit.
 The final generated full/packed/native sweep passes without changing factory
 defaults or qualified archives. Remote/native Max and live
 reliability/calibration remain distinct gates.
@@ -724,8 +724,8 @@ silently substituting for it. The user would choose the provider and exact
 checkpoint independently of the generative solver, kupo, Env and autonomy.
 The existing bounded-model alternative also remains separate. This is an
 evaluation, not an implemented adapter, an installation or automatic-decision
-qualification. Current settings accept only `bounded-model` and `jev`;
-Jev's output-bound restriction above is unchanged.
+qualification. D149 has since added both providers; the section below is the
+evaluation it was built from.
 
 **Evidence boundary.** Source review pins Laya to
 `b9fe351ce81e2d974bca2bf219c1e4030c0a05ea`, whose package declares `0.4.16`.
@@ -4860,3 +4860,162 @@ ordinary close, a process that detached from its console is not proven stopped.
 Remote owners are unchanged. No protocol or schema change.
 
 Tests: `tests/terminal-recovery.test.ts`, `tests/terminal-channel-resilience.test.ts`.
+
+## D142. A busy console is left alone
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149.
+
+`!command` typed into whatever console was running. If a dev server or a prompt
+held it, the line went to that program instead of a shell.
+
+- **Ask the system, not the screen.** `terminal.foreground` compares the
+  console's foreground process group with its shell. Nothing is read from the
+  output, and no command text is looked at.
+- **Newest idle console first, then a new one.** `sdk.terminal.idle` picks for
+  every client, so the app and the terminal behave the same.
+- **Unknown counts as free.** Windows and Remote hosts can't be asked this way.
+  They keep reusing the running console, as before.
+
+There is a short gap between asking and typing. A command started by hand in that
+moment still gets the line.
+
+## D143. Say why a saved model can't be used
+
+**Decision, 2026-12-31, requested by the project owner.** No protocol change.
+
+"Saved model … is unavailable" had five causes and one sentence. The user had to
+try each of them.
+
+- **One function, `savedModelProblem`.** It reads the provider state clients
+  already have. The service refuses with its words and clients show them.
+- **Five reasons.** The model or this one offering is turned off, its provider is
+  turned off, the provider is not connected (with its own reason when it gave
+  one), Moguri is still checking, or the provider no longer offers it.
+- **A link only when there is something to press.** `setting` is null while
+  checking and when the model is gone.
+
+## D144. Choose "continue at reset" before the limit hits
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149. Extends
+D92 and D125.
+
+The choice existed only once a limit had already stopped a chat, which is often
+when nobody is looking.
+
+- **Same command, earlier.** `session.limit.continue_at_reset` without a limit
+  records `session.limit_choice_recorded`. The next limit copies it.
+- **It stays.** `Session.continueAtReset` holds for every later limit of that
+  chat until it is turned off. The profile setting covers all other chats.
+- **`limitApproaching` says when to offer it.** It uses the user's own warning
+  percentage (80 by default) and only limits this chat counts against, on the
+  account it runs on.
+- **No promise it can't keep.** A limit with no reset time, or one that needs
+  more credit, still waits for the user.
+
+## D145. One look at a pull request or issue, by address
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149.
+
+The PR view needs a project with a Git repository. A free chat can open a pull
+request too, and an external chat works in a folder Moguri may not know.
+
+- **`github.card` takes an address and nothing else.** State, title, CI, size and
+  a cut description. It links nothing and writes nothing.
+- **This computer's GitHub account reads it**, unless a hard policy excludes that
+  account; then the read is public.
+- **Not for a phone.** A paired phone stays inside its session's repository. This
+  read would reach everything the account can see.
+- **`createdPullRequests` finds a chat's own PRs.** It trusts only the successful
+  output of `gh pr create`, never an address somebody mentioned. It is worked out
+  from the transcript, so nothing new is stored.
+- **30 seconds of reuse**, so moving the pointer over a list does not flood GitHub.
+
+## D146. Ideas are notes no model reads
+
+**Decision, 2026-12-31, requested by the project owner.** Protocol 149.
+
+- **Stored by the service, not a client**, so every client shows the same list.
+- **The service matches the project** from `@owner/repository`, `@name` or a
+  link. It asks no model, because an idea must stay unread until work starts.
+- **An ambiguous mention matches nothing.** The user picks.
+- **Starting is an ordinary chat** with the idea as its first prompt; it adds no
+  permission and no new way to run a turn. See [ideas](ideas.md).
+
+## D147. Automations that start from events
+
+**Decision, 2026-12-31, requested by the project owner** (issue 28). Protocol 149.
+
+- **An event is another kind of schedule**, so runs, history, controls, Stop and
+  Inbox entries work as they do for a timed automation.
+- **Polling first.** It needs no public address and no GitHub App. GitHub webhooks
+  can arrive later through the local webhook and a forwarder.
+- **Text from outside never joins the instructions**, because anybody can write a
+  pull request title. It follows the prompt as data and cannot tag an agent.
+- **The client makes the webhook secret** and sends its digest, so the service
+  never writes the secret to its history or a receipt.
+- **Events wait instead of being skipped.** A timed run that overlaps is worthless
+  later; a failed check is not.
+
+## D148. Handing a task to another agent
+
+**Decision, 2026-12-31, requested by the project owner** (issue 29). Protocol 149.
+
+- **The new chat is a linked child**, so its spending stays inside the first chat's
+  budget. A separate chat would have started with a fresh one.
+- **It gets a note, not the conversation.** The other provider sees only what the
+  user can read before sending.
+- **The note is assembled, not generated.** It costs nothing, works at a usage limit,
+  and cannot invent a state.
+- **Autonomy carries over**, unlike for a spawned child, because the user hands over
+  this very task. Approvals for one chat do not.
+- **Only an advisor reports back.** Calling the old chat again would start the work
+  twice.
+
+## D149. Jev and Laya as decision providers
+
+**Decision, 2026-12-31, requested by the project owner** (issue 95). Protocol 149.
+Replaces the "no output bound" refusal of Jev and implements the Laya evaluation.
+
+- **A hold replaces the missing output limit.** The full input limit plus 1,024
+  output tokens is reserved. The output part is marked `outputEstimated`: usage
+  above it is charged and is not a broken limit. This is safe for money only
+  because Jev's output price must be exactly zero, so any other price is refused.
+- **The price is the user's own dated estimate.** No price means no call.
+- **A missing or late result keeps the whole hold.** Nothing is retried, and a
+  stopped request is recorded as unconfirmed, since the server may still finish it.
+- **The service sends the request itself**, with the messages of the decision
+  worker, so there is one path for budgets, evidence and stopping. There is no
+  model code to isolate. Remote and Sandbox chats are refused, because the call
+  would leave from another computer than the chat's.
+- **Laya has its own settings and thresholds.** Its confidence is another measure
+  than Jev's. Switching keeps both.
+- **Laya shortens long options without reporting it**, so descriptions travel in the
+  instructions and anything that may not fit is refused first (moguri-decision 0.1.2).
+- **The chosen revision is read from Laya's health page after the answer.** That shows
+  what is loaded, not which weights answered. It is the best evidence the server gives.
+- **Keys live in the profile's secret storage.** A Laya key belongs to one address.
+- **Both stay "not checked on real work"** until recorded live runs exist. Advice still
+  only applies inside what the user already allowed.
+
+## D150. Moguri on another computer
+
+**Decision, 2026-12-31, requested by the project owner** (issue 30). Protocol 149.
+Design and threat model: [host-access.md](host-access.md).
+
+- **A second listener with its own credentials**, like the phone gateway (D86), but
+  speaking the service's own `/v1` protocol. Every client works with a host
+  without a second implementation.
+- **The local service relays.** Clients on a computer connect only to their own
+  service, which adds the host's token. The token stays in one keyring, and the
+  desktop window needs no right to reach other addresses.
+- **What a paired computer may do is a list of groups, minus what belongs to the
+  host.** A new group of commands is refused until someone adds it.
+- **A paired computer can run code on the host**, because agents and terminals do.
+  The limits protect credentials, trust and the host's settings, not the files the
+  user can already reach. The documents say so instead of suggesting a sandbox.
+- **Loopback and Tailscale or SSH, never plain HTTP to another computer.** No relay
+  server of our own: it would be a paid service and another party to trust.
+- **The container needs a keyring password file.** There is still no plain-text
+  store for the data key.
+- **A handoff to a host needs a pushed branch.** The host has its own copy, so
+  anything uncommitted would be lost without a word.

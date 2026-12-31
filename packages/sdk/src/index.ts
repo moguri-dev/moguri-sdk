@@ -3,7 +3,8 @@ import { CLAUDE_AGENT_PROVIDER_ID, defaultClaudeAgentSettings, UPDATE_INSTALL_RE
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
 import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
-import { modelProviderChoices } from "../../protocol/src/providers.ts";
+import { savedModelProblem, modelProviderChoices } from "../../protocol/src/providers.ts";
+import type { DecisionProviderStatus, TypedDecisionProviderId } from "../../protocol/src/decisions.ts";
 import type { ClaudeInstallation, DashboardQuery, DesktopSession, BudgetLimit, BudgetQuery, KupoSettings, Profile, ProfileImportChoices, ProfileImportCommand, CompactionPreview, TelemetryQuery, Session, Snapshot, Project, SessionHomeRoot, CandidatePatch, CandidateRead, CandidateGenerationInput, CandidateGenerationResponse, CandidateRoleReference, CompoundInput, CompoundLineageInput, WinddownQuery, ModelCatalogue } from "../../protocol/src/index.ts";
 import type { Attachment, AttachmentAccess, CommandClient, AutomationDefinition, DocumentReadOptions, DocumentSearchOptions, DocumentListOptions, HostedProviderId, HostedKeyProviderId, HostedSignInProviderId, BedrockOptions, AzureOptions, QuestionDraft } from "../../protocol/src/index.ts";
 import type { DiagnosticsSection, MoguriReportInput } from "../../protocol/src/ask-moguri.ts";
@@ -21,8 +22,12 @@ import { createGithubApi } from "./github.ts";
 import { createMyWorkApi } from "./my-work.ts";
 import { createRoundupsApi } from "./roundups.ts";
 import { createPersonasApi } from "./personas.ts";
+import { createIdeasApi } from "./ideas.ts";
+import { createHandoffApi } from "./handoff.ts";
+import { AUTOMATION_WEBHOOK_PATH } from "../../protocol/src/automation-triggers.ts";
 import { createWatchesApi } from "./watches.ts";
 import { createReviewApi } from "./review.ts";
+import { createHostsApi } from "./hosts.ts";
 import { createSessionGroupsApi } from "./session-groups.ts";
 import { createGitApi } from "./git.ts";
 import { createLinearWorkflowApi } from "./linear.ts";
@@ -46,7 +51,8 @@ export { parseShellCommand } from "./terminal-run.ts";
 export * from "./slash-catalog.ts";
 export { executeOtlpCommand } from "./telemetry-export.ts";
 export { executeStainlessCommand, type StainlessCommandOutput } from "./stainless.ts";
-export { automationsSummary, executeAutomationsCommand } from "./automations.ts";
+import { webhookSecret } from "./automations.ts";
+export { automationsSummary, executeAutomationsCommand, webhookSecret } from "./automations.ts";
 export { roundupSummary, roundupsSlash } from "./roundups.ts";
 export { clockSlash, timerSlash, waitsSlash, watchesSummary, watchStatus, watchWhen, type WatchesApi } from "./watches.ts";
 export { matchingPersonas, personaRunLine, personasSummary, personasSlash } from "./personas.ts";
@@ -58,6 +64,7 @@ export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewPullR
 export { executeExternalCommand, externalSummary } from "./external.ts";
 export { ExternalChatFeed, type ExternalChatPage, type ExternalChatState } from "./external-chat-feed.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
+export { combinedSessions, HostSet, hostsSlash, type HostSession, type HostView } from "./hosts.ts";
 export { createCacheApi };
 export { createGithubApi, type GithubApi, type GithubBrowseRequest } from "./github.ts";
 export { createLinearWorkflowApi };
@@ -145,6 +152,15 @@ export class MoguriSdk extends TransportClient {
       expectedRevision: options.expectedRevision ?? this.automationRecord(id).revision, ...(options.stopRunning ? { stopRunning: true as const } : {}) }),
     runNow: (id: string, expectedRevision = this.automationRecord(id).revision) => this.command({ type: "automation.run_now", automationId: id, expectedRevision }),
     stopRun: (runId: string) => this.command({ type: "automation.stop_run", runId }),
+    /** Protocol 149 (D147): automations that start from events. */
+    triggers: (projectId?: string | null) => this.automations.list(projectId).filter((automation) => automation.schedule.kind === "event"),
+    /** A new webhook secret. Put `digest` in the definition and give `secret` to the caller: Moguri keeps only the digest and can't show it again. */
+    webhookSecret,
+    /** The address a webhook automation answers on, or null for any other automation. */
+    webhookUrl: (id: string) => {
+      const { schedule } = this.automationRecord(id);
+      return schedule.kind === "event" && schedule.source.type === "webhook" ? `http://127.0.0.1:${schedule.source.port}${AUTOMATION_WEBHOOK_PATH}${id}` : null;
+    },
   };
   private automationRecord(id: string) {
     const automation = this.getState().snapshot?.automations.find((automation) => automation.id === id);
@@ -202,6 +218,11 @@ export class MoguriSdk extends TransportClient {
   readonly roundups = createRoundupsApi(this);
   /** Taggable personas (protocol 119): start disabled; tagging an enabled @handle starts a linked subsession. */
   readonly personas = createPersonasApi(this);
+  /** Notes for later (protocol 149): no model reads one until `start`. */
+  readonly ideas = createIdeasApi(this);
+  readonly handoff = createHandoffApi(this);
+  /** D150. Other computers this one is paired with, each reached through this computer's own service. */
+  readonly hosts = createHostsApi(this, (connection, profileId) => new MoguriSdk(connection(), async () => connection(), profileId));
   /** What sessions wait for: CI, a workflow run, a release or a time (D103). */
   readonly watches = createWatchesApi(this);
   /** Review notes and the review agent (protocol 142, D126). */
@@ -579,7 +600,7 @@ export class MoguriSdk extends TransportClient {
       const snapshot = this.getState().snapshot, session = snapshot?.sessions.find((session) => session.id === sessionId);
       if (!session) throw new ClientError("session_missing", "Choose an existing model-selection session.");
       const model = modelId === null ? null : snapshot?.provider.models.find((model) => model.id === modelId);
-      if (modelId !== null && !model) throw new ClientError("model_unavailable", "Explicitly choose an available model. No other model or provider was substituted.");
+      if (modelId !== null && !model) throw new ClientError("model_unavailable", `${savedModelProblem(snapshot!.provider, modelId)?.message ?? "This model is not available right now."} Nothing was changed.`);
       return this.sessions.configure(sessionId, selectModelControls(session.controls, model ?? null), expectedRevision, true);
     },
     env: (sessionId: string, env: Controls["env"], expectedRevision = this.sessionRevision(sessionId)) => {
@@ -1017,6 +1038,11 @@ export class MoguriSdk extends TransportClient {
     status: (sessionId: string) => this.query({ type: "decisions.status", sessionId }),
     read: (decisionId: string) => this.query({ type: "decisions.read", decisionId }),
     stop: (decisionId: string) => this.command({ type: "decisions.stop", decisionId }),
+    /** Every decision provider and why it can or cannot be used. `check` also asks a Laya server what it has loaded. */
+    providers: async (check = false): Promise<DecisionProviderStatus[]> => (await this.query({ type: "decisions.providers", check })).providers,
+    /** Save the key of Jev or of the configured Laya server in this profile's secret storage. It is never read back. */
+    setKey: (provider: TypedDecisionProviderId, key: string) => this.command({ type: "decisions.key.set", provider, key }),
+    clearKey: (provider: TypedDecisionProviderId) => this.command({ type: "decisions.key.clear", provider }),
     list: (sessionId?: string) => {
       const snapshot = this.getState().snapshot;
       if (!snapshot) throw new ClientError("not_ready", "Connect before reading retained decision-provider requests.");
@@ -1353,12 +1379,19 @@ export class MoguriSdk extends TransportClient {
     },
     resize: (terminalId: string, cols: number, rows: number) => this.terminalInput({ action: "resize", terminalId, cols, rows }),
     read: (terminalId: string, offset = 0, limit = 65536) => this.query({ type: "terminal.read", terminalId, offset, limit }),
+    /** Protocol 149 (D142): whether a command runs in this console now; null when that can't be told (Windows, Remote host). */
+    busy: async (terminalId: string): Promise<boolean | null> => (await this.query({ type: "terminal.foreground", terminalId })).busy,
+    /** The first of these consoles that no command holds, or null. One that can't be told counts as free, as before protocol 149. */
+    idle: async (terminalIds: readonly string[]): Promise<string | null> => {
+      for (const id of terminalIds) if (await this.terminal.busy(id) !== true) return id;
+      return null;
+    },
     close: (terminalId: string) => this.command({ type: "terminal.close", terminalId }),
     reconcile: (terminalId: string) => this.command({ type: "terminal.reconcile", terminalId }),
     reconcileOwner: (ownerId: string) => this.command({ type: "terminal.owner.reconcile", ownerId }),
     acknowledge: (terminalId: string, confirmInspection: true) => this.command({ type: "terminal.acknowledge", terminalId, confirmInspection }),
     acknowledgeOwner: (ownerId: string, confirmInspection: true) => this.command({ type: "terminal.owner.acknowledge", ownerId, confirmInspection }),
-    /** `!command`: type one line plus Enter into this chat's user console, opening one only when none is running. No model call. */
+    /** `!command`: type one line plus Enter into this chat's user console, opening one when none is running or all are busy. No model call. */
     run: (sessionId: string, command: string, signal?: AbortSignal) => runInTerminal(this, sessionId, command, signal),
   };
   slash(sessionId: string, text: string, client: "desktop" | "tui" | "cli" = "desktop"): Promise<SlashResult> { return executeSlash(this, sessionId, text, client); }
@@ -1415,6 +1448,18 @@ export class MoguriSdk extends TransportClient {
       },
       revoke: (deviceId: string) => this.command({ type: "application.phone.revoke", deviceId }),
     },
+    /** D150. Lets paired computers work with this service through its own listener, each with its own revocable token. */
+    hostAccess: {
+      status: async () => (await this.query({ type: "application.host_access.status" })).access,
+      configure: (changes: { enabled?: boolean; port?: number }, expectedRevision: number) => this.command({ type: "application.host_access.configure", changes, expectedRevision }),
+      /** A one-time code for this profile. Only this reply has it; a lost reply means asking for a new one. */
+      pair: async (): Promise<{ code: string; expiresAt: string }> => {
+        const { hostPairing } = await this.command({ type: "application.host_access.pair" });
+        if (!hostPairing?.code) throw new ClientError("host_pairing_code", "The one-time pairing code was not delivered. Ask for a new code; nothing was paired.");
+        return { code: hostPairing.code, expiresAt: hostPairing.expiresAt };
+      },
+      revoke: (clientId: string) => this.command({ type: "application.host_access.revoke", clientId }),
+    },
     /** D102. The main instructions file followed from a Git repository; set its source with `configure({ instructionsSource })`. */
     instructions: {
       status: () => this.query({ type: "application.instructions.status" }),
@@ -1446,6 +1491,8 @@ export class MoguriSdk extends TransportClient {
   };
   readonly integrations = {
     githubConnection: () => this.query({ type: "github.connection" }),
+    /** Protocol 149 (D145): one GitHub pull request or issue at a glance, by its address and without a project. */
+    githubCard: async (url: string) => (await this.query({ type: "github.card", url })).card,
     sqlStatus: () => this.query({ type: "integrations.sql.status" }),
   };
   readonly prompt = {

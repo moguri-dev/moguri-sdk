@@ -242,7 +242,7 @@ logins work the same on both hosts.
   ([above](#app-updates-on-linux)), and there is no apt repository.
 - The desktop app ships as a `.deb` and an AppImage. An npm install of the
   SDK or TUI has no bundled phone client or reference (see above).
-- No start at login for the service.
+- No start at login for the service. `moguri-serve` can run under a supervisor ([headless host](headless-host.md)).
 - Keep awake is an idle lock only.
 - One user per host. Scratch folders live in `/tmp/moguri`, which belongs to
   the first user whose service creates it, so another user's tools are refused

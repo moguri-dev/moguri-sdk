@@ -277,7 +277,7 @@ export async function fixtureProvider(options: GeneratedProviderOptions = {}) {
     },
   };
 }
-export async function setupFixture(options: GeneratedProviderOptions & { workerPath?: string; platform?: PlatformOptions; legacyCandidateJournal?: boolean; legacySessionControlsJournal?: boolean; legacyTurnCheckpointJournal?: boolean; virtualDisk?: VirtualDiskOptions; phone?: PhoneGatewayOptions } = {}) {
+export async function setupFixture(options: GeneratedProviderOptions & { workerPath?: string; platform?: PlatformOptions; legacyCandidateJournal?: boolean; legacySessionControlsJournal?: boolean; legacyTurnCheckpointJournal?: boolean; virtualDisk?: VirtualDiskOptions; phone?: PhoneGatewayOptions; pairedHosts?: Parameters<typeof startService>[0]["pairedHosts"] } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "moguri-generated-"));
   const project = join(directory, "project"), home = join(directory, "home");
   const resources: Array<() => void | Promise<void>> = [];
@@ -317,7 +317,7 @@ export async function setupFixture(options: GeneratedProviderOptions & { workerP
     });
     const service = await startService({ stateDir: join(directory, "state"), provider: fixture.provider, workerPath: options.workerPath, platform, retentionKey: GENERATED_RETENTION_KEY, virtualDisk: options.virtualDisk,
       // Generated services never bind the fixed phone gateway port.
-      phone: options.phone ?? { port: 0 } });
+      phone: options.phone ?? { port: 0 }, hostAccess: { port: 0 }, pairedHosts: options.pairedHosts });
     let restoreControlsJournal = () => {}, restoreJournal = () => {}, restoreCheckpoints = () => {};
     resources.push(async () => {
       try { await service.close(); } finally { restoreJournal(); restoreControlsJournal(); restoreCheckpoints(); }

@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { ControlDefaultsSchema, ControlsSchema } from "./controls.ts";
 import { MoguriError } from "./core.ts";
+import { AutomationEventSchema, AutomationEventScheduleSchema, AutomationEventStateSchema, automationEventPrompt, describeAutomationEvents, validateAutomationEvents } from "./automation-triggers.ts";
 import { ScriptInterpreterSchema } from "./script-reviews.ts";
 import { scheduleLocalChoices, scheduleLocalTime, scheduledInstant } from "./scheduled-prompts.ts";
 
@@ -28,12 +29,15 @@ const offsetMinutes = Type.Integer({ minimum: -840, maximum: 840 });
 const wallTime = Type.String({ pattern: "^(?:[01]\\d|2[0-3]):[0-5]\\d$" });
 const scriptText = Type.String({ minLength: 1, maxLength: 4096, pattern: "^[^\\u0000]*$" });
 
-export const AutomationScheduleSchema = Type.Union([
+export const AutomationTimeScheduleSchema = Type.Union([
   object({ kind: Type.Literal("once"), at: instant, timeZone, localTime, offsetMinutes }),
   object({ kind: Type.Literal("interval"), minutes: Type.Integer({ minimum: AUTOMATION_MIN_INTERVAL_MINUTES, maximum: AUTOMATION_MAX_INTERVAL_MINUTES }), timeZone }),
   object({ kind: Type.Literal("daily"), time: wallTime, timeZone }),
   object({ kind: Type.Literal("weekly"), days: Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { minItems: 1, maxItems: 7, uniqueItems: true }), time: wallTime, timeZone }),
 ]);
+export type AutomationTimeSchedule = Static<typeof AutomationTimeScheduleSchema>;
+/** Protocol 149 (D147): `event` starts a run when something happens instead of at a time. */
+export const AutomationScheduleSchema = Type.Union([...AutomationTimeScheduleSchema.anyOf, AutomationEventScheduleSchema]);
 export type AutomationSchedule = Static<typeof AutomationScheduleSchema>;
 export const AutomationStepSchema = Type.Union([
   object({ kind: Type.Literal("prompt"), text: Type.String({ minLength: 1, maxLength: AUTOMATION_PROMPT_MAX }) }),
@@ -58,6 +62,8 @@ export const AutomationSchema = object({
   /** Interval schedules count from this instant, set by each explicit activation or edit. */
   anchorAt: Type.Union([instant, Type.Null()]),
   nextAt: Type.Union([instant, Type.Null()]),
+  /** Protocol 149: what an event automation already handled, and what waits. Absent until its source was first read. */
+  events: Type.Optional(AutomationEventStateSchema),
   createdAt: instant, updatedAt: instant,
   /** The actual-user command behind this revision; timers never author one. */
   commandId: id, commandDigest: hash,
@@ -79,7 +85,9 @@ export type AutomationRunStatus = Static<typeof AutomationRunStatusSchema>;
 export const AutomationRunSchema = object({
   id, revision, profileId: id, projectId, automationId: id, automationRevision: revision,
   name: AutomationDefinitionSchema.properties.name,
-  trigger: Type.Union([Type.Literal("schedule"), Type.Literal("manual")]),
+  trigger: Type.Union([Type.Literal("schedule"), Type.Literal("manual"), Type.Literal("event")]),
+  /** Protocol 149: what started an `event` run. */
+  event: Type.Optional(AutomationEventSchema),
   occurrenceAt: instant, timeZone, localTime, offsetMinutes,
   /** Earlier occurrences coalesced into this run after sleep or restart. */
   missed: Type.Integer({ minimum: 0, maximum: AUTOMATION_MISSED_COUNT_LIMIT }),
@@ -136,6 +144,7 @@ export function validateAutomation(definition: AutomationDefinition, env: "Local
     if (step.kind === "script" && env !== "Local") throw new MoguriError("automation_script_env", "Script steps run trusted repository scripts on this computer, so the automation must use Local. Sandbox and Remote host never inherit repository trust and nothing falls back to Local.", 409);
   }
   validateTimeZone(definition.schedule.timeZone);
+  if (definition.schedule.kind === "event") validateAutomationEvents(definition.schedule);
   if (definition.schedule.kind === "once") scheduledInstant({ kind: "at", at: definition.schedule.at, timeZone: definition.schedule.timeZone,
     localTime: definition.schedule.localTime, offsetMinutes: definition.schedule.offsetMinutes }, Date.parse(definition.schedule.at) - 1);
 }
@@ -162,7 +171,7 @@ export function resolveWallTime(local: string, zone: string): number {
   }
 }
 /** The first occurrence strictly after `after`, or null when the schedule has none. */
-export function nextAutomationOccurrence(schedule: AutomationSchedule, anchorAt: number, after: number): number | null {
+export function nextAutomationOccurrence(schedule: AutomationTimeSchedule, anchorAt: number, after: number): number | null {
   if (schedule.kind === "once") { const at = Date.parse(schedule.at); return at > after ? at : null; }
   if (schedule.kind === "interval") {
     const step = schedule.minutes * 60_000;
@@ -181,7 +190,7 @@ export function nextAutomationOccurrence(schedule: AutomationSchedule, anchorAt:
  * Coalesces every occurrence due at `now` into one run (D50): the latest due occurrence runs,
  * earlier ones count as missed, and the next occurrence is strictly after `now`.
  */
-export function dueAutomationOccurrences(schedule: AutomationSchedule, anchorAt: number, nextAt: number, now: number): { latest: number; missed: number; next: number | null } {
+export function dueAutomationOccurrences(schedule: AutomationTimeSchedule, anchorAt: number, nextAt: number, now: number): { latest: number; missed: number; next: number | null } {
   if (nextAt > now) throw new MoguriError("automation_not_due", "This automation is not due yet.", 409);
   if (schedule.kind === "interval") {
     const step = schedule.minutes * 60_000, count = Math.floor((now - nextAt) / step) + 1;
@@ -196,6 +205,7 @@ export function dueAutomationOccurrences(schedule: AutomationSchedule, anchorAt:
 }
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function describeAutomationSchedule(schedule: AutomationSchedule): string {
+  if (schedule.kind === "event") return describeAutomationEvents(schedule);
   if (schedule.kind === "once") return `Once at ${schedule.localTime.replace("T", " ")} (${schedule.timeZone})`;
   if (schedule.kind === "interval") {
     const { minutes } = schedule;
@@ -212,6 +222,12 @@ export function describeAutomationStep(step: AutomationStep): string {
 }
 export const automationStepText = (name: string, index: number, total: number, step: AutomationStep): string => step.kind === "prompt" ? step.text :
   `Automation "${name}" step ${index + 1} of ${total}: run trusted repository script ${step.path} with ${step.interpreter}${step.args?.length ? ` ${JSON.stringify(step.args)}` : ""}.`;
+
+/** The exact text a run's prompt step sends. Only the first step of an event's run carries the event. */
+export const automationRunPrompt = (run: Pick<AutomationRun, "steps" | "event">, step: number): string => {
+  const prompt = run.steps[step];
+  return prompt?.kind !== "prompt" ? "" : step === 0 && run.event ? automationEventPrompt(prompt.text, run.event) : prompt.text;
+};
 
 const record = (value: unknown, label: string): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new MoguriError("automation_workflow", `${label} must be an object.`);
@@ -253,18 +269,18 @@ const immutableAutomation = ["id", "profileId", "projectId", "createdAt"] as con
 export function projectAutomation(previous: Automation | undefined, next: Automation): Automation {
   if (!Value.Check(AutomationSchema, next) || next.revision !== (previous?.revision ?? -1) + 1 ||
     [next.createdAt, next.updatedAt, next.anchorAt ?? next.createdAt, next.nextAt ?? next.createdAt].some((value) => !Number.isFinite(Date.parse(value))) ||
-    next.status !== "active" && next.nextAt !== null || previous?.status === "deleted" ||
+    next.status !== "active" && next.nextAt !== null || (next.schedule.kind === "event" ? next.nextAt !== null : next.events !== undefined) || previous?.status === "deleted" ||
     !previous && next.status === "deleted" || previous && immutableAutomation.some((key) => previous[key] !== next[key]) ||
     next.steps.some((step) => step.kind === "script") && (next.controls.env !== "Local" || next.projectId === null)) {
     throw new MoguriError("automation_corrupt", "An automation lost its exact owner, revision, schedule or Local project script boundary. State was preserved.", 409);
   }
   return structuredClone(next);
 }
-const immutableRun = ["id", "profileId", "projectId", "automationId", "automationRevision", "name", "trigger", "occurrenceAt", "timeZone",
+const immutableRun = ["id", "profileId", "projectId", "automationId", "automationRevision", "name", "trigger", "event", "occurrenceAt", "timeZone",
   "localTime", "offsetMinutes", "missed", "controls", "steps", "commandId", "createdAt"] as const;
 export function projectAutomationRun(previous: AutomationRun | undefined, next: AutomationRun): AutomationRun {
   const valid = Value.Check(AutomationRunSchema, next) && next.revision === (previous?.revision ?? -1) + 1 &&
-    next.progress.length === next.steps.length && next.step <= next.steps.length &&
+    (next.trigger === "event") === (next.event !== undefined) && next.progress.length === next.steps.length && next.step <= next.steps.length &&
     [next.createdAt, next.updatedAt, next.occurrenceAt].every((value) => Number.isFinite(Date.parse(value))) &&
     (next.status !== "completed" || next.progress.every((step) => step.status === "completed")) &&
     (!["running", "completed", "failed"].includes(next.status) || Boolean(next.sessionId)) && (next.status !== "skipped" || !next.sessionId) &&

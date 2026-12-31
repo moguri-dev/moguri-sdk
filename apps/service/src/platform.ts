@@ -1,3 +1,4 @@
+import type { TriggerReader } from "./automation-triggers.ts";
 import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -256,8 +257,8 @@ export interface PlatformHost {
   compoundCommand(command: CompoundCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   winddownQuery(query: WinddownQuery): Promise<WinddownResponse>;
   winddownCommand(command: WinddownCommand, finish: WorkspaceFinish): Promise<CommandResult>;
-  decisionQuery(query: DecisionQuery): DecisionResponse;
-  decisionCommand(command: DecisionCommand, finish: WorkspaceFinish): CommandResult;
+  decisionQuery(query: DecisionQuery): DecisionResponse | Promise<DecisionResponse>;
+  decisionCommand(command: DecisionCommand, finish: WorkspaceFinish): Promise<CommandResult>;
   roleContract(query: import("../../../packages/protocol/src/role-contracts.ts").RoleContractQuery): import("../../../packages/protocol/src/role-contracts.ts").RoleContractRead;
   modelEvidence(id: string): Promise<import("../../../packages/protocol/src/index.ts").ModelEvidenceReport>;
   planSaveQuery(query: PlanSaveQuery): PlanSaveResponse;
@@ -298,6 +299,8 @@ export interface PlatformOptions extends WorkspaceOptions, SessionWorkspaceOptio
   toolSuggestionPollMs?: number;
   /** Fix broken CI's GitHub and GitHub Status access; tests supply generated responses. */
   prAutomation?: { transport?: CiRetryTransport };
+  /** D149. Network and key storage for Jev and Laya; tests supply generated ones. */
+  decisions?: import("./typed-decisions.ts").TypedDecisionOptions;
   /** D127. Where external Claude Code sessions are looked for; tests pass a temporary home and short intervals. */
   external?: ExternalSessionsOptions;
   /** Moguri's virtual disk for new session worktrees, shared by every profile (D47). */
@@ -1078,6 +1081,15 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     return prStatus(url, activity, branch, new Date().toISOString());
   }
   /** D103. The session's own checkouts that live on GitHub, each with the read access of the session's PR view: this Mac's GitHub CLI account unless hard policy excludes it. */
+  /** D147. Automations read their event sources with this computer's GitHub account, unless a hard policy excludes it; then only public ones. */
+  automationEvents(): TriggerReader {
+    const access = () => this.github.controllerAccountAllowed() ? "gh-cli" as const : "public" as const, root = dirname(this.store.path);
+    return {
+      github: (endpoint, signal) => this.workspace.integrations.githubRequest(endpoint, access(), root, signal),
+      checks: (repository, sha, signal) => this.workspace.integrations.headChecks(`repos/${repository}`, sha, access(), root, signal),
+      linear: (signal) => this.workspace.integrations.linearAccess(signal),
+    };
+  }
   async githubCheckouts(session: Session, signal: AbortSignal): Promise<{ repository: string; head: string; root: string; access: "public" | "gh-cli" }[]> {
     if (session.controls.env !== "Local") return [];
     const bindings = session.repositories ?? (session.projectId ? [{ projectId: session.projectId, workspaceId: session.workspaceId }] : []);
@@ -1208,6 +1220,8 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     if (isAskMoguriQuery(query)) return this.askMoguri.query(query);
     if (isEngagementQuery(query)) return this.engagement.query(query);
     if (isSessionWorkspaceQuery(query)) return this.sessions.query(query);
+    if (query.type === "github.card") return { type: query.type, card: await this.workspace.integrations.card(query.url,
+      this.github.controllerAccountAllowed() ? "gh-cli" : "public", dirname(this.store.path), AbortSignal.timeout(25_000)) };
     if (isWorkspaceQuery(query)) return this.workspace.query(query);
     switch (query.type) {
       case "runtime.status": return { type: query.type, runtime: { directory: dirname(this.store.path), power: this.sessions.power.status() } };

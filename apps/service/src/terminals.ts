@@ -439,6 +439,19 @@ export class TerminalManager {
     try { this.host.inputAllowed(terminal); }
     catch { throw new MoguriError("terminal_input_scope_changed", "Input/resize may already have been accepted in its original terminal, but current scope/policy changed. Nothing was resent.", 409); }
   }
+  /** Whether a command holds this console: its shell is then not the foreground process group. Null when that can't be told. */
+  async busy(id: string): Promise<boolean | null> {
+    const terminal = this.terminal(id);
+    if (terminal.status !== "running" || terminal.pid === null || terminal.env === "Remote" || process.platform === "win32") return null;
+    try {
+      const { stdout } = await promisify(execFile)("/bin/ps", ["-o", "tpgid=", "-p", String(terminal.pid)], { timeout: 5000, env: {} });
+      const foreground = Number(stdout.trim());
+      return Number.isInteger(foreground) && foreground > 0 ? foreground !== terminal.pid : null;
+    } catch (error) {
+      console.error("Console foreground process could not be inspected:", error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
   async read(id: string, offset: number, limit: number) {
     const terminal = this.terminal(id);
     if (!terminal.ownerId || !terminal.binding || !this.attached.has(terminal.ownerId)) {

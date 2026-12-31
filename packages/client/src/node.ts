@@ -309,6 +309,7 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
           [SERVICE_LAUNCH_GENERATION_ENV]: launchGeneration ?? "none",
           ...(process.env.MOGURI_LOCATION_DIR ? { MOGURI_LOCATION_DIR: process.env.MOGURI_LOCATION_DIR } : {}),
           ...(process.env.MOGURI_PHONE_CLIENT_DIR ? { MOGURI_PHONE_CLIENT_DIR: process.env.MOGURI_PHONE_CLIENT_DIR } : {}),
+          ...(process.env.MOGURI_CONTAINER === "1" ? { MOGURI_CONTAINER: "1" } : {}),
           ...(process.env.MOGURI_REFERENCE_DIR ? { MOGURI_REFERENCE_DIR: process.env.MOGURI_REFERENCE_DIR } : {}) },
       });
       launchedPid = child.pid;

@@ -49,6 +49,8 @@ export interface BudgetEntry {
   reservedTokens: number | null; reportedTokens: number | null; reservedUsdMicros: number | null; estimatedUsdMicros: number | null;
   rate: BudgetRate | null; requestMs: number; outcome: string; diagnostic: string | null;
   outputLimitViolation?: boolean;
+  /** The output part is a hold, not a limit the provider enforces. Reported usage above it is charged and is no violation. */
+  outputEstimated?: true;
   inputTokens?: number | null; outputTokens?: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null;
   stream?: ModelStreamObservation | null; telemetryDiagnostic?: string | null;
   timeBasis?: "admission" | "model-start" | "unknown";

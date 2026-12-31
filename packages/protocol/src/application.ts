@@ -3,6 +3,7 @@ import type { StorageQuery } from "./storage-location.ts";
 import { UpdateCommandSchema, type UpdateQuery } from "./application-updates.ts";
 import { VirtualDiskCommandSchema, type VirtualDiskQuery } from "./virtual-disk.ts";
 import { PhoneGatewayCommandSchema, type PhoneGatewayQuery } from "./phone-gateway.ts";
+import { HostAccessCommandSchema, PairedHostCommandSchema, type HostAccessQuery } from "./host-access.ts";
 import { InstructionsCommandSchema, InstructionsSourceSchema, type InstructionsQuery } from "./instructions-source.ts";
 import { SettingsFileCommandSchema, type SettingsFileQuery } from "./settings-file.ts";
 import { parse } from "./core.ts";
@@ -11,6 +12,7 @@ export * from "./storage-location.ts";
 export * from "./application-updates.ts";
 export * from "./virtual-disk.ts";
 export * from "./phone-gateway.ts";
+export * from "./host-access.ts";
 export * from "./phone-panes.ts";
 export * from "./phone-controls.ts";
 export * from "./instructions-source.ts";
@@ -35,11 +37,11 @@ export const ApplicationCommandSchema = Type.Union([Type.Object({
     keepServiceOnWindowClose: Type.Optional(Type.Boolean()),
     /** Null stops following the repository and keeps the local copy. */
     instructionsSource: Type.Optional(Type.Union([InstructionsSourceSchema, Type.Null()])) }, { minProperties: 1, additionalProperties: false }),
-}, { additionalProperties: false }), UpdateCommandSchema, VirtualDiskCommandSchema, PhoneGatewayCommandSchema, InstructionsCommandSchema, SettingsFileCommandSchema]);
+}, { additionalProperties: false }), UpdateCommandSchema, VirtualDiskCommandSchema, PhoneGatewayCommandSchema, HostAccessCommandSchema, PairedHostCommandSchema, InstructionsCommandSchema, SettingsFileCommandSchema]);
 export type ApplicationChanges = Extract<Static<typeof ApplicationCommandSchema>, { type: "application.configure" }>["changes"];
 export const ApplicationQuerySchema = Type.Object({ type: Type.Literal("application.status") }, { additionalProperties: false });
 export type ApplicationCommand = Static<typeof ApplicationCommandSchema>;
 export type ApplicationQuery = Static<typeof ApplicationQuerySchema>;
 export type ApplicationResponse = { type: "application.status"; configuration: ApplicationConfiguration };
 export const isApplicationCommand = (value: { type: string }): value is ApplicationCommand => value.type.startsWith("application.");
-export const isApplicationQuery = (value: { type: string }): value is ApplicationQuery | StorageQuery | UpdateQuery | VirtualDiskQuery | PhoneGatewayQuery | InstructionsQuery | SettingsFileQuery => value.type.startsWith("application.");
+export const isApplicationQuery = (value: { type: string }): value is ApplicationQuery | StorageQuery | UpdateQuery | VirtualDiskQuery | PhoneGatewayQuery | HostAccessQuery | InstructionsQuery | SettingsFileQuery => value.type.startsWith("application.");

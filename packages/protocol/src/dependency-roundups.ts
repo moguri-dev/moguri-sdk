@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { MoguriError } from "./core.ts";
-import { AutomationScheduleSchema } from "./automations.ts";
+import { AutomationTimeScheduleSchema } from "./automations.ts";
 import type { GithubCiState, GithubItem } from "./github-workflows.ts";
 import type { MyWorkFreshness } from "./my-work.ts";
 
@@ -33,7 +33,7 @@ export const RoundupSettingsSchema = object({
   /** Explicitly selected My Work sources (configured repository/account bindings). Nothing else is read. */
   sourceIds,
   /** Optional recurring roundup (#6 schedule types). Null keeps roundups manual. */
-  schedule: Type.Union([AutomationScheduleSchema, Type.Null()]),
+  schedule: Type.Union([AutomationTimeScheduleSchema, Type.Null()]),
   status: Type.Union([Type.Literal("active"), Type.Literal("paused")]),
   anchorAt: Type.Union([timestamp, Type.Null()]), nextAt: Type.Union([timestamp, Type.Null()]),
   /** The actual-user command behind this revision; timers only advance `nextAt`. */
@@ -75,7 +75,7 @@ export const roundupEventTypes = ["dependency_roundup.recorded", "dependency_rou
 
 export const RoundupCommandSchema = Type.Union([
   object({ type: Type.Literal("dependency_roundup.configure"), bots, sourceIds,
-    schedule: Type.Union([AutomationScheduleSchema, Type.Null()]), scheduleEnabled: Type.Boolean(),
+    schedule: Type.Union([AutomationTimeScheduleSchema, Type.Null()]), scheduleEnabled: Type.Boolean(),
     expectedRevision: Type.Union([revision, Type.Null()]) }),
   object({ type: Type.Literal("dependency_roundup.schedule"), enabled: Type.Boolean(), expectedRevision: revision }),
   object({ type: Type.Literal("dependency_roundup.refresh"), timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 300_000 })) }),

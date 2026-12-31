@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   MoguriError, ROUNDUP_SETTINGS_ID, activeRoundupRun, myWorkItemId, dueAutomationOccurrences, isRoundupAuthor, nextAutomationOccurrence, parse,
   parseDependencyUpdate, roundupGroups, roundupProblem, scheduledInstant, validateRoundupBots, RoundupQuerySchema,
-  type AutomationSchedule, type CommandResult, type EventInput, type MyWorkEntry, type MyWorkObservation, type MyWorkRefresh,
+  type AutomationTimeSchedule, type CommandResult, type EventInput, type MyWorkEntry, type MyWorkObservation, type MyWorkRefresh,
   type MyWorkRefreshTrigger, type RoundupCommand, type RoundupQuery, type RoundupResponse, type RoundupRun, type RoundupSettings,
   type RoundupSourceState, type RoundupSummary, type RoundupUpdate, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -48,7 +48,7 @@ export class DependencyRoundupRuntime {
     return run;
   }
   private active(): RoundupRun | undefined { return this.snapshot().dependencyRoundupRuns.find(activeRoundupRun); }
-  private next(schedule: AutomationSchedule, anchor: number, now: number): string {
+  private next(schedule: AutomationTimeSchedule, anchor: number, now: number): string {
     if (schedule.kind === "once") scheduledInstant({ kind: "at", at: schedule.at, timeZone: schedule.timeZone, localTime: schedule.localTime, offsetMinutes: schedule.offsetMinutes }, now);
     const next = nextAutomationOccurrence(schedule, anchor, now);
     if (next === null) throw new MoguriError("schedule_time", "This one-time roundup is already in the past. Choose a future time.");

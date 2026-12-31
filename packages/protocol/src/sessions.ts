@@ -282,6 +282,7 @@ export const SessionWorkspaceQuerySchema = Type.Union([
   object({ type: Type.Literal("plan.read"), sessionId: id }),
   object({ type: Type.Literal("terminal.read"), terminalId: id, offset: Type.Integer({ minimum: 0 }), limit: Type.Integer({ minimum: 1, maximum: 65536 }) }),
   object({ type: Type.Literal("terminal.default-root") }),
+  object({ type: Type.Literal("terminal.foreground"), terminalId: id }),
 ]);
 export type SessionWorkspaceQuery = Static<typeof SessionWorkspaceQuerySchema>;
 export const isSessionWorkspaceQuery = (value: unknown): value is SessionWorkspaceQuery => Value.Check(SessionWorkspaceQuerySchema, value);
@@ -296,6 +297,8 @@ export type SessionWorkspaceResponse =
   | { type: "project.installers"; candidates: InstallerCandidate[] }
   | { type: "project.runners"; candidates: RunnerCandidate[] }
   | { type: "terminal.default-root"; root: string }
+  /** Protocol 149 (D142): whether a command holds the console now. Null when that can't be told (Windows, Remote host). */
+  | { type: "terminal.foreground"; terminalId: string; busy: boolean | null }
   | ({ type: "plan.read"; path: string; text: string; digest: string; exists: boolean } & Partial<PlanBinding>)
   | { type: "terminal.read"; terminal: TerminalState; data: string; baseOffset: number; nextOffset: number };
 export interface ProjectRepositoryLayout { roots: string[]; complete: boolean; diagnostic: string }

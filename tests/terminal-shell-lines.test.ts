@@ -51,6 +51,29 @@ test("!command runs in the chat's project console without a message, queue item,
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
+test("a busy console is left alone: the line goes to an idle one, or to a new console when none is idle", { ...native, skip: process.platform === "win32" }, async () => {
+  const fixture = await setupFixture(shell), sdk = await new MoguriSdk(fixture.service.connection).ready();
+  const busy = async (id: string, wanted: boolean) => {
+    for (let index = 0; index < 300; index++) { if (await sdk.terminal.busy(id) === wanted) return; await new Promise((resolve) => setTimeout(resolve, 20)); }
+    throw new Error(`The console never became ${wanted ? "busy" : "idle"}.`);
+  };
+  try {
+    await fixture.configure();
+    const first = await sdk.terminal.run(fixture.sessionId, "sleep 60");
+    await busy(first.terminalId, true);
+    const second = await sdk.terminal.run(fixture.sessionId, "printf 'GENERATED_BESIDE\\n'");
+    assert.notEqual(second.terminalId, first.terminalId); assert.equal(second.opened, true);
+    await output(sdk, second.terminalId, "GENERATED_BESIDE");
+    await busy(second.terminalId, false);
+    const third = await sdk.terminal.run(fixture.sessionId, "printf 'GENERATED_AGAIN\\n'");
+    assert.equal(third.terminalId, second.terminalId); assert.equal(third.opened, false);
+    assert.equal(await sdk.terminal.idle([first.terminalId, second.terminalId]), second.terminalId);
+    await sdk.terminal.input(first.terminalId, "\u0003");
+    await busy(first.terminalId, false);
+    assert.equal(await sdk.terminal.idle([first.terminalId, second.terminalId]), first.terminalId, "the preferred console comes first");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
 test("!command in a project-free chat runs in its captured Home console", native, async () => {
   const fixture = await setupFixture(shell), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {

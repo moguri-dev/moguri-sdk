@@ -163,6 +163,12 @@ ChatGPT failures carry no reset time.
 | Phone | `session.continue`, `session.interruption.dismiss` and `session.limit.continue_at_reset` are in the phone scope (protocols 140 and 141). |
 | Another account or model | Protocol 144, D128: `limitAlternatives` lists them and `session.limit.switch` continues on the one the user picks. Nothing is picked automatically ([harness accounts](harness-accounts.md#at-a-limit)). |
 
+## Before a limit
+
+Protocol 149 (D144) accepts `session.limit.continue_at_reset` while nothing is
+limited yet. The choice is stored on the chat (`Session.continueAtReset`) and
+copied to its next limit. `limitApproaching` tells a client when to offer it.
+
 ## Schema and migration
 
 Protocol and store schema 115 add the `interrupted_sessions_schema` marker

@@ -51,3 +51,15 @@ export function linkedProject(text: string, projects: readonly Project[]): Proje
   }
   return null;
 }
+/** D146. The one project a note names: `@owner/repository`, `@name` (the project's or its repository's) or a link to its repository. Code is skipped. */
+export function mentionedProject(text: string, projects: readonly Project[]): Project | null {
+  const prose = text.replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+  const mentions = [...prose.matchAll(/(?<![\w.@/\\-])@([\w-][\w.-]*(?:\/[\w.-]+)?)/g)].map((match) => match[1]!.toLowerCase().replace(/[.]+$/, "")), found = new Map<string, Project>();
+  const linked = linkedProject(prose, projects);
+  if (linked) found.set(linked.id, linked);
+  if (mentions.length) for (const project of projects) {
+    const name = project.name.trim().toLowerCase().replace(/\s+/g, "-"), repositories = projectRemotes(project.path).filter((remote) => remote.name === "origin").map((remote) => remote.identity.split("/").slice(1).join("/"));
+    if (mentions.some((mention) => mention.includes("/") ? repositories.includes(mention) : mention === name || repositories.some((repository) => repository.endsWith(`/${mention}`)))) found.set(project.id, project);
+  }
+  return found.size === 1 ? [...found.values()][0]! : null;
+}

@@ -46,7 +46,7 @@ export const WorkspaceReadResultSchema = Type.Union([
     files: Type.Array(CheckpointFileSchema, { minItems: 1, maxItems: 20 }), sourceStateDigest: hash }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("session.files"), path, entries: Type.Array(path, { maxItems: 1000 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("session.file"), path, text: Type.String({ maxLength: MAX_TEXT }), digest: hash, bytes: Type.Integer({ minimum: 0, maximum: MAX_TEXT }) }, { additionalProperties: false }),
-  Type.Object({ type: Type.Literal("session.git"), branch: Type.String({ maxLength: 4096 }), repository: nullableText, status: Type.String({ maxLength: 512 * 1024 }), diff: Type.String({ maxLength: 512 * 1024 }) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal("session.git"), branch: Type.String({ maxLength: 4096 }), repository: nullableText, status: Type.String({ maxLength: 512 * 1024 }), diff: Type.String({ maxLength: 512 * 1024 }), unpushed: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("plan.read"), path, text: Type.String({ maxLength: MAX_TEXT }), digest: Type.String({ pattern: "^(absent|[a-f0-9]{64})$" }), exists: Type.Boolean() }, { additionalProperties: false }),
 ]);
 export type WorkspaceReadQuery = Static<typeof WorkspaceReadQuerySchema>;

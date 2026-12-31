@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { stripMarkdownComments } from "../../../packages/protocol/src/markdown.ts";
-import { isRecord, observedPrReadiness, MoguriError, type PrActivity, type GitHubConnection, type GithubBoardSource, type LinearConnection, type IssueBoard, type LocalIssue, type PullRequestLink } from "../../../packages/protocol/src/index.ts";
+import { githubItemIdentity, isRecord, observedPrReadiness, MoguriError, type GithubCard, type PrActivity, type GitHubConnection, type GithubBoardSource, type LinearConnection, type IssueBoard, type LocalIssue, type PullRequestLink } from "../../../packages/protocol/src/index.ts";
 import { boundedBody, fetchJson } from "./network.ts";
 import { runProgram } from "./program.ts";
 import type { SecretVault } from "./gateway.ts";
@@ -345,6 +345,36 @@ export class ProjectIntegrations {
     const checks = options.checks && state === "open" && head ? summarizeChecks(await this.headChecks(`repos/${moved ? pullRequestLink(moved).repo : current.repo}`, head, board.githubAccess, root, signal)) : undefined;
     return { ...current, state, draft: result.draft, checkedAt: new Date().toISOString(), diagnostic: null,
       ...(readiness !== undefined && head ? { readyToMerge: readiness, headSha: head } : {}), ...(checks ? { checks } : {}), ...(moved ? { movedTo: moved } : {}) };
+  }
+  private readonly cards = new Map<string, { at: number; card: Promise<GithubCard> }>();
+  /** D145. One pull request or issue at a glance. A read serves repeats for 30 seconds, so hovering never floods GitHub. */
+  card(input: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<GithubCard> {
+    let identity: ReturnType<typeof githubItemIdentity>;
+    try { identity = githubItemIdentity(input); } catch (error) { return Promise.reject(error); }
+    const key = `${access} ${identity.url.toLowerCase()}`, now = Date.now(), known = this.cards.get(key);
+    if (known && now - known.at < 30_000) return known.card;
+    for (const [other, entry] of this.cards) if (now - entry.at >= 30_000) this.cards.delete(other);
+    const card = this.readCard(identity, access, root, signal);
+    this.cards.set(key, { at: now, card });
+    card.catch(() => { if (this.cards.get(key)?.card === card) this.cards.delete(key); });
+    return card;
+  }
+  private async readCard({ url, kind, repository, number }: ReturnType<typeof githubItemIdentity>, access: "public" | "gh-cli", root: string | null, signal: AbortSignal): Promise<GithubCard> {
+    const value = await this.githubRequest(`repos/${repository}/${kind === "pull" ? "pulls" : "issues"}/${number}`, access, root, signal);
+    if (!isRecord(value) || value.number !== number || typeof value.html_url !== "string" || typeof value.title !== "string" || !["open", "closed"].includes(String(value.state)) ||
+      kind === "pull" && movedPullRequest({ url, number }, value.html_url) === null) throw new MoguriError("issue_pr_response", "The response did not verify this exact GitHub item. Nothing was shown.", 502);
+    const size = (field: unknown) => Number.isSafeInteger(field) && Number(field) >= 0 ? Number(field) : 0, name = (field: unknown) => typeof field === "string" ? field.slice(0, 255) : undefined;
+    const card: GithubCard = { kind, url, repository, number, title: value.title.slice(0, 512), state: value.merged === true ? "merged" : value.state === "closed" ? "closed" : "open",
+      author: isRecord(value.user) ? name(value.user.login) ?? null : null, updatedAt: typeof value.updated_at === "string" && Number.isFinite(Date.parse(value.updated_at)) ? new Date(value.updated_at).toISOString() : null,
+      text: stripMarkdownComments(typeof value.body === "string" ? value.body : "").trim().slice(0, 2000), comments: size(value.comments), readAt: new Date().toISOString(),
+      labels: (Array.isArray(value.labels) ? value.labels : []).flatMap((label: unknown) => name(isRecord(label) ? label.name : label) ?? []).slice(0, 20) };
+    if (kind === "issue") return card;
+    const head = isRecord(value.head) ? value.head : {}, sha = typeof head.sha === "string" && /^[a-f0-9]{40}$/.test(head.sha) ? head.sha : null;
+    const checks = card.state === "open" && sha ? await this.headChecks(`repos/${repository}`, sha, access, root, signal).then(summarizeChecks).catch((error: unknown) => {
+      signal.throwIfAborted(); console.error("CI of a pull request card could not be read:", error instanceof Error ? error.message : error); return undefined;
+    }) : undefined;
+    return { ...card, draft: value.draft === true, additions: size(value.additions), deletions: size(value.deletions), changedFiles: size(value.changed_files),
+      ...(name(head.ref) ? { branch: name(head.ref)! } : {}), ...(isRecord(value.base) && name(value.base.ref) ? { base: name(value.base.ref)! } : {}), ...(checks ? { checks } : {}) };
   }
   /** PRs (only the open ones by default) whose head is exactly this same-repository branch, as verified links with their head SHA. */
   async branchPullRequests(repository: string, branch: string, access: "public" | "gh-cli", root: string | null, signal: AbortSignal, state: "open" | "all" = "open"): Promise<PullRequestLink[]> {

@@ -11,7 +11,7 @@ export function parseShellCommand(text: string): string | null {
 
 /**
  * Types one line plus Enter into this chat's private user console, as if the user typed it there. It reuses the chat's
- * running console at its project folder (or Home for a project-free chat) and opens one only when none is running.
+ * running console at its project folder (or Home for a project-free chat) when no command holds it, and opens one otherwise.
  * The service still enforces the console's exact root, Env policy and owner; the line is never replayed or recorded.
  */
 export async function runInTerminal(sdk: MoguriSdk, sessionId: string, command: string, signal?: AbortSignal): Promise<{ terminalId: string; root: string | null; opened: boolean }> {
@@ -26,9 +26,10 @@ export async function runInTerminal(sdk: MoguriSdk, sessionId: string, command: 
   // Like the Terminal panel: a project chat's console must sit at its project or worktree; a project-free console at its captured Home.
   const projectRoot = env !== "Local" || session.repositories || !session.projectId ? null : session.workspaceId ?
     snapshot.managedWorkspaces.find((workspace) => workspace.id === session.workspaceId)?.path ?? null : snapshot.projects.find((project) => project.id === session.projectId)?.path ?? null;
-  const running = snapshot.terminals.findLast((terminal) => terminal.sessionId === session.id && terminal.status === "running" && terminal.env === env &&
-    (projectRoot === null || terminal.binding?.root === projectRoot));
-  let terminalId = running?.id, opened = false;
+  const running = snapshot.terminals.filter((terminal) => terminal.sessionId === session.id && terminal.status === "running" && terminal.env === env &&
+    (projectRoot === null || terminal.binding?.root === projectRoot)).map((terminal) => terminal.id).reverse();
+  let terminalId = await sdk.terminal.idle(running), opened = false;
+  signal?.throwIfAborted();
   if (!terminalId) {
     if (session.repositories) throw new ClientError("terminal_root", "This chat spans several repositories. Open its Terminal, choose one, then run the command again. Nothing was run.");
     const home = session.projectId ? undefined : (await sdk.terminal.defaultRoot()).root;

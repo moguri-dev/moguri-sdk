@@ -2,7 +2,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import {
   activeDecision, decisionEvidence, DecisionDocumentSchema, MoguriError, parse, projectDecision, successfulRoleEntry,
   ordinarySolverStep, decisionCleanup,
-  type CommandResult, type DecisionCommand, type DecisionDocument, type DecisionQuery, type DecisionQuestions, type DecisionRecord, type DecisionResponse,
+  type CommandResult, type DecisionCommand, type DecisionDocument, type DecisionQuery, type DecisionQuestions, type DecisionRecord, type DecisionProviderStatus, type DecisionResponse,
   type DecisionSource, type EventInput, type RetainedArtifact, type Session, type Snapshot, type StoredEvent, type Usage, type BudgetLimit,
   type OwnedModelTransport,
 } from "../../../packages/protocol/src/index.ts";
@@ -14,6 +14,7 @@ import type { ModelRegistry } from "./model-registry.ts";
 import type { RepositoryTelemetry } from "./repository-telemetry.ts";
 import { digest, type EventStore } from "./store.ts";
 import { localWorker, type WorkerConnection } from "./worker-connection.ts";
+import { typedDecisionConnection, type TypedDecisions } from "./typed-decisions.ts";
 import { assistantMessage, WorkerRequestSchema, type ParentMessage, type WorkerRequest } from "./worker-protocol.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { authorizeTool } from "./permissions.ts";
@@ -30,6 +31,7 @@ interface Host {
   usage(sessionId: string, request: Extract<WorkerRequest, { kind: "model.complete" }>): Usage;
   transport(session: Session): OwnedModelTransport;
   ownedWorker(session: Session, ownerId: string, source: DecisionSource, request: (request: WorkerRequest) => Promise<void>): WorkerConnection;
+  typed: TypedDecisions;
   prepareModel(session: Session, modelId: string, signal: AbortSignal): Promise<PreparedModel>;
 }
 interface Live {
@@ -37,12 +39,16 @@ interface Live {
   promise: Promise<DecisionRecord | null>; resolve(value: DecisionRecord | null): void; reject(error: Error): void;
   deadline?: ReturnType<typeof setTimeout>; stopTimer?: ReturnType<typeof setTimeout>; killTimer?: ReturnType<typeof setTimeout>;
   detach(): void; error?: Error;
+  /** Typed providers only: the key read before the call was reserved, and why the call failed. */
+  key?: string | null; failure?: string;
 }
 const now = () => new Date().toISOString();
 export class Decisions {
   private readonly live = new Map<string, Live>();
   constructor(private readonly store: EventStore, private readonly workerPath: string, private readonly host: Host) {}
-  capability(env: Session["controls"]["env"]) { const state = this.host.snapshot(); return decisionCapability(state.settings.values.decisions, state.provider.models, env); }
+  capability(env: Session["controls"]["env"], input?: Pick<DecisionDocument, "state" | "questions">) {
+    const state = this.host.snapshot(); return decisionCapability(state.settings.values.decisions, state.provider.models, env, (id) => this.host.budgets.rate(id), input);
+  }
   event(decision: DecisionRecord): EventInput { return { event_type: "decision.recorded", profile_id: decision.profileId, payload: { decision } }; }
   owns(sessionId: string): boolean { return [...this.live.keys()].some((id) => this.record(id).sessionId === sessionId); }
   record(id: string): DecisionRecord {
@@ -119,7 +125,7 @@ export class Decisions {
     if (record.version === 2 && JSON.stringify(record.transport) !== JSON.stringify(this.host.transport(session))) {
       throw new MoguriError("decision_transport", "The actual original peer/root/guest transport changed. No controller or replacement worker was adopted.", 409);
     }
-    const capability = this.capability(session.controls.env);
+    const capability = this.capability(session.controls.env, document);
     const accounting = this.host.budgets.status(session.id, capability.model.id);
     if (accounting.diagnostics.length) throw new MoguriError("decision_budget", accounting.diagnostics.join(" "), 409);
     if (JSON.stringify(capability.model) !== document.modelJson || capability.systemPrompt !== document.systemPrompt) throw new MoguriError("decision_model", "The exact configured decision model/capacity changed. No alias replacement or fallback.", 409);
@@ -136,19 +142,18 @@ export class Decisions {
     if (existing) return this.live.get(existing.id)?.promise ?? (existing.status === "ready" ? (this.checked(existing.id), existing) : null);
     if (this.host.events().some((event) => event.event_type === "artifact.deleted" && event.payload.decisionIntent?.sessionId === sessionId &&
       event.payload.decisionIntent.turnId === session.turnId && event.payload.decisionIntent.sourceDigest === sourceDigest)) throw new MoguriError("decision_deleted", "This exact original decision intent was deleted. Missing reports cannot authorize another paid call.", 409);
-    const capability = this.capability(session.controls.env), policyJson = this.policy(session), bindingDigest = this.binding(session, source);
+    const text = decisionState(state), capability = this.capability(session.controls.env, { state: text, questions }), policyJson = this.policy(session), bindingDigest = this.binding(session, source);
     const calls = snapshot.budgetEntries.filter((entry) => entry.sessionId === session.id && entry.turnId === session.turnId && ["decision", "steering"].includes(entry.role)).length +
       snapshot.decisions.filter((record) => record.sessionId === session.id && record.turnId === session.turnId && record.stepId === null).length;
     if (calls >= capability.settings.maxCallsPerTurn) throw new MoguriError("decision_call_limit", "This parent reached its explicit total decision/steering call bound. Ask the actual user; no paid retry or limit reset.", 409);
-    const text = decisionState(state);
     const origin = session.controls.env === "Local" ? { version: 1 as const, root: this.root(session.id) } :
       { version: 2 as const, root: null, transport: this.host.transport(session) };
     const document: DecisionDocument = { format: "moguri-owned-decision", ...origin, sessionId, turnId: session.turnId, source, state: text, questions,
-      settings: capability.settings, modelJson: JSON.stringify(capability.model), systemPrompt: capability.systemPrompt, inputBound: 0, outputBound: capability.settings.outputTokens,
+      settings: capability.settings, modelJson: JSON.stringify(capability.model), systemPrompt: capability.systemPrompt, inputBound: 0, outputBound: capability.outputTokens,
       bindingDigest, policyDigest: digest(policyJson), policyJson };
-    document.inputBound = estimateModelContext({ systemPrompt: document.systemPrompt, messages: this.context(document), tools: [] });
+    document.inputBound = capability.typed?.inputTokens ?? estimateModelContext({ systemPrompt: document.systemPrompt, messages: this.context(document), tools: [] });
     parse(DecisionDocumentSchema, document);
-    if (document.inputBound + document.outputBound + 4096 >= capability.model.contextWindow) throw new MoguriError("decision_context", "The whole named request/output cannot fit the actual model window. Nothing was truncated, substituted or approved.", 409);
+    if (!capability.typed && document.inputBound + document.outputBound + 4096 >= capability.model.contextWindow) throw new MoguriError("decision_context", "The whole named request/output cannot fit the actual model window. Nothing was truncated, substituted or approved.", 409);
     const artifact = this.host.artifact(session, JSON.stringify(document)), owner = this.host.budgets.owner(session), timestamp = now();
     const boundary = session.controls.env === "Local" ? { version: 1 as const, env: "Local" as const } :
       { version: 2 as const, env: session.controls.env, transport: this.host.transport(session) };
@@ -166,7 +171,9 @@ export class Decisions {
     let child: WorkerConnection;
     try {
       signal.throwIfAborted();
-      child = record.version === 1 ? localWorker(this.workerPath, record.id) : this.host.ownedWorker(session, record.id, source, async (request) => {
+      const typed = capability.typed;
+      child = typed ? typedDecisionConnection({ state: text, questions, outputTokens: document.outputBound,
+        provider: () => this.host.typed.provider(typed.admission, live.key ?? null), failed: (message) => { live.failure = message; } }) : record.version === 1 ? localWorker(this.workerPath, record.id) : this.host.ownedWorker(session, record.id, source, async (request) => {
         const work = live.chain.then(() => this.message(live, request));
         live.chain = work.catch((error: unknown) => {
           live.error = error instanceof Error ? error : new Error("Owned model transport failed.");
@@ -265,6 +272,7 @@ export class Decisions {
       try {
         let checked = this.checked(live.id); live.abort.signal.throwIfAborted();
         if (checked.record.status !== "pending" || checked.record.stepId) throw new MoguriError("decision_replay", "Only one original bounded decision call is allowed.", 409);
+        if (checked.capability.typed) { await this.admitTyped(live, request.requestId, request.stepId); return; }
         const prepared = await this.host.prepareModel(checked.session, checked.record.modelId, live.abort.signal);
         checked = this.checked(live.id); live.abort.signal.throwIfAborted();
         if (prepared.model.id !== checked.record.apiModelId || prepared.model.contextWindow !== checked.capability.model.contextWindow || prepared.model.maxTokens !== checked.capability.model.maxTokens) throw new MoguriError("decision_model", "Prepared decision identity/capacity differs from the exact configured model. No fallback.", 409);
@@ -305,7 +313,7 @@ export class Decisions {
       if (!result.eligible) diagnostic = "Decision confidence and selected probability do not separately meet the explicit thresholds, or the predicate/score cannot automatically choose. Ask the actual user.";
     } catch (error) {
       if (!(error instanceof MoguriError)) throw error;
-      diagnostic = error.message;
+      diagnostic = live.failure ?? error.message;
     }
     this.update(record, { resultDigest, adviceDigest, modelOutcome: message.stopReason, diagnostic }, [{ event_type: "model.completed", profile_id: record.profileId, project_id: record.projectId,
       session_id: record.sessionId, turn_id: record.turnId, step_id: request.stepId, payload: { contextDigest: resultDigest, usage, message: {
@@ -313,6 +321,23 @@ export class Decisions {
         timestamp: new Date(message.timestamp).toISOString(), outcome: message.stopReason, toolCalls: [],
       } } }]);
     this.send(live, { kind: "reply", requestId: request.requestId, value: { accepted: true } });
+  }
+  /** Reserve and start a call to Jev or Laya. The key is read first, so a missing one holds nothing. */
+  private async admitTyped(live: Live, requestId: string, stepId: string): Promise<void> {
+    const first = this.checked(live.id), { typed, settings } = first.capability;
+    if (!typed) throw new MoguriError("decision_model", "The decision provider changed. Nothing was sent.", 409);
+    live.key = await this.host.typed.required(typed.admission.provider, settings, live.abort.signal);
+    const attribution = await this.host.repositories.capture(first.session, live.abort.signal);
+    const { record, document, session } = this.checked(live.id); live.abort.signal.throwIfAborted();
+    const reserved = this.host.budgets.reserve(session, { stepId, turnId: record.turnId, modelId: record.modelId, providerId: record.providerId, apiModelId: record.apiModelId, role: record.role,
+      inputEstimate: record.inputBound, maxOutputTokens: record.outputBound, outputEstimated: true, repositoryCapture: this.host.repositories.finalize(session, attribution) });
+    if (reserved.maxTokens !== record.outputBound) throw new MoguriError("decision_budget", "The budget has no room for this decision's full input and its output hold. Nothing was sent.", 409);
+    const next = projectDecision(record, { ...record, revision: record.revision + 1, updatedAt: now(), status: "running", stepId,
+      actualInputDigest: this.store.putBlob(JSON.stringify({ systemPrompt: document.systemPrompt, messages: this.context(document) })) });
+    this.host.commit([reserved.event, this.event(next), { event_type: "model.started", profile_id: next.profileId, project_id: next.projectId, session_id: next.sessionId, turn_id: next.turnId,
+      step_id: stepId, payload: { modelId: next.modelId, providerId: next.providerId, apiModelId: next.apiModelId, source: typed.admission.provider === "laya" ? "local" : "hosted",
+        role: next.role, contextWindow: next.inputBound, contextEstimate: next.inputBound } }]);
+    this.send(live, { kind: "reply", requestId, value: { accepted: true } });
   }
   private async exit(live: Live, code: number | null, signal: NodeJS.Signals | null): Promise<void> {
     const record = this.record(live.id), entry = this.host.snapshot().budgetEntries.find((entry) => entry.id === record.stepId);
@@ -390,7 +415,29 @@ export class Decisions {
     }
     return [this.event(projectDecision(record, { ...record, revision: record.revision + 1, updatedAt: now(), resultDigest, modelOutcome }))];
   }
-  query(query: DecisionQuery): DecisionResponse {
+  /** Every decision provider with why it can or cannot be used. Only `check` contacts a Laya server, and it runs no decision. */
+  async providers(check: boolean): Promise<Extract<DecisionResponse, { type: "decisions.providers" }>> {
+    const state = this.host.snapshot(), saved = state.settings.values.decisions;
+    const status = async (provider: DecisionProviderStatus["provider"], name: string): Promise<DecisionProviderStatus> => {
+      const settings = { ...saved, enabled: true, provider }, base = { provider, name, selected: saved.enabled && saved.provider === provider, qualified: false };
+      let keySaved: boolean | null = null, loaded: Record<string, string | null> | undefined;
+      try {
+        if (provider !== "bounded-model" && (provider === "jev" || settings.laya)) keySaved = Boolean(await this.host.typed.key(provider, settings, AbortSignal.timeout(15_000)));
+        if (check && provider === "laya") loaded = await this.host.typed.revisions(settings, AbortSignal.timeout(10_000));
+        const capability = decisionCapability(settings, state.provider.models, "Local", (id) => this.host.budgets.rate(id));
+        if (provider !== "bounded-model") await this.host.typed.required(provider, settings, AbortSignal.timeout(15_000));
+        if (provider === "laya" && loaded && loaded[capability.model.apiModelId] !== settings.laya?.revision)
+          throw new MoguriError("decision_model", "Your Laya server has another revision loaded, or has not loaded this checkpoint yet.", 409);
+        return { ...base, ready: true, keySaved, ...(loaded ? { loaded } : {}), reason: provider === "bounded-model" ? `${capability.model.name} can give advice.` :
+          `${capability.model.name} can give advice. Its answers have not been checked on real work yet.` };
+      } catch (error) {
+        if (!(error instanceof MoguriError)) throw error;
+        return { ...base, ready: false, keySaved, ...(loaded ? { loaded } : {}), reason: error.message };
+      }
+    };
+    return { type: "decisions.providers", providers: await Promise.all([status("bounded-model", "One of your models"), status("jev", "Jev by TypeSafe"), status("laya", "Laya on your own server")]) };
+  }
+  query(query: Exclude<DecisionQuery, { type: "decisions.providers" }>): Exclude<DecisionResponse, { type: "decisions.providers" }> {
     if (query.type === "decisions.read") {
       const record = this.record(query.decisionId), document = this.document(record);
       return { type: query.type, decision: record, input: document, result: record.resultDigest ? this.store.blob(record.resultDigest) : null,
@@ -403,14 +450,19 @@ export class Decisions {
       const capability = this.capability(session.controls.env);
       const accounting = this.host.budgets.status(session.id, capability.model.id);
       if (accounting.diagnostics.length) throw new MoguriError("decision_budget", accounting.diagnostics.join(" "), 409);
-      return { type: query.type, ready: true, provider: capability.settings.provider, modelId: capability.model.id, outputBound: capability.settings.outputTokens,
-        reason: `Explicit bounded-model alternative at ${session.controls.env}. Tool-less advice only inside exact existing user delegation and its owned transport; confidence is not calibrated permission. This is not Jev/System One.` };
+      return { type: query.type, ready: true, provider: capability.settings.provider, modelId: capability.model.id, outputBound: capability.outputTokens,
+        reason: capability.typed ? `${capability.model.name} can give advice. It only applies inside what you already allowed, and its answers have not been checked on real work yet.` : `Explicit bounded-model alternative at ${session.controls.env}. Tool-less advice only inside exact existing user delegation and its owned transport; confidence is not calibrated permission. This is not Jev/System One.` };
     } catch (error) {
       if (!(error instanceof MoguriError)) throw error;
       return { type: query.type, ready: false, provider: state.settings.values.decisions.provider, modelId: state.settings.values.decisions.modelId, outputBound: null, reason: error.message };
     }
   }
-  execute(command: DecisionCommand, finish: WorkspaceFinish): CommandResult {
+  async execute(command: DecisionCommand, finish: WorkspaceFinish): Promise<CommandResult> {
+    if (command.type !== "decisions.stop") {
+      if (this.live.size) throw new MoguriError("decision_busy", "A decision is running. Wait for it or stop it before changing a key.", 409);
+      await this.host.typed.store(command.provider, this.host.snapshot().settings.values.decisions, command.type === "decisions.key.set" ? command.key : null);
+      return finish([]);
+    }
     const record = this.record(command.decisionId);
     if (record.status === "ready") {
       this.reject(record.id, "The actual user rejected this original unapplied advice. Its completed worker/accounting remain known; no effect or retry.");

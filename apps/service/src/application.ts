@@ -1,9 +1,11 @@
-import { isPhoneGatewayCommand, type InstructionsSource, type SettingsRestoration, defaultApplicationPreferences, normalizeApplicationPreferences, GLOBAL_PROFILE_ID, MoguriError, type ApplicationCommand, type ApplicationConfiguration, type CommandEnvelope, type CommandResult, type EventInput, type UpdateQuery, type UpdateResponse } from "../../../packages/protocol/src/index.ts";
+import { isHostAccessCommand, isPairedHostCommand, isPhoneGatewayCommand, type InstructionsSource, type SettingsRestoration, defaultApplicationPreferences, normalizeApplicationPreferences, GLOBAL_PROFILE_ID, MoguriError, type ApplicationCommand, type ApplicationConfiguration, type CommandEnvelope, type CommandResult, type EventInput, type UpdateQuery, type UpdateResponse } from "../../../packages/protocol/src/index.ts";
 import { digest, EventStore } from "./store.ts";
 import { StorageRelocation, type StorageOptions, type MaintenanceFacts } from "./storage-relocation.ts";
 import { ApplicationUpdates, type UpdateOptions } from "./updates.ts";
 import type { VirtualDiskRuntime } from "./virtual-disk.ts";
 import type { PhoneGateway } from "./phone-gateway.ts";
+import type { HostAccess } from "./host-access.ts";
+import type { PairedHosts } from "./paired-hosts.ts";
 import { InstructionsSync } from "./instructions-sync.ts";
 import type { SettingsFileRuntime } from "./settings-file.ts";
 
@@ -19,7 +21,7 @@ export class ApplicationRuntime {
   readonly instructions: InstructionsSync;
   /** Set right after construction; it saves and restores through this runtime's own commands. */
   settingsFile?: SettingsFileRuntime;
-  constructor(store: EventStore, private readonly changed: () => void, native: { resourceBase: string; storage?: StorageOptions; updates?: UpdateOptions; facts: () => MaintenanceFacts; quiesce: () => void; disk?: VirtualDiskRuntime; phone?: PhoneGateway; configHome?: string }) {
+  constructor(store: EventStore, private readonly changed: () => void, private readonly native: { resourceBase: string; storage?: StorageOptions; updates?: UpdateOptions; facts: () => MaintenanceFacts; quiesce: () => void; disk?: VirtualDiskRuntime; phone?: PhoneGateway; hostAccess?: HostAccess; pairedHosts?: PairedHosts; configHome?: string }) {
     this.disk = native.disk;
     this.phone = native.phone;
     this.global = store.view(GLOBAL_PROFILE_ID);
@@ -58,6 +60,11 @@ export class ApplicationRuntime {
       if (isPhoneGatewayCommand(command)) {
         if (!this.phone) throw new MoguriError("phone_gateway_unsupported", "This service has no phone gateway. Nothing was changed.", 409);
         return this.phone.dispatch(envelope, command, finish);
+      }
+      if (isHostAccessCommand(command) || isPairedHostCommand(command)) {
+        const { hostAccess, pairedHosts } = this.native;
+        if (!hostAccess || !pairedHosts) throw new MoguriError("host_access_unsupported", "This service cannot work with other computers. Nothing was changed.", 409);
+        return isHostAccessCommand(command) ? hostAccess.dispatch(envelope, command, finish) : pairedHosts.dispatch(command, finish);
       }
       if (command.type === "application.instructions.sync") return this.instructions.sync().then(() => finish([]));
       if (command.type === "application.settings.import") {

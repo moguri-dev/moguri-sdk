@@ -217,7 +217,7 @@ test("only explicit model/effort selections are remembered; inheritance, window/
 test("failed, stale or interrupted selection persistence cannot partially remember a model", async () => {
   const fixture = await setupFixture({ reasoning: true }), sdk = await new MoguriSdk(fixture.service.connection).ready();
   try {
-    await assert.rejects(() => sdk.sessions.selectModel(fixture.sessionId, "generated-unavailable-model"), /available model|not.*available/i);
+    await assert.rejects(() => sdk.sessions.selectModel(fixture.sessionId, "generated-unavailable-model"), /no longer offers/);
     assert.equal(sdk.getState().snapshot!.lastModelSelection, null);
     await assert.rejects(() => sdk.sessions.configure(fixture.sessionId, { ...fixture.session().controls, modelId: fixture.modelId }, 999), /changed|revision/i);
     const before = fixture.service.controller.events(0).length;

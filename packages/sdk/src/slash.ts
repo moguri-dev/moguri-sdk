@@ -20,10 +20,12 @@ import { autonomyLabel } from "../../protocol/src/controls.ts";
 import { myWorkSlash } from "./my-work-slash.ts";
 import { roundupsSlash } from "./roundups.ts";
 import { personasSlash } from "./personas.ts";
+import { handoffSlash } from "./handoff.ts";
 import { clockSlash, timerSlash, waitsSlash } from "./watches.ts";
 import { reviewNotesSlash } from "./review.ts";
 import { groupSlash } from "./session-groups.ts";
 import { phoneSlash } from "./phone.ts";
+import { hostsSlash } from "./hosts.ts";
 import { checkpointSlash } from "./checkpoint-slash.ts";
 import { SkillAdmissionCommandSchema } from "../../protocol/src/skill-admission.ts";
 import { personaMentionBoundary } from "../../protocol/src/personas.ts";
@@ -296,6 +298,7 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "clock": return clockSlash(sdk, command.argument);
     case "group": return groupSlash(sdk, session.groupId, command.argument);
     case "phone": return phoneSlash(sdk, command.argument);
+    case "hosts": return hostsSlash(sdk, command.argument);
     case "knowledge":
     case "marketplace":
     case "hooks":
@@ -510,6 +513,10 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
     case "decisions": {
       if (!command.argument || command.argument === "status") return { kind: "text", text: JSON.stringify(await sdk.decisions.status(session.id), null, 2) };
       if (command.argument === "list") return { kind: "text", text: JSON.stringify(sdk.decisions.list(session.id), null, 2) };
+      if (command.argument === "providers" || command.argument === "providers check") {
+        const providers = await sdk.decisions.providers(command.argument.endsWith("check"));
+        return { kind: "text", text: providers.map((entry) => `${entry.selected ? "* " : "  "}${entry.name}: ${entry.ready ? "ready" : "not ready"}. ${entry.reason}${entry.loaded ? `\n    Loaded: ${Object.entries(entry.loaded).map(([name, revision]) => `${name} ${revision ?? "without a revision"}`).join(", ") || "nothing yet"}` : ""}`).join("\n") };
+      }
       if (command.argument.startsWith("set ")) {
         const policy = parse(DecisionSettingsSchema, JSON.parse(command.argument.slice(4))), settings = sdk.settings.get();
         if (!settings) throw new ClientError("decision_scope", "Connect to the exact immutable profile before reviewing decision policy.");
@@ -524,7 +531,7 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
         await sdk.decisions.stop(id);
         return { kind: "ok", message: "Only this original decision stop was requested. Actual human interaction and unknown charges remain; no answer, grant or retry was inferred." };
       }
-      throw new ClientError("decision_command", "Use /decisions status/list/read ID, stop ID confirm-stop or set POLICY_JSON. This surface cannot run a model or supply an answer/approval.");
+      throw new ClientError("decision_command", "Use /decisions status/list/providers [check]/read ID, stop ID confirm-stop or set POLICY_JSON. This surface cannot run a model or supply an answer/approval.");
     }
     case "winddown": {
       if (!command.argument) return client === "desktop" ? { kind: "panel", panel: "Candidates" } : { kind: "text", text: JSON.stringify(sdk.winddown.list(session.id), null, 2) };
@@ -1257,6 +1264,8 @@ export async function executeSlash(sdk: MoguriSdk, sessionId: string, text: stri
       const result = await sdk.sessions.spawn(sessionId, "agent", command.argument || undefined);
       return { kind: "session", sessionId: result.id!, side: false };
     }
+    case "handoff": return handoffSlash(sdk, sessionId, "handoff", command.argument);
+    case "advisor": return handoffSlash(sdk, sessionId, "advice", command.argument);
     case "spawn": {
       if (!command.argument.trim()) throw new ClientError("spawn_prompt", "Use /spawn PROMPT. An empty child assignment was not created.");
       const result = await sdk.sessions.spawnPrompt(sessionId, command.argument,

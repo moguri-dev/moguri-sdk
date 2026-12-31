@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
-  AUTOMATION_LIMIT, MoguriError, activeAutomationRun, automationStepText, dueAutomationOccurrences, nextAutomationOccurrence,
+  AUTOMATION_EVENT_PENDING, AUTOMATION_EVENT_SEEN, AUTOMATION_LIMIT, MoguriError, activeAutomationRun, automationRunPrompt, automationStepText, dueAutomationOccurrences, nextAutomationOccurrence,
   scheduleLocalTime, scheduledInstant, selectAutonomyControls, validateAutomation,
-  type Automation, type AutomationCommand, type AutomationItem, type AutomationRun, type AutomationRunStatus, type AutomationSchedule,
+  type Automation, type AutomationCommand, type AutomationEvent, type AutomationItem, type AutomationRun, type AutomationRunStatus, type AutomationSchedule,
   type AutomationStepState, type CommandResult, type ControlDefaults, type Controls, type EventInput, type QueueItem, type ResolvedControls,
   type Snapshot, type StoredEvent, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
+import { AutomationTriggers, type TriggerReader } from "./automation-triggers.ts";
 import type { WorkspaceFinish } from "./session-workspace.ts";
 import { digest } from "./store.ts";
 
@@ -32,7 +33,13 @@ interface Host {
   startable(sessionId: string): boolean;
   wake(): void;
   closing(projectId: string | null): boolean;
+  /** Reads event sources with this computer's GitHub account and the profile's Linear key (D147). */
+  events: TriggerReader;
+  /** Recomputes the shared timer. */
+  timer(): void;
 }
+const HOUR_MS = 60 * 60_000;
+const eventKey = (event: AutomationEvent) => digest(event.id).slice(0, 16);
 /** Transient ownership conflicts: the script step stays queued and starts on a later commit once the chat is idle. */
 const busyCodes = new Set(["session_busy", "workspace_busy", "rewind_busy", "checkpoint_reader_wait"]);
 const terminalStep = (state: AutomationStepState) => !["pending", "queued", "running"].includes(state.status);
@@ -43,7 +50,16 @@ export class AutomationRuntime {
   private readonly launching = new Set<string>();
   private readonly scripts = new Set<string>();
   private sweeping = false;
-  constructor(private readonly host: Host) {}
+  private draining = false;
+  private ready = false;
+  private readonly triggers: AutomationTriggers;
+  constructor(private readonly host: Host) {
+    this.triggers = new AutomationTriggers({ snapshot: () => host.snapshot(), now: () => host.now(), reader: host.events, closed: () => host.closing(null), wake: () => host.timer(),
+      admit: (id, events, baseline) => this.admit(id, events, baseline), problem: (id, diagnostic) => this.problem(id, diagnostic) });
+  }
+  /** After recovery: opens webhook ports and starts waiting events. */
+  start(): void { this.ready = true; this.changed(); }
+  close(): Promise<void> { return this.triggers.close(); }
   private snapshot() { return this.host.snapshot(); }
   private iso(at = this.host.now()) { return new Date(at).toISOString(); }
   automations(): Automation[] { return this.snapshot().automations; }
@@ -73,7 +89,8 @@ export class AutomationRuntime {
       throw new MoguriError("automation_project", "This automation's project is not in this profile. No other project or project-free chat was used.", 404);
     }
   }
-  private next(schedule: AutomationSchedule, anchor: number, now: number): string {
+  private next(schedule: AutomationSchedule, anchor: number, now: number): string | null {
+    if (schedule.kind === "event") return null;
     if (schedule.kind === "once") scheduledInstant({ kind: "at", at: schedule.at, timeZone: schedule.timeZone, localTime: schedule.localTime, offsetMinutes: schedule.offsetMinutes }, now);
     const next = nextAutomationOccurrence(schedule, anchor, now);
     if (next === null) throw new MoguriError("schedule_time", "This one-time automation is already in the past. Choose a future time.");
@@ -117,7 +134,7 @@ export class AutomationRuntime {
       this.host.stop(run.sessionId);
       return { id: run.id };
     }
-    const current = this.automation(command.automationId);
+    const current = { ...this.automation(command.automationId) };
     if (current.status === "deleted") throw new MoguriError("automation_missing", "This automation was deleted.", 404);
     this.revision(current.revision, command.expectedRevision);
     const save = (changes: Partial<Automation>, extra: EventInput[] = []) => {
@@ -130,13 +147,17 @@ export class AutomationRuntime {
         const controls = this.controls(current.projectId, current.controls, command.controls);
         validateAutomation(command.definition, controls.env, current.projectId !== null);
         const active = current.status === "active";
-        return save({ name: command.definition.name.trim(), schedule: structuredClone(command.definition.schedule), steps: structuredClone(command.definition.steps),
+        const events = JSON.stringify(command.definition.schedule) === JSON.stringify(current.schedule) ? current.events : undefined;
+        delete current.events;
+        return save({ ...(events ? { events } : {}), name: command.definition.name.trim(), schedule: structuredClone(command.definition.schedule), steps: structuredClone(command.definition.steps),
           controls, anchorAt: active ? at : current.anchorAt, nextAt: active ? this.next(command.definition.schedule, now, now) : null, diagnostic: null });
       }
       case "automation.enable":
         if (current.status === "active") return finish([], { id: current.id, revision: current.revision });
         this.project(current.projectId);
         this.host.validate(current.controls, current.projectId);
+        // What happened while it was paused does not start anything.
+        delete current.events;
         return save({ status: "active", anchorAt: at, nextAt: this.next(current.schedule, now, now), diagnostic: null });
       case "automation.pause":
         if (current.status === "paused") return finish([], { id: current.id, revision: current.revision });
@@ -159,23 +180,73 @@ export class AutomationRuntime {
       default: throw new MoguriError("automation_command", "Unknown automation command.");
     }
   }
-  private newRun(automation: Automation, trigger: AutomationRun["trigger"], occurrence: number, missed: number, commandId: string, status: AutomationRunStatus = "starting", diagnostic: string | null = null): AutomationRun {
+  private newRun(automation: Automation, trigger: AutomationRun["trigger"], occurrence: number, missed: number, commandId: string, status: AutomationRunStatus = "starting", diagnostic: string | null = null, event?: AutomationEvent): AutomationRun {
     const local = scheduleLocalTime(occurrence, automation.schedule.timeZone), at = this.iso();
     return { id: randomUUID(), revision: 0, profileId: automation.profileId, projectId: automation.projectId, automationId: automation.id,
-      automationRevision: automation.revision, name: automation.name, trigger, occurrenceAt: this.iso(occurrence), timeZone: automation.schedule.timeZone,
+      automationRevision: automation.revision, name: automation.name, trigger, ...(event ? { event: structuredClone(event) } : {}), occurrenceAt: this.iso(occurrence), timeZone: automation.schedule.timeZone,
       localTime: local.localTime, offsetMinutes: local.offsetMinutes, missed, controls: structuredClone(automation.controls),
       steps: structuredClone(automation.steps), progress: automation.steps.map(() => ({ status: status === "skipped" ? "skipped" as const : "pending" as const, itemId: null, turnId: null })),
       step: 0, status, sessionId: null, commandId, createdAt: at, updatedAt: at, diagnostic };
   }
   /** Due instants for the shared intake timer. */
   due(): number[] {
-    return this.snapshot().automations.flatMap((automation) => automation.status === "active" && automation.nextAt ? [Date.parse(automation.nextAt)] : []);
+    return this.snapshot().automations.flatMap((automation) => automation.status === "active" && automation.nextAt ? [Date.parse(automation.nextAt)] : [])
+      .concat(this.triggers.due(), this.snapshot().automations.flatMap((automation) => this.startableAt(automation) ?? []));
+  }
+  /** When the next waiting event may start, or null while none waits or a run is still active. */
+  private startableAt(automation: Automation): number | null {
+    if (automation.status !== "active" || automation.schedule.kind !== "event" || !automation.events?.pending.length || this.activeRun(automation.id)) return null;
+    const now = this.host.now(), recent = this.snapshot().automationRuns.filter((run) => run.automationId === automation.id && run.trigger === "event").map((run) => Date.parse(run.createdAt))
+      .filter((at) => at > now - HOUR_MS).sort((a, b) => a - b), over = recent.length - automation.schedule.maxPerHour;
+    return over < 0 ? now : recent[over]! + HOUR_MS;
+  }
+  /** Keeps new events in one commit, so a restart or a repeated delivery never starts a second run for one. */
+  private admit(id: string, events: AutomationEvent[], baseline: boolean): number | null {
+    const automation = this.snapshot().automations.find((value) => value.id === id);
+    if (automation?.status !== "active" || automation.schedule.kind !== "event") return null;
+    const state = automation.events ?? { seen: [], pending: [] }, seen = new Set(state.seen), fresh = [...new Map(events.filter((event) => !seen.has(eventKey(event))).map((event) => [eventKey(event), event])).values()];
+    let pending = [...state.pending];
+    const taken: AutomationEvent[] = [];
+    if (!baseline) for (const event of fresh) {
+      // Newer commits of a pull request replace the older ones still waiting.
+      if (event.number !== null && ["pr_updated", "check_failed"].includes(event.kind)) pending = pending.filter((value) => value.kind !== event.kind || value.number !== event.number || value.repository !== event.repository);
+      if (pending.length >= AUTOMATION_EVENT_PENDING) break;
+      pending.push(event); taken.push(event);
+    }
+    if (taken.length < fresh.length && !baseline) console.error(`Automation "${automation.name}" has ${AUTOMATION_EVENT_PENDING} events waiting. ${fresh.length - taken.length} more were not kept and are read again at the next check.`);
+    if (!baseline && !taken.length) return fresh.length ? null : 0;
+    const added = (baseline ? fresh : taken).map(eventKey), current = new Set(events.map(eventKey).filter((key) => seen.has(key)));
+    this.save(automation, { events: { seen: [...state.seen.filter((key) => !current.has(key)), ...current, ...added].slice(-AUTOMATION_EVENT_SEEN), pending } });
+    this.drain();
+    return taken.length;
+  }
+  private problem(id: string, diagnostic: string | null): void {
+    const automation = this.snapshot().automations.find((value) => value.id === id);
+    if (automation?.status === "active" && automation.diagnostic !== diagnostic) this.save(automation, { diagnostic });
+  }
+  private save(automation: Automation, changes: Partial<Automation>, extra: EventInput[] = []): Automation {
+    const next: Automation = { ...automation, ...changes, revision: automation.revision + 1, updatedAt: this.iso() };
+    this.host.commit([this.automationEvent(next), ...extra]);
+    return next;
+  }
+  /** Starts the oldest waiting event of every automation that may run now. */
+  private drain(): void {
+    for (const automation of this.snapshot().automations) {
+      const at = this.startableAt(automation);
+      if (at === null || at > this.host.now() || this.host.closing(automation.projectId)) continue;
+      const [event, ...pending] = automation.events!.pending, run = this.newRun(automation, "event", this.host.now(), 0, automation.commandId, "starting", null, event);
+      this.save(automation, { events: { seen: automation.events!.seen, pending } }, [this.runEvent(run)]);
+      void this.launch(run);
+    }
   }
   /** Timer delivery: runs the latest due occurrence once, records missed and overlapping occurrences (D50). */
   fire(): void {
     const now = this.host.now();
+    this.triggers.fire();
+    this.drain();
     for (const automation of this.snapshot().automations.filter((value) => value.status === "active" && value.nextAt && Date.parse(value.nextAt) <= now)
       .sort((a, b) => Date.parse(a.nextAt!) - Date.parse(b.nextAt!) || a.id.localeCompare(b.id))) {
+      if (automation.schedule.kind === "event") continue;
       const due = dueAutomationOccurrences(automation.schedule, Date.parse(automation.anchorAt ?? automation.createdAt), Date.parse(automation.nextAt!), now);
       const advanced: Automation = { ...automation, revision: automation.revision + 1, nextAt: due.next === null ? null : this.iso(due.next), updatedAt: this.iso(now) };
       const active = this.activeRun(automation.id);
@@ -232,8 +303,7 @@ export class AutomationRuntime {
     } finally { this.launching.delete(run.id); }
   }
   private enqueue(run: AutomationRun, projectId: string | null, sessionId: string, step: number, itemId: string): EventInput {
-    const prompt = run.steps[step]!;
-    const item: QueueItem = { id: itemId, text: prompt.kind === "prompt" ? prompt.text : "", attachments: [], delivery: "queue",
+    const item: QueueItem = { id: itemId, text: automationRunPrompt(run, step), attachments: [], delivery: "queue",
       automation: { automationId: run.automationId, runId: run.id, step } };
     return { event_type: "queue.enqueued", profile_id: run.profileId, project_id: projectId, session_id: sessionId, payload: { item } };
   }
@@ -312,6 +382,14 @@ export class AutomationRuntime {
   }
   /** Starts queued script steps once their chat is idle, and settles runs whose model recovery gave up. */
   changed(): void {
+    if (this.ready) this.triggers.changed();
+    if (this.ready && !this.draining && this.snapshot().automations.some((automation) => { const at = this.startableAt(automation); return at !== null && at <= this.host.now(); })) {
+      this.draining = true;
+      queueMicrotask(() => {
+        this.draining = false;
+        try { this.drain(); } catch (error) { console.error("A waiting automation event could not start:", error instanceof Error ? error.message : error); }
+      });
+    }
     if (!this.sweeping && this.failedRecoveries(this.snapshot(), this.snapshot().automationRuns).length) {
       this.sweeping = true;
       queueMicrotask(() => {
