@@ -342,7 +342,7 @@ export class MoguriSdk extends TransportClient {
     refresh: () => this.command({ type: "external.refresh" }),
     /** Answers one waiting permission request. Refused when it expired, was answered, or Claude Code stopped waiting. */
     respond: (requestId: string, allow: boolean) => this.command({ type: "external.approval.respond", requestId, allow }),
-    /** Sends a message to a session in a terminal: it wakes an idle one, and a working one reads it after its current step. The result's `id` is the note's. */
+    /** Sends a message to a session in a terminal: it wakes an idle one whose `source.wakes` is set, and a working one reads it after its current step. The result's `id` is the note's. */
     note: (id: string, text: string) => this.command({ type: "external.note.queue", id, text }),
     withdrawNote: (noteId: string) => this.command({ type: "external.note.withdraw", noteId }),
     /** Continues a Claude Code background session, or one that has ended, with a new prompt. A session open in a terminal takes a note. */

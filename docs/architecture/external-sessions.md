@@ -150,7 +150,8 @@ Turning the feature on adds one `http` hook entry per event to
   written so that it does nothing when that variable is set. As a second
   check, the listener drops payloads whose session id is one Moguri bound.
   Without both, Moguri's own turns would ask twice.
-- **Bounded.** 256 KiB per payload, loopback only, exact Host check, constant
+- **Bounded.** 16 MiB per payload, since a tool result carries whole files and
+  images; only previews are kept. Loopback only, exact Host check, constant
   time token compare, unknown fields ignored, unknown hook events counted and
   dropped.
 
@@ -399,6 +400,13 @@ Moguri's state folder, so it never shows in a process list.
 
 **Limits.**
 
+- **Only a session whose waiting hook is connected can be woken (D140).**
+  `source.wakes` says so, and `externalMessageEffect` / `externalMessageHint`
+  turn it into `continue`, `steer`, `wake` or `wait` for every client. A session
+  that has not stopped since the hook was installed has no waiting hook yet: its
+  message waits for the next prompt typed there.
+- The Claude chat does not show a message that came through a hook, so Claude is
+  asked to quote it at the start of its reply.
 - A hook installed before this has no waiting part. `hooks.preview("install")`
   then reports `changes: true`; installing again adds it. Until the session's
   next stop after that, a message stays queued.

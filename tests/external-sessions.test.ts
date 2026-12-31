@@ -8,7 +8,7 @@ import test from "node:test";
 import { externalPreview, loopbackPeer, toolPreview } from "../apps/service/src/external-sessions.ts";
 import { hookHandler, planHookInstall, planHookRemoval, unifiedDiff, wakeHandler, wakeHeaderPath } from "../apps/service/src/external-hooks.ts";
 import { digest } from "../apps/service/src/store.ts";
-import { EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, defaultSettings, externalActionContext, externalSessionActions, externalSessionsEnabled, externalStatusLine, externalSessionTitle, listedSessionState, parseClaudeAgents,
+import { EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, defaultSettings, externalActionContext, externalMessageEffect, externalMessageHint, externalSessionActions, externalSessionsEnabled, externalStatusLine, externalSessionTitle, listedSessionState, parseClaudeAgents,
   type ExternalStatus } from "../packages/protocol/src/index.ts";
 import { NATIVE, externalFixture, freePort, listed } from "./fixtures/external-sessions.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -339,7 +339,7 @@ test("the listener answers only a loopback caller with its own token, the exact 
       [{ host: `localhost:${port}` }, 403], [{ host: "attacker.example.invalid" }, 403], [{ host: `127.0.0.1:${port + 1}` }, 403],
       [{ origin: "https://attacker.example.invalid" }, 403], [{ origin: "null" }, 403], [{ "sec-fetch-site": "cross-site" }, 403], [{ "sec-fetch-site": "same-origin" }, 403],
       [{ "content-type": "text/plain" }, 415], [{}, 400, "{not json"], [{}, 400, JSON.stringify({ hook_event_name: "Stop", session_id: NATIVE.terminal })],
-      [{}, 400, JSON.stringify({ hook_event_name: "UserPromptSubmit" })], [{}, 413, JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: NATIVE.terminal, prompt: "x".repeat(300_000) })],
+      [{}, 400, JSON.stringify({ hook_event_name: "UserPromptSubmit" })], [{}, 413, JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: NATIVE.terminal, prompt: "x".repeat(17 * 1024 * 1024) })],
     ] as [Record<string, string>, number, string?][]) {
       const refused = await fixture.hook(port, "UserPromptSubmit", payload, headers, raw).catch((error: NodeJS.ErrnoException) => ({ status: error.code === "ECONNRESET" || error.code === "EPIPE" ? 413 : -1, body: "" }));
       assert.deepEqual([refused.status, refused.body], [expected, ""], JSON.stringify(headers));
@@ -611,7 +611,7 @@ test("a note waits for the session and is handed over once, at its next stop or 
     await assert.rejects(fixture.runtime.execute({ type: "external.note.withdraw", noteId: second.id! }, fixture.finish), /no longer waiting/);
 
     const stop = await fixture.hook(port, "Stop", { ...base, stop_hook_active: false, last_assistant_message: "Done." });
-    assert.deepEqual(JSON.parse(stop.body), { decision: "block", reason: "The user sent this message through Moguri while you were working:\n\nUse the generated parser, not the old one." });
+    assert.deepEqual(JSON.parse(stop.body), { decision: "block", reason: "The user sent this message through Moguri while you were working:\n\nUse the generated parser, not the old one.\n\nStart your reply by quoting it in short: this chat does not show the user that it arrived." });
     assert.deepEqual([fixture.external().sessions[0]?.notes, fixture.external().sessions[0]?.state], [[], "working"]);
     assert.deepEqual(fixture.events.filter((event) => event.event_type === "external.note_delivered").map((event) => event.event_type === "external.note_delivered" && [event.payload.noteId, event.payload.via]), [[first.id, "stop"]]);
     assert.deepEqual(await fixture.hook(port, "Stop", { ...base, stop_hook_active: true }), { status: 200, body: "" }, "a delivered note is never handed over twice");
@@ -619,7 +619,7 @@ test("a note waits for the session and is handed over once, at its next stop or 
 
     await queue("First."); await queue("Second.");
     const prompt = await fixture.hook(port, "UserPromptSubmit", { ...base, prompt: "generated prompt" });
-    assert.deepEqual(JSON.parse(prompt.body), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The user sent these messages through Moguri while you were working:\n\nFirst.\n\nSecond." } });
+    assert.deepEqual(JSON.parse(prompt.body), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The user sent these messages through Moguri while you were working:\n\nFirst.\n\nSecond.\n\nStart your reply by quoting them in short: this chat does not show the user that they arrived." } });
     assert.deepEqual(fixture.external().sessions[0]?.notes, []);
 
     for (let index = 0; index < 10; index++) await queue(`Generated note ${index} ${"x ".repeat(2_000)}`);
@@ -661,7 +661,7 @@ test("a message wakes an idle session, and a working one reads it after its curr
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(idle.running(), true, "the hook asks again after each held call");
     await send("Now ship the 'generated' part.\nThen $(stop).");
-    assert.deepEqual(await idle.ended, { code: 2, stderr: "The user sent this message through Moguri. Treat it as the user's next prompt:\n\nNow ship the 'generated' part.\nThen $(stop).\n" });
+    assert.deepEqual(await idle.ended, { code: 2, stderr: "The user sent this message through Moguri. Treat it as the user's next prompt:\n\nNow ship the 'generated' part.\nThen $(stop).\n\nStart your reply by quoting it in short: this chat does not show the user that it arrived.\n" });
     assert.deepEqual([session().notes, session().state], [[], "working"]);
 
     const later = await waitingHook(fixture, base);
@@ -669,7 +669,7 @@ test("a message wakes an idle session, and a working one reads it after its curr
     const call = { ...base, tool_name: "Read", tool_input: { file_path: "generated.ts" } };
     assert.equal((await fixture.hook(port, "PostToolUse", { ...call, agent_id: "generated-subagent" })).body, "", "a subagent does not get the session's message");
     assert.equal(session().notes.length, 1);
-    assert.deepEqual(JSON.parse((await fixture.hook(port, "PostToolUse", call)).body), { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "The user sent this message through Moguri while you were working:\n\nUse the other parser." } });
+    assert.deepEqual(JSON.parse((await fixture.hook(port, "PostToolUse", call)).body), { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "The user sent this message through Moguri while you were working:\n\nUse the other parser.\n\nStart your reply by quoting it in short: this chat does not show the user that it arrived." } });
     assert.deepEqual(session().notes, []);
     assert.equal(later.running(), true, "a working session is not woken");
 
@@ -680,6 +680,46 @@ test("a message wakes an idle session, and a working one reads it after its curr
     assert.deepEqual(await (await waitingHook(fixture, base, { MANAGED_BY_MOGURI: "1" })).ended, { code: 0, stderr: "" }, "Moguri's own runs never wait");
     await fixture.configure({ enabled: false });
     assert.equal((await kept.ended).code, 0, "turning the feature off ends it");
+  } finally { await fixture.close(); }
+});
+
+test("only a session whose waiting hook is connected is said to wake, also between its calls", { skip: process.platform === "win32" && "The waiting hook is not installed on Windows.", timeout: ciTime(45_000) }, async () => {
+  const fixture = await externalFixture({ wakeHoldMs: 150 });
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), base = { session_id: NATIVE.terminal, cwd: "/generated/work/app" };
+    const session = () => fixture.external().sessions[0]!;
+    await fixture.hook(port, "Stop", base);
+    assert.equal(externalMessageEffect(session()), "wait", "the hook was installed after this session's last stop, so nothing waits for a message");
+    assert.match(externalMessageHint(session()), /can't wake this session yet/);
+
+    const idle = await waitingHook(fixture, base);
+    for (let index = 0; index < 100 && !session().source.wakes; index++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(externalMessageEffect(session()), "wake");
+    for (let index = 0; index < 20; index++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      await fixture.runtime.poll();
+      assert.equal(session().source.wakes, true, "a hook that calls again still counts");
+    }
+    await fixture.runtime.execute({ type: "external.note.queue", id: session().id, text: "Generated wake" }, fixture.finish);
+    assert.equal((await idle.ended).code, 2);
+    assert.equal(externalMessageEffect(session()), "steer");
+    await fixture.hook(port, "Stop", base);
+    assert.equal(session().source.wakes, undefined, "the hook that woke it is used up");
+  } finally { await fixture.close(); }
+});
+
+test("a tool call with a large result still hands over the message", async () => {
+  const fixture = await externalFixture();
+  try {
+    fixture.runtime.start();
+    const port = await fixture.installed(), base = { session_id: NATIVE.terminal, cwd: "/generated/work/app" };
+    await fixture.hook(port, "UserPromptSubmit", { ...base, prompt: "Generated" });
+    await fixture.runtime.execute({ type: "external.note.queue", id: fixture.external().sessions[0]!.id, text: "Generated steer" }, fixture.finish);
+    const reply = await fixture.hook(port, "PostToolUse", { ...base, tool_name: "Read", tool_input: { file_path: "generated.png" }, tool_response: "x".repeat(2 * 1024 * 1024) });
+    assert.equal(reply.status, 200);
+    assert.match(reply.body, /Generated steer/);
+    assert.match(reply.body, /Start your reply by quoting it/);
   } finally { await fixture.close(); }
 });
 
