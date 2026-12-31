@@ -25,9 +25,9 @@ test("a profile can keep only three of twenty-one models enabled and disabled ID
     const saved = structuredClone(fixture.session().controls);
     await assert.rejects(() => sdk.slash(fixture.sessionId, `/model ${generated[2]!.id}`), /disabled|available/i);
     await assert.rejects(() => sdk.command({ type: "session.configure", sessionId: fixture.sessionId,
-      expectedRevision: fixture.session().revision, controls: { ...saved, modelId: generated[2]!.id } }), /disabled|available/i);
-    await assert.rejects(() => sdk.sessions.create(null, "Generated rejected disabled override", { modelId: generated[2]!.id }), /disabled|available/i);
-    await assert.rejects(() => fixture.service.controller.provider.prepare(generated[2]!.id, AbortSignal.timeout(1000)), /disabled|available/i);
+      expectedRevision: fixture.session().revision, controls: { ...saved, modelId: generated[2]!.id } }), /turned off in Settings/);
+    await assert.rejects(() => sdk.sessions.create(null, "Generated rejected disabled override", { modelId: generated[2]!.id }), /turned off in Settings/);
+    await assert.rejects(() => fixture.service.controller.provider.prepare(generated[2]!.id, AbortSignal.timeout(1000)), /turned off in Settings/);
     assert.deepEqual(fixture.session().controls, saved);
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
@@ -47,7 +47,7 @@ test("disabling a selected model atomically clears the session and still require
     await sdk.models.setEnabled(fixture.modelId, true);
     assert.equal(fixture.session().controls.modelId, null);
     await assert.rejects(() => sdk.command({ type: "message.send", sessionId: fixture.sessionId,
-      expectedRevision: fixture.session().draft.revision, delivery: "queue" }), /select an available model/i);
+      expectedRevision: fixture.session().draft.revision, delivery: "queue" }), /Choose a model for this chat first/);
     await sdk.sessions.selectModel(fixture.sessionId, fixture.modelId);
     assert.deepEqual(fixture.session().controls.modelOptions, { thinkingEffort: "high" });
     assert.equal(fixture.requests.length, 0);
@@ -110,7 +110,7 @@ test("held prompts survive model invalidation and cannot resume until explicit s
     await sdk.command({ type: "message.send", sessionId: fixture.sessionId, expectedRevision: fixture.session().draft.revision, delivery: "queue", held: true });
     const queue = structuredClone(fixture.session().queue);
     await sdk.models.setEnabled(fixture.modelId, false); await sdk.models.setEnabled(fixture.modelId, true);
-    await assert.rejects(() => sdk.command({ type: "session.resume", sessionId: fixture.sessionId }), /select an available model/i);
+    await assert.rejects(() => sdk.command({ type: "session.resume", sessionId: fixture.sessionId }), /Choose a model for this chat first/);
     assert.equal(fixture.session().controls.modelId, null); assert.deepEqual(fixture.session().queue, queue);
     assert.equal(fixture.requests.length, 0);
   } finally { sdk.disconnect(); await fixture.close(); }
@@ -136,7 +136,7 @@ test("configured but unqualified SSH inventory never discovers hosts, reads cred
     assert.equal(registry.state.catalogue!.models[0]!.offerings[0]!.available, false);
     assert.match(registry.state.catalogue!.providers[0]!.diagnostic!, /Probe the exact configured SSH peer/);
     assert.equal(registry.state.models.length, 0);
-    await assert.rejects(() => registry.prepare(registry.state.catalogue!.models[0]!.offerings[0]!.model.id, AbortSignal.timeout(1000)), /unavailable/);
+    await assert.rejects(() => registry.prepare(registry.state.catalogue!.models[0]!.offerings[0]!.model.id, AbortSignal.timeout(1000)), /is not connected/);
     assert.equal(fetches, 0); assert.equal(credentialReads, 0);
   } finally { await registry.close(); }
 });

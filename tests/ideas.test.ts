@@ -12,7 +12,7 @@ const at = "2030-01-01T10:00:00.000Z";
 const idea = (changes: Partial<Idea> = {}): Idea => ({ version: 1, id: "generated-idea", revision: 0, profileId: "default", text: "Generated idea", projectId: null, status: "open", sessionId: null, createdAt: at, updatedAt: at, ...changes });
 function repository(root: string, name: string, remote: string) {
   const path = join(root, name); mkdirSync(path, { recursive: true });
-  execFileSync("git", ["init", "-q", path]); execFileSync("git", ["-C", path, "remote", "add", "origin", remote]);
+  execFileSync("git", ["init", "-q", "-b", "main", path]); execFileSync("git", ["-C", path, "remote", "add", "origin", remote]);
   execFileSync("git", ["-C", path, "-c", "user.name=Generated", "-c", "user.email=generated@example.invalid", "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "Generated"]);
   return path;
 }
