@@ -483,16 +483,18 @@ Claude Agent's models come from the installed Claude Code
 | `ModelInfo.family`, `.older`, `.resolvedModel` | The model family, whether a newer version of it is offered, and the exact model an alias runs now. The Anthropic API provider sets the first two. |
 | `splitOlderModels(models)` | `{ latest, older }` for a picker: show `latest`, and `older` under "More models". Works on the whole list, one provider group or a search result, and keeps the order. |
 | `claudeAgentPinnedModel(modelId)` | The exact version an ID pins, or null for an alias. `claudeAgentModelName` returns the name for both. |
-| `models.claudeInstallation()` | `ClaudeInstallation` or null: `version`, `latest`, `channel`, `outdated`, `models` (`reported` or `aliases`) with `modelsDiagnostic`, and `update` (`command`, `available`, `reason`, `running`, `last`). Also `installation` on the `claude-agent` entry of `catalogue().providers`. |
+| `models.claudeInstallation()` | `ClaudeInstallation` or null: `version`, `latest`, `channel`, `outdated`, `models` (`reported` or `aliases`) with `modelsDiagnostic`, and `update` (`command`, `available`, `reason`, `running`, `waiting`, `last`). Also `installation` on the `claude-agent` entry of `catalogue().providers`. |
 | `claudeUpdateNotice(installation)` | One line to show, or null. |
-| `models.updateClaude({ confirmNoSessions? })` | Starts the update and returns. `claudeInstallation().update.running` and `.last` (`updated`, `current` or `failed` with `error`) then follow. |
+| `models.updateClaude({ confirmNoSessions? })` | Starts the update, or keeps it until Moguri's own Claude Agent chats have finished (`update.waiting`), and returns. `claudeInstallation().update.running` and `.last` (`updated`, `current` or `failed` with `error`) then follow. |
 | `models.setClaudeAutoUpdate(enabled)` | Saves `settings.claudeAgent.autoUpdate`. Off by default. |
 
 Choose a model as before, with its `id`. Errors to show as they are:
-`claude_agent_model` (the exact version is no longer offered),
-`claude_update_busy` (a Claude session runs), `claude_update_running` and
-`claude_update_unavailable`. After `claude_update_unlisted`, ask whether every
-Claude Code session is closed and repeat with `confirmNoSessions: true`.
+`claude_agent_model` (the exact version is not offered; `claudeModelRefusal`
+gives the same words before sending), `claude_update_running` and
+`claude_update_unavailable`. After `claude_update_sessions` or
+`claude_update_unlisted`, show the message as a warning and offer to update
+anyway with `confirmNoSessions: true`. `claudeFixedVersion(executablePath)` tells
+whether a saved path stays on one version.
 
 ### Harness accounts (D128, protocol 144)
 

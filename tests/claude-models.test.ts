@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  claudeAgentAlias, claudeAgentModelName, claudeAgentModels, claudeAgentPinnedModel, claudeAgentUltracode, claudeModelFamilies, claudeUpdateNotice, latestModelsFirst, parseClaudeModels,
+  claudeAgentAlias, claudeAgentModelName, claudeAgentModels, claudeAgentPinnedModel, claudeAgentUltracode, claudeFixedVersion, claudeModelFamilies, claudeModelRefusal, claudeUpdateNotice, latestModelsFirst, parseClaudeModels,
   parseClaudeModelVersion, phoneScopeViolation, sameClaudeModel, splitOlderModels, starredModelGroups, type ClaudeInstallation,
 } from "../packages/sdk/src/index.ts";
-import { claudeUpdatePlan, runningClaudeSessions } from "../apps/service/src/claude-update.ts";
+import { claimClaudeInstall, claudeInstallUpdating, claudeUpdatePlan, runningClaudeSessions } from "../apps/service/src/claude-update.ts";
 import { claudeFlagSettings, claudeTitleArgs, ClaudeStreamNormalizer } from "../apps/service/src/claude-agent-stream.ts";
 import type { ClaudeWorkerStart } from "../apps/service/src/agent-harness-protocol.ts";
 
@@ -90,6 +90,33 @@ test("the install type decides the update command", () => {
   assert.deepEqual(plan("/opt/homebrew/Caskroom/claude-code/9.0.1/claude").slice(0, 3), ["homebrew", "brew upgrade --cask claude-code", null]);
   assert.deepEqual(plan("/usr/bin/claude", ["/usr/bin/dnf"]).slice(0, 3), ["manual", "sudo dnf upgrade claude-code", null]);
   for (const path of ["/home/generated/bin/claude", "/home/generated/pnpm/global/5/.pnpm/x/node_modules/@anthropic-ai/claude-code/cli.js"]) assert.deepEqual(plan(path).slice(0, 3), ["unknown", null, null]);
+});
+
+test("the native installer's old and new layouts are one install, updated beside running sessions", () => {
+  const root = "/home/generated/.local/share/claude/versions", old = `${root}/9.0.1`, bundled = `${root}/bundles/9.0.2@0a1b2c.3d4e/claude.app/Contents/MacOS/claude`;
+  for (const path of [old, bundled]) { const plan = claudeUpdatePlan(path, { PATH: "" }); assert.deepEqual([plan.method, plan.run?.program, plan.replaces], ["claude-update", path, false]); }
+  const release = claimClaudeInstall(old);
+  try { assert.equal(claudeInstallUpdating(bundled), true); } finally { release(); }
+  assert.equal(claudeInstallUpdating(bundled), false);
+  for (const path of ["/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js", "/opt/homebrew/Caskroom/claude-code/9.0.1/claude"]) assert.equal(claudeUpdatePlan(path, { PATH: "" }, "latest", () => true).replaces, true);
+});
+
+test("a saved path to one version is recognised in both layouts, with the launcher that follows updates", () => {
+  const home = "/home/generated", launcher = `${home}/.local/bin/claude`;
+  assert.deepEqual(claudeFixedVersion(`${home}/.local/share/claude/versions/9.0.1`), { version: "9.0.1", launcher });
+  assert.deepEqual(claudeFixedVersion(`${home}/.local/share/claude/versions/bundles/9.0.2@0a1b.2c/claude.app/Contents/MacOS/claude`), { version: "9.0.2", launcher });
+  for (const path of [null, launcher, "/opt/homebrew/bin/claude", `${home}/.local/share/claude/versions/generated`]) assert.equal(claudeFixedVersion(path), null);
+});
+
+test("a refused model is blamed on the account only when Claude Code is known to be up to date", () => {
+  const installation: ClaudeInstallation = { version: "9.0.1", latest: "9.0.2", channel: "latest", outdated: true, models: "reported", modelsDiagnostic: null,
+    update: { method: "claude-update", command: "claude update", available: true, reason: null, running: false, last: null } };
+  const nothing = "Nothing was started and no other model was used.";
+  assert.equal(claudeModelRefusal(installation, "claude-opus-9-2"), `Claude Code 9.0.1 doesn't list claude-opus-9-2. Update to 9.0.2, then try again. ${nothing}`);
+  assert.equal(claudeModelRefusal({ ...installation, version: "9.0.2", outdated: false }, "claude-opus-8"), `Claude Code no longer offers claude-opus-8 for your account. Choose another Claude Agent model for this chat. ${nothing}`);
+  const unknown = claudeModelRefusal({ ...installation, latest: null, outdated: false }, "claude-opus-9-2");
+  assert.match(unknown, /9\.0\.1 doesn't list claude-opus-9-2.*newest version is not known/); assert.doesNotMatch(unknown, /account/);
+  assert.match(claudeModelRefusal({ ...installation, models: "aliases" }, "claude-opus-9-2"), /could not be read/);
 });
 
 test("a session listing counts what still runs, and an unreadable one is not zero", () => {

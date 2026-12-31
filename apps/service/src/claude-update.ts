@@ -1,37 +1,40 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord, listedSessionState, MoguriError, parseClaudeAgents, type ClaudeUpdateMethod } from "../../../packages/protocol/src/index.ts";
 import { OWNED_SPAWN, signalTree } from "./process-tree.ts";
 import { findWindowsProgram, hostProgram } from "./windows-programs.ts";
 
-/** How one installed Claude Code is updated (D130). `run` is null when Moguri does not run the command itself. */
-export interface ClaudeUpdatePlan { method: ClaudeUpdateMethod; command: string | null; run: { program: string; args: string[] } | null; reason: string | null; channel: "latest" | "stable" }
+/**
+ * How one installed Claude Code is updated (D130). `run` is null when Moguri does not run the command itself. `replaces` is false only for
+ * the native installer, which adds each version beside the others, so a session that is open keeps the one it started with (D139).
+ */
+export interface ClaudeUpdatePlan { replaces: boolean; method: ClaudeUpdateMethod; command: string | null; run: { program: string; args: string[] } | null; reason: string | null; channel: "latest" | "stable" }
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
 const RELEASES = "https://downloads.claude.ai/claude-code-releases";
 
 /** The install type, read from the resolved executable's own location: each documented installer has a fixed one. */
 export function claudeUpdatePlan(executable: string, environment: NodeJS.ProcessEnv, configuredChannel: "latest" | "stable" = "latest", exists: (path: string) => boolean = existsSync): ClaudeUpdatePlan {
-  const path = executable.replaceAll("\\", "/"), own: ClaudeUpdatePlan = { method: "claude-update", command: "claude update", run: { program: executable, args: ["update"] }, reason: null, channel: configuredChannel };
-  if (/\/share\/claude\/versions\/[^/]+$/.test(path) || /^[a-z]:\/.*\/\.local\/bin\/claude\.exe$/i.test(path)) return own;
+  const path = executable.replaceAll("\\", "/"), own: ClaudeUpdatePlan = { method: "claude-update", command: "claude update", run: { program: executable, args: ["update"] }, reason: null, channel: configuredChannel, replaces: false };
+  if (/\/share\/claude\/versions\/(?:[^/]+|bundles\/.+)$/.test(path) || /^[a-z]:\/.*\/\.local\/bin\/claude\.exe$/i.test(path)) return own;
   const cask = /^(.*)\/Caskroom\/(claude-code(?:@latest)?)\//.exec(path);
   if (cask) {
     const brew = `${cask[1]}/bin/brew`, args = ["upgrade", "--cask", cask[2]!], channel = cask[2] === "claude-code" ? "stable" : "latest", command = `brew ${args.join(" ")}`;
-    return exists(brew) ? { method: "homebrew", command, run: { program: brew, args }, reason: null, channel } :
-      { method: "homebrew", command, run: null, reason: "Homebrew installed this Claude Code, but its brew command was not found.", channel };
+    return exists(brew) ? { method: "homebrew", command, run: { program: brew, args }, reason: null, channel, replaces: true } :
+      { method: "homebrew", command, run: null, reason: "Homebrew installed this Claude Code, but its brew command was not found.", channel, replaces: true };
   }
   if (/\/WinGet\/(?:Packages|Links)\//i.test(path)) {
     const winget = findWindowsProgram("winget", environment), args = ["upgrade", "Anthropic.ClaudeCode"], command = `winget ${args.join(" ")}`;
-    return { method: "winget", command, run: winget ? { program: winget, args } : null, reason: winget ? null : "WinGet installed this Claude Code, but its command was not found.", channel: "latest" };
+    return { method: "winget", command, run: winget ? { program: winget, args } : null, reason: winget ? null : "WinGet installed this Claude Code, but its command was not found.", channel: "latest", replaces: true };
   }
-  if (/\/node_modules\/@anthropic-ai\/claude-code\//.test(path) && !/\/(?:\.?pnpm|\.bun|\.yarn)\//.test(path)) return own;
+  if (/\/node_modules\/@anthropic-ai\/claude-code\//.test(path) && !/\/(?:\.?pnpm|\.bun|\.yarn)\//.test(path)) return { ...own, replaces: true };
   if (/^\/usr\/(?:bin|lib|libexec|share)\//.test(path)) {
     const manager = ([["/sbin/apk", "apk update && apk upgrade claude-code"], ["/usr/bin/dnf", "sudo dnf upgrade claude-code"], ["/usr/bin/apt", "sudo apt update && sudo apt upgrade claude-code"]] as const).find(([program]) => exists(program));
-    return { method: "manual", command: manager?.[1] ?? null, run: null, reason: "Your system's package manager installed this Claude Code, and updating it needs administrator rights.", channel: configuredChannel };
+    return { method: "manual", command: manager?.[1] ?? null, run: null, reason: "Your system's package manager installed this Claude Code, and updating it needs administrator rights.", channel: configuredChannel, replaces: true };
   }
-  return { method: "unknown", command: null, run: null, reason: "Moguri does not know how this Claude Code was installed. Update it with its own installer.", channel: configuredChannel };
+  return { method: "unknown", command: null, run: null, reason: "Moguri does not know how this Claude Code was installed. Update it with its own installer.", channel: configuredChannel, replaces: true };
 }
 /** The release channel in the user's own Claude Code settings, which are only read. */
 export async function claudeReleaseChannel(environment: NodeJS.ProcessEnv): Promise<"latest" | "stable"> {
@@ -59,17 +62,23 @@ export function runningClaudeSessions(output: string): number | null {
 }
 
 /** Everything one installed Claude Code serves in this process: profiles share the install, so they also share its update. */
-interface Holder { executable(): string | null; running(): boolean; refresh(): Promise<void> }
+interface Holder { executable(): string | null; running(): number; refresh(): Promise<void> }
 const holders = new Set<Holder>(), updating = new Set<string>();
-const install = (executable: string) => executable.replace(/([\\/]share[\\/]claude[\\/]versions[\\/])[^\\/]+$/, "$1").replace(/([\\/]Caskroom[\\/]claude-code(?:@latest)?[\\/])[^\\/]+[\\/].*$/, "$1");
+const install = (executable: string) => executable.replace(/([\\/]share[\\/]claude[\\/]versions[\\/]).+$/, "$1").replace(/([\\/]Caskroom[\\/]claude-code(?:@latest)?[\\/])[^\\/]+[\\/].*$/, "$1");
 export function holdClaudeInstall(holder: Holder): () => void { holders.add(holder); return () => { holders.delete(holder); }; }
-export const claudeInstallBusy = (executable: string): boolean => [...holders].some((holder) => {
+/** How many of Moguri's own Claude Agent chats run on this install, in every open profile. */
+export const claudeInstallBusy = (executable: string): number => [...holders].reduce((count, holder) => {
   const used = holder.executable();
-  return used !== null && install(used) === install(executable) && holder.running();
-});
-/** After an update every profile on this install reads its version and models again. */
+  return count + (used !== null && install(used) === install(executable) ? holder.running() : 0);
+}, 0);
+/** After an update every profile on this install reads its version and models again, and lists the sessions outside Moguri again. */
 export async function refreshClaudeInstall(executable: string): Promise<void> {
   await Promise.allSettled([...holders].filter((holder) => { const used = holder.executable(); return used !== null && install(used) === install(executable); }).map((holder) => holder.refresh()));
+}
+/** Changes whenever the program at a resolved path is another one, also when a package manager replaced it in place. */
+export async function claudeInstallMark(executable: string | null): Promise<string | null> {
+  if (!executable) return null;
+  try { const { ino, size, mtimeMs } = await stat(executable); return `${executable}:${ino}:${size}:${mtimeMs}`; } catch { return null; }
 }
 export const claudeInstallUpdating = (executable: string): boolean => updating.has(install(executable));
 /** Claims the install for one update; no turn starts on it until the returned function runs. */

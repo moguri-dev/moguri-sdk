@@ -705,11 +705,11 @@ export class MoguriSdk extends TransportClient {
     claudeInstallation: (): ClaudeInstallation | null => this.models.catalogue().providers.find((provider) => provider.id === CLAUDE_AGENT_PROVIDER_ID)?.installation ?? null,
     /**
      * D130: starts the update of the installed Claude Code with its own updater and returns; `claudeInstallation().update` then shows progress and
-     * the result, and the model list is read again. Refused while a Claude session runs. After a `claude_update_unlisted` error, ask the
-     * user whether every Claude Code session is closed and pass `confirmNoSessions: true`.
+     * the result, and the model list is read again. Waits for Moguri's own Claude Agent chats. After a `claude_update_sessions` or `claude_update_unlisted` error, warn the
+     * user, and pass `confirmNoSessions: true` when they want it anyway.
      */
     updateClaude: (options: { confirmNoSessions?: true } = {}) => this.command({ type: "harness.update", harness: "claude-agent", ...options }),
-    /** D130: whether Moguri updates an outdated Claude Code by itself while no Claude session runs. Off by default. */
+    /** D130: whether Moguri updates an outdated Claude Code by itself. Off by default. */
     setClaudeAutoUpdate: (enabled: boolean) => {
       const settings = this.settings.get();
       if (!settings) throw new ClientError("settings_unavailable", "Reconnect this profile before changing this setting.");
