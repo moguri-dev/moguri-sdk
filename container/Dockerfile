@@ -23,7 +23,9 @@ RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends ca-certificates git openssh-client ripgrep dbus gnome-keyring tini procps \
  # A plain copy drops the file capability that keeps the keyring from starting in a container without IPC_LOCK.
  && cp /usr/bin/gnome-keyring-daemon /tmp/keyring && mv /tmp/keyring /usr/bin/gnome-keyring-daemon \
- && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/cache/ldconfig/aux-cache
+ # Installing D-Bus writes a random machine ID, which every container would share. The entrypoint makes one per container instead.
+ && rm -f /etc/machine-id /var/lib/dbus/machine-id && ln -s /tmp/moguri-machine-id /etc/machine-id && ln -s /tmp/moguri-machine-id /var/lib/dbus/machine-id \
+ && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/ldconfig/aux-cache /var/cache/debconf/*-old /var/lib/dpkg/*-old /tmp/*
 COPY --from=build /opt/moguri /opt/moguri
 COPY container/entrypoint.sh /usr/local/bin/moguri-host
 RUN ln -s /opt/moguri/bin/moguri-serve.mjs /usr/local/bin/moguri-serve && install -d -o node -g node -m 700 /home/node/projects

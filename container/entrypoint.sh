@@ -8,6 +8,7 @@ if [ ! -s "$password" ]; then
 fi
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/moguri-runtime}"
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+dbus-uuidgen --ensure=/tmp/moguri-machine-id
 DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --nopidfile --print-address)"
 export DBUS_SESSION_BUS_ADDRESS
 tr -d '\r\n' < "$password" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
