@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createSecretKey, randomBytes, randomUUID, type KeyObject } from "node:crypto";
 import { prWorkflowItem } from "../../../packages/protocol/src/pr-actions.ts";
 import { hasPrAutomationHistory } from "../../../packages/protocol/src/pr-automation.ts";
 import { hasExternalSessionHistory } from "../../../packages/protocol/src/external-sessions.ts";
@@ -138,24 +138,28 @@ const eventReadIndexes = [
   "CREATE INDEX events_profile_sequence ON events(json_extract(data,'$.profile_id'),seq)",
   "CREATE INDEX events_type_sequence ON events(json_extract(data,'$.event_type'),seq)",
 ] as const;
+const knownEventTypes: ReadonlySet<string> = new Set(eventTypes);
 const startupHeader = "json_extract(data,'$.schema_version','$.event_type','$.id','$.timestamp','$.profile_id')";
 const startupHeaderIndex = `CREATE INDEX events_startup_headers ON events(seq,${startupHeader},json_type(data,'$.payload'))`;
 export const profileIndexId = (profileId: string, id: string) => profileId === PROFILE_ID ? id : `profile/${profileId}/${id}`;
 interface Sealed { retention: 1; scope: string; iv: string; tag: string; data: string }
 interface Scope { scope: string; projectId: string | null; sessionId: string | null }
 export interface ForgetRequest { sessions?: string[]; projects?: string[]; artifacts?: string[]; checkpoints?: { sessionId: string; id: string }[] }
-function seal(text: string, key: Buffer, scope: string, aad: string): Sealed {
+function seal(text: string, key: Buffer | KeyObject, scope: string, aad: string): Sealed {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv); cipher.setAAD(Buffer.from(aad));
   const data = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
   return { retention: 1, scope, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64") };
 }
-function unseal(value: unknown, key: Buffer, aad: string): string {
+function unseal(value: unknown, key: Buffer | KeyObject, aad: string): string {
   if (!isRecord(value) || value.retention !== 1 || typeof value.iv !== "string" || typeof value.tag !== "string" || typeof value.data !== "string") throw new Error("Invalid retention payload. State was preserved.");
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(value.iv, "base64"));
     decipher.setAAD(Buffer.from(aad)); decipher.setAuthTag(Buffer.from(value.tag, "base64"));
-    return Buffer.concat([decipher.update(Buffer.from(value.data, "base64")), decipher.final()]).toString("utf8");
+    // GCM's final block is always empty; it only authenticates, so nothing is returned before it passed.
+    const text = decipher.update(Buffer.from(value.data, "base64"));
+    decipher.final();
+    return text.toString("utf8");
   } catch { throw new Error("Retention payload or OS-keychain key is missing/corrupt. Restore the original key and state; do not delete your data."); }
 }
 function initialKey(path: string): Buffer {
@@ -292,14 +296,16 @@ function references(input: EventInput): string[] {
 type PolledCard = { seq: number; actor: string; issue: LocalIssue; content?: unknown };
 export class EventStore {
   readonly db: DatabaseSync;
-  private keys = new Map<string, Buffer>();
+  private keys = new Map<string, KeyObject>();
+  /** Every event header up to here was checked when this store or the one it is a view of opened (D154). */
+  private readonly headersThrough: number;
   private pending = new Map<string, string>();
   /**
    * Rows the startup compaction pass just authenticated and decoded, keyed by sequence with their exact stored text. The next read
    * reuses an entry only for byte-identical row text whose scope key still exists, then drops them all.
    */
   private decoded = new Map<number, { data: string; event: StoredEvent }>();
-  constructor(readonly path: string, private readonly masterKey = initialKey(path), keyId: string = randomUUID(), readonly profileId: string = PROFILE_ID) {
+  constructor(readonly path: string, private readonly masterKey = initialKey(path), keyId: string = randomUUID(), readonly profileId: string = PROFILE_ID, checkedThrough = 0) {
     if (masterKey.byteLength !== 32) throw new Error("A retention master key must contain exactly 32 bytes.");
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(profileId)) throw new Error("A store view needs an explicit safe profile identity. No Default fallback was used.");
     this.db = new DatabaseSync(path, { allowExtension: true });
@@ -1130,13 +1136,16 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=151; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      let headersThrough = checkedThrough;
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
-        FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
+        FROM events INDEXED BY events_startup_headers WHERE seq>? ORDER BY seq`).iterate(checkedThrough)) {
         const header: unknown = JSON.parse(String(row.header));
         if (!Array.isArray(header)) throw new Error(`Unsupported or corrupt durable event header at sequence ${row.seq}. State was preserved.`);
         this.validEvent({ schema_version: header[0], event_type: header[1], id: header[2], timestamp: header[3], profile_id: header[4],
           payload: row.payload_type === "object" ? {} : null }, Number(row.seq));
+        headersThrough = Number(row.seq);
       }
+      this.headersThrough = headersThrough;
     } catch (error) { this.db.close(); throw error; }
   }
   private validateInteractionLineage(version: number, hasMetadata: boolean): void {
@@ -1843,13 +1852,14 @@ export class EventStore {
       if (moved.size) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); this.keys.clear(); throw error; }
   }
-  private key(scope: Scope, create: boolean): Buffer | null {
+  private key(scope: Scope, create: boolean): KeyObject | null {
     const cached = this.keys.get(scope.scope);
     if (cached) return cached;
     const row = this.db.prepare("SELECT payload FROM retention_keys WHERE scope=?").get(scope.scope);
     if (row) {
-      const key = Buffer.from(unseal(JSON.parse(String(row.payload)), this.masterKey, `key:${scope.scope}`), "base64");
-      if (key.byteLength !== 32) throw new Error("Invalid retained scope key. State was preserved.");
+      const bytes = Buffer.from(unseal(JSON.parse(String(row.payload)), this.masterKey, `key:${scope.scope}`), "base64");
+      if (bytes.byteLength !== 32) throw new Error("Invalid retained scope key. State was preserved.");
+      const key = createSecretKey(bytes);
       this.keys.set(scope.scope, key); return key;
     }
     if (this.db.prepare("SELECT scope FROM retention_forgotten WHERE scope=?").get(scope.scope)) {
@@ -1857,8 +1867,8 @@ export class EventStore {
       return null;
     }
     if (!create) throw new Error("A retained payload key is missing without a deletion record. State was preserved.");
-    const key = randomBytes(32);
-    this.db.prepare("INSERT INTO retention_keys VALUES (?,?,?,?)").run(scope.scope, scope.projectId, scope.sessionId, JSON.stringify(seal(key.toString("base64"), this.masterKey, scope.scope, `key:${scope.scope}`)));
+    const bytes = randomBytes(32), key = createSecretKey(bytes);
+    this.db.prepare("INSERT INTO retention_keys VALUES (?,?,?,?)").run(scope.scope, scope.projectId, scope.sessionId, JSON.stringify(seal(bytes.toString("base64"), this.masterKey, scope.scope, `key:${scope.scope}`)));
     this.keys.set(scope.scope, key); return key;
   }
   private bind(hash: string, scope: Scope, legacy?: Map<string, string>): void {
@@ -1943,7 +1953,7 @@ export class EventStore {
     return id;
   }
   view(profileId: string): EventStore {
-    return new EventStore(this.path, this.masterKey, this.retentionIdentity(), profileId);
+    return new EventStore(this.path, this.masterKey, this.retentionIdentity(), profileId, this.headersThrough);
   }
   commit(inputs: EventInput[], receipt?: { id: string; digest: string; result: CommandResult }, forget?: ForgetRequest, derive?: (events: StoredEvent[]) => EventInput[]): StoredEvent[] {
     const events: StoredEvent[] = [];
@@ -1977,7 +1987,7 @@ export class EventStore {
   }
   private validEvent(event: unknown, seq: number): StoredEvent {
     if (!isRecord(event) || event.schema_version !== 1 || typeof event.event_type !== "string" ||
-      !eventTypes.includes(event.event_type as EventInput["event_type"]) || !isRecord(event.payload) ||
+      !knownEventTypes.has(event.event_type) || !isRecord(event.payload) ||
       typeof event.id !== "string" || typeof event.timestamp !== "string" || typeof event.profile_id !== "string") {
       throw new Error(`Unsupported or corrupt durable event at sequence ${seq}. State was preserved.`);
     }

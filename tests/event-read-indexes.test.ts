@@ -177,6 +177,48 @@ test("session deletion acknowledges from the in-memory history and re-authentica
   } finally { sdk.disconnect(); await fixture.close(); }
 });
 
+test("the check after a deletion rests between small slices and leaves an unchanged history alone", async (t) => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), controller = fixture.service.controller;
+  try {
+    fixture.service.store.commit(generatedIssueRevisions(fixture.session().projectId, 250, 5)); controller.refreshProfile(); await sdk.refresh();
+    const target = (await sdk.sessions.create(fixture.session().projectId, "Generated deleted chat")).id!;
+    const batches = t.mock.method(fixture.service.store, "authenticatedBatch");
+    await sdk.command({ type: "session.delete", sessionId: target, expectedRevision: sdk.sessions.get(target)!.revision, confirm: true });
+    const held = controller.events(0), last = held.at(-1)!.seq;
+    await waitFor(() => batches.mock.calls.some((call) => call.result && call.result.last >= last));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(batches.mock.calls.every((call) => call.arguments[2] <= 100));
+    assert.ok(batches.mock.callCount() >= 3);
+    const after = controller.events(0);
+    assert.ok(held.every((event, index) => after[index] === event), "an unchanged event is not replaced");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("a commit that only keeps a receipt reuses the current projection", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), controller = fixture.service.controller;
+  try {
+    const projection = () => Reflect.get(controller, "projection") as unknown;
+    const input = { type: "session.organize", sessionId: fixture.sessionId, changes: { title: "Generated renamed chat" }, expectedRevision: fixture.session().revision } as const;
+    const before = projection();
+    await sdk.command(input, "generated-rename");
+    assert.notEqual(projection(), before);
+    const renamed = projection(), events = controller.events(0).length;
+    Reflect.get(controller, "commit").call(controller, [], { id: "generated-receipt-only", digest: "generated", result: {} });
+    assert.equal(projection(), renamed);
+    assert.equal(controller.events(0).length, events);
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("a view checks only the event headers its parent store has not, and still refuses a corrupt one", async () => {
+  const fixture = await setupFixture(), parent = fixture.service.store.view("default");
+  try {
+    parent.view("default").close();
+    parent.db.prepare("INSERT INTO events (id,data) VALUES (?,?)").run("generated-corrupt-header", JSON.stringify({ id: "generated-corrupt-header", schema_version: 1,
+      event_type: "generated.unknown", timestamp: "2026-01-01T00:00:00.000Z", profile_id: "default", payload: {} }));
+    assert.throws(() => parent.view("default"), /corrupt durable event at sequence/);
+  } finally { parent.close(); await fixture.close(); }
+});
+
 test("a previous issue view cannot hide corrupted encrypted source bytes on a retention reload", async () => {
   const fixture = await setupFixture(), store = fixture.service.store;
   try {

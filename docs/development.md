@@ -181,8 +181,10 @@ separates two kinds of timing ([#1](https://github.com/moguri-dev/moguri-sdk/iss
   and `npm run test:latency`, and the tag workflow runs `verify:sdk`, all with
   `MOGURI_LATENCY_BUDGETS=report`.
   `scripts/latency-report.mjs` turns every recorded sample into the step
-  summary and every miss into a warning.
-  A reported miss is a regression to investigate; never raise a budget or
+  summary. In CI it runs with `--enforce`, so any miss fails the job after all
+  samples are listed
+  ([D154](architecture/decisions.md#d154-latency-budgets-hold-on-github-too)); the
+  tag workflow only warns. A miss is a regression to investigate; never raise a budget or
   retry a sample to clear it.
 
 [`sandbox-distribution.yml`](../.github/workflows/sandbox-distribution.yml)

@@ -49,8 +49,8 @@ bumps no version; the packaged docs pick it up in the next release.
    tarball to npmjs. It runs on Ubuntu because publishing needs no Mac and
    hosted macOS runners are scarce. It does not rerun the full suite or the
    macOS-only packed-consumer checks: those run on every branch push before
-   merging. The shared runner only reports the product latency
-   budgets ([#1](https://github.com/moguri-dev/moguri-sdk/issues/1)).
+   merging, and the macOS job there fails on a missed latency budget. This
+   runner only reports them.
 
 Releases are serialized and never cancelled, so quick merges ship one patch
 each, in order. The workflow needs **Allow GitHub Actions to create and

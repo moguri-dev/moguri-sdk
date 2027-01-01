@@ -1294,7 +1294,8 @@ only the forgotten scopes from memory, and the authenticated reread runs
 afterwards in 500-row batches. With the same 25,000-revision fixture, deletion
 takes 143 to 168 ms and the largest event-loop delay is 209 ms, with no full
 reread on the acknowledgement path. The 1,000 ms budget stayed unchanged then,
-and is now 700 ms.
+and is now 700 ms. Since D154 that later check reads 100 events at a time and rests
+in between, so it no longer delays the commands that follow a deletion.
 
 ## Cache-first desktop opening
 

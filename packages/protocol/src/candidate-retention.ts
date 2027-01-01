@@ -64,6 +64,9 @@ export function projectCandidateCleanup(previous: CandidateCleanup | undefined, 
 
 // Replay original links, not today's selected session or its last application.
 export function projectCandidateOwners(events: readonly StoredEvent[], profileId: string): CandidateOwner[] {
+  // Without a proposal there is no owner to follow, and most histories have none.
+  if (!events.some((event) => event.event_type === "candidate.saved" || event.event_type === "candidate.generation_recorded" ||
+    event.event_type === "candidate.owner_bound")) return [];
   type Source = { owner: CandidateOwner; source: CandidateRoot; generationId?: string };
   type Link = Pick<Session, "id" | "projectId" | "workspaceId" | "workItemId" | "prUrl" | "prDetached">;
   const sources = new Map<string, Source>(), sessions = new Map<string, Link>();

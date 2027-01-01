@@ -5085,3 +5085,26 @@ running older service does not know the command.
   as signed in, so only the failed chat or model list shows it.
 - **No code field.** When no browser can open, the user runs the command in a
   terminal, as before. Passing a one-time code through Moguri is not worth it.
+
+## D154. Latency budgets hold on GitHub too
+
+**Decision, 2027-01-01, requested by the project owner.** No protocol or stored data
+change. GitHub's shared Mac is about five times slower than a developer Mac, and it
+missed budgets in most runs while every local run passed. Those misses were real
+work that grows with the history, so the work was cut and no budget changed.
+
+- **A card revision skips the checks that cannot match it.** Revisions are most of a
+  long history, and each one walked past every other event type on every commit.
+- **A commit that only keeps a receipt does not rebuild the state.** Half of the
+  commits around an attachment were of this kind.
+- **The check after a deletion (D78) runs in slices of 100 events and rests three
+  times as long as each slice took.** Commands sent right after a deletion used to
+  queue behind it. It still authenticates every retained event. A field that is
+  `undefined` in memory and absent in the stored JSON is no difference, so an
+  unchanged history is no longer replaced and rebuilt after every deletion.
+- **A view checks only the event headers its parent store has not checked.** A start
+  opens eight views, and each one checked the whole history again.
+- **CI fails on a miss.** The macOS job still records every sample first, so one run
+  shows all misses. The release workflow only reports, because its tree passed.
+- **Rejected:** higher budgets, a factor for slow runners, and repeated samples. Each
+  would hide the next regression.
