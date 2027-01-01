@@ -3,9 +3,10 @@ import { statfs } from "node:fs/promises";
 import { constants, homedir, hostname, release, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_HARNESSES, DIAGNOSTICS_SECTIONS, HOSTED_PROVIDER_IDS, MOGURI_REPOSITORIES, MoguriDiagnosticsInputSchema, MoguriReportInputSchema, PROTOCOL_VERSION, SDK_BUILD, agentHarnessOf, gitPushMethod, isRecord, parse,
+import { AGENT_HARNESSES, DIAGNOSTICS_SECTIONS, HOSTED_PROVIDER_IDS, MOGURI_REPOSITORIES, MoguriDiagnosticsInputSchema, MoguriGithubInputSchema, MoguriReportInputSchema, PROTOCOL_VERSION, SDK_BUILD, agentHarnessOf, gitPushMethod, isRecord, parse,
   type AgentHarness, type AskMoguriQuery, type AskMoguriResponse, type AskMoguriTool, type DiagnosticsSection, type FailureCount, type FailureReason, type MoguriDiagnostics, type MoguriReportDraft, type MoguriReportInput,
   type ProjectSettings, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { readMoguriGithub } from "./moguri-github.ts";
 import type { EventStore } from "./store.ts";
 
 
@@ -13,7 +14,7 @@ const WINDOW_DAYS = 7, STALE_MINUTES = 10, LOG_TAIL = 256 * 1024;
 interface Host {
   store: EventStore; stateDir: string; reference?: string;
   snapshot(): Snapshot; events(): StoredEvent[]; projectValues(projectId: string): ProjectSettings;
-  harnessVersion(harness: AgentHarness): string | null; now?(): number;
+  harnessVersion(harness: AgentHarness): string | null; now?(): number; fetch?: typeof fetch;
 }
 
 /**
@@ -64,7 +65,8 @@ export class AskMoguri {
   async query(query: AskMoguriQuery): Promise<AskMoguriResponse> {
     return query.type === "moguri.diagnostics" ? { type: query.type, diagnostics: await this.diagnostics(query.sections) } : { type: query.type, draft: await this.report(query.report) };
   }
-  async run(tool: AskMoguriTool, args: unknown): Promise<string> {
+  async run(tool: AskMoguriTool, args: unknown, signal: AbortSignal): Promise<string> {
+    if (tool === "moguri_github") return JSON.stringify(await readMoguriGithub(parse(MoguriGithubInputSchema, args), signal, this.host.fetch));
     return JSON.stringify(tool === "moguri_diagnostics" ? await this.diagnostics(parse(MoguriDiagnosticsInputSchema, args).sections) :
       { draft: await this.report(parse(MoguriReportInputSchema, args)), next: "The user sees this draft in Moguri, can edit it, and decides whether to open it on GitHub. Nothing was sent." });
   }

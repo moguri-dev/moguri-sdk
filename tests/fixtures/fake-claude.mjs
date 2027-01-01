@@ -149,6 +149,22 @@ async function turn(full) {
     text(`msg_done_${Date.now()}`, allowed ? `Generated repository result: ${output?.text}` : "Generated repository request refused.");
     await tools.close();
     result();
+  } else if (prompt.includes("generated claude ask-moguri reads")) {
+    // What Claude Code does on a question about Moguri: reads by its own working directory, searches with shell commands, then asks GitHub.
+    const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { repository: "moguri", view: "overview" }, answers = {};
+    const ask = async (key, name, args, during) => { answers[key] = await tool(name, args, `toolu_${randomUUID()}`, during); };
+    await ask("absolute", "Read", { file_path: join(process.cwd(), "README.md") });
+    await ask("relative", "Read", { file_path: "README.md" });
+    await ask("outside", "Read", { file_path: join(process.cwd(), "..", "..", "service.log") });
+    await ask("search", "Bash", { command: `grep -rn "Generated" ${JSON.stringify(process.cwd())} | head -5` });
+    await ask("loader", "ToolSearch", { query: "select:Grep" });
+    await ask("write", "Bash", { command: "echo changed > README.md" });
+    await ask("network", "Bash", { command: "gh api repos/generated-owner/generated-repo" });
+    let output;
+    await ask("github", "mcp__moguri_session__moguri_github", input, async () => { output = await tools.call("moguri_github", input); return output; });
+    text(`msg_done_${Date.now()}`, `Generated reads: ${JSON.stringify({ answers, github: JSON.parse(output.text) })}`);
+    await tools.close();
+    result();
   } else if (prompt.includes("generated claude ask-moguri")) {
     const tools = await sessionTools(JSON.parse(option("--mcp-config")).mcpServers.moguri_session), input = { sections: ["versions"] };
     let output;

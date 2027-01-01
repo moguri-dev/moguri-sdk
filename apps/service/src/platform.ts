@@ -697,7 +697,7 @@ export class PlatformRuntime {
       job: (session, execute, settled) => this.job("repository.refresh", session.projectId, session.id, (signal, _progress, id) => execute(signal, id), settled),
     }, this.workspace.integrations);
     this.askMoguri = new AskMoguri({ store, stateDir, reference: options.reference, snapshot: () => this.snapshot(), events: () => this.host.events(),
-      projectValues: (id) => this.sessions.projects.values(id), harnessVersion: (harness) => this.host.harnessVersion(harness) });
+      projectValues: (id) => this.sessions.projects.values(id), harnessVersion: (harness) => this.host.harnessVersion(harness), fetch: options.integrations?.fetch });
     this.engagement = new Engagement(store, this.sessions.projects, {
       snapshot: () => this.snapshot(), commit: (events) => this.host.commit(events),
       invalidate: () => this.host.invalidateApprovals(), wake: () => this.host.wake(),
@@ -2211,7 +2211,7 @@ ${skillEntries.length || skillSources.length ? `\n<enabled-skill-catalog>\n${ski
     }
     if (isAskMoguriTool(call.name)) {
       if (!isAskMoguriSession(session)) throw new MoguriError("ask_moguri_scope", "Only an Ask Moguri chat can use this tool.", 403);
-      return { text: await this.askMoguri.run(call.name, call.arguments), isError: false, outcome: "completed" };
+      return { text: await this.askMoguri.run(call.name, call.arguments, signal), isError: false, outcome: "completed" };
     }
     if (call.name === "moguri_config") {
       const value = call.arguments.action === "read" ? await this.engagement.read(session, String(call.arguments.target), String(call.arguments.section)) :

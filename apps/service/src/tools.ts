@@ -2,7 +2,7 @@ import type { Tool } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { resolve } from "node:path";
-import { MAX_TEXT, MoguriError, isAskMoguriTool, MoguriDiagnosticsInputSchema, MoguriReportInputSchema, isPasteFilePath, isDocumentTool, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, ConfigurationSpecSchema, AskUserSchema, AskUserCallSchema, TaskProgressToolSchema, AgentTerminalReadSchema, SessionHomeRootSchema, type SessionHomeRoot, type ToolCall, type UserSettings, type SessionMode, type Controls } from "../../../packages/protocol/src/index.ts";
+import { MAX_TEXT, MoguriError, isAskMoguriTool, MoguriDiagnosticsInputSchema, MoguriGithubInputSchema, MoguriReportInputSchema, isPasteFilePath, isDocumentTool, DocumentListToolSchema, DocumentReadToolSchema, DocumentSearchToolSchema, ConfigurationSpecSchema, AskUserSchema, AskUserCallSchema, TaskProgressToolSchema, AgentTerminalReadSchema, SessionHomeRootSchema, type SessionHomeRoot, type ToolCall, type UserSettings, type SessionMode, type Controls } from "../../../packages/protocol/src/index.ts";
 import { listProjectFiles, writeProjectFile } from "./files.ts";
 import { runCommand } from "./supervisor.ts";
 import { agentPushEnvironment, pushProblem } from "./push-method.ts";
@@ -60,6 +60,7 @@ const toolDefinitions: Tool[] = [
   }, { additionalProperties: false }) },
   { name: "moguri_diagnostics", description: ASK_MOGURI_DESCRIPTIONS.moguri_diagnostics, parameters: MoguriDiagnosticsInputSchema },
   { name: "moguri_report", description: ASK_MOGURI_DESCRIPTIONS.moguri_report, parameters: MoguriReportInputSchema },
+  { name: "moguri_github", description: ASK_MOGURI_DESCRIPTIONS.moguri_github, parameters: MoguriGithubInputSchema },
   { name: "list_files", description: "List one directory relative to this session's approved workspace, or Home in a project-free Local chat. Protected paths and symlinks are excluded.", parameters: Type.Object({ path }, { additionalProperties: false }) },
   { name: "read_file", description: "Read the current permitted UTF-8 workspace file up to 1 MiB, with a structural preview for large files. Project-free Local paths are relative to captured Home. search is literal, not regex; no match is a successful empty result. offset/limit/search select at most 16 KiB even with mode full; only an unpaged full read is capped at 128 KiB. Use search_files for regex or larger sources. A stale optional expectedDigest refreshes explicitly and restarts byte continuation; sourceVersion reports it. requireExactVersion deliberately pins a digest. Copy fresh sourceRef.expectedDigest for write_file/edit_file; stale writes still fail. Nested instructions are complete. Immutable moguri-attachment/ID.txt snapshots use bounded byte paging/search through their controller broker, not host paths.", parameters: Type.Object({ path,
     offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1024 * 1024 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 * 1024 })),

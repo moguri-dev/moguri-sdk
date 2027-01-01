@@ -19,6 +19,14 @@ export const MoguriReportInputSchema = Type.Object({
   steps: Type.Optional(Type.Array(text(200), { minItems: 1, maxItems: 8 })),
 }, { additionalProperties: false });
 export type MoguriReportInput = Static<typeof MoguriReportInputSchema>;
+/** D155. What an Ask Moguri chat can read on GitHub: only Moguri's own public repositories. */
+export const MoguriGithubInputSchema = Type.Object({
+  repository: Type.Union([MoguriRepositorySchema, Type.Literal("moguri-mobile-client")]),
+  view: Type.Union([Type.Literal("overview"), Type.Literal("releases"), Type.Literal("issues"), Type.Literal("pulls"), Type.Literal("item")]),
+  query: Type.Optional(text(200)), state: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("closed"), Type.Literal("all")])),
+  number: Type.Optional(Type.Integer({ minimum: 1 })),
+}, { additionalProperties: false });
+export type MoguriGithubInput = Static<typeof MoguriGithubInputSchema>;
 export const AskMoguriQuerySchema = Type.Union([
   Type.Object({ type: Type.Literal("moguri.diagnostics"), ...MoguriDiagnosticsInputSchema.properties }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal("moguri.report"), report: MoguriReportInputSchema }, { additionalProperties: false }),
@@ -58,7 +66,7 @@ export type AskMoguriResponse =
 export function isAskMoguriSession(session: { projectId: string | null; homeRoot?: SessionHomeRoot }): boolean {
   return !session.projectId && /[\\/]moguri-reference[\\/][^\\/]+[\\/]?$/.test(session.homeRoot?.root ?? "");
 }
-export const ASK_MOGURI_TOOLS = ["moguri_diagnostics", "moguri_report"] as const;
+export const ASK_MOGURI_TOOLS = ["moguri_diagnostics", "moguri_report", "moguri_github"] as const;
 export type AskMoguriTool = typeof ASK_MOGURI_TOOLS[number];
 export const isAskMoguriTool = (name: string): name is AskMoguriTool => (ASK_MOGURI_TOOLS as readonly string[]).includes(name);
 /** The report a completed `moguri_report` call drafted, from any harness; null for every other tool result. */
