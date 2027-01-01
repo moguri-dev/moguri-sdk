@@ -5046,3 +5046,24 @@ Protocol 150. Experimental and off by default.
 - **`github.feed` names the lists it could not read**, so an empty feed is never
   mistaken for "nothing open". Security alerts need the GitHub CLI account.
 - **A task notifies when its turn ends.** If CI fails later, that is a second entry.
+
+## D152. Files and commands in the one chat
+
+**Decision, 2027-01-01, requested by the project owner** (moguri issue 188). It
+changes no stored data and no message format, so the protocol stays 150.
+
+- **The chat is an ordinary chat, so its box is an ordinary draft.** Files, images,
+  long pastes and skills use the same attachment commands. A new task and a
+  continued task both get them, also an attachment the task's chat never had before.
+- **The router sees names, never content.** It only chooses a project.
+- **A short list of commands, the same in every client.** `/review`, `/fix-ci` and
+  the other work commands travel with the message and become the workflow of each
+  task. `/stop` stops the routing and no task. A reply goes to the task's own chat
+  and also takes `/continue`.
+- **Every other command is refused before it is sent**, with the list of those that
+  work. They open a panel or a picker the mode does not show, and a mistyped
+  command must not reach a model as text.
+- **Every message gets its own routing turn.** Sending while one is being routed
+  queues it and never steers.
+- **A phone may open the chat and read its inbox.** It may not turn the mode on,
+  because that is permission to start work without asking.

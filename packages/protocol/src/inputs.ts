@@ -113,3 +113,9 @@ export type InputResponse =
   | { type: "attachment.session.preview"; preview: ContextPreview }
   | { type: "attachment.staged"; attachments: Attachment[] }
   | { type: "attachment.read"; attachment: Attachment; content: { kind: "text"; text: string; filter?: { kind: "work-item-comments-v1"; sourceDigest: string; viewDigest: string; viewBytes: number } } | { kind: "html"; html: string } | { kind: "image"; data: string; mimeType: "image/png" } | { kind: "document"; summary: DocumentSummary } };
+/** Text-only clients see attachment names appended to a sent prompt; chip-rendering clients strip it with `sentPromptText`. */
+export const attachedSuffix = (attachments: readonly { path: string }[]): string => attachments.length ? `\n\nAttached: ${attachments.map((attachment) => attachment.path).join(", ")}` : "";
+export const sentPromptText = (message: { text: string; attachments?: readonly { path: string }[] }): string => {
+  const suffix = attachedSuffix(message.attachments ?? []);
+  return suffix && message.text.endsWith(suffix) ? message.text.slice(0, -suffix.length) : message.text;
+};

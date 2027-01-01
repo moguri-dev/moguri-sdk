@@ -9,10 +9,10 @@ import { baseFacts, commandFollowUpFacts, followUpAllowed, lifecycleRound, wrapU
 import { existingProjectFor } from "./project-identity.ts";
 import { executeIdea } from "./ideas.ts";
 import { changedPaths } from "./project-git.ts";
-import { isOneChatFeed, OneChatOverlaps, routedEvent, taskMustWait, taskPrompt } from "./one-chat.ts";
+import { isOneChatFeed, OneChatOverlaps, routedEvent, routerItem, taskMustWait, taskPrompt } from "./one-chat.ts";
 import { HANDOFF_NOTE_BYTES, handoffPrompt, type HandoffCommand } from "../../../packages/protocol/src/handoff.ts";
 import { linkedProject } from "./linked-project.ts";
-import { oneChatEnabled, ONE_CHAT_CONTROLS, RouteWorkSchema, isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
+import { oneChatCommandProblem, oneChatEnabled, oneChatWorkflow, ONE_CHAT_CONTROLS, RouteWorkSchema, isAskMoguriSession, isAskMoguriTool, ACP_AGENT_SPECS, ACP_HARNESSES, harnessPlanLimits, acpAgentModelName, agentHarnessName, agentHarnessOf, validChatTitle, agentHarnessProduct, claudeAgentModelName, claudeAgentPinnedModel, claudeAgentUltracode, codexAgentModelName, preferredModelSource, isAcpHarness, type AcpHarness, isAgentHarnessModel, automaticCompactionPolicy, compactionTrigger, type AgentHarness, type AgentSessionBinding } from "../../../packages/protocol/src/index.ts";
 import { claudeAgentModelId, externalActionContext, externalSessionActions, externalSessionTitle, type ExternalAdoptCommand } from "../../../packages/protocol/src/index.ts";
 import { scriptEntries } from "../../../packages/protocol/src/platform.ts";
 import { ClaudeAgentProvider, claudeEditTool, claudeOwnOutputRead, claudePolicyCall, claudeReadOnlyTool, claudeStartUltracode } from "./claude-agent.ts";
@@ -2200,10 +2200,17 @@ export class ControlPlane extends EventEmitter {
     return this.createSession({ type: "session.create", projectId: null, title: "Moguri", overrides: { ...this.oneChatControls(), env: "Local" } }, Object.assign((events: EventInput[], result?: CommandResult, forget?: ForgetRequest) =>
       finish(result?.id ? [...events, { event_type: "one_chat.opened", profile_id: this.profileId, payload: { sessionId: result.id } }] : events, result, forget), { intent: finish.intent, ownerId: finish.ownerId }));
   }
+  /** D152. The single chat's box takes work commands and /stop. Anything else is refused before it is queued or sent to a model. */
+  private assertOneChatText(text: string): void {
+    const problem = oneChatCommandProblem(text);
+    if (problem) throw new MoguriError("one_chat_command", problem, 409);
+  }
   /** D151. Each route is one commit (session, first prompt and record), so a task never exists without its card. A refused route stops no other. */
   private async routeWork(feed: Session, args: ToolCall["arguments"], intentId: string, signal: AbortSignal): Promise<{ text: string; isError: boolean }> {
     const input = parse(RouteWorkSchema, args), words = userTurnText(this.history, feed.id, feed.turnId!), results: Record<string, unknown>[] = [];
     const attachments = this.history.flatMap((event) => event.event_type === "turn.started" && event.session_id === feed.id && event.turn_id === feed.turnId ? event.payload.item.attachments : []);
+    // A command such as /review says how to work, so it becomes the workflow of every task the message starts or continues.
+    const workflow = oneChatWorkflow(words);
     const at = new Date().toISOString(), internal = (key: string, more: (id: string) => EventInput[] = () => []): WorkspaceFinish => Object.assign((events: EventInput[], result: CommandResult = {}) => {
       this.commit([...events, ...(result.id ? more(result.id) : [])]); return result;
     }, { intent: { id: frameDigest(["route-work", intentId, key]), digest: frameDigest([feed.id, input, key]) } });
@@ -2213,7 +2220,7 @@ export class ControlPlane extends EventEmitter {
         if (route.action === "start") {
           const matches = this.projectsNamed(route.project), project = matches[0];
           if (matches.length !== 1 || !project) throw new MoguriError("route_project", matches.length ? `More than one project is named ${route.project}. Use its ID.` : `No project is named ${route.project}.`, 404);
-          const item = { id: randomUUID(), text: taskPrompt(this.snapshot(), project.id, route.task, words, false), attachments, delivery: "queue" as const };
+          const item = { id: randomUUID(), text: taskPrompt(this.snapshot(), project.id, route.task, words, false), attachments, delivery: "queue" as const, ...(workflow ? { workflow: { kind: workflow } } : {}) };
           const created = await this.createSession({ type: "session.create", projectId: project.id, title: route.title, overrides: this.oneChatControls() }, internal(`start:${index}`, (id) => [
             { event_type: "queue.enqueued", profile_id: this.profileId, project_id: project.id, session_id: id, payload: { item } },
             routedEvent(this.profileId, undefined, { sessionId: id, projectId: project.id, feedSessionId: feed.id }, item.id, at)]));
@@ -2222,7 +2229,7 @@ export class ControlPlane extends EventEmitter {
           const task = this.projection.oneChat.tasks.find((value) => value.sessionId === route.taskId);
           if (!task) throw new MoguriError("route_task", "That is not a task of this chat. Use a taskId from the list.", 404);
           this.enqueuePrompt(this.session(task.sessionId), { text: taskPrompt(this.snapshot(), task.projectId, route.task, words, true), attachments }, "queue", false, false,
-            internal(`continue:${index}`, (itemId) => [routedEvent(this.profileId, task, { sessionId: task.sessionId, projectId: task.projectId, feedSessionId: feed.id }, itemId, at)]));
+            internal(`continue:${index}`, (itemId) => [routedEvent(this.profileId, task, { sessionId: task.sessionId, projectId: task.projectId, feedSessionId: feed.id }, itemId, at)]), workflow, undefined, false, feed);
           results.push({ continued: task.sessionId });
         }
       } catch (error) {
@@ -5218,9 +5225,10 @@ export class ControlPlane extends EventEmitter {
       }
     }
   }
-  private attachments(session: Session, attachments: Session["draft"]["attachments"]): void {
+  /** `source` is the single chat when it hands its own message's attachments to one of its tasks. */
+  private attachments(session: Session, attachments: Session["draft"]["attachments"], source?: Session): void {
     if (!session.projectId && attachments.some((attachment) => attachment.kind === "project_file")) throw new MoguriError("project_required", "Project-free chats cannot reuse workspace attachments.");
-    const retained = new Set(this.platform.inputs.retainedAttachments(session.id).map((item) => JSON.stringify(item)));
+    const retained = new Set([session, ...(source ? [source] : [])].flatMap((owner) => this.platform.inputs.retainedAttachments(owner.id)).map((item) => JSON.stringify(item)));
     for (const attachment of attachments) {
       const known = retained.has(JSON.stringify(attachment));
       if (!known || attachmentDigests(attachment).some((hash) => digest(this.store.blob(hash)) !== hash)) throw new MoguriError("attachment_denied", "Attachment snapshot is not authorized for this session. Remove it and attach it again.", 403);
@@ -5802,20 +5810,21 @@ export class ControlPlane extends EventEmitter {
       case "message.send": {
         this.revision(session.draft.revision, command.expectedRevision);
         this.platform.inputs.assertDraftReady(session.id);
-        const live = this.liveSolverTurn(session);
-        const delivery = command.delivery === "auto" ? command.held || !live ? "queue" : "steer" : command.delivery;
+        const feed = isOneChatFeed(this.projection, session.id), live = this.liveSolverTurn(session);
+        if (feed) this.assertOneChatText(session.draft.text);
+        const delivery = feed ? "queue" : command.delivery === "auto" ? command.held || !live ? "queue" : "steer" : command.delivery;
         // Harnesses cannot take input mid-turn, so a steer interrupts the native turn and runs next with a note to resume the earlier request.
         if (delivery === "steer" && agentHarnessOf(session.controls.modelId) && !command.held && !parseSlashInput(session.draft.text)) {
           return this.enqueuePrompt(session, { text: harnessSteerText(session.draft.text), attachments: session.draft.attachments }, "interrupt", false, true, finish);
         }
-        const slash = parseSlashInput(session.draft.text);
+        const slash = feed && oneChatWorkflow(session.draft.text) ? null : parseSlashInput(session.draft.text);
         if (slash?.name === "yolo" && !command.held) {
           if (slash.argument) throw new MoguriError("yolo_input", "Use /yolo without arguments. The actual draft and hard policy were preserved.");
           return this.enableYolo(session, finish, true, command.client ?? "cli");
         }
         if (slash && !command.held && ["approve", "stop"].includes(slash.name)) return this.liveStopOrApproval(session, slash, command.client ?? "cli", finish);
         if (slash && !command.continueWorkChoice) return this.enqueueCommand(session, slash, command.client ?? "cli", command.delivery === "auto" ? "queue" : delivery, Boolean(command.held), finish);
-        if (session.draft.text.startsWith("/") && !slash) throw new MoguriError("slash_input", "Choose a complete slash command. The original draft was preserved; no text was sent to a model.");
+        if (session.draft.text.startsWith("/") && !slash && !feed) throw new MoguriError("slash_input", "Choose a complete slash command. The original draft was preserved; no text was sent to a model.");
         const continuation = !command.held && delivery === "queue" && session.projectId ? continueWorkInput(session.draft.text) : null;
         if (command.continueWorkChoice && !continuation) throw new MoguriError("continue_work_choice_scope", "A continuation choice belongs only to this exact new project draft. Held, interrupted or unrelated prompts cannot acquire it.", 409);
         if (continuation) {
@@ -5832,12 +5841,14 @@ export class ControlPlane extends EventEmitter {
       }
       case "queue.add": {
         this.revision(session.queueRevision, command.expectedRevision);
-        const input = { text: command.text, attachments: [] }, slash = parseSlashInput(command.text);
+        const feed = isOneChatFeed(this.projection, session.id);
+        if (feed) this.assertOneChatText(command.text);
+        const input = { text: command.text, attachments: [] }, slash = feed && oneChatWorkflow(command.text) ? null : parseSlashInput(command.text);
         if (slash && ["yolo", "approve", "stop"].includes(slash.name)) {
           throw new MoguriError("slash_delivery", `/${slash.name} acts on the live chat and can't be queued. Send it from the composer; the queue and draft were not changed.`, 409);
         }
         if (slash) return this.enqueueCommand(session, slash, command.client ?? "cli", "queue", Boolean(command.held), finish, input);
-        if (command.text.startsWith("/")) throw new MoguriError("slash_input", "Choose a complete slash command. Nothing was queued and the draft was not changed.");
+        if (command.text.startsWith("/") && !feed) throw new MoguriError("slash_input", "Choose a complete slash command. Nothing was queued and the draft was not changed.");
         return this.enqueuePrompt(session, input, "queue", Boolean(command.held), false, finish);
       }
       case "queue.send-now":
@@ -5871,8 +5882,10 @@ export class ControlPlane extends EventEmitter {
           if (!command.text.trim() && !attachments.length) throw new MoguriError("empty_message", "Queued messages cannot be empty.");
           // A steer enters the running turn without another admission check, so it must fit the model now.
           if (command.attachments && item.delivery === "steer") { this.fileModel(session, attachments, command.text); this.imageModel(session, attachments); }
-          const parsed = parseSlashInput(command.text);
-          if (command.text.startsWith("/") && !parsed) throw new MoguriError("slash_input", "Use a complete command name. The original queue item was preserved.");
+          const feed = isOneChatFeed(this.projection, session.id);
+          if (feed) this.assertOneChatText(command.text);
+          const parsed = feed ? null : parseSlashInput(command.text);
+          if (command.text.startsWith("/") && !parsed && !feed) throw new MoguriError("slash_input", "Use a complete command name. The original queue item was preserved.");
           if (parsed) {
             if (item.delivery !== "queue") throw new MoguriError("slash_delivery", "Convert this old steer into an ordinary queued item before editing it into a command.", 409);
             if (command.attachments) this.commitStagedAttachments(session, item.id, attachments);
@@ -6516,8 +6529,9 @@ export class ControlPlane extends EventEmitter {
       this.reply(run, { kind: "command.background", callId });
     }
   }
-  /** A running solver turn that can take a steer at its next model step. */
+  /** A running solver turn that can take a steer at its next model step. In the single chat every message is routed by its own turn. */
   private liveSolverTurn(session: Session): boolean {
+    if (isOneChatFeed(this.projection, session.id)) return false;
     const run = this.runs.get(session.id);
     const solver = session.controls.modelId !== KUPO_MODEL_ID || session.usage.some((usage) =>
       usage.stepId === run?.stepId && ["solver", "side", "subagent"].includes(usage.role));
@@ -6569,7 +6583,7 @@ export class ControlPlane extends EventEmitter {
     if (delivery === "interrupt" && session.turnId) this.stop(sessionId, false);
   }
   private enqueuePrompt(session: Session, input: { text: string; attachments: Session["draft"]["attachments"] }, delivery: "queue" | "steer" | "interrupt", held: boolean, consumeDraft: boolean, finish: WorkspaceFinish, workflow?: WorkflowKind,
-    recovery?: { sourceTurnId: string; finishedSequence: number; actor: "user" }, liveDelivery = false): CommandResult {
+    recovery?: { sourceTurnId: string; finishedSequence: number; actor: "user" }, liveDelivery = false, attachmentSource?: Session): CommandResult {
     if (held && delivery !== "queue") throw new MoguriError("queue_delivery", "Only an ordinary queued prompt can be held without admission.");
     if (!held) {
       this.assertOrdinaryTurn(session); this.available(session.controls, true, session, delivery !== "steer");
@@ -6580,7 +6594,7 @@ export class ControlPlane extends EventEmitter {
     if (!input.text.trim() && !input.attachments.length) throw new MoguriError("empty_message", "Write a prompt or attach a project file first.");
     if (session.queue.length >= 100) throw new MoguriError("queue_limit", "The queue is limited to 100 unclaimed messages.");
     if (delivery === "steer" && (!session.turnId || session.status === "stopping" || this.runs.get(session.id)?.compaction || this.runs.get(session.id)?.generation)) throw new MoguriError("steer_unavailable", "Steer needs a running solver turn, not a read-only compaction or code-generation operation. Use Queue for the next turn.");
-    this.attachments(session, input.attachments);
+    this.attachments(session, input.attachments, attachmentSource);
     const captured = this.platform.inputs.normalizePaste(input.text, input.attachments);
     const item = { id: randomUUID(), ...captured, delivery, ...(delivery === "steer" ? { clock: this.promptClock(), targetTurnId: session.turnId!, ...(liveDelivery ? { liveDelivery: true as const } : {}) } : {}),
       ...(held ? { held: true } : {}), ...(workflow ? { workflow: { kind: workflow } } : {}) };
@@ -6662,7 +6676,7 @@ export class ControlPlane extends EventEmitter {
       } else if (event.event_type === "session.rewound") {
         entries.length = 0; agentSteps.clear();
         entries.push(...contextMessages(JSON.parse(this.store.blob(event.payload.contextDigest))).map((message) => ({ seq: event.seq, turnId: null, message })));
-      } else if (event.event_type === "turn.started" || event.event_type === "steer.applied") entries.push({ seq: event.seq, turnId: event.turn_id ?? null, message: this.contextItem(event.payload.item, Date.parse(event.timestamp)) });
+      } else if (event.event_type === "turn.started" || event.event_type === "steer.applied") entries.push({ seq: event.seq, turnId: event.turn_id ?? null, message: this.contextItem(isOneChatFeed(this.projection, sessionId) ? routerItem(event.payload.item) : event.payload.item, Date.parse(event.timestamp)) });
       else if (event.event_type === "coordination.delivered") {
         const message = this.projection.coordinationMessages.find((message) => message.id === event.payload.messageId);
         if (message && message.kind !== "task") entries.push({ seq: event.seq, turnId: event.turn_id ?? null, message: coordinatedMessageContext(message, Date.parse(event.timestamp)) });

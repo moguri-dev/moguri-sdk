@@ -23,7 +23,9 @@ export const PHONE_SESSION_QUERY_TYPES = ["attachment.staged", "routing.options"
  * None needs the `terminals` switch.
  */
 export const PHONE_REVIEW_QUERY_TYPES = ["review.notes", "session.review_diff", "review.run.preview", "review.diff"] as const;
-export const PHONE_QUERY_TYPES = [...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES, ...PHONE_SESSION_QUERY_TYPES, ...PHONE_REVIEW_QUERY_TYPES, ...PHONE_EXTERNAL_QUERY_TYPES] as const;
+/** The one chat's inbox: open pull requests and alerts of projects in the phone's own profile (D152). */
+export const PHONE_ONE_CHAT_QUERY_TYPES = ["github.feed"] as const;
+export const PHONE_QUERY_TYPES = [...PHONE_ONE_CHAT_QUERY_TYPES, ...PHONE_TERMINAL_QUERY_TYPES, ...PHONE_PANE_QUERY_TYPES, ...PHONE_SESSION_QUERY_TYPES, ...PHONE_REVIEW_QUERY_TYPES, ...PHONE_EXTERNAL_QUERY_TYPES] as const;
 export type PhonePaneQueryType = (typeof PHONE_PANE_QUERY_TYPES)[number];
 /** A phone reads activity only as the session's agent commands: never other tools' arguments or output. */
 export const PHONE_ACTIVITY_TOOL = "run_command";
@@ -60,7 +62,7 @@ export function phoneQueryViolation(query: Fields): string | null {
   if ((query.type === "activity.list" || query.type === "activity.read") && query.toolName !== PHONE_ACTIVITY_TOOL) {
     return "A paired phone can read a session's agent commands, but no other activity.";
   }
-  if (typeof query.type === "string" && query.type.startsWith("github.") && query.type !== "github.read") {
+  if (typeof query.type === "string" && query.type.startsWith("github.") && query.type !== "github.read" && query.type !== "github.feed") {
     const violation = githubScopeViolation(query.scope);
     if (violation) return violation;
     if (query.type === "github.browse" && !listed(PHONE_GITHUB_RESOURCES, record(query.input).resource)) return "A paired phone cannot read this part of GitHub. Use Moguri on your computer.";

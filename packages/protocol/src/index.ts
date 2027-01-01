@@ -48,7 +48,7 @@ export * from "./providers.ts";
 export * from "./model-favorites.ts";
 import type { McpAuthorization } from "./oauth.ts";
 import { AttentionAutomationSchema, AttentionDeletedSchema, AttentionPullRequestSchema, AttentionReviewSchema, AttentionSnoozedSchema, type AttentionDeleted, type AttentionSnoozed, type ConfigurationProposal, type Attention, type SuggestionSource } from "./engagement.ts";
-import { AttachmentSchema, type Attachment } from "./inputs.ts";
+import { attachedSuffix, AttachmentSchema, sentPromptText, type Attachment } from "./inputs.ts";
 import { legacyArtifact, normalizeArtifact, type LegacyRetainedArtifact, type LegacyVersionedArtifact, type ProjectArtifactChoice } from "./artifacts.ts";
 import { SKIPPED_ANSWER, type UserQuestion, type QuestionAnswer, type QuestionDraft, type ModelAdviceSource } from "./questions.ts";
 import type { BudgetEntry, BudgetLimit, ModelRole } from "./budgets.ts";
@@ -309,12 +309,6 @@ export interface ToolCall {
   /** Set when an external harness (Claude Code, Codex) owns the tool; Moguri only approves and records it. */
   harness?: AgentHarness;
 }
-/** Text-only clients see attachment names appended to a sent prompt; chip-rendering clients strip it with `sentPromptText`. */
-export const attachedSuffix = (attachments: readonly { path: string }[]): string => attachments.length ? `\n\nAttached: ${attachments.map((attachment) => attachment.path).join(", ")}` : "";
-export const sentPromptText = (message: Pick<PublicMessage, "text" | "attachments">): string => {
-  const suffix = attachedSuffix(message.attachments ?? []);
-  return suffix && message.text.endsWith(suffix) ? message.text.slice(0, -suffix.length) : message.text;
-};
 /** The user's own sent prompts in this chat, newest first, without consecutive duplicates (for Up/Down recall). */
 export const sentPromptHistory = (messages: readonly PublicMessage[]): string[] => {
   const prompts: string[] = [];

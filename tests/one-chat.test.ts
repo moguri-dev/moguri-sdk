@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { KUPO_MODEL_ID, oneChatView, projectOneChat, type OneChatState, type OneChatTask } from "../packages/sdk/src/index.ts";
+import { KUPO_MODEL_ID, oneChatCommandProblem, oneChatCommands, oneChatView, parseSlash, phoneQueryViolation, phoneScopeViolation, projectOneChat, type OneChatState, type OneChatTask } from "../packages/sdk/src/index.ts";
 import { findOverlaps, OneChatOverlaps, projectDescription, routerPrompt, taskMustWait } from "../apps/service/src/one-chat.ts";
 import { effectiveTools } from "../apps/service/src/tools.ts";
 import { changedPaths } from "../apps/service/src/project-git.ts";
@@ -138,4 +138,67 @@ test("a task's changed files are its commits, edits and new files, not what main
     writeFileSync(join(path, "shared.txt"), "edited\n"); writeFileSync(join(path, "new.txt"), "x");
     assert.deepEqual((await changedPaths(path, ["main"], AbortSignal.timeout(10_000))).sort(), ["committed.txt", "new.txt", "shared.txt"]);
   } finally { await fixture.close(); }
+});
+
+test("files and work commands travel with the message to new and continued tasks, and the router sees only their names", { timeout: ciTime(90_000) }, async () => {
+  const fixture = await routedFixture({ configured: false, legacy: false, toolInput: true, imageInput: true }), { sdk } = fixture;
+  try {
+    const app = (await sdk.projects.add(repository(fixture.directory, "generated-app", "A generated mobile app"))).id!;
+    await sdk.oneChat.setEnabled(true); await sdk.refresh();
+    const feed = await sdk.oneChat.open(); await sdk.refresh();
+    const now = () => fixture.service.controller.snapshot(), live = (id: string) => now().sessions.find((value) => value.id === id)!, routed: string[] = [];
+    let route: Record<string, unknown>[] | null = null;
+    const answer = (request: Record<string, any>) => {
+      const text = JSON.stringify(request.messages), last = request.messages.at(-1);
+      if (request.tools?.some((tool: any) => tool.function?.name === "route_work")) {
+        routed.push(text);
+        if (last.role !== "tool" && route) { const routes = route; route = null; return { tool: { name: "route_work", args: { routes } } }; }
+      }
+      return { text: /complexity/.test(text) && !request.tools ? JSON.stringify({ pattern: "single", modelId: fixture.modelId, complexity: "simple", confidence: 0.95, reason: "Generated" }) : "Generated answer." };
+    };
+    fixture.options.respond = answer as never; fixture.solverOptions.respond = answer as never;
+    const send = async (text: string, content: string, name: string, routes: Record<string, unknown>[]) => {
+      await sdk.refresh(); await sdk.attachments.upload(feed, Buffer.from(content).toString("base64"), name); await sdk.refresh();
+      const draft = live(feed).draft; await sdk.command({ type: "draft.save", sessionId: feed, text, attachments: draft.attachments, expectedRevision: draft.revision }); await sdk.refresh();
+      route = routes; await sdk.command({ type: "message.send", sessionId: feed, expectedRevision: live(feed).draft.revision, delivery: "auto" });
+    };
+    await send("/review the layout in this note", "Generated secret layout", "layout.txt", [{ action: "start", project: "generated-app", title: "Review layout", task: "Review the layout." }]);
+    await waitFor(() => { const task = now().oneChat.tasks[0]; return Boolean(task && live(task.sessionId).status === "completed" && !live(feed).turnId); }, ciTime(60_000));
+    const taskId = now().oneChat.tasks[0]!.sessionId, users = () => live(taskId).messages.filter((message) => message.role === "user");
+    assert.equal(now().oneChat.tasks[0]!.projectId, app);
+    assert.deepEqual(users()[0]!.attachments?.map((value) => value.path), ["layout.txt"]);
+    await sdk.refresh(); const shown = sdk.oneChat.view().entries[0]!;
+    assert.deepEqual(shown.kind === "user" && [shown.text, shown.attachments.map((value) => value.path)], ["/review the layout in this note", ["layout.txt"]]);
+    await send("Use this one too", "Generated second secret", "second.txt", [{ action: "continue", taskId, task: "Use the second note." }]);
+    await waitFor(() => users().length === 2 && !live(taskId).turnId && !live(feed).turnId, ciTime(60_000));
+    assert.deepEqual(users()[1]!.attachments?.map((value) => value.path), ["second.txt"], "a continued task gets its file");
+    const workflows = fixture.service.controller.events(0).flatMap((event) => event.event_type === "turn.started" && event.session_id === taskId ? [event.payload.item.workflow?.kind ?? null] : []);
+    assert.deepEqual(workflows, ["review", null]);
+    assert.ok(routed.length && routed.every((text) => !/secret/.test(text)), "the router never gets a file's content");
+    assert.ok(routed.some((text) => text.includes("layout.txt") && text.includes("/review")));
+
+    const before = live(feed).queue.length + live(feed).messages.length;
+    await assert.rejects(sdk.oneChat.send("/terminal"), /does not work in one chat/); await assert.rejects(sdk.oneChat.send("/generated-typo x"), /does not work in one chat/);
+    await assert.rejects(sdk.oneChat.send("/critique"), /Write what it is about/);
+    assert.equal(live(feed).queue.length + live(feed).messages.length, before, "nothing was sent");
+    await sdk.refresh(); const held = (await sdk.command({ type: "queue.add", sessionId: feed, text: "Generated held", held: true, expectedRevision: live(feed).queueRevision })).id!; await sdk.refresh();
+    const edit = (text: string) => sdk.command({ type: "queue.edit", sessionId: feed, messageId: held, text, expectedRevision: live(feed).queueRevision });
+    await assert.rejects(edit("/terminal"), /does not work in one chat/); await edit("/review later");
+    assert.deepEqual(live(feed).queue.map((item) => [item.text, item.command]), [["/review later", undefined]]);
+    await sdk.command({ type: "queue.remove", sessionId: feed, messageId: held, expectedRevision: live(feed).queueRevision });
+    await sdk.refresh(); await assert.rejects(async () => sdk.oneChat.reply(taskId, "/model"), /does not work in one chat/);
+    await sdk.oneChat.reply(taskId, "/review again");
+    await waitFor(() => users().length === 3 && !live(taskId).turnId, ciTime(60_000));
+    await sdk.oneChat.send("/stop"); await sdk.refresh(); await sdk.oneChat.reply(taskId, "/stop");
+  } finally { await fixture.close(); }
+});
+
+test("every offered command exists, and a phone may open the chat and read its inbox but not turn it on", () => {
+  for (const reply of [false, true]) for (const { name, description } of oneChatCommands(reply)) {
+    assert.ok(description); assert.ok(parseSlash(`/${name}`)); assert.equal(oneChatCommandProblem(`/${name} x`, reply), null);
+    assert.equal(phoneScopeViolation({ type: "queue.add", sessionId: "s", text: `/${name} x`, expectedRevision: 0 }), null);
+  }
+  assert.match(oneChatCommandProblem("/continue")!, /does not work/); assert.equal(oneChatCommandProblem("plain /review"), null); assert.match(oneChatCommandProblem("/")!, /does not work/);
+  assert.equal(phoneScopeViolation({ type: "one_chat.open" }), null); assert.equal(phoneQueryViolation({ type: "github.feed", projectIds: ["one"] }), null);
+  assert.notEqual(phoneScopeViolation({ type: "settings.update", settings: {} }), null);
 });

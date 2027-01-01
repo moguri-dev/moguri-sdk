@@ -4907,4 +4907,21 @@ const { items, problems } = await sdk.oneChat.inbox();  // pull requests, depend
 arrangeGithubFeed(items, { group: "project", sort: "severity" });
 ```
 
+Files, images, pastes and skills are attachments of the chat's own draft, and
+reach every task the message starts or continues (D152). The router sees only
+their names. Use `DraftEditor` on the chat, or the plain calls:
+
+```ts
+const chatId = await sdk.oneChat.open();
+await sdk.attachments.upload(chatId, base64, "layout.txt");
+// then draft.save and message.send on chatId, as in any chat
+```
+
+`sdk.oneChat.commands()` lists the slash commands the box takes, such as
+`/review`, `/fix-ci` and `/stop`. `sdk.oneChat.commands(true)` lists those of a
+reply. `oneChatCommandProblem(text, reply)` says why a text cannot be sent, so a
+client can show it while the user types. Every other command fails with
+`one_chat_command` and nothing is sent.
+
 `oneChatView(snapshot)` and `oneChatSuggestions(snapshot)` are pure functions.
+`view().waiting` has the messages that were sent and not routed yet.

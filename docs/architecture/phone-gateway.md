@@ -81,6 +81,7 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `review.note.add`, `review.note.resolve`, `review.notes.send` | Review notes of one session (protocol 142, D126): add a note on a line of its change, resolve or reopen one, and send chosen notes to the agent as one prompt at the exact queue revision. `review.note.edit`, `review.note.remove` and `review.notes.from_pr` are refused, and so is any other field. |
 | `review.run.start`, `review.run.stop` | Start the review agent on the session's change or stop its run (protocol 142, D126). A start needs `confirmCost: true` and the `expectedDigest` of a `review.run.preview`, so the phone shows the size and the estimated cost first. The reviewer's model is the computer's `review.model` setting; a phone cannot choose it. Any other field is refused. |
 | `approval.respond` | One call only; `remember` is refused, so a phone never writes a permission rule. Allowing a `create_repository` call is refused too (protocol 137, D114): a phone can deny it, and the user allows it on the computer. |
+| `one_chat.open` | Opens the one chat when the mode is on (D152). Turning the mode on is a setting and a standing permission to start work, so a phone cannot do it. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
 | `external.approval.respond`, `external.note.queue`, `external.note.withdraw`, `external.prompt.send`, `external.stop` | Only their own fields (protocol 143, D127). See "External sessions". |
@@ -272,6 +273,7 @@ deadlines.
 | `session.git`, `session.files`, `session.file`, `plan.read` | One session's own workspace |
 | `session.pr_status` | A pull request linked to that session |
 | `github.project`, `github.source` | `scope` must be Local with a `sessionId` |
+| `github.feed` | The one chat's inbox (D152): open pull requests, dependency updates and security alerts of up to 20 projects of the paired profile, read only |
 | `github.browse` | The same scope, the project's own repository, and only `issues`, `pulls`, `search`, `files`, `contents`, `timeline`, `threads`, `commits`, `checks`, `runs`, `labels`, `assignees` |
 | `github.preview` | The same scope and repository, and only the actions below |
 | `github.read` | Only an operation of this profile whose action is listed below |

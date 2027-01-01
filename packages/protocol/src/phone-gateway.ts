@@ -92,6 +92,8 @@ export const PHONE_COMMAND_TYPES = [
   "session.create", "draft.save", "message.send", "queue.add", "queue.send-now", "queue.edit", "queue.reorder", "queue.remove",
   "session.stop", "approval.respond", "question.answer", "question.answer_batch", "attention.acknowledge",
   "terminal.open", "terminal.close",
+  // D152. Opens the one chat when the mode is on. A phone cannot turn the mode on: that is a setting, and a standing permission.
+  "one_chat.open",
   ...PHONE_LIFECYCLE_COMMAND_TYPES,
   ...PHONE_CHOICE_COMMAND_TYPES,
   ...PHONE_REVIEW_COMMAND_TYPES,
