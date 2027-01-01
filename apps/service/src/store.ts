@@ -162,6 +162,19 @@ function unseal(value: unknown, key: Buffer | KeyObject, aad: string): string {
     return text.toString("utf8");
   } catch { throw new Error("Retention payload or OS-keychain key is missing/corrupt. Restore the original key and state; do not delete your data."); }
 }
+const sealedText = '"data":"';
+/**
+ * A stored row parsed without walking its ciphertext as JSON text, which is nearly all of a long history's bytes. It applies only when
+ * the sealed text is the row's last value, as commits write it; any other shape takes the full parse. Unsealing authenticates either.
+ */
+export function parseRow(text: string): unknown {
+  const at = text.indexOf(sealedText) + sealedText.length;
+  if (at >= sealedText.length && text.endsWith('"}}') && text.indexOf('"', at) === text.length - 3 && text.indexOf("\\", at) < 0) {
+    const row: unknown = JSON.parse(`${text.slice(0, at)}"}}`);
+    if (isRecord(row) && isRecord(row.payload) && row.payload.data === "") { row.payload.data = text.slice(at, -3); return row; }
+  }
+  return JSON.parse(text);
+}
 function initialKey(path: string): Buffer {
   if (path !== ":memory:") throw new Error("Persistent EventStore requires an explicit retention key. Use the Moguri service/Node SDK to resolve its OS-keychain backend.");
   return randomBytes(32);
@@ -301,10 +314,10 @@ export class EventStore {
   private readonly headersThrough: number;
   private pending = new Map<string, string>();
   /**
-   * Rows the startup compaction pass just authenticated and decoded, keyed by sequence with their exact stored text. The next read
-   * reuses an entry only for byte-identical row text whose scope key still exists, then drops them all.
+   * Card revisions the startup compaction pass just authenticated and decoded, keyed by sequence. The next full read takes them
+   * instead of reading, decrypting and parsing the same rows again, but only while no connection has written since (D154).
    */
-  private decoded = new Map<number, { data: string; event: StoredEvent }>();
+  private decoded: { revision: { external: number; local: number }; events: Map<number, StoredEvent> } | undefined;
   constructor(readonly path: string, private readonly masterKey = initialKey(path), keyId: string = randomUUID(), readonly profileId: string = PROFILE_ID, checkedThrough = 0) {
     if (masterKey.byteLength !== 32) throw new Error("A retention master key must contain exactly 32 bytes.");
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(profileId)) throw new Error("A store view needs an explicit safe profile identity. No Default fallback was used.");
@@ -2028,16 +2041,17 @@ export class EventStore {
     if (!(pending >= threshold)) return { issues: 0, jobs: 0, ms: Date.now() - began };
     const through = Number(this.db.prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM events").get()?.seq);
     const decode = (row: Record<string, SQLOutputValue>): StoredEvent | null => {
-      const data = this.validEvent(JSON.parse(String(row.data)), Number(row.seq)), key = this.key(scopeFor(data, data.artifact_id ?? null), false);
+      const data = this.validEvent(parseRow(String(row.data)), Number(row.seq)), key = this.key(scopeFor(data, data.artifact_id ?? null), false);
       return key ? this.validEvent({ ...data, payload: JSON.parse(unseal(data.payload, key, `event:${data.id}`)) }, data.seq) : null;
     };
     const redundant: number[] = [], cards = new Map<string, PolledCard>();
     let issues = 0;
-    this.decoded.clear();
+    this.decoded = undefined;
+    const before = this.revision(), decoded = new Map<number, StoredEvent>();
     for (const row of this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='issue.saved' ORDER BY seq").iterate()) {
       const event = decode(row);
       if (event?.event_type !== "issue.saved") continue;
-      if (event.profile_id === this.profileId) this.decoded.set(event.seq, { data: String(row.data), event });
+      if (event.profile_id === this.profileId) decoded.set(event.seq, event);
       const owner = JSON.stringify([event.profile_id, event.project_id ?? null, event.payload.issue.id]), previous = cards.get(owner);
       const issue = event.payload.issue, card: PolledCard = { seq: event.seq, actor: event.payload.actor, issue };
       // Changed text already proves a revision is not polling-only, so only an unchanged card pays for normalization.
@@ -2099,6 +2113,9 @@ export class EventStore {
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
     finally { this.db.exec("PRAGMA secure_delete=ON"); this.keys.clear(); }
     if (redundant.length) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
+    for (const seq of redundant) decoded.delete(seq);
+    const revision = this.revision();
+    if (revision.external === before.external) this.decoded = { revision, events: decoded };
     return { issues, jobs, ms: Date.now() - began };
   }
   /**
@@ -2189,26 +2206,38 @@ export class EventStore {
     return value;
   }
   private readEvents(after: number, allProfiles: boolean, legacyArtifactScopes = false, previous?: readonly StoredEvent[]): StoredEvent[] {
+    const held = this.decoded, revision = held && this.revision();
+    this.decoded = undefined;
+    if (held && revision && !allProfiles && !after && held.revision.external === revision.external && held.revision.local === revision.local) {
+      return this.decodeEvents(this.undecodedRows(held.events), false, legacyArtifactScopes, previous, held.events);
+    }
     const rows = allProfiles ? this.db.prepare("SELECT seq,data FROM events WHERE seq>? ORDER BY seq").iterate(after) :
       this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.profile_id')=? AND seq>? ORDER BY seq").iterate(this.profileId, after);
     return this.decodeEvents(rows, allProfiles, legacyArtifactScopes, previous);
   }
-  private decodeEvents(rows: Iterable<Record<string, SQLOutputValue>>, allProfiles: boolean, legacyArtifactScopes = false, previous?: readonly StoredEvent[]): StoredEvent[] {
+  /** Every sequence of this profile in order, with the stored text only for the rows `held` has not decoded. */
+  private *undecodedRows(held: ReadonlyMap<number, StoredEvent>): Iterable<Record<string, SQLOutputValue>> {
+    const text = this.db.prepare("SELECT data FROM events WHERE seq=?");
+    for (const { seq } of this.db.prepare("SELECT seq FROM events INDEXED BY events_profile_sequence WHERE json_extract(data,'$.profile_id')=? ORDER BY seq").iterate(this.profileId)) {
+      yield held.has(Number(seq)) ? { seq: seq! } : { seq: seq!, data: text.get(seq!)!.data! };
+    }
+  }
+  private decodeEvents(rows: Iterable<Record<string, SQLOutputValue>>, allProfiles: boolean, legacyArtifactScopes = false, previous?: readonly StoredEvent[],
+    held?: ReadonlyMap<number, StoredEvent>): StoredEvent[] {
     // A previous read's key memo cannot outlive a peer's scope deletion or key change.
     this.keys.clear();
     const issueLinks = new Map(previous?.flatMap((event) => event.event_type === "issue.saved" && event.profile_id === this.profileId && event.payload.issue.github ?
       [[event.id, event.payload.issue.github] as const] : []) ?? []);
-    const events: StoredEvent[] = [], compacted = legacyArtifactScopes ? new Map<number, { data: string; event: StoredEvent }>() : this.decoded;
-    this.decoded = new Map();
+    const events: StoredEvent[] = [];
     for (const row of rows) {
-      const text = String(row.data), seq = Number(row.seq), reused = compacted.get(seq);
-      const data = reused?.data === text ? reused.event : this.validEvent(JSON.parse(text), seq);
+      const seq = Number(row.seq), reused = held?.get(seq);
+      const data = reused ?? this.validEvent(parseRow(String(row.data)), seq);
       if (!allProfiles && data.profile_id !== this.profileId) continue;
       const encrypted: unknown = data.payload, legacy = scopeFor(data);
       const scope = legacyArtifactScopes && isRecord(encrypted) && encrypted.scope === legacy.scope ? legacy : scopeFor(data, data.artifact_id ?? null);
       const key = this.key(scope, false);
       if (!key) continue;
-      const decoded = reused?.data === text ? reused.event : this.validEvent({ ...data, payload: JSON.parse(unseal(data.payload, key, `event:${data.id}`)) }, seq);
+      const decoded = reused ?? this.validEvent({ ...data, payload: JSON.parse(unseal(data.payload, key, `event:${data.id}`)) }, seq);
       if (!legacyArtifactScopes && artifactIdentity(decoded) !== (data.artifact_id ?? null)) throw new Error("Artifact retention identity is corrupt. State was preserved.");
       if (decoded.event_type === "issue.saved") {
         // Reuse a validation witness only after authenticating the freshly decoded row and exact metadata.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
-import { EventStore } from "../apps/service/src/store.ts";
+import { EventStore, parseRow } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { GLOBAL_PROFILE_ID, MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -207,6 +207,16 @@ test("a commit that only keeps a receipt reuses the current projection", async (
     assert.equal(projection(), renamed);
     assert.equal(controller.events(0).length, events);
   } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("a stored row parses the same without walking its ciphertext, and any other shape takes the full parse", () => {
+  const sealed = { retention: 1, scope: "profile/default", iv: "aXY=", tag: "dGFn", data: "Y2lwaGVy" };
+  for (const row of [{ id: "a", artifact_id: null, payload: sealed }, { id: 'quoted "data":"x"', payload: sealed }, { payload: { ...sealed, data: "" } },
+    { payload: sealed, id: "payload first" }, { payload: { data: "first", retention: 1 } }, { payload: { ...sealed, data: 'a"b\\c' } },
+    { data: "top", payload: sealed }, { other: { data: "x" } }, { payload: { deep: { data: "x" } } }, { payload: null }]) {
+    assert.deepEqual(parseRow(JSON.stringify(row)), row);
+  }
+  for (const text of ['{"payload":{"data":"abc"}', '{"payload":{"data":"abc"}}}', '"data":"abc"}}', ""]) assert.throws(() => parseRow(text), SyntaxError);
 });
 
 test("a view checks only the event headers its parent store has not, and still refuses a corrupt one", async () => {

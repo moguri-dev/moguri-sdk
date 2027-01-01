@@ -120,7 +120,7 @@ test("startup compaction drops polling-only card revisions and repeated refresh 
   } finally { await restarted?.close(); await fixture.close(); }
 });
 
-test("the first read after compaction reuses its decoded rows only while their exact text and scope key remain", async () => {
+test("the first read after compaction reuses its decoded rows only while nothing was written since", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "moguri-compaction-handoff-"))), path = join(directory, "state.sqlite"), key = randomBytes(32);
   const open = () => new EventStore(path, key, "generated-key-id");
   let store = open();

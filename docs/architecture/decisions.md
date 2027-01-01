@@ -5104,7 +5104,11 @@ work that grows with the history, so the work was cut and no budget changed.
   unchanged history is no longer replaced and rebuilt after every deletion.
 - **A view checks only the event headers its parent store has not checked.** A start
   opens eight views, and each one checked the whole history again.
+- **A start reads the history once.** The clean-up of polling history already decrypts
+  every card revision. The next read takes those, unless any connection wrote since.
+  The ciphertext is also no longer parsed as JSON text before it is decrypted.
 - **CI fails on a miss.** The macOS job still records every sample first, so one run
   shows all misses. The release workflow only reports, because its tree passed.
 - **Rejected:** higher budgets, a factor for slow runners, and repeated samples. Each
-  would hide the next regression.
+  would hide the next regression. Memory-mapped reads saved about 4% and can end the
+  process on a disk error.
