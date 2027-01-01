@@ -294,8 +294,8 @@ jobs:
           fi
   # The only macOS job, because hosted macOS arm64 runners are scarce and every job waits for its own. It first installs the packed
   # tarball into a separate consumer on the reference host (verify:sdk) and measures the product latency budgets, which are hard
-  # gates locally (including verify:sdk before tagging). On shared runners every sample is only reported: a miss is a warning to
-  # investigate, never a failed main build or a reason to raise a budget. Then it runs the whole suite unsplit, about 100 minutes.
+  # gates here as well as locally (D154): every sample is recorded first, then any miss fails the job. A miss is a regression to
+  # investigate, never a reason to raise a budget or retry a sample. Then it runs the whole suite unsplit, about 100 minutes.
   macos:
     name: macOS packed SDK, latency budgets and full suite (macos-15)
     needs: reuse
@@ -344,7 +344,7 @@ jobs:
           MOGURI_LATENCY_BUDGETS: report
           MOGURI_LATENCY_REPORT: ${{ runner.temp }}/latency.jsonl
       - if: ${{ !cancelled() }}
-        run: node scripts/latency-report.mjs "$RUNNER_TEMP/verify-sdk-latency.jsonl" "$RUNNER_TEMP/latency.jsonl"
+        run: node scripts/latency-report.mjs --enforce "$RUNNER_TEMP/verify-sdk-latency.jsonl" "$RUNNER_TEMP/latency.jsonl"
       # Runs even when a packed-consumer check failed, so one run reports both.
       # Shared runners are several times slower than a developer Mac: stretch harness deadlines (ciTime), never product budgets.
       # Two test files at a time keep this scarce runner for about half as long. The latency checks above still run alone.

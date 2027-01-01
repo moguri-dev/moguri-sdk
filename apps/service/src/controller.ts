@@ -333,6 +333,8 @@ function heldByUser(history: readonly StoredEvent[], sessionId: string, itemId: 
   }
   return false;
 }
+/** How many retained events the check after a deletion reads at once, and how many times longer than that it then rests (D154). */
+const HISTORY_AUDIT_SLICE = 100, HISTORY_AUDIT_REST = 3;
 export class ControlPlane extends EventEmitter {
   private readonly readinessCollect: typeof collectModelReadiness;
   private readonly readinessStateRoot: string | null;
@@ -1374,7 +1376,8 @@ export class ControlPlane extends EventEmitter {
     const before = this.store.revision(), knownHistory = this.sameHistoryRevision(before);
     let projected: { projection: ReturnType<typeof projectEvents>; events: number } | undefined;
     const appended = this.store.commit(events, receipt, forget, (primary) => {
-      const projection = projectEvents([...this.history, ...primary], this.profileId), next = { ...this.snapshot(), ...projection };
+      // A commit that only keeps a receipt changes nothing to project.
+      const projection = primary.length ? projectEvents([...this.history, ...primary], this.profileId) : this.projection, next = { ...this.snapshot(), ...projection };
       projected = { projection, events: primary.length };
       const answers = primary.some((event) => event.event_type === "question.answered") ? this.platform.artifacts.answerEvents(next, primary) : [];
       const accounting = this.platform.budgets.derived(next, primary);
@@ -1436,9 +1439,9 @@ export class ControlPlane extends EventEmitter {
     if (appended.some((event) => ["turn.started", "queue.removed", "steer.applied", "session.deleted"].includes(event.event_type))) this.platform?.inputs.prune(this.projection.sessions);
   }
   /**
-   * Re-authenticates the retained history after a deletion acknowledged from the in-memory filter (D78). Bounded batches
-   * yield between reads; an event whose decoded payload differs from memory replaces it, so a mutated in-memory payload
-   * never outlives the deletion. A peer write abandons it because the next refresh rereads everything.
+   * Re-authenticates the retained history after a deletion acknowledged from the in-memory filter (D78). Small slices
+   * pause between reads, so commands never queue behind the whole history (D154). An event whose decoded payload differs from
+   * memory replaces it, so a mutated in-memory payload never outlives the deletion. A peer write abandons it because the next refresh rereads everything.
    */
   private auditHistory(): void {
     if (this.historyAudit) { this.historyAuditAgain = true; return; }
@@ -1453,17 +1456,20 @@ export class ControlPlane extends EventEmitter {
     const forgets = this.forgets, held = this.history, through = held.at(-1)?.seq ?? 0, authenticated: StoredEvent[] = [];
     const current = (): boolean => !this.shuttingDown && forgets === this.forgets && this.history === held &&
       this.historyRevision !== undefined && this.sameHistoryRevision(this.store.revision());
-    let after = 0, index = 0, changed = false;
+    // A field set to undefined is in memory only; the stored JSON never had it, so it is no difference.
+    const same = (memory: StoredEvent | undefined, event: StoredEvent): memory is StoredEvent => memory?.seq === event.seq &&
+      (Value.Equal(memory, event) || JSON.stringify(memory) === JSON.stringify(event));
+    let after = 0, index = 0, changed = false, pause = 0;
     while (after < through) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, pause));
       if (!current()) return;
-      const batch = this.store.authenticatedBatch(after, through, 500);
+      const began = performance.now(), batch = this.store.authenticatedBatch(after, through, HISTORY_AUDIT_SLICE);
       for (const event of batch.events) {
         const memory = held[index++];
-        if (!changed && (memory?.seq !== event.seq || !Value.Equal(memory, event))) changed = true;
-        authenticated.push(event);
+        if (same(memory, event)) authenticated.push(memory);
+        else { changed = true; authenticated.push(event); }
       }
-      after = batch.last;
+      after = batch.last; pause = HISTORY_AUDIT_REST * (performance.now() - began);
     }
     if (!changed && (held[index]?.seq ?? Infinity) <= through) changed = true;
     if (!changed || !current()) return;

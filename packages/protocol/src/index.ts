@@ -828,10 +828,17 @@ function validIssueRevision(revision: Pick<GithubIssueLink, "updatedAt" | "check
   return shortIssueTime(revision.updatedAt) && shortIssueTime(revision.checkedAt) && issueDigest(revision.sourceDigest) &&
     issueDigest(revision.titleDigest) && issueDigest(revision.bodyDigest) || Value.Check(issueRevisionSchema, revision);
 }
+const issueLinkKeys = Object.keys(GithubIssueLinkSchema.properties) as (keyof GithubIssueLink)[];
+/** Exact equality with a schema-checked copy, without the generic walk every warm projection would pay per revision. */
+function sameIssueLink(checked: GithubIssueLink, link: GithubIssueLink): boolean {
+  for (const key of issueLinkKeys) if (key !== "pullRequests" && checked[key] !== link[key]) return false;
+  return Object.keys(link).length === issueLinkKeys.length && Array.isArray(link.pullRequests) &&
+    (!checked.pullRequests.length && !link.pullRequests.length || Value.Equal(checked.pullRequests, link.pullRequests));
+}
 function validRetainedIssueLink(link: GithubIssueLink, sources: Map<string, GithubIssueLink>): boolean {
   const checked = issueLinkChecks.get(link);
   // Inputs are mutable to in-process callers; only an exact private-copy match reuses validation.
-  if (checked && Value.Equal(checked, link)) return true;
+  if (checked && sameIssueLink(checked, link)) return true;
   const key = typeof link.repo === "string" && Number.isSafeInteger(link.number) && link.number > 0 ? JSON.stringify([link.repo, link.number]) : null;
   const previous = key === null ? undefined : sources.get(key);
   if (previous && key !== null) {
@@ -839,7 +846,7 @@ function validRetainedIssueLink(link: GithubIssueLink, sources: Map<string, Gith
     const revision = { updatedAt: link.updatedAt, checkedAt: link.checkedAt, sourceDigest: link.sourceDigest,
       titleDigest: link.titleDigest, bodyDigest: link.bodyDigest };
     const candidate = { ...previous, ...revision };
-    if (validIssueRevision(revision) && Value.Equal(candidate, link) && validIssueSourceIdentity(candidate)) {
+    if (validIssueRevision(revision) && sameIssueLink(candidate, link) && validIssueSourceIdentity(candidate)) {
       issueLinkChecks.set(link, candidate); sources.set(key, candidate); return true;
     }
   }
@@ -1007,6 +1014,16 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
   }
   for (const event of events) {
     if (event.profile_id !== profileId) continue;
+    // Card revisions are most of a long history, so they come first and skip every check below that cannot match them (D154).
+    if (event.event_type === "issue.saved") {
+      const issue = event.payload.issue, link = issue.github;
+      if (typeof issue.title !== "string" || typeof issue.body !== "string" ||
+        issue.order !== undefined && (!Number.isSafeInteger(issue.order) || issue.order < 0) || link && !validRetainedIssueLink(link, issueSources)) {
+        throw new MoguriError("github_sync_corrupt", "The retained card lost its exact order or GitHub source identity. State was preserved.", 409);
+      }
+      issues.set(issue.id, issue);
+      if (!event.session_id) continue;
+    }
     if (event.event_type === "model.authorization_changed") {
       if (event.session_id || event.project_id || event.turn_id || event.step_id || event.artifact_id ||
         !Value.Check(ModelAuthorizationChangeSchema, event.payload) || authorizationCommands.has(event.payload.commandId)) {
@@ -1829,14 +1846,6 @@ export function projectEvents(events: StoredEvent[], profileId: string = PROFILE
         throw new MoguriError("script_review_corrupt", "Script approval lost its exact safe assessment, source or actual-user owner. No execution permission was inferred.", 409);
       }
       scriptReviews.set(review.id, { ...review, approval: structuredClone(approval) });
-    }
-    if (event.event_type === "issue.saved") {
-      const issue = event.payload.issue, link = issue.github;
-      if (typeof issue.title !== "string" || typeof issue.body !== "string" ||
-        issue.order !== undefined && (!Number.isSafeInteger(issue.order) || issue.order < 0) || link && !validRetainedIssueLink(link, issueSources)) {
-        throw new MoguriError("github_sync_corrupt", "The retained card lost its exact order or GitHub source identity. State was preserved.", 409);
-      }
-      issues.set(issue.id, issue);
     }
     if (event.event_type === "cache.prepared") dependencyCaches.set(`${event.payload.receipt.projectId}:${event.payload.receipt.workspaceId ?? "base"}:${event.payload.receipt.manager}`, { ...event.payload.receipt });
     if (event.event_type === "settings.updated") settings = { revision: event.payload.revision, permissionRevision: event.payload.permissionRevision, defaults: defaultSettings(), values: normalizeSettings(event.payload.settings) };

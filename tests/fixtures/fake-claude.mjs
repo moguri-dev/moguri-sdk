@@ -22,6 +22,8 @@ if (args[0] === "update") {
 }
 // A generated account: CLAUDE_CONFIG_DIR names its folder, and `auth login` leaves a generated marker there instead of a credential.
 const configDir = process.env.CLAUDE_CONFIG_DIR, account = configDir ? { configDir } : {}, marker = configDir ? join(configDir, "generated-sign-in.json") : null;
+// Read before the call is logged: a test may change the listing as soon as it sees the call.
+const listing = args[0] === "agents" && process.env.FAKE_CLAUDE_AGENTS ? readFileSync(process.env.FAKE_CLAUDE_AGENTS, "utf8") : "[]";
 if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")), managed: process.env.MANAGED_BY_MOGURI ?? null, ...account })}\n`);
 if (args[0] === "auth" && args[1] === "login" && state.login) {
   const { code = 0, output = "", set = {}, hang = false } = state.login;
@@ -40,7 +42,6 @@ if (args[0] === "auth" && args[1] === "login") {
 }
 // External sessions (D127): the read-only listing, and the two commands that act on a background session.
 if (args[0] === "agents") {
-  const listing = process.env.FAKE_CLAUDE_AGENTS ? readFileSync(process.env.FAKE_CLAUDE_AGENTS, "utf8") : "[]";
   if (listing.startsWith("!hang")) setInterval(() => {}, 1000);
   else if (listing.startsWith("!fail")) { process.stderr.write("generated listing failure\n"); process.exit(1); }
   else { process.stdout.write(listing); process.exit(0); }

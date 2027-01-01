@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
-import { EventStore } from "../apps/service/src/store.ts";
+import { EventStore, parseRow } from "../apps/service/src/store.ts";
 import { startService } from "../apps/service/src/server.ts";
 import { GLOBAL_PROFILE_ID, MoguriSdk, PROTOCOL_VERSION } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
@@ -175,6 +175,58 @@ test("session deletion acknowledges from the in-memory history and re-authentica
     assert.equal(reads.mock.callCount(), 0);
     assert.deepEqual(controller.events(0), fixture.service.store.events());
   } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("the check after a deletion rests between small slices and leaves an unchanged history alone", async (t) => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), controller = fixture.service.controller;
+  try {
+    fixture.service.store.commit(generatedIssueRevisions(fixture.session().projectId, 250, 5)); controller.refreshProfile(); await sdk.refresh();
+    const target = (await sdk.sessions.create(fixture.session().projectId, "Generated deleted chat")).id!;
+    const batches = t.mock.method(fixture.service.store, "authenticatedBatch");
+    await sdk.command({ type: "session.delete", sessionId: target, expectedRevision: sdk.sessions.get(target)!.revision, confirm: true });
+    const held = controller.events(0), last = held.at(-1)!.seq;
+    await waitFor(() => batches.mock.calls.some((call) => call.result && call.result.last >= last));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(batches.mock.calls.every((call) => call.arguments[2] <= 100));
+    assert.ok(batches.mock.callCount() >= 3);
+    const after = controller.events(0);
+    assert.ok(held.every((event, index) => after[index] === event), "an unchanged event is not replaced");
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("a commit that only keeps a receipt reuses the current projection", async () => {
+  const fixture = await setupFixture(), sdk = await new MoguriSdk(fixture.service.connection).ready(), controller = fixture.service.controller;
+  try {
+    const projection = () => Reflect.get(controller, "projection") as unknown;
+    const input = { type: "session.organize", sessionId: fixture.sessionId, changes: { title: "Generated renamed chat" }, expectedRevision: fixture.session().revision } as const;
+    const before = projection();
+    await sdk.command(input, "generated-rename");
+    assert.notEqual(projection(), before);
+    const renamed = projection(), events = controller.events(0).length;
+    Reflect.get(controller, "commit").call(controller, [], { id: "generated-receipt-only", digest: "generated", result: {} });
+    assert.equal(projection(), renamed);
+    assert.equal(controller.events(0).length, events);
+  } finally { sdk.disconnect(); await fixture.close(); }
+});
+
+test("a stored row parses the same without walking its ciphertext, and any other shape takes the full parse", () => {
+  const sealed = { retention: 1, scope: "profile/default", iv: "aXY=", tag: "dGFn", data: "Y2lwaGVy" };
+  for (const row of [{ id: "a", artifact_id: null, payload: sealed }, { id: 'quoted "data":"x"', payload: sealed }, { payload: { ...sealed, data: "" } },
+    { payload: sealed, id: "payload first" }, { payload: { data: "first", retention: 1 } }, { payload: { ...sealed, data: 'a"b\\c' } },
+    { data: "top", payload: sealed }, { other: { data: "x" } }, { payload: { deep: { data: "x" } } }, { payload: null }]) {
+    assert.deepEqual(parseRow(JSON.stringify(row)), row);
+  }
+  for (const text of ['{"payload":{"data":"abc"}', '{"payload":{"data":"abc"}}}', '"data":"abc"}}', ""]) assert.throws(() => parseRow(text), SyntaxError);
+});
+
+test("a view checks only the event headers its parent store has not, and still refuses a corrupt one", async () => {
+  const fixture = await setupFixture(), parent = fixture.service.store.view("default");
+  try {
+    parent.view("default").close();
+    parent.db.prepare("INSERT INTO events (id,data) VALUES (?,?)").run("generated-corrupt-header", JSON.stringify({ id: "generated-corrupt-header", schema_version: 1,
+      event_type: "generated.unknown", timestamp: "2026-01-01T00:00:00.000Z", profile_id: "default", payload: {} }));
+    assert.throws(() => parent.view("default"), /corrupt durable event at sequence/);
+  } finally { parent.close(); await fixture.close(); }
 });
 
 test("a previous issue view cannot hide corrupted encrypted source bytes on a retention reload", async () => {

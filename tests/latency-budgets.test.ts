@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { assertLatencyBudget, assertOperationLatency, latencyBudgetMode } from "./fixtures/latency-budgets.ts";
 
@@ -37,4 +41,23 @@ test("CI modes skip or report a miss without failing, while invalid observations
     assert.throws(() => assertLatencyBudget("generated component", Number.NaN, 50, mode), /finite and nonnegative/);
     assert.throws(() => assertOperationLatency("generated-unconfigured-operation", 0, mode), /No latency budget/);
   }
+});
+
+test("the CI summary lists every sample and fails on a miss or an empty run only when it enforces", () => {
+  const directory = mkdtempSync(join(tmpdir(), "moguri-latency-report-"));
+  try {
+    const write = (name: string, samples: object[]) => { const path = join(directory, name); writeFileSync(path, samples.map((sample) => `${JSON.stringify(sample)}\n`).join("")); return path; };
+    const within = { name: "generated.fast", elapsedMs: 10, limitMs: 500, within: true }, over = { name: "generated.slow", elapsedMs: 501, limitMs: 500, within: false };
+    const report = (...args: string[]) => spawnSync(process.execPath, ["scripts/latency-report.mjs", ...args], { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "" } });
+    const good = write("good.jsonl", [within]), bad = write("bad.jsonl", [over, within, over]), empty = write("empty.jsonl", []);
+    assert.equal(report("--enforce", good).status, 0);
+    const failed = report("--enforce", good, bad);
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stdout.match(/::error title=Latency budget miss::generated\.slow took 501\.00 ms/g)?.length, 2);
+    assert.match(failed.stdout, /4 latency budget samples, 2 over budget/);
+    assert.equal(report("--enforce", empty).status, 1);
+    const reported = report(bad);
+    assert.equal(reported.status, 0);
+    assert.match(reported.stdout, /::warning title=Latency budget miss/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
