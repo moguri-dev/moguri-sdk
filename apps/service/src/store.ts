@@ -128,6 +128,8 @@ export const externalChatSchemaMarker = "external_chat_schema";
 export const protocol149SchemaMarker = "protocol_149_schema";
 /** Protocol 150 marker (D151): the single chat and its setting. */
 export const protocol150SchemaMarker = "protocol_150_schema";
+/** Protocol 151 marker (D153): the Claude Code sign-in command. */
+export const protocol151SchemaMarker = "protocol_151_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1120,6 +1122,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=150; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 151 (D153) adds one command and no event; no stored row changes.
+      if (version < 151) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(protocol151SchemaMarker);
+          this.db.exec("PRAGMA user_version=151; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers ORDER BY seq`).all()) {
         const header: unknown = JSON.parse(String(row.header));
@@ -1528,6 +1538,7 @@ export class EventStore {
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
       }
+      if (version >= 151) require(protocol151SchemaMarker, "Protocol 151");
       if (version >= 150) require(protocol150SchemaMarker, "Protocol 150");
       if (version >= 4 && version < 150 && (this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type') IN ('one_chat.opened','one_chat.routed','one_chat.overlapped') LIMIT 1").get() ||
         this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type')='settings.updated' ORDER BY seq").iterate(), true, version < 10)

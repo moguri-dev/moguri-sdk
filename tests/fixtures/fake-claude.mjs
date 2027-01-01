@@ -9,7 +9,7 @@ import { projectSessionInput, sessionTools } from "./fake-mcp-client.mjs";
 
 const args = process.argv.slice(2);
 const log = process.env.FAKE_CLAUDE_LOG;
-// D130: a file a test may change at any time: { version, models, list: "hang" | "exit" | "error", uses: { asked: reported }, update: { code, output, hang, set } }.
+// D130: a file a test may change at any time: { version, models, list: "hang" | "exit" | "error", uses: { asked: reported }, update: { code, output, hang, set }, auth: "none" | method, login: { code, output, hang, set } }.
 const stateFile = process.env.FAKE_CLAUDE_STATE, state = stateFile ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
 if (log && (args[0] === "update" || args.includes("--strict-mcp-config"))) appendFileSync(log, `${JSON.stringify({ claude: args[0] === "update" ? "update" : "models", pid: process.pid, safeMode: process.env.CLAUDE_CODE_SAFE_MODE ?? null })}\n`);
 const version = state.version ?? process.env.FAKE_CLAUDE_VERSION ?? "2.1.325";
@@ -23,6 +23,16 @@ if (args[0] === "update") {
 // A generated account: CLAUDE_CONFIG_DIR names its folder, and `auth login` leaves a generated marker there instead of a credential.
 const configDir = process.env.CLAUDE_CONFIG_DIR, account = configDir ? { configDir } : {}, marker = configDir ? join(configDir, "generated-sign-in.json") : null;
 if (log) appendFileSync(log, `${JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).filter((key) => key.startsWith("MOGURI")), managed: process.env.MANAGED_BY_MOGURI ?? null, ...account })}\n`);
+if (args[0] === "auth" && args[1] === "login" && state.login) {
+  const { code = 0, output = "", set = {}, hang = false } = state.login;
+  process.stdout.write("If the browser didn't open, visit: https://generated.invalid/authorize?state=generated-private\n");
+  // Like the real one, it also waits for a pasted code; a closed stdin would end it.
+  process.stdin.on("end", () => process.exit(9)).resume();
+  await new Promise((resolve) => setTimeout(resolve, hang ? 60_000 : 150));
+  if (output) process.stderr.write(`${output}\n`);
+  writeFileSync(stateFile, JSON.stringify({ ...state, ...set }));
+  process.exit(code);
+}
 if (args[0] === "auth" && args[1] === "login") {
   if (!marker) { process.stderr.write("generated fake claude signs in only to an account folder\n"); process.exit(2); }
   writeFileSync(marker, JSON.stringify({ authMethod: "claude.ai", subscriptionType: process.env.FAKE_CLAUDE_PLAN ?? "pro" }));
@@ -51,7 +61,7 @@ if (args[0] === "--version") { process.stdout.write(`${version} (Claude Code)\n`
 if (args.includes("--await-initialize") && version.localeCompare("2.1.261", "en", { numeric: true }) < 0) { process.stderr.write("error: unknown option '--await-initialize'\n"); process.exit(1); }
 if (args[0] === "auth" && args[1] === "status") {
   const signedIn = marker ? existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : { authMethod: "none" } : null;
-  const method = signedIn?.authMethod ?? process.env.FAKE_CLAUDE_AUTH ?? "api_key";
+  const method = signedIn?.authMethod ?? state.auth ?? process.env.FAKE_CLAUDE_AUTH ?? "api_key";
   process.stdout.write(`${JSON.stringify({ loggedIn: method !== "none", authMethod: method, apiProvider: "firstParty", email: "generated@example.invalid", ...(method === "claude.ai" ? { subscriptionType: signedIn?.subscriptionType ?? "max" } : {}) })}\n`);
   process.exit(method === "none" ? 1 : 0);
 }

@@ -41,16 +41,16 @@ approximated:
 ## Authentication and terms
 
 Moguri never installs Claude Code, never runs or ships a Claude binary bundled with
-the SDK, never offers a Claude sign-in button and never reads or stores Claude
-credentials. The user signs in with Anthropic's own flow (`claude auth login`) in
-their own terminal, or configures their own API key or cloud provider (Bedrock,
+the SDK, and never reads, stores or passes on Claude credentials. The user signs in with Anthropic's own flow (`claude auth login`) in
+their own terminal or after **Sign in to Claude Code**, which runs that command, or configures their own API key or cloud provider (Bedrock,
 Vertex, Foundry) in their environment. Usage is billed to the user under their own
 agreement. This follows Anthropic's
 [authentication and credential-use policy](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use),
-checked 2026-11-16, which permits an end user signing in to the unmodified Claude
+checked 2027-01-01, which permits an end user signing in to the unmodified Claude
 Code binary with their own subscription. The Agent SDK overview separately says
 third-party developers may not offer claude.ai login or rate limits without
-approval; Moguri therefore only detects existing sign-in status. Menus say
+approval; Moguri therefore has no login of its own. It starts the sign-in of the
+user's unmodified Claude Code, which completes on Anthropic's page. Menus say
 "Claude Agent", following the Agent SDK branding guidelines.
 
 ## Discovery
@@ -99,6 +99,19 @@ own rule and can still apply. The user's own settings are read, because
   another version.
 - **No list.** An old Claude Code, a timeout or an answer that cannot be read
   leaves exactly the four aliases; `installation.modelsDiagnostic` says why.
+
+### Signing in (protocol 151, D153)
+
+`harness.sign_in` runs `claude auth login` with the environment of the selected
+account. Claude Code opens the browser, and keeps the credentials itself. Moguri
+reads only how the command ended, never keeps its output (it names the sign-in
+page), and then runs the probe above again for every profile on this install.
+
+- It waits 10 minutes for the user. `cancel: true` ends it earlier, and so does
+  closing Moguri.
+- It is refused in a container and on Linux without a desktop session, because no
+  browser can open there. The message names the command to run instead.
+- A phone may not start it: the browser would open on the computer.
 
 ### Updating Claude Code (protocol 145, D130)
 

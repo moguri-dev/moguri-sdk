@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { envelope } from "../apps/service/src/controller.ts";
 import { startService } from "../apps/service/src/server.ts";
 import type { ClaudeAgentOptions } from "../apps/service/src/claude-agent.ts";
-import { claudeModelRefusal, defaultClaudeAgentSettings, MoguriSdk, type ClaudeAgentSettings, type ClaudeAgentTransport, type Snapshot } from "../packages/sdk/src/index.ts";
+import { claudeModelRefusal, claudeSignInNotice, claudeSignInRefused, defaultClaudeAgentSettings, MoguriSdk, type ClaudeAgentSettings, type ClaudeAgentTransport, type Snapshot } from "../packages/sdk/src/index.ts";
 import { setupFixture, waitFor } from "./fixture.ts";
 import { removeGenerated } from "./fixtures/access.ts";
 import { generatedProgram } from "./fixtures/generated-program.ts";
@@ -371,4 +371,47 @@ test("profiles that share one Claude Code share its update: a turn in one delays
     await waitFor(() => !client.getState().snapshot!.sessions.find((session) => session.id === id)!.turnId, 20_000);
     for (const sdk of sdks) await waitFor(() => provider(sdk)?.installation?.version === "9.0.2" && sdk.getState().snapshot!.provider.models.some((model) => model.id === OLD && model.older), 20_000);
   } finally { await profiles.close(); await removeGenerated(home); }
+});
+
+test("a signed-out Claude Code is signed in from Moguri with its own sign-in, and the models are read again", options, async () => {
+  const fixture = await listFixture({ ...before, auth: "none", login: { set: { auth: "claude.ai" } } }, {}, {}, { DISPLAY: ":generated" });
+  const signIn = () => fixture.provider().installation!.signIn, ended = (outcome: string) => waitFor(() => !signIn().running && signIn().last?.outcome === outcome, 20_000);
+  try {
+    assert.equal(fixture.provider().status, "disconnected"); assert.deepEqual([signIn().signedOut, signIn().available, signIn().running, signIn().last], [true, true, false, null]);
+    assert.match(claudeSignInNotice(fixture.provider().installation)!, /not signed in/); assert.deepEqual(fixture.ids(), []);
+
+    fixture.set({ ...before, auth: "none", login: { code: 3, output: "generated refusal" } });
+    await fixture.sdk.models.signInClaude(); await ended("failed");
+    assert.match(signIn().last!.error!, /code 3/); assert.equal(signIn().signedOut, true);
+    fixture.set({ ...before, auth: "none", login: {} });
+    await fixture.sdk.models.signInClaude(); await waitFor(() => !signIn().running && /still says/.test(signIn().last?.error ?? ""), 20_000);
+
+    fixture.set({ ...before, auth: "none", login: { hang: true } });
+    await fixture.sdk.models.signInClaude(); assert.equal(signIn().running, true);
+    await assert.rejects(fixture.sdk.models.signInClaude(), { code: "claude_sign_in_running" });
+    await fixture.sdk.models.cancelClaudeSignIn(); await ended("cancelled"); assert.equal(signIn().last!.error, null);
+
+    fixture.set({ ...before, auth: "none", login: { set: { auth: "claude.ai" } } });
+    await fixture.sdk.models.signInClaude(); await ended("signed_in");
+    assert.equal(fixture.provider().status, "connected"); assert.equal(signIn().signedOut, false); assert.equal(claudeSignInNotice(fixture.provider().installation), null);
+    assert.deepEqual(fixture.ids(), ["sonnet", "opus", "claude-opus-8 (older)"]);
+    assert.ok(!JSON.stringify(fixture.snapshot()).includes("generated-private"), "the sign-in page's address is never kept");
+  } finally { await fixture.close(); }
+});
+
+test("a sign-in waits only so long, and is refused where no browser can open", options, async () => {
+  const fixture = await listFixture({ ...before, auth: "none", login: { hang: true } }, {}, { signInTimeoutMs: 400 }, { DISPLAY: ":generated" });
+  try {
+    await fixture.sdk.models.signInClaude();
+    const last = await waitFor(() => { const { signIn } = fixture.provider().installation!; return !signIn.running && signIn.last; }, 20_000);
+    assert.equal(last.outcome, "failed"); assert.match(last.error!, /Nobody finished/);
+    const container = process.env.MOGURI_CONTAINER; process.env.MOGURI_CONTAINER = "1";
+    try { await assert.rejects(fixture.sdk.models.signInClaude(), (error: Error & { code?: string }) => error.code === "claude_sign_in_unavailable" && /container.*claude auth login/.test(error.message)); }
+    finally { if (container === undefined) delete process.env.MOGURI_CONTAINER; else process.env.MOGURI_CONTAINER = container; }
+  } finally { await fixture.close(); }
+});
+
+test("only Claude Code's own words about its sign-in ask for a new one", () => {
+  for (const text of ["Please run /login · API Error: 401 OAuth token has expired", "Your login expired. Sign in again to continue.", "Not logged in · Please run /login", "API Error: 401 Invalid authentication credentials", "Its sign-in was refused."]) assert.equal(claudeSignInRefused(text), true, text);
+  for (const text of [null, "", "You've hit your limit", "API Error: 529 Overloaded", "The login page test failed", "GitHub returned 401"]) assert.equal(claudeSignInRefused(text), false, String(text));
 });

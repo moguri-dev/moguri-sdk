@@ -492,11 +492,15 @@ Claude Agent's models come from the installed Claude Code
 | `claudeUpdateNotice(installation)` | One line to show, or null. |
 | `models.updateClaude({ confirmNoSessions? })` | Starts the update, or keeps it until Moguri's own Claude Agent chats have finished (`update.waiting`), and returns. `claudeInstallation().update.running` and `.last` (`updated`, `current` or `failed` with `error`) then follow. |
 | `models.setClaudeAutoUpdate(enabled)` | Saves `settings.claudeAgent.autoUpdate`. Off by default. |
+| `models.signInClaude()` | Protocol 151 (D153). Starts `claude auth login` for the selected account and returns. It opens the browser on the computer Moguri runs on, and the user signs in there. `claudeInstallation().signIn` (`signedOut`, `available`, `reason`, `running`, `last`) then follows, and the models are read again. |
+| `models.cancelClaudeSignIn()` | Ends a sign-in that still waits for the user. |
+| `claudeSignInNotice(installation, failure?)` | Why the user has to sign in again, in one line, or null. `failure` is the error of a Claude Agent chat's last turn and when it happened. |
 
 Choose a model as before, with its `id`. Errors to show as they are:
 `claude_agent_model` (the exact version is not offered; `claudeModelRefusal`
 gives the same words before sending), `claude_update_running` and
-`claude_update_unavailable`. After `claude_update_sessions` or
+`claude_update_unavailable`, `claude_sign_in_running` and
+`claude_sign_in_unavailable`. After `claude_update_sessions` or
 `claude_update_unlisted`, show the message as a warning and offer to update
 anyway with `confirmNoSessions: true`. `claudeFixedVersion(executablePath)` tells
 whether a saved path stays on one version.
@@ -4907,4 +4911,21 @@ const { items, problems } = await sdk.oneChat.inbox();  // pull requests, depend
 arrangeGithubFeed(items, { group: "project", sort: "severity" });
 ```
 
+Files, images, pastes and skills are attachments of the chat's own draft, and
+reach every task the message starts or continues (D152). The router sees only
+their names. Use `DraftEditor` on the chat, or the plain calls:
+
+```ts
+const chatId = await sdk.oneChat.open();
+await sdk.attachments.upload(chatId, base64, "layout.txt");
+// then draft.save and message.send on chatId, as in any chat
+```
+
+`sdk.oneChat.commands()` lists the slash commands the box takes, such as
+`/review`, `/fix-ci` and `/stop`. `sdk.oneChat.commands(true)` lists those of a
+reply. `oneChatCommandProblem(text, reply)` says why a text cannot be sent, so a
+client can show it while the user types. Every other command fails with
+`one_chat_command` and nothing is sent.
+
 `oneChatView(snapshot)` and `oneChatSuggestions(snapshot)` are pure functions.
+`view().waiting` has the messages that were sent and not routed yet.
