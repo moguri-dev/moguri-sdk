@@ -110,7 +110,8 @@ test("a saved path to one version is recognised in both layouts, with the launch
 
 test("a refused model is blamed on the account only when Claude Code is known to be up to date", () => {
   const installation: ClaudeInstallation = { version: "9.0.1", latest: "9.0.2", channel: "latest", outdated: true, models: "reported", modelsDiagnostic: null,
-    update: { method: "claude-update", command: "claude update", available: true, reason: null, running: false, last: null } };
+    update: { method: "claude-update", command: "claude update", available: true, reason: null, running: false, last: null },
+    signIn: { signedOut: false, available: true, reason: null, running: false, last: null } };
   const nothing = "Nothing was started and no other model was used.";
   assert.equal(claudeModelRefusal(installation, "claude-opus-9-2"), `Claude Code 9.0.1 doesn't list claude-opus-9-2. Update to 9.0.2, then try again. ${nothing}`);
   assert.equal(claudeModelRefusal({ ...installation, version: "9.0.2", outdated: false }, "claude-opus-8"), `Claude Code no longer offers claude-opus-8 for your account. Choose another Claude Agent model for this chat. ${nothing}`);
@@ -128,7 +129,8 @@ test("a session listing counts what still runs, and an unreadable one is not zer
 
 test("the notice names the versions, and a phone may choose a listed model but not update", () => {
   const installation: ClaudeInstallation = { version: "9.0.1", latest: "9.0.2", channel: "latest", outdated: true, models: "reported", modelsDiagnostic: null,
-    update: { method: "claude-update", command: "claude update", available: true, reason: null, running: false, last: null } };
+    update: { method: "claude-update", command: "claude update", available: true, reason: null, running: false, last: null },
+    signIn: { signedOut: false, available: true, reason: null, running: false, last: null } };
   assert.match(claudeUpdateNotice(installation)!, /9\.0\.1 is outdated; 9\.0\.2 is available/);
   assert.match(claudeUpdateNotice({ ...installation, update: { ...installation.update, method: "manual", command: "generated upgrade", available: false, reason: "Needs rights." } })!, /Needs rights\. Run: generated upgrade/);
   assert.equal(claudeUpdateNotice({ ...installation, outdated: false }), null);

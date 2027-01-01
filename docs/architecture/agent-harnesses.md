@@ -100,6 +100,19 @@ own rule and can still apply. The user's own settings are read, because
 - **No list.** An old Claude Code, a timeout or an answer that cannot be read
   leaves exactly the four aliases; `installation.modelsDiagnostic` says why.
 
+### Signing in (protocol 151, D153)
+
+`harness.sign_in` runs `claude auth login` with the environment of the selected
+account. Claude Code opens the browser, and keeps the credentials itself. Moguri
+reads only how the command ended, never keeps its output (it names the sign-in
+page), and then runs the probe above again for every profile on this install.
+
+- It waits 10 minutes for the user. `cancel: true` ends it earlier, and so does
+  closing Moguri.
+- It is refused in a container and on Linux without a desktop session, because no
+  browser can open there. The message names the command to run instead.
+- A phone may not start it: the browser would open on the computer.
+
 ### Updating Claude Code (protocol 145, D130)
 
 The provider's `installation` holds the installed version and the newest release

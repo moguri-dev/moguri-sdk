@@ -3,14 +3,14 @@ import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
-import {
+import { claudeSignInRefused,
   CLAUDE_AGENT_PROVIDER_ID, claudeAgentModels, claudeAgentPinnedModel, claudeFixedVersion, claudeModelRefusal, defaultClaudeAgentSettings, parseClaudeModels, isRecord, MoguriError, MOGURI_HARNESS_VARIABLE, ULTRACODE_CLAUDE_CODE_VERSION,
-  type AgentAuthMethod, type ClaudeAgentSettings, type ClaudeInstallation, type ClaudeReportedModel, type ClaudeUpdateResult, type Controls, type ModelOffering, type ModelProvider, type ToolCall,
+  type AgentAuthMethod, type ClaudeAgentSettings, type ClaudeInstallation, type ClaudeReportedModel, type ClaudeSignIn, type ClaudeUpdateResult, type Controls, type ModelOffering, type ModelProvider, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
 import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
 import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
 import { findWindowsProgram, hostProgram } from "./windows-programs.ts";
-import { environmentValue, hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
+import { environmentValue, hostSessionEnvironment, hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
 import { relative } from "../../../packages/client/src/host-paths.ts";
 import { claimClaudeInstall, claudeInstallBusy, claudeInstallMark, claudeInstallUpdating, claudeReleaseChannel, claudeUpdatePlan, holdClaudeInstall, latestClaudeVersion, olderVersion, refreshClaudeInstall, runClaudeUpdater, runningClaudeSessions, type ClaudeUpdatePlan } from "./claude-update.ts";
 
@@ -34,6 +34,8 @@ export interface ClaudeAgentOptions {
   /** How often Moguri looks for a Claude Code that changed outside it (30 s), and tries a waiting automatic update again (10 min). */
   watchMs?: number;
   updateRetryMs?: number;
+  /** D153: how long a sign-in waits for the user in the browser (10 min). */
+  signInTimeoutMs?: number;
 }
 export interface ClaudeAgentReadiness { executable: string; version: string; authMethod: AgentAuthMethod;
   /** The subscription Claude Code names in its status, for example "max"; null for an API key or cloud account. */
@@ -153,7 +155,8 @@ export async function readClaudeModels(executable: string, environment: Record<s
   const result = await runClaudeProbe(executable, args, { ...environment, CLAUDE_CODE_SAFE_MODE: "1", CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", DISABLE_AUTOUPDATER: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, signal, timeoutMs,
     { limit: 1024 * 1024, ask: { input: `${JSON.stringify({ type: "control_request", request_id: MODEL_LIST_REQUEST, request: { subtype: "initialize" } })}\n`, answered: (stdout) => modelListAnswer(stdout) !== null } });
   const answer = modelListAnswer(result.stdout), body = isRecord(answer?.response) ? answer.response : null, models = answer?.subtype === "success" ? parseClaudeModels(body?.models) : null;
-  if (!models) throw new MoguriError("claude_agent_models", answer ? "Claude Code answered without a usable model list." : "Claude Code ended without answering.", 409);
+  if (!models) throw new MoguriError("claude_agent_models", answer ? "Claude Code answered without a usable model list." :
+    claudeSignInRefused(result.stderr) ? "Its sign-in was refused." : "Claude Code ended without answering.", 409);
   return models;
 }
 export function parseClaudeVersion(output: string): string | null {
@@ -217,6 +220,9 @@ export class ClaudeAgentProvider {
   /** The program the last check read, so a change made outside Moguri is noticed. */
   private mark: string | null = null;
   private noticing = false;
+  private signedOut = false;
+  private signing: AbortController | null = null;
+  private lastSignIn: ClaudeSignIn["last"] = null;
   private waiting: { reason: string; automatic: boolean; confirmNoSessions: boolean } | null = null;
   private retry?: ReturnType<typeof setTimeout>;
   private readonly release: () => void;
@@ -244,7 +250,13 @@ export class ClaudeAgentProvider {
     const reason = plan.reason ?? (this.updatesDisabled ? "Updates are turned off for this Claude Code (DISABLE_UPDATES)." : null);
     return { version, latest: this.latest, channel, outdated: this.latest !== null && olderVersion(version, this.latest), models: this.reported ? "reported" : "aliases", modelsDiagnostic: this.modelsDiagnostic,
       update: { method, command, available: Boolean(run) && reason === null, reason, running: claudeInstallUpdating(executable),
-        ...(this.waiting ? { waiting: { reason: this.waiting.reason, automatic: this.waiting.automatic } } : {}), last: this.lastUpdate } };
+        ...(this.waiting ? { waiting: { reason: this.waiting.reason, automatic: this.waiting.automatic } } : {}), last: this.lastUpdate },
+      signIn: { signedOut: this.signedOut, available: this.signInProblem === null, reason: this.signInProblem, running: this.signing !== null, last: this.lastSignIn } };
+  }
+  private get signInProblem(): string | null {
+    const environment = this.options.environment ?? process.env;
+    return process.env.MOGURI_CONTAINER === "1" ? "Moguri runs in a container here, which has no browser." :
+      process.platform === "linux" && !["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"].some((name) => environment[name]) ? "This computer has no desktop session to open a browser in." : null;
   }
   private get updatesDisabled(): boolean { return /^(?:1|true|yes|on)$/i.test((this.options.environment ?? process.env).DISABLE_UPDATES ?? ""); }
   offerings(enabled: boolean): ModelOffering[] {
@@ -275,18 +287,18 @@ export class ClaudeAgentProvider {
     this.status = "connecting"; this.diagnostic = "Checking the installed Claude Code version and sign-in status. No session or model call is running."; this.readiness = null; this.onChange();
     const task = this.probe(combined).then((result) => {
       if (owned.aborted || this.closed) return;
-      this.readiness = result.readiness; this.status = result.status; this.diagnostic = result.diagnostic;
+      this.signedOut = result.signedOut === true; this.readiness = result.readiness; this.status = result.status; this.diagnostic = result.diagnostic;
       void this.checkRelease(owned);
     }, (error: unknown) => {
       if (owned.aborted || this.closed) return;
-      this.readiness = null; this.status = "error";
+      this.signedOut = false; this.readiness = null; this.status = "error";
       this.diagnostic = error instanceof MoguriError ? error.message : "Claude Code status could not be read. Check the installation, then refresh. No session was started.";
       console.error("Claude Agent probe failed:", error instanceof MoguriError ? error.code : "claude_agent_probe");
     }).finally(() => { if (this.task === task) this.task = undefined; if (!this.closed) this.onChange(); });
     this.task = task;
     await task;
   }
-  private async probe(signal: AbortSignal): Promise<{ readiness: ClaudeAgentReadiness | null; status: ModelProvider["status"]; diagnostic: string | null }> {
+  private async probe(signal: AbortSignal): Promise<{ readiness: ClaudeAgentReadiness | null; status: ModelProvider["status"]; diagnostic: string | null; signedOut?: true }> {
     const base = this.options.environment ?? process.env, executable = await resolveClaudeExecutable(this.current, this.options, base);
     this.mark = await claudeInstallMark(executable);
     if (!executable) return { readiness: null, status: "disconnected", diagnostic: this.current.executablePath ?
@@ -303,7 +315,7 @@ export class ClaudeAgentProvider {
     if (!supportedClaudeVersion(version)) return { readiness: null, status: "error", diagnostic: `Claude Code ${version} is older than the supported ${MINIMUM_CLAUDE_CODE_VERSION.join(".")}. Update it with its own installer, then refresh.` };
     const status = await runClaudeProbe(executable, ["auth", "status"], environment, signal, timeout);
     const authMethod = parseAuthStatus(status.code, status.stdout);
-    if (authMethod === "none") return { readiness: null, status: "disconnected",
+    if (authMethod === "none") return { readiness: null, status: "disconnected", signedOut: true,
       diagnostic: `Claude Code ${version} is installed but not signed in. Run \`claude auth login\` in your own terminal (Anthropic's sign-in flow), then refresh. Moguri never collects Claude credentials.` };
     const models = await readClaudeModels(executable, environment, signal, timeout).catch((error: unknown) => {
       signal.throwIfAborted();
@@ -431,6 +443,46 @@ export class ClaudeAgentProvider {
     }
     return count;
   }
+  /**
+   * D153. Runs Claude Code's own `auth login` for the selected account and returns. It opens the browser and keeps the credentials itself;
+   * Moguri sees only whether it ended well, and never keeps its output, which names the sign-in page.
+   */
+  async startSignIn(): Promise<void> {
+    if (!this.enabled) throw new MoguriError("claude_agent_disabled", "Claude Agent is off. Enable it in Settings first.", 409);
+    if (this.signing) throw new MoguriError("claude_sign_in_running", "A Claude Code sign-in is already waiting for you in the browser.", 409);
+    const signing = this.signing = new AbortController();
+    try {
+      await this.task;
+      if (!this.install) throw new MoguriError("claude_sign_in_unavailable", "No installed Claude Code was found to sign in to.", 409);
+      if (this.signInProblem) throw new MoguriError("claude_sign_in_unavailable", `${this.signInProblem} Run \`claude auth login\` in a terminal instead.`, 409);
+      if (claudeInstallUpdating(this.install.executable)) throw new MoguriError("claude_update_running", "Claude Code is being updated. Sign in when the update has finished.", 409);
+      if (this.closed || signing.signal.aborted) throw new MoguriError("claude_sign_in_cancelled", "The sign-in was cancelled.", 409);
+    } catch (error) { this.signing = null; throw error; }
+    const { executable } = this.install;
+    void this.finishSignIn(executable, signing).catch((error: unknown) => console.error("Claude Code sign-in:", error instanceof Error ? error.message : "unknown error"))
+      .finally(() => { this.signing = null; if (!this.closed) this.onChange(); });
+    this.onChange();
+  }
+  cancelSignIn(): void { this.signing?.abort(); }
+  private async finishSignIn(executable: string, signing: AbortController): Promise<void> {
+    const base = this.options.environment ?? process.env, environment = { ...hostSessionEnvironment(base), ...claudeAgentEnvironment(base, executable), ...this.account() };
+    let outcome: NonNullable<ClaudeSignIn["last"]>["outcome"] = "failed", error: string | null = null;
+    try {
+      // Its stdin stays open: it also waits there for a code, and a closed one could end the sign-in early.
+      const { code } = await runClaudeProbe(executable, ["auth", "login"], environment, signing.signal, this.options.signInTimeoutMs ?? 10 * 60_000, { ask: { input: "", answered: () => false } });
+      if (code === 0) outcome = "signed_in"; else error = `Claude Code ended the sign-in with ${code === null ? "a signal" : `code ${code}`}.`;
+    } catch (failure) {
+      if (signing.signal.aborted) outcome = "cancelled";
+      else error = failure instanceof MoguriError && failure.code === "claude_agent_timeout" ? "Nobody finished the sign-in in the browser, so it was stopped." : failure instanceof Error ? failure.message : "Claude Code could not start the sign-in.";
+    }
+    if (this.closed) return;
+    if (outcome === "signed_in") {
+      await refreshClaudeInstall(executable);
+      if (this.signedOut) { outcome = "failed"; error = "Claude Code finished the sign-in, but still says that nobody is signed in."; }
+    }
+    if (error) console.error("Claude Code sign-in failed:", error);
+    this.lastSignIn = { outcome, at: new Date().toISOString(), error };
+  }
   private async finishUpdate(run: { program: string; args: string[] }, environment: Record<string, string>, from: { executable: string; version: string; automatic: boolean; target: string | null }): Promise<void> {
     let error: string | null = null, to = from.version;
     try {
@@ -463,7 +515,7 @@ export class ClaudeAgentProvider {
     return claudeOwnOutputDirectories(nativeSessionId, root, { ...(this.options.environment ?? process.env), ...account });
   }
   /** A running updater is left to finish by itself: stopping it could leave Claude Code half replaced. */
-  async close(): Promise<void> { this.closed = true; this.abort.abort(); clearInterval(this.recheck); clearInterval(this.watch); this.stopWaiting(); this.release(); await this.task?.catch(() => {}); }
+  async close(): Promise<void> { this.closed = true; this.abort.abort(); this.cancelSignIn(); clearInterval(this.recheck); clearInterval(this.watch); this.stopWaiting(); this.release(); await this.task?.catch(() => {}); }
 }
 
 const readOnlyTools = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "TodoRead", "TaskOutput", "BashOutput", "ListMcpResourcesTool", "ReadMcpResourceTool"]);

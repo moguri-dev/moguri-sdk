@@ -5613,6 +5613,7 @@ export class ControlPlane extends EventEmitter {
     if (command.type === "one_chat.open") return this.openOneChat(finish);
     if (isHarnessAccountCommand(command)) return this.accounts.execute(command, finish);
     if (command.type === "harness.update") { await this.claudeAgent.startUpdate({ confirmNoSessions: command.confirmNoSessions === true }); return finish([]); }
+    if (command.type === "harness.sign_in") { await (command.cancel ? this.claudeAgent.cancelSignIn() : this.claudeAgent.startSignIn()); return finish([]); }
     if (command.type === "session.side.prompt") return this.askSide(command, finish, owner);
     if (command.type === "session.spawn.prompt") return this.spawnPrompt(command, finish, owner);
     if (command.type === "session.handoff") return this.handoff(command, finish);

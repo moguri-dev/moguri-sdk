@@ -492,11 +492,15 @@ Claude Agent's models come from the installed Claude Code
 | `claudeUpdateNotice(installation)` | One line to show, or null. |
 | `models.updateClaude({ confirmNoSessions? })` | Starts the update, or keeps it until Moguri's own Claude Agent chats have finished (`update.waiting`), and returns. `claudeInstallation().update.running` and `.last` (`updated`, `current` or `failed` with `error`) then follow. |
 | `models.setClaudeAutoUpdate(enabled)` | Saves `settings.claudeAgent.autoUpdate`. Off by default. |
+| `models.signInClaude()` | Protocol 151 (D153). Starts `claude auth login` for the selected account and returns. It opens the browser on the computer Moguri runs on, and the user signs in there. `claudeInstallation().signIn` (`signedOut`, `available`, `reason`, `running`, `last`) then follows, and the models are read again. |
+| `models.cancelClaudeSignIn()` | Ends a sign-in that still waits for the user. |
+| `claudeSignInNotice(installation, failure?)` | Why the user has to sign in again, in one line, or null. `failure` is the error of a Claude Agent chat's last turn and when it happened. |
 
 Choose a model as before, with its `id`. Errors to show as they are:
 `claude_agent_model` (the exact version is not offered; `claudeModelRefusal`
 gives the same words before sending), `claude_update_running` and
-`claude_update_unavailable`. After `claude_update_sessions` or
+`claude_update_unavailable`, `claude_sign_in_running` and
+`claude_sign_in_unavailable`. After `claude_update_sessions` or
 `claude_update_unlisted`, show the message as a warning and offer to update
 anyway with `confirmNoSessions: true`. `claudeFixedVersion(executablePath)` tells
 whether a saved path stays on one version.

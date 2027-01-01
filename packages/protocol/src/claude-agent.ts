@@ -129,6 +129,15 @@ export interface ClaudeUpdateResult {
   error: string | null;
   automatic: boolean;
 }
+/** Protocol 151 (D153). Claude Code's own sign-in, started from Moguri. The browser page and the credentials stay between the user and Claude Code. */
+export interface ClaudeSignIn {
+  /** Claude Code answered that nobody is signed in to the selected account. */
+  signedOut: boolean;
+  /** Whether `harness.sign_in` can open a browser on this computer. `reason` says why not. */
+  available: boolean; reason: string | null;
+  running: boolean;
+  last: { outcome: "signed_in" | "failed" | "cancelled"; at: string; /** Why it failed. */ error: string | null } | null;
+}
 /** Protocol 145 (D130). The installed Claude Code, as Moguri last read it. `ModelProvider.installation` of the Claude Agent provider. */
 export interface ClaudeInstallation {
   version: string;
@@ -148,6 +157,21 @@ export interface ClaudeInstallation {
     waiting?: { reason: string; automatic: boolean };
     last: ClaudeUpdateResult | null;
   };
+  signIn: ClaudeSignIn;
+}
+const SIGN_IN_REFUSED = /\brun \/login\b|\bclaude auth login\b|\b(?:login|sign-in|session) (?:has |was |is )?(?:expired|refused|revoked)\b|\boauth (?:access |refresh )?(?:session|token)\b[^.\n]{0,80}\b(?:expired|revoked|invalid)\b|\binvalid (?:authentication|bearer) (?:credentials|token)\b|\bnot (?:logged|signed) in\b/i;
+/** Whether Claude Code's own words say that its sign-in no longer works. */
+export const claudeSignInRefused = (text: string | null | undefined): boolean => Boolean(text && SIGN_IN_REFUSED.test(text));
+/**
+ * D153. Why the user has to sign in to Claude Code again, or null. `failure` is the error of a Claude Agent chat's last turn and when it
+ * happened; a later sign-in answers it.
+ */
+export function claudeSignInNotice(installation: ClaudeInstallation | null | undefined, failure?: { text: string | null | undefined; at: string } | null): string | null {
+  if (!installation) return null;
+  const { signedOut, last } = installation.signIn;
+  if (signedOut) return "Claude Code is not signed in, so its models can't be used.";
+  if (claudeSignInRefused(installation.modelsDiagnostic)) return "Claude Code's sign-in no longer works, so its models couldn't be refreshed.";
+  return failure && claudeSignInRefused(failure.text) && !(last?.outcome === "signed_in" && last.at > failure.at) ? "Claude Code's sign-in no longer works, so this chat stopped." : null;
 }
 /**
  * Why a chat pinned to an exact version cannot start (D139). The service refuses with these words and clients show them before sending.
@@ -181,3 +205,7 @@ export const HarnessUpdateCommandSchema = Type.Object({ type: Type.Literal("harn
    */
   confirmNoSessions: Type.Optional(Type.Literal(true)) }, { additionalProperties: false });
 export type HarnessUpdateCommand = Static<typeof HarnessUpdateCommandSchema>;
+/** `cancel` ends a sign-in that is waiting for the user, for example after the browser page was closed. */
+export const HarnessSignInCommandSchema = Type.Object({ type: Type.Literal("harness.sign_in"), harness: Type.Literal(CLAUDE_AGENT_HARNESS),
+  cancel: Type.Optional(Type.Literal(true)) }, { additionalProperties: false });
+export type HarnessSignInCommand = Static<typeof HarnessSignInCommandSchema>;

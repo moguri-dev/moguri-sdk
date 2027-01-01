@@ -92,7 +92,7 @@ import { AgentCompactionTriggerSchema, AgentHarnessSchema, AgentSessionBindingSc
 export * from "./group-readiness.ts";
 export * from "./group-work.ts";
 export * from "./agent-harness.ts";
-import { HarnessUpdateCommandSchema } from "./claude-agent.ts";
+import { HarnessSignInCommandSchema, HarnessUpdateCommandSchema } from "./claude-agent.ts";
 export * from "./claude-agent.ts";
 export * from "./claude-models.ts";
 export * from "./codex-agent.ts";
@@ -186,7 +186,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 149 (D144): `session.limit_choice_recorded` and `Session.continueAtReset`, the continue-at-reset choice before a limit is reached. */
 /** Protocol 149 (D145): `github.card`, one pull request or issue at a glance by its address. A phone may not send it: it reads whatever the GitHub account of this computer can. */
 /** Protocol 150 (D151): the single chat (`one_chat.*`, `route_work`, `settings.experiments`). */
-export const PROTOCOL_VERSION = 150;
+/** Protocol 151 (D153): `harness.sign_in` and `ModelProvider.installation.signIn`. */
+export const PROTOCOL_VERSION = 151;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */
@@ -273,6 +274,7 @@ export const CommandSchema = object({
     PlanUsageCommandSchema,
     HarnessAccountCommandSchema,
     HarnessUpdateCommandSchema,
+    HarnessSignInCommandSchema,
     object({ type: Type.Literal("policy.set"), allowedEnvs: Type.Array(Type.Union([Type.Literal("Local"), Type.Literal("Sandbox"), Type.Literal("Remote")]), { minItems: 1, uniqueItems: true }) }),
     PlatformCommandSchema,
   ]),

@@ -5067,3 +5067,18 @@ changes no stored data and no message format, so the protocol stays 150.
   queues it and never steers.
 - **A phone may open the chat and read its inbox.** It may not turn the mode on,
   because that is permission to start work without asking.
+
+## D153. Moguri starts Claude Code's sign-in
+
+**Decision, 2027-01-01, requested by the project owner.** Protocol 151, because a
+running older service does not know the command.
+
+- **Moguri runs the command, the user signs in.** `claude auth login` opens
+  Anthropic's page in the browser. No password, code or token passes through Moguri,
+  and the command's output is not kept.
+- **Only after a click.** A sign-in never starts by itself.
+- **Two reasons to offer it.** Claude Code says nobody is signed in, or its own error
+  says the sign-in no longer works: `claude auth status` still reports an expired one
+  as signed in, so only the failed chat or model list shows it.
+- **No code field.** When no browser can open, the user runs the command in a
+  terminal, as before. Passing a one-time code through Moguri is not worth it.

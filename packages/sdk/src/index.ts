@@ -732,6 +732,12 @@ export class MoguriSdk extends TransportClient {
      * user, and pass `confirmNoSessions: true` when they want it anyway.
      */
     updateClaude: (options: { confirmNoSessions?: true } = {}) => this.command({ type: "harness.update", harness: "claude-agent", ...options }),
+    /**
+     * D153: starts Claude Code's own sign-in, which opens the browser on the computer Moguri runs on, and returns. The user signs in there.
+     * `claudeInstallation().signIn` then shows that it waits and how it ended, and the models are read again.
+     */
+    signInClaude: () => this.command({ type: "harness.sign_in", harness: "claude-agent" }),
+    cancelClaudeSignIn: () => this.command({ type: "harness.sign_in", harness: "claude-agent", cancel: true }),
     /** D130: whether Moguri updates an outdated Claude Code by itself. Off by default. */
     setClaudeAutoUpdate: (enabled: boolean) => {
       const settings = this.settings.get();
