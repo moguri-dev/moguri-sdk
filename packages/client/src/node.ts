@@ -230,9 +230,12 @@ export async function ensureConnection(options: ConnectionOptions = {}): Promise
     return root;
   };
   const captureOwner = async (lock: PrivateServiceFile) => {
-    const root = await captureRoot(), review = await reviewServiceStartup(root.stateDir);
+    const root = await captureRoot(), path = join(root.stateDir, "service.lock"), review = await reviewServiceStartup(root.stateDir).catch(async (error: unknown) => {
+      // A service that refuses to start removes its lock and exits; the next look then reports its own reason.
+      throw await readServiceLock(path) ? error : new ServiceFileChanged(path);
+    });
     if (review.rootId !== root.rootId) throw new Error("The captured original writer changed during startup review. No different owner was adopted or started.");
-    if (review.lockFingerprint !== startupLockFingerprint(root.stateDir, lock)) throw new ServiceFileChanged(join(root.stateDir, "service.lock"));
+    if (review.lockFingerprint !== startupLockFingerprint(root.stateDir, lock)) throw new ServiceFileChanged(path);
     return review;
   };
   const matching = async (connection: Connection) => {
