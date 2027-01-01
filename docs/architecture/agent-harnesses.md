@@ -41,16 +41,16 @@ approximated:
 ## Authentication and terms
 
 Moguri never installs Claude Code, never runs or ships a Claude binary bundled with
-the SDK, never offers a Claude sign-in button and never reads or stores Claude
-credentials. The user signs in with Anthropic's own flow (`claude auth login`) in
-their own terminal, or configures their own API key or cloud provider (Bedrock,
+the SDK, and never reads, stores or passes on Claude credentials. The user signs in with Anthropic's own flow (`claude auth login`) in
+their own terminal or after **Sign in to Claude Code**, which runs that command, or configures their own API key or cloud provider (Bedrock,
 Vertex, Foundry) in their environment. Usage is billed to the user under their own
 agreement. This follows Anthropic's
 [authentication and credential-use policy](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use),
-checked 2026-11-16, which permits an end user signing in to the unmodified Claude
+checked 2027-01-01, which permits an end user signing in to the unmodified Claude
 Code binary with their own subscription. The Agent SDK overview separately says
 third-party developers may not offer claude.ai login or rate limits without
-approval; Moguri therefore only detects existing sign-in status. Menus say
+approval; Moguri therefore has no login of its own. It starts the sign-in of the
+user's unmodified Claude Code, which completes on Anthropic's page. Menus say
 "Claude Agent", following the Agent SDK branding guidelines.
 
 ## Discovery

@@ -5076,6 +5076,9 @@ running older service does not know the command.
 - **Moguri runs the command, the user signs in.** `claude auth login` opens
   Anthropic's page in the browser. No password, code or token passes through Moguri,
   and the command's output is not kept.
+- **Anthropic's rules** (checked 2027-01-01) forbid a third party to offer Claude.ai
+  login of its own or to handle its credentials, and allow a user to sign in to the
+  unmodified Claude Code. So the button names Claude Code, and nothing else is offered.
 - **Only after a click.** A sign-in never starts by itself.
 - **Two reasons to offer it.** Claude Code says nobody is signed in, or its own error
   says the sign-in no longer works: `claude auth status` still reports an expired one

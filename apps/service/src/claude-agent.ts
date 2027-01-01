@@ -316,7 +316,7 @@ export class ClaudeAgentProvider {
     const status = await runClaudeProbe(executable, ["auth", "status"], environment, signal, timeout);
     const authMethod = parseAuthStatus(status.code, status.stdout);
     if (authMethod === "none") return { readiness: null, status: "disconnected", signedOut: true,
-      diagnostic: `Claude Code ${version} is installed but not signed in. Run \`claude auth login\` in your own terminal (Anthropic's sign-in flow), then refresh. Moguri never collects Claude credentials.` };
+      diagnostic: `Claude Code ${version} is installed but not signed in. Sign in from the Moguri desktop app, or run \`claude auth login\` in your own terminal, then refresh. Moguri never collects Claude credentials.` };
     const models = await readClaudeModels(executable, environment, signal, timeout).catch((error: unknown) => {
       signal.throwIfAborted();
       this.modelsDiagnostic = `The model list of Claude Code ${version} could not be read, so only the model families are offered. ${error instanceof MoguriError ? error.message : "Refresh to try again."}`;
