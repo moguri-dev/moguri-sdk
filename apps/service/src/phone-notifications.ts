@@ -1,4 +1,4 @@
-import { attentionDescription, attentionSnoozed, externalSessionTitle, phoneNotificationKind, type Attention, type PhoneNotification, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
+import { attentionDescription, attentionSnoozed, externalFollowed, externalSessionTitle, phoneNotificationKind, type Attention, type ExternalSession, type ExternalSessionState, type PhoneNotification, type Snapshot, type StoredEvent } from "../../../packages/protocol/src/index.ts";
 
 const TITLE_LIMIT = 100, BODY_LIMIT = 240, REPLAY_LIMIT = 50, REPLAY_AGE_MS = 24 * 60 * 60_000;
 
@@ -15,6 +15,26 @@ export const plainPreview = (markdown: string) => bounded(markdown.replace(/```[
 
 const stoppedId = (sessionId: string) => `stopped:${sessionId}`;
 const externalId = (requestId: string) => `external:${requestId}`;
+/** One notification per external session for how its work stands, so a later state replaces an earlier one. */
+const externalStateId = (externalSessionId: string) => `external-state:${externalSessionId}`;
+/** What a change of an external session's state tells a phone. Only real work ending counts, not every listing. */
+function externalKind(from: ExternalSessionState, session: ExternalSession): PhoneNotification["kind"] | null {
+  const ran = from === "working" || from === "waiting";
+  switch (session.state) {
+    case "idle": return from === "working" ? "finished" : null;
+    case "done": return ran ? "finished" : null;
+    case "failed": return ran ? "failed" : null;
+    case "stopped": return ran ? "stopped" : null;
+    // With the hook, the request itself notifies, with its content.
+    case "waiting": return session.source.hooked ? null : "needs-input";
+    default: return null;
+  }
+}
+function externalContent(snapshot: Snapshot, session: ExternalSession, text: string): Pick<PhoneNotification, "title" | "body"> {
+  if (!snapshot.settings.values.notifications.previewContent) return {};
+  const body = plainPreview(text);
+  return { title: bounded(externalSessionTitle(session), TITLE_LIMIT), ...(body ? { body } : {}) };
+}
 
 function content(snapshot: Snapshot, sessionId: string | null, text: string): Pick<PhoneNotification, "title" | "body"> {
   if (!snapshot.settings.values.notifications.previewContent) return {};
@@ -45,12 +65,21 @@ export function phoneNotices(snapshot: Snapshot, events: readonly StoredEvent[])
       event.event_type === "attention.snoozed") {
       notices.push({ seq: event.seq, dismiss: event.payload.attentionIds });
     } else if (event.event_type === "external.approval_requested") {
-      // D127: an external session's permission request needs the user like a Moguri approval; the tool and its preview follow the preview setting.
+      // D127, D156: a followed session's permission request or question needs the user like a Moguri one; its content follows the preview setting.
       const approval = snapshot.external?.approvals.find((entry) => entry.id === event.payload.approval.id), session = snapshot.external?.sessions.find((entry) => entry.id === approval?.externalSessionId);
-      if (approval?.status !== "waiting" || !session) continue;
-      const body = plainPreview([approval.tool, approval.preview].filter(Boolean).join(": "));
+      if (approval?.status !== "waiting" || !session || !externalFollowed(session, snapshot.settings.values)) continue;
       notices.push({ seq: event.seq, notification: { id: externalId(approval.id), kind: "needs-input", sessionId: null, externalSessionId: session.id, at: approval.requestedAt,
-        ...(snapshot.settings.values.notifications.previewContent ? { title: bounded(externalSessionTitle(session), TITLE_LIMIT), ...(body ? { body } : {}) } : {}) } });
+        ...externalContent(snapshot, session, approval.questions ? approval.questions.map(({ question }) => question).join(" ") : [approval.tool, approval.preview].filter(Boolean).join(": ")) } });
+    } else if (event.event_type === "external.session_observed") {
+      const { from, session: seen } = event.payload, session = from && snapshot.external?.sessions.find((entry) => entry.id === seen.id);
+      if (!session || !externalFollowed(session, snapshot.settings.values)) continue;
+      const kind = session.state === seen.state ? externalKind(from, session) : null;
+      if (kind) notices.push({ seq: event.seq, notification: { id: externalStateId(session.id), kind, sessionId: null, externalSessionId: session.id, at: event.timestamp,
+        ...externalContent(snapshot, session, kind === "needs-input" ? session.waitingFor ?? "" : session.summary ?? "") } });
+      else if (seen.state === "working" || seen.state === "gone" || from === "waiting") notices.push({ seq: event.seq, dismiss: [externalStateId(seen.id)] });
+    } else if (event.event_type === "external.session_followed" && !event.payload.follow) {
+      const waiting = (snapshot.external?.approvals ?? []).filter((approval) => approval.externalSessionId === event.payload.externalSessionId && approval.status === "waiting");
+      notices.push({ seq: event.seq, dismiss: [externalStateId(event.payload.externalSessionId), ...waiting.map((approval) => externalId(approval.id))] });
     } else if (event.event_type === "external.approval_answered" || event.event_type === "external.approval_expired") {
       notices.push({ seq: event.seq, dismiss: [externalId(event.payload.requestId)] });
     } else if (event.event_type === "turn.started" && event.session_id) {

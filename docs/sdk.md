@@ -4802,6 +4802,7 @@ security notes and what is not possible:
 | `enabled` | Lists sessions with `claude agents --json --all`. Off starts no process and listens on nothing; turning it off also takes Moguri's hook out of the user's Claude Code settings. |
 | `approvalWaitSeconds` | How long a permission request waits for an answer in Moguri: 5 to 120, default 25. Then Claude Code asks in its terminal. |
 | `hookPort` | The loopback port of the hook listener, default 47843. A taken port is reported; no other is tried. |
+| `followAgents` | Protocol 152 (D156). Agents whose sessions are all followed, so paired phones are notified about them. Today only `"claude-code"`. Absent: only the sessions the user follows. |
 
 **Snapshot.** `snapshot.external` is `{ sessions, approvals, actions, hooks, watch }`.
 
@@ -4825,12 +4826,13 @@ interface ExternalSession {
   transcriptPath: string | null; // Claude Code's file, read on demand only
   notes: { id: string; externalSessionId: string; text: string; queuedAt: string }[];
   adoptedSessionId: string | null;
+  follow?: boolean;              // the user's own choice (protocol 152)
   revision: number;
 }
 ```
 
 `approvals` are `ExternalApproval` (`id`, `externalSessionId`, `tool`,
-`preview`, `requestedAt`, `expiresAt`, `status`: `waiting`, `allowed`, `denied`
+`preview`, `questions?`, `requestedAt`, `expiresAt`, `status`: `waiting`, `allowed`, `denied`
 or `expired`, `expiry`, `closedAt`), waiting ones first. `actions` are the
 recent prompts and stops (`ExternalAction`: `kind`, `status`: `started`,
 `exited` or `unconfirmed`, `exitCode`, `copied`, `diagnostic`). `hooks` is the
@@ -4850,6 +4852,8 @@ chat created by a take-over has `Session.adoptedFrom`.
 | `git(id, diff?)`, `files(id, path?)`, `file(id, path)` | `external.git`, `external.files`, `external.file` | Protocol 148. Read-only looks into the session's folder, with the denied folders of its project and the same protected files as a chat. |
 | `refresh()` | `external.refresh` | Lists now. |
 | `respond(requestId, allow)` | `external.approval.respond` | Refused when answered (`external_approval_answered`), expired (`external_approval_expired`) or unknown. |
+| `answer(requestId, answers)` | `external.question.answer` | Protocol 152 (D156). For a request with `questions`: one `{ choices, text? }` per question, `choices` being option indexes. Check with `externalAnswerProblem` first. |
+| `follow(id, follow)` | `external.follow` | Protocol 152 (D156). Phones are notified about this session, or not. `externalFollowed(session, settings)` is the effect with the agent's setting. |
 | `note(id, text)`, `withdrawNote(noteId)` | `external.note.queue`, `external.note.withdraw` | Needs the hook. For a session open in a terminal (D138): wakes an idle one whose `source.wakes` is set (D140; `externalMessageEffect` and `externalMessageHint` say what a message does right now), and a working one reads it after its current step. It stays in `notes` until Claude Code took it. At most 10 waiting, 8 KiB each. |
 | `prompt(id, text)` | `external.prompt.send` | Background sessions, and any session that has ended: `claude --resume <id> --bg`. Never replayed. |
 | `stop(id)` | `external.stop` | Background sessions only: `claude stop <id>`. |
@@ -4868,6 +4872,8 @@ chat created by a take-over has `Session.adoptedFrom`.
 
 **Slash command.** `executeExternalCommand(sdk, argument)` is the shared
 `/external` helper: `list`, `show ID`, `allow REQUEST`, `deny REQUEST`,
+`answer REQUEST ANSWER` (option numbers or own words, `;` between questions),
+`follow ID`, `unfollow ID`, `follow all`, `unfollow all`,
 `note ID TEXT`, `prompt ID TEXT`, `stop ID`, `adopt ID`, `refresh`, `on`,
 `off`, `hook status`, `hook install [DIGEST]`, `hook remove [DIGEST]`. A hook
 change without a digest prints the diff and the command that consents to it.

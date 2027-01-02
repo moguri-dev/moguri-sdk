@@ -187,7 +187,8 @@ import { ToolRecoverySchema, type ToolRecovery } from "./tooling.ts";
 /** Protocol 149 (D145): `github.card`, one pull request or issue at a glance by its address. A phone may not send it: it reads whatever the GitHub account of this computer can. */
 /** Protocol 150 (D151): the single chat (`one_chat.*`, `route_work`, `settings.experiments`). */
 /** Protocol 151 (D153): `harness.sign_in` and `ModelProvider.installation.signIn`. */
-export const PROTOCOL_VERSION = 151;
+/** Protocol 152 (D156): external sessions: `external.question.answer`, `external.follow`, `ExternalSession.follow` and `externalSessions.followAgents`. */
+export const PROTOCOL_VERSION = 152;
 export const QUERY_TIMEOUT_MS = 30_000;
 export const QUERY_REPLY_GRACE_MS = 2_000;
 /** Reads that wait on GitHub or Linear get a longer service deadline than local reads: several authenticated requests run in sequence. */

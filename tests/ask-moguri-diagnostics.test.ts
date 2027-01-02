@@ -63,11 +63,11 @@ const plantedEvents = (at: string) => [
 test("no name, email, path, token, repository or prompt reaches the diagnostics or a report", async () => {
   const fixture = await setupFixture(), { controller } = fixture.service, state = await mkdtemp(join(tmpdir(), "moguri-generated-ask-"));
   try {
-    const at = new Date().toISOString(), snapshot = plantedSnapshot(controller.snapshot()), values = controller.platform.sessions.projects.values(snapshot.projects[0]!.id);
+    const signal = AbortSignal.timeout(30_000), at = new Date().toISOString(), snapshot = plantedSnapshot(controller.snapshot()), values = controller.platform.sessions.projects.values(snapshot.projects[0]!.id);
     await writeFile(join(state, "service.log"), [`${at} Moguri service ready on loopback (protocol 134).`, `${at} session.create failed: revision_conflict ${everything}`, `${at} ${planted.code} ${everything}`, ""].join("\n"));
     const ask = new AskMoguri({ store: controller.store, stateDir: state, reference: await reference(state), snapshot: () => snapshot, events: () => plantedEvents(at), projectValues: () => values, harnessVersion: () => `2.1.7 (${planted.name})` });
     const diagnostics = await ask.diagnostics(), report = await ask.report(input);
-    clean(JSON.stringify(diagnostics), "Diagnostics"); clean(await ask.run("moguri_diagnostics", {}), "The diagnostics tool"); clean(await ask.run("moguri_report", input), "The report tool"); clean(`${report.title}\n${report.body}`, "The report");
+    clean(JSON.stringify(diagnostics), "Diagnostics"); clean(await ask.run("moguri_diagnostics", {}, signal), "The diagnostics tool"); clean(await ask.run("moguri_report", input, signal), "The report tool"); clean(`${report.title}\n${report.body}`, "The report");
     clean(decodeURIComponent(moguriIssueUrl(report)!), "The issue link");
     assert.deepEqual(diagnostics.failures!.tools.map(({ code, reason, count }) => `${code} ${reason ?? "-"} ${count}`).sort(), ["other - 1", "other permission 1", "revision_conflict - 1"]);
     assert.deepEqual(diagnostics.failures!.turns.map(({ code, reason }) => [code, reason]), [["failed", "timeout"]]);
@@ -93,7 +93,7 @@ test("a report link fills in GitHub's form and refuses text that is too long", (
 });
 
 test("only Ask Moguri chats get the tools, also when a harness turn is read-only", () => {
-  const moguri = ["moguri_diagnostics", "moguri_report"], project = ["start_project_session", "wait_session", "session_context", "session_watch", "session_control"];
+  const moguri = ["moguri_diagnostics", "moguri_report", "moguri_github"], project = ["start_project_session", "wait_session", "session_context", "session_watch", "session_control"];
   assert.deepEqual(harnessTurnTools({ readOnly: true, askMoguri: true }), moguri);
   assert.deepEqual(harnessTurnTools({ readOnly: false }), [...project, "create_repository"]); assert.deepEqual(harnessTurnTools({ readOnly: true }), []);
   assert.deepEqual(harnessTurnTools({ readOnly: false, askMoguri: true }), [...moguri, ...project]);
@@ -134,7 +134,7 @@ for (const harness of Object.keys(harnesses) as Harness[]) {
       await send(controller, id, `generated ${fixture.kind} ask-moguri`);
       const reply = await waitFor(() => !session().turnId && session().messages.findLast((message) => message.text.startsWith("Generated diagnostics: ")), 30_000);
       const [, names, facts] = reply.text.match(/^Generated diagnostics: (\S+) (.*)$/s)!;
-      assert.equal(names, "moguri_diagnostics,moguri_report"); assert.equal(JSON.parse(facts!).versions.moguri, "0.40.0+0123456789ab");
+      assert.equal(names, "moguri_diagnostics,moguri_report,moguri_github"); assert.equal(JSON.parse(facts!).versions.moguri, "0.40.0+0123456789ab");
       assert.equal(session().status, "completed", session().lastError ?? "");
     } finally { await fixture.close(); await rm(root, { recursive: true, force: true }); }
   });

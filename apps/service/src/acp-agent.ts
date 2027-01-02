@@ -1,6 +1,6 @@
 import {  } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import {
   ACP_AGENT_SPECS, acpAgentModelInfo, defaultAcpAgentSettings, MoguriError, PROTOCOL_VERSION,
@@ -8,9 +8,8 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { harnessEnvironment, resolveHarnessExecutable } from "./claude-agent.ts";
 import { CodexAppServer, CodexRpcError, isJson } from "./codex-app-server.ts";
-import { makePrivateTemporary, removeTree } from "../../../packages/client/src/private-files.ts";
+import { makePrivateTemporary, pathInRoot, removeTree } from "../../../packages/client/src/private-files.ts";
 import { signalTree } from "./process-tree.ts";
-import { relative } from "../../../packages/client/src/host-paths.ts";
 
 /** The stable Agent Client Protocol version Moguri speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -232,7 +231,7 @@ export class AcpAgentProvider {
 /** ACP tool kinds as Moguri records them (the `kind` the agent reports, or `other`). */
 const READ_KINDS = new Set(["read", "search", "think"]);
 const EDIT_KINDS = new Set(["edit", "delete", "move"]);
-const scope = (root: string, path: string) => relative(root, resolve(root, path)) || ".";
+const scope = (root: string, path: string) => pathInRoot(root, path) || ".";
 const locations = (call: ToolCall) => (Array.isArray(call.arguments.locations) ? call.arguments.locations : [])
   .flatMap((location) => isJson(location) && typeof location.path === "string" ? [location.path] : []);
 const commandOf = (input: unknown): string | null => {

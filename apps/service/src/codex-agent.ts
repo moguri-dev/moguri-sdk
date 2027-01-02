@@ -8,7 +8,7 @@ import { harnessEnvironment, resolveHarnessExecutable } from "./claude-agent.ts"
 import { CodexAppServer, isJson, parseCodexVersion } from "./codex-app-server.ts";
 import { codexPlanReport, type PlanReport } from "./harness-limits.ts";
 import { signalTree } from "./process-tree.ts";
-import { relative } from "../../../packages/client/src/host-paths.ts";
+import { pathInRoot } from "../../../packages/client/src/private-files.ts";
 
 export interface CodexAgentOptions {
   /** Absolute executable used instead of discovery. Generated fixtures use this; product users set it in Settings. */
@@ -188,7 +188,7 @@ export class CodexAgentProvider {
 
 /** Codex tool names as Moguri records them. */
 export const CODEX_TOOLS = { command: "command", fileChange: "file_change", webSearch: "web_search" } as const;
-const scope = (root: string, path: string) => relative(root, resolve(root, path)) || ".";
+const scope = (root: string, path: string) => pathInRoot(root, path) || ".";
 /** Policy subjects for one Codex tool; an empty list means Moguri cannot evaluate it and must ask. */
 export function codexPolicyCalls(call: ToolCall, root: string): ToolCall[] {
   const input = call.arguments;
