@@ -641,11 +641,12 @@ export class ExternalSessions {
     const project = this.host.snapshot().projects.find((entry) => entry.id === command.projectId), text = command.text.trim();
     if (!project) throw new MoguriError("not_found", "That project is not in this profile. Nothing was started.", 404);
     if (!text) throw new MoguriError("external_prompt_empty", "Write the prompt first. Nothing was started.", 400);
-    if (!await stat(project.path).then((entry) => entry.isDirectory(), () => false)) throw new MoguriError("external_folder_missing", "This project's folder is not there any more. Nothing was started.", 409);
     const key = `start:${project.id}`;
     if (this.acting.has(key)) throw new MoguriError("external_busy", "Moguri is still starting a session in this project. Wait for it to finish.", 409);
+    // Taken before anything is awaited, so a second request can't overtake the first.
     this.acting.add(key);
     try {
+      if (!await stat(project.path).then((entry) => entry.isDirectory(), () => false)) throw new MoguriError("external_folder_missing", "This project's folder is not there any more. Nothing was started.", 409);
       const { executable, environment } = await this.claude(true);
       const outcome = await this.runClaude(executable, environment, ["--bg", text.startsWith("-") ? ` ${text}` : text], project.path,
         "Claude Code did not answer in time, so Moguri does not know whether the session started. Look for it under External before you try again.");
