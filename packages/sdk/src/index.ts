@@ -1,7 +1,7 @@
 import { MoguriClient as TransportClient, ClientError } from "../../client/src/index.ts";
 import { CLAUDE_AGENT_PROVIDER_ID, defaultClaudeAgentSettings, UPDATE_INSTALL_REQUEST_TIMEOUT_MS, filterInboxAttention, accountUsageRows, interruptedSessions, limitAlternatives, limitResumeRefusal, isRecord, parse, retryFailure, selectModelControls, skillListGroups, TerminalInputSchema, type AttentionFilters, type PlatformResponse, type SettingsSection, type UserSettings, type CapabilityJob, type BoardConfig, type IssueInput, type SessionChanges, type SessionMode, type ProjectSettings, type TerminalInput, type Controls, type ModelOptions, type ConfigurationSpec, type ControlDefaults, type GroupReadinessResponse, type ArtifactKind, type ArtifactChanges, type ProjectArtifactChoice, type VoiceModelInspection } from "../../protocol/src/index.ts";
 import { audioBase64, SpeechCaptureRequestSchema, validateSpeechWav } from "../../protocol/src/audio.ts";
-import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
+import { externalActionContext, externalSessionActions, waitingExternalApprovals, type ExternalQuestionAnswer, type ExternalStatus } from "../../protocol/src/external-sessions.ts";
 import { repositoryCreationFacts, repositoryCreationOpen, type RepositoryCreation } from "../../protocol/src/repository-creation.ts";
 import { savedModelProblem, modelProviderChoices } from "../../protocol/src/providers.ts";
 import type { DecisionProviderStatus, TypedDecisionProviderId } from "../../protocol/src/decisions.ts";
@@ -62,7 +62,7 @@ export { executeUsageCommand, planUsageText } from "./plan-usage.ts";
 export { accountsText, executeAccountsCommand, limitAlternativesText } from "./harness-accounts.ts";
 export { executeInterruptedCommand, interruptedSummary } from "./interrupted.ts";
 export { reviewNotesSlash, reviewNotesSummary, reviewPreviewSummary, reviewPullRequestLine, reviewRunLine, type ReviewApi, type ReviewNoteInput } from "./review.ts";
-export { executeExternalCommand, externalSummary } from "./external.ts";
+export { executeExternalCommand, externalSummary, parseExternalAnswers } from "./external.ts";
 export { ExternalChatFeed, type ExternalChatPage, type ExternalChatState } from "./external-chat-feed.ts";
 export { phoneSlash, phoneSummary } from "./phone.ts";
 export { combinedSessions, HostSet, hostsSlash, type HostSession, type HostView } from "./hosts.ts";
@@ -365,6 +365,10 @@ export class MoguriSdk extends TransportClient {
     refresh: () => this.command({ type: "external.refresh" }),
     /** Answers one waiting permission request. Refused when it expired, was answered, or Claude Code stopped waiting. */
     respond: (requestId: string, allow: boolean) => this.command({ type: "external.approval.respond", requestId, allow }),
+    /** Answers the questions of a waiting request that has `questions`, one answer per question in their order. */
+    answer: (requestId: string, answers: ExternalQuestionAnswer[]) => this.command({ type: "external.question.answer", requestId, answers }),
+    /** Follows one session, so phones are notified about it, or stops. The setting for its agent applies until then. */
+    follow: (id: string, follow: boolean) => this.command({ type: "external.follow", id, follow }),
     /** Sends a message to a session in a terminal: it wakes an idle one whose `source.wakes` is set, and a working one reads it after its current step. The result's `id` is the note's. */
     note: (id: string, text: string) => this.command({ type: "external.note.queue", id, text }),
     withdrawNote: (noteId: string) => this.command({ type: "external.note.withdraw", noteId }),

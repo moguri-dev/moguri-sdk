@@ -193,6 +193,38 @@ The `PermissionRequest` hook call stays open while the user decides.
   card from before a restart can never answer a later request.
 - No "remember" option. Lasting rules belong to Claude Code's own settings.
 
+### Questions (protocol 152, D156)
+
+When Claude Code asks the user something, its question tool (`AskUserQuestion`)
+raises a `PermissionRequest` whose input holds the questions. The installed hook
+already receives it, so nothing has to be installed again.
+
+- The request carries `questions`: text, short header, options, and whether several
+  may be chosen. Clients show them as a question box with buttons.
+- `external.question.answer { requestId, answers }` has one answer per question, in
+  their order: option indexes, own words, or neither to skip it. At least one is
+  answered. The reply is `allow` with `updatedInput`: Claude Code's own input again
+  plus `answers`, the chosen labels by question text. Several are joined with `, `.
+- `external.approval.respond` with `allow: false` declines. `allow: true` is refused,
+  because it would answer nothing.
+- Questions in another shape, beyond the limits, or twice the same are left to the
+  terminal at once. The full input stays in memory until the answer; what is stored is
+  bounded, and likely secrets are masked.
+- Checked against Claude Code's hook documentation on 2027-01-02. It does not say
+  whether the terminal shows its own box while the hook is pending.
+
+### Following a session (protocol 152, D156)
+
+Phones are told about an external session only when the user follows it. Off by default.
+
+- `external.follow { id, follow }` is the choice for one session. It wins over
+  `settings.externalSessions.followAgents`, which follows every session of an agent.
+- A followed session notifies when it asks for permission or asks a question, when its
+  turn ends, and when a background session finishes, fails or is stopped. Without the
+  hook only the changes of state that the listing shows are known.
+- While a paired phone gets notifications, a followed session's request is held even
+  with no client connected, for 120 seconds unless the user set another wait.
+
 The wait is one setting, 25 seconds by default. It is short for someone
 answering on a phone, and a longer wait delays the terminal prompt for someone
 at the computer. Moguri cannot tell which is the case, so the user chooses.
@@ -239,10 +271,11 @@ All clients use the same SDK API: `sdk.external.list()`, `activity(id)`,
   background sessions. The phone scope gains
   `PHONE_EXTERNAL_COMMAND_TYPES`: `external.approval.respond`,
   `external.note.queue`, `external.note.withdraw`, `external.prompt.send`,
-  `external.stop`. It does **not** gain `external.hooks.*` or `external.adopt`:
+  `external.stop`, and since protocol 152 `external.question.answer` and
+  `external.follow`. It does **not** gain `external.hooks.*` or `external.adopt`:
   editing files on the computer and creating sessions with repository access
-  stay on the computer. A waiting request raises the same `needs-input`
-  notification as a Moguri approval, without the tool arguments unless the
+  stay on the computer. A waiting request of a followed session raises the same
+  `needs-input` notification as a Moguri approval, without the tool arguments unless the
   preview setting allows them.
 
 ## Phases

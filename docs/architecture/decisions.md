@@ -5112,3 +5112,20 @@ work that grows with the history, so the work was cut and no budget changed.
 - **Rejected:** higher budgets, a factor for slow runners, and repeated samples. Each
   would hide the next regression. Memory-mapped reads saved about 4% and can end the
   process on a disk error.
+
+## D156. Follow an external session, and answer its questions
+
+**Decision, 2027-01-02, requested by the project owner.** Protocol 152. Extends D127.
+
+- **Phones are told only about followed sessions.** Before, every external permission
+  request notified. Following is off by default, per session or for all sessions of an
+  agent, and the choice for one session wins.
+- **The end of a turn notifies too**, with the reply when previews are on. That needs the
+  state before a change, so `external.session_observed` now carries it.
+- **Questions use the hook that is already installed.** Claude Code's documentation lets
+  a `PermissionRequest` reply hand back the question tool's input with answers.
+- **Allow is refused for a question.** It would run the tool with no answer.
+- **A followed session may wait for a phone.** Its requests are held for up to 120
+  seconds with nobody connected, but only while a phone gets notifications.
+
+Tests: `tests/external-follow.test.ts`.

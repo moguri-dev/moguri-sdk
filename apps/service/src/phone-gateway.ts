@@ -50,7 +50,7 @@ const bodyLimit = (limit: number) => new MoguriError("body_limit", `Request body
 const MAX_BODY = 1024 * 1024, MAX_SOCKETS_PER_DEVICE = 4, MAX_PAIRING_FAILURES = 10, REPOSITORY_TTL_MS = 5 * 60_000, MAX_READS = 64;
 /** Events that can add or withdraw a notification; every other event skips the snapshot read. */
 const NOTICE_EVENTS = new Set<string>(["attention.raised", "attention.cleared", "attention.acknowledged", "attention.deleted", "attention.snoozed", "turn.started", "turn.finished",
-  "external.approval_requested", "external.approval_answered", "external.approval_expired"]);
+  "external.approval_requested", "external.approval_answered", "external.approval_expired", "external.session_observed", "external.session_followed"]);
 const PairSchema = Type.Object({
   code: Type.String({ minLength: 8, maxLength: 16 }), deviceName: Type.String({ minLength: 1, maxLength: 64 }), protocolVersion: Type.Integer(),
 }, { additionalProperties: false });
@@ -177,12 +177,15 @@ export class PhoneGateway {
     this.global.commit([{ event_type: "application.phone_push_subscription", profile_id: GLOBAL_PROFILE_ID, payload: { deviceId: device.id, subscription } }]);
     if (subscription) this.subscriptions.set(device.id, subscription); else this.subscriptions.delete(device.id);
   }
+  /** Whether a notification would reach a phone of this profile now. */
+  notifies(profileId: string): boolean {
+    return this.settings.enabled && this.settings.notifications === true && ([...this.notificationSockets.values()].some(({ device }) => device.profileId === profileId) ||
+      this.activeDevices(profileId).some((device) => this.subscriptions.has(device.id)));
+  }
   /** D99, D109: tells the profile's phones that a session needs input or reached a final state, only when the user turned it on. */
   private notify(profileId: string, events: StoredEvent[]): void {
-    if (!this.settings.enabled || !this.settings.notifications) return;
-    const relevant = events.filter((event) => event.profile_id === profileId && NOTICE_EVENTS.has(event.event_type));
-    if (!relevant.length || ![...this.notificationSockets.values()].some(({ device }) => device.profileId === profileId) &&
-      !this.activeDevices(profileId).some((device) => this.subscriptions.has(device.id))) return;
+    const relevant = events.filter((event) => event.profile_id === profileId && NOTICE_EVENTS.has(event.event_type) && (event.event_type !== "external.session_observed" || event.payload.from !== undefined));
+    if (!relevant.length || !this.notifies(profileId)) return;
     this.notices = this.notices.then(async () => {
       if (this.closed) return;
       for (const event of relevant) if (event.event_type === "turn.started" && event.session_id) this.stoppedBy.delete(event.session_id);
