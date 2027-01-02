@@ -234,7 +234,7 @@ export const tuiSlashCommands = [] = [
   { name: "stainless", description: "Stainless browser status, compatibility check, or open this session's Local preview", argument: "status|check|open [URL]" },
   { name: "automations", description: "List waits, automations and runs, or enable, pause, run, stop or delete one", argument: "[list|triggers|runs ID|enable ID|pause ID|run ID|stop RUN_ID|delete ID [stop-running]]" },
   { name: "interrupted", description: "Review and continue chats a quit, restart, crash or usage limit interrupted", argument: "[list|continue ID|continue all|dismiss ID|always|ask|limits auto|limits ask|at-reset ID [off]|at-reset all|alternatives ID|switch ID account ACCOUNT_ID|switch ID model MODEL_ID]" },
-  { name: "external", description: "Watch and steer Claude Code sessions started outside Moguri", argument: "[list|show ID|allow REQUEST|deny REQUEST|answer REQUEST ANSWER|follow ID|unfollow ID|note ID TEXT|prompt ID TEXT|stop ID|adopt ID|refresh|on|off|hook status|hook install [DIGEST]|hook remove [DIGEST]]" },
+  { name: "external", description: "Watch and steer Claude Code sessions started outside Moguri", argument: "[list|show ID|allow REQUEST|deny REQUEST|answer REQUEST ANSWER|follow ID|unfollow ID|note ID TEXT|prompt ID TEXT|start PROJECT TEXT|stop ID|adopt ID|refresh|on|off|hook status|hook install [DIGEST]|hook remove [DIGEST]]" },
 ] as const satisfies readonly { name: string; description: string; argument?: string }[];
 const builtinSlashNames: ReadonlyMap<string, string> = new Map([...tuiSlashCommands, ...slashCommands].flatMap((command) =>
   [command.name, ...("aliases" in command ? command.aliases : [])].map((name) => [name.toLowerCase(), command.name] as const)));

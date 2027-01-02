@@ -4856,6 +4856,7 @@ chat created by a take-over has `Session.adoptedFrom`.
 | `follow(id, follow)` | `external.follow` | Protocol 152 (D156). Phones are notified about this session, or not. `externalFollowed(session, settings)` is the effect with the agent's setting. |
 | `note(id, text)`, `withdrawNote(noteId)` | `external.note.queue`, `external.note.withdraw` | Needs the hook. For a session open in a terminal (D138): wakes an idle one whose `source.wakes` is set (D140; `externalMessageEffect` and `externalMessageHint` say what a message does right now), and a working one reads it after its current step. It stays in `notes` until Claude Code took it. At most 10 waiting, 8 KiB each. |
 | `prompt(id, text)` | `external.prompt.send` | Background sessions, and any session that has ended: `claude --resume <id> --bg`. Never replayed. |
+| `start(projectId, text)` | `external.start` | D158. Computer only. A new background session in the project's folder: `claude --bg`. The result's `id` is the new external session, absent while Claude Code has not listed it. Never replayed. |
 | `stop(id)` | `external.stop` | Background sessions only: `claude stop <id>`. |
 | `adopt(id, { projectId?, modelId? })` | `external.adopt` | Computer only. A new Claude Agent chat whose first turn continues a copy (`--fork-session`). Only when the session is not working or waiting and its folder is in a project. |
 | `hooks.preview(action)` | `external.hooks.preview` | `{ settingsPath, port, digest, diff, changes, events, warnings }`. `changes` is true for an installed hook that an update extended: offer the install again. The diff holds the listener token: show it on the computer only. |
@@ -4874,7 +4875,7 @@ chat created by a take-over has `Session.adoptedFrom`.
 `/external` helper: `list`, `show ID`, `allow REQUEST`, `deny REQUEST`,
 `answer REQUEST ANSWER` (option numbers or own words, `;` between questions),
 `follow ID`, `unfollow ID`, `follow all`, `unfollow all`,
-`note ID TEXT`, `prompt ID TEXT`, `stop ID`, `adopt ID`, `refresh`, `on`,
+`note ID TEXT`, `prompt ID TEXT`, `start PROJECT TEXT`, `stop ID`, `adopt ID`, `refresh`, `on`,
 `off`, `hook status`, `hook install [DIGEST]`, `hook remove [DIGEST]`. A hook
 change without a digest prints the diff and the command that consents to it.
 

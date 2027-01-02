@@ -81,7 +81,9 @@ const bundled = await Promise.all([
     external: nativePackages, banner: requireBanner }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/terminal-broker.ts"], outfile: "dist/terminal-broker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/terminal-bridge.ts"], outfile: "dist/terminal-bridge.mjs" }),
-  bundle({ ...nodeBuild, entryPoints: ["apps/service/src/document-worker.ts"], outfile: "dist/document-worker.mjs" }),
+  // Every document starts this worker anew, so its packages are inlined too. PDF.js loads only for a PDF, from node_modules with its data files.
+  bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/document-worker.ts"], outfile: "dist/document-worker.mjs", packages: "bundle",
+    external: [...nativePackages, "pdfjs-dist"], banner: requireBanner }),
   bundle({ ...workerImageBuild, entryPoints: ["apps/service/src/data-worker.ts"], outfile: "dist/data-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/playwright-worker.ts"], outfile: "dist/playwright-worker.mjs" }),
   bundle({ ...nodeBuild, entryPoints: ["apps/service/src/speech-host.ts"], outfile: "dist/speech-host.mjs" }),

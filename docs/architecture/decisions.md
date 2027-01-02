@@ -5176,3 +5176,34 @@ because every path outside the project was refused.
 
 Details: [skill folders in a session](skills-tools-artifacts.md#skill-folders-in-a-session).
 Tests: `tests/skill-folders.test.ts`.
+
+## D158. Start a Claude Code session from Moguri
+
+**Decision, 2027-01-02, requested by the project owner.** Extends D127. No protocol
+number or stored data change: one command, `external.start`, and no new event.
+
+- **Claude Code only, and only in a project's folder.** `claude --bg` is documented to
+  start a session and return. Codex documents nothing like it, so Codex, Antigravity
+  and Gemini CLI start as Moguri chats on their own agent.
+- **The prompt is not stored.** It is in Claude Code's own transcript.
+- **No intent event.** An action event belongs to a session, and there is none yet. A
+  start with an unknown outcome is reported as such and never repeated.
+- **Not from a phone.** It runs an agent in a repository without Moguri's approvals.
+
+Details: [starting a session](external-sessions.md#starting-a-session-d158).
+Tests: `tests/external-start.test.ts`.
+
+## D159. Documents open faster
+
+**Decision, 2027-01-02.** Opening the first document took up to 2 s on a slow Mac, over
+its 1.5 s budget. The budget stays. No protocol or limit change.
+
+- **The watchdog thread has its own small source.** It used to load the whole worker,
+  parser included, before the worker loaded the same files again.
+- **The parser loads while the watchdog starts.** A document is still read only once the
+  watchdog runs.
+- **The worker's packages are in one file**, like the SSH bridge's. PDF.js stays in
+  `node_modules` and loads only for a PDF.
+
+On an Apple silicon Mac a small DOCX went from 240 ms to 74 ms (median of 20).
+Tests: `tests/documents.test.ts`, `tests/attachment-captures.test.ts`.
