@@ -374,6 +374,8 @@ export class MoguriSdk extends TransportClient {
     withdrawNote: (noteId: string) => this.command({ type: "external.note.withdraw", noteId }),
     /** Continues a Claude Code background session, or one that has ended, with a new prompt. A session open in a terminal takes a note. */
     prompt: (id: string, text: string) => this.command({ type: "external.prompt.send", id, text }),
+    /** Starts a new Claude Code background session in a project's folder. Computer only. The result's `id` is the new session's; absent when Claude Code has not listed it yet. */
+    start: (projectId: string, text: string) => this.command({ type: "external.start", projectId, text }),
     /** Stops a Claude Code background session. */
     stop: (id: string) => this.command({ type: "external.stop", id }),
     /** Takes an idle session over into a new Moguri chat on the Claude Agent harness. Computer only. The result's `id` is the chat's. */

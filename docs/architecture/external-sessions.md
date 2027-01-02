@@ -431,7 +431,24 @@ gone (the hook was removed or the feature turned off), or after 24 hours. It
 does nothing in Moguri's own runs. The token is read from a `0600` file in
 Moguri's state folder, so it never shows in a process list.
 
-**Limits.**
+### Starting a session (D158)
+
+`external.start { projectId, text }` runs `claude --bg "<text>"` in the project's
+folder. Claude Code owns the session from then on, like one started in a terminal: its
+permissions, its worktree under `.claude/worktrees/` and its history.
+
+- **Nothing is written first.** There is no record yet to attach an intent to. Moguri
+  lists the sessions right after, finds the new one by the short id Claude Code
+  printed, and returns its `id`. Without a match the result has no `id`.
+- **A timeout is unknown, not failed.** The error says to look under External first.
+- **The folder must be trusted.** Outside a terminal Claude Code can't ask, so it
+  refuses; the error says to run `claude` there once.
+- **Computer only,** like taking a session over: a phone is refused.
+- **Codex** documents no way to start a detached session or to list running ones
+  (checked 2027-01-02). A Codex session is started as a Moguri chat on
+  [Codex Agent](agent-harnesses.md#codex-agent).
+
+**Limits of waking.**
 
 - **Only a session whose waiting hook is connected can be woken (D140).**
   `source.wakes` says so, and `externalMessageEffect` / `externalMessageHint`

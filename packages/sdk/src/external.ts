@@ -3,7 +3,7 @@ import { EXTERNAL_UNMETERED_NOTICE, externalAnswerProblem, externalApprovalStatu
   type ExternalActionAvailability, type ExternalApproval, type ExternalQuestion, type ExternalQuestionAnswer, type ExternalSession, type ExternalSnapshot, type ExternalStatus } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
-const usage = "Use /external list, show ID, allow REQUEST, deny REQUEST, answer REQUEST ANSWER, follow ID, unfollow ID, follow all, unfollow all, note ID TEXT, prompt ID TEXT, stop ID, adopt ID, refresh, on, off, hook status, hook install [DIGEST] or hook remove [DIGEST].";
+const usage = "Use /external list, show ID, allow REQUEST, deny REQUEST, answer REQUEST ANSWER, follow ID, unfollow ID, follow all, unfollow all, note ID TEXT, prompt ID TEXT, start PROJECT TEXT, stop ID, adopt ID, refresh, on, off, hook status, hook install [DIGEST] or hook remove [DIGEST].";
 const short = (id: string) => id.replace(/^ext_/, "").slice(0, 8);
 const line = (session: ExternalSession) => `${short(session.id)} ${externalSessionTitle(session)} (${externalKindLabel(session)}): ${externalStatusLine(session)}${session.summary ? `. ${session.summary}` : ""}`;
 const waitingLine = (approval: ExternalApproval) => {
@@ -75,6 +75,13 @@ export async function executeExternalCommand(sdk: MoguriSdk, argument: string): 
     const { followAgents: _followed, ...others } = settings.values.externalSessions ?? { enabled: false };
     await sdk.settings.update({ ...settings.values, externalSessions: { ...others, ...(action === "follow" ? { followAgents: ["claude-code"] } : {}) } }, settings.revision);
     return action === "follow" ? "Your paired phones are notified about every Claude Code session, except those you unfollowed." : "Your paired phones are notified only about the sessions you follow.";
+  }
+  if (action === "start") {
+    const projects = (snapshot?.projects ?? []).filter((project) => project.id === target || project.name.toLowerCase() === target.toLowerCase());
+    if (projects.length !== 1) throw new ClientError("external_command", projects.length ? "Several projects have that name. Give the project's ID." : "No project has that name or ID. Use the project's ID when its name has spaces.");
+    if (!text) throw new ClientError("external_command", "Write what Claude Code should do after the project.");
+    const { id } = await sdk.external.start(projects[0]!.id, text);
+    return `Started a Claude Code session in ${projects[0]!.name}${id ? ` (${short(id)})` : ". It shows in /external once Claude Code lists it"}.`;
   }
   if (action === "allow" || action === "deny" || action === "answer") {
     const matches = (external?.approvals ?? []).filter((approval) => approval.status === "waiting" && approval.id.startsWith(target));

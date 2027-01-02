@@ -3,7 +3,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { open, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import {
   defaultProjectSettings, EXTERNAL_CHAT_LIMITS, EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, EXTERNAL_LIMITS, MOGURI_HARNESS_HEADER, MoguriError, defaultClaudeAgentSettings, externalActionContext, externalAnswerProblem, externalApprovalWaitSeconds, externalFollowed, externalHookPort, externalSessionActions,
   externalProjectMatch, externalSessionsEnabled, insideHostPath, isRecord, listedSessionState, parseClaudeAgents, readExternalQuestions,
@@ -589,31 +589,38 @@ export class ExternalSessions {
     }
     return finish([{ event_type: "external.note_withdrawn", profile_id: this.host.snapshot().profileId, payload: { noteId: command.noteId, at: this.iso() } }]);
   }
+  private async claude(prompts: boolean): Promise<{ executable: string; environment: NodeJS.ProcessEnv }> {
+    const environment = this.environment();
+    this.executable ??= await resolveClaudeExecutable(this.settings().claudeAgent ?? defaultClaudeAgentSettings(), this.options.claude, environment).catch(() => null);
+    const executable = this.executable;
+    if (!executable) throw new MoguriError("external_no_claude", "Claude Code was not found on this computer. Nothing was sent.", 409);
+    if (prompts && claudeInstallUpdating(executable)) throw new MoguriError("claude_update_running", "Claude Code is being updated. Try again when the update has finished. Nothing was sent.", 409);
+    return { executable, environment };
+  }
+  private runClaude(executable: string, environment: NodeJS.ProcessEnv, args: string[], cwd: string, unconfirmed: string): Promise<Pick<ExternalAction, "status" | "exitCode" | "copied" | "diagnostic"> & { stdout: string }> {
+    return new Promise((resolve) => {
+      execFile(executable, args, { cwd, env: claudeCliEnvironment(environment, executable), timeout: this.options.actionTimeoutMs ?? ACTION_TIMEOUT_MS,
+        killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+        const copied = /^note:/m.test(stdout) || /^note:/m.test(stderr);
+        if (!error) return resolve({ stdout, status: "exited", exitCode: 0, copied, diagnostic: copied ? externalPreview(/^note:.*$/m.exec(`${stdout}\n${stderr}`)?.[0]) : null });
+        if (error.killed) return resolve({ stdout, status: "unconfirmed", exitCode: null, copied, diagnostic: unconfirmed });
+        resolve({ stdout, status: "exited", exitCode: typeof error.code === "number" ? error.code : null, copied, diagnostic: externalPreview(stderr) ?? externalPreview(stdout) ?? externalPreview(error.message) });
+      });
+    });
+  }
   /**
    * Runs one `claude` command against a background session. The intent is recorded before the command starts and its outcome after,
    * so a restart in between leaves it unconfirmed and it is never sent twice.
    */
   private async act(session: ExternalSession, kind: "prompt" | "stop", args: string[], preview: string | null, finish: WorkspaceFinish): Promise<CommandResult> {
     if (this.acting.has(session.id)) throw new MoguriError("external_busy", "Moguri is still sending the last request to this session. Wait for it to finish.", 409);
-    const environment = this.environment();
-    this.executable ??= await resolveClaudeExecutable(this.settings().claudeAgent ?? defaultClaudeAgentSettings(), this.options.claude, environment).catch(() => null);
-    const executable = this.executable;
-    if (!executable) throw new MoguriError("external_no_claude", "Claude Code was not found on this computer. Nothing was sent.", 409);
-    if (kind === "prompt" && claudeInstallUpdating(executable)) throw new MoguriError("claude_update_running", "Claude Code is being updated. Try again when the update has finished. Nothing was sent.", 409);
+    const { executable, environment } = await this.claude(kind === "prompt");
     const type = kind === "prompt" ? "external.prompt_sent" as const : "external.stop_sent" as const;
     const action: ExternalAction = { id: randomUUID(), kind, externalSessionId: session.id, preview, status: "started", exitCode: null, copied: false, diagnostic: null, startedAt: this.iso(), endedAt: null };
     this.acting.add(session.id);
     try {
       this.commit([{ event_type: type, payload: { action } }]);
-      const outcome = await new Promise<Pick<ExternalAction, "status" | "exitCode" | "copied" | "diagnostic">>((resolve) => {
-        execFile(executable, args, { cwd: kind === "prompt" ? session.cwd : this.location().home, env: claudeCliEnvironment(environment, executable), timeout: this.options.actionTimeoutMs ?? ACTION_TIMEOUT_MS,
-          killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-          const copied = /^note:/m.test(stdout) || /^note:/m.test(stderr);
-          if (!error) return resolve({ status: "exited", exitCode: 0, copied, diagnostic: copied ? externalPreview(/^note:.*$/m.exec(`${stdout}\n${stderr}`)?.[0]) : null });
-          if (error.killed) return resolve({ status: "unconfirmed", exitCode: null, copied, diagnostic: "Claude Code did not answer in time, so Moguri does not know whether this arrived. It was not sent again." });
-          resolve({ status: "exited", exitCode: typeof error.code === "number" ? error.code : null, copied, diagnostic: externalPreview(stderr) ?? externalPreview(stdout) ?? externalPreview(error.message) });
-        });
-      });
+      const { stdout: _stdout, ...outcome } = await this.runClaude(executable, environment, args, kind === "prompt" ? session.cwd : this.location().home, "Claude Code did not answer in time, so Moguri does not know whether this arrived. It was not sent again.");
       const done = { ...action, ...outcome, endedAt: this.iso() };
       if (done.status === "exited" && done.exitCode === 0) return finish([{ event_type: type, profile_id: this.host.snapshot().profileId, payload: { action: done } }], { id: action.id });
       this.commit([{ event_type: type, payload: { action: done } }]);
@@ -627,6 +634,29 @@ export class ExternalSessions {
     if (!await stat(session.cwd).then((entry) => entry.isDirectory(), () => false)) throw new MoguriError("external_folder_missing", "This session's folder is not there any more, so Claude Code can't continue it. Nothing was sent.", 409);
     // A prompt that starts with a dash would be read as an option of `claude`.
     return this.act(session, "prompt", ["--resume", session.nativeId, "--bg", text.startsWith("-") ? ` ${text}` : text], externalPreview(text), finish);
+  }
+  /** D158. A new session has no record yet, so nothing is written before the command: the next listing shows whether it started. */
+  private async startSession(command: Extract<ExternalSessionCommand, { type: "external.start" }>, finish: WorkspaceFinish): Promise<CommandResult> {
+    if (!this.enabled()) throw new MoguriError("external_off", "Turn on external sessions first, so Moguri can show the new session. Nothing was started.", 409);
+    const project = this.host.snapshot().projects.find((entry) => entry.id === command.projectId), text = command.text.trim();
+    if (!project) throw new MoguriError("not_found", "That project is not in this profile. Nothing was started.", 404);
+    if (!text) throw new MoguriError("external_prompt_empty", "Write the prompt first. Nothing was started.", 400);
+    if (!await stat(project.path).then((entry) => entry.isDirectory(), () => false)) throw new MoguriError("external_folder_missing", "This project's folder is not there any more. Nothing was started.", 409);
+    const key = `start:${project.id}`;
+    if (this.acting.has(key)) throw new MoguriError("external_busy", "Moguri is still starting a session in this project. Wait for it to finish.", 409);
+    this.acting.add(key);
+    try {
+      const { executable, environment } = await this.claude(true);
+      const outcome = await this.runClaude(executable, environment, ["--bg", text.startsWith("-") ? ` ${text}` : text], project.path,
+        "Claude Code did not answer in time, so Moguri does not know whether the session started. Look for it under External before you try again.");
+      await this.poll();
+      if (outcome.status === "unconfirmed") throw new MoguriError("external_action_failed", outcome.diagnostic!, 502);
+      if (outcome.exitCode !== 0) throw new MoguriError("external_action_failed", `Claude Code did not start a session${outcome.exitCode === null ? "" : ` (exit ${outcome.exitCode})`}: ${outcome.diagnostic ?? "it gave no reason"}${
+        /not trusted/i.test(outcome.diagnostic ?? "") ? `. Run claude once in ${project.path}, accept the folder, then try again.` : ""}`, 502);
+      const shortId = /^backgrounded\s+\S\s+([A-Za-z0-9][A-Za-z0-9_-]{0,63})/m.exec(stripVTControlCharacters(outcome.stdout))?.[1];
+      const started = shortId && this.state().sessions.find((session) => session.shortId === shortId && session.state !== "gone");
+      return finish([], started ? { id: started.id } : {});
+    } finally { this.acting.delete(key); }
   }
   private stopSession(command: Extract<ExternalSessionCommand, { type: "external.stop" }>, finish: WorkspaceFinish): Promise<CommandResult> {
     const session = this.allowed(command.id, "stop");
@@ -677,6 +707,7 @@ export class ExternalSessions {
       case "external.note.queue": return this.queueNote(command, finish);
       case "external.note.withdraw": return this.withdrawNote(command, finish);
       case "external.prompt.send": return this.sendPrompt(command, finish);
+      case "external.start": return this.startSession(command, finish);
       case "external.stop": return this.stopSession(command, finish);
       case "external.refresh":
         if (!this.enabled()) throw new MoguriError("external_off", "External sessions are off, so nothing was listed.", 409);

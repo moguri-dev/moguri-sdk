@@ -5176,3 +5176,19 @@ because every path outside the project was refused.
 
 Details: [skill folders in a session](skills-tools-artifacts.md#skill-folders-in-a-session).
 Tests: `tests/skill-folders.test.ts`.
+
+## D158. Start a Claude Code session from Moguri
+
+**Decision, 2027-01-02, requested by the project owner.** Extends D127. No protocol
+number or stored data change: one command, `external.start`, and no new event.
+
+- **Claude Code only, and only in a project's folder.** `claude --bg` is documented to
+  start a session and return. Codex documents nothing like it, so Codex, Antigravity
+  and Gemini CLI start as Moguri chats on their own agent.
+- **The prompt is not stored.** It is in Claude Code's own transcript.
+- **No intent event.** An action event belongs to a session, and there is none yet. A
+  start with an unknown outcome is reported as such and never repeated.
+- **Not from a phone.** It runs an agent in a repository without Moguri's approvals.
+
+Details: [starting a session](external-sessions.md#starting-a-session-d158).
+Tests: `tests/external-start.test.ts`.

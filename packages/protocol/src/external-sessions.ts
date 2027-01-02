@@ -195,7 +195,7 @@ export const externalSessionEventTypes = ["external.session_observed", "external
 export type ExternalSessionEventType = (typeof externalSessionEventTypes)[number];
 /**
  * What a paired phone may do with an external session: answer one permission request or question, follow it, queue or withdraw a note, send a prompt to a
- * background session and stop one. Installing the hook, listing on demand and taking a session over stay on the computer.
+ * background session and stop one. Installing the hook, listing on demand, starting a session and taking one over stay on the computer.
  */
 const PHONE_EXTERNAL_FIELDS = {
   "external.approval.respond": ["requestId", "allow"],
@@ -213,7 +213,7 @@ export const PHONE_EXTERNAL_QUERY_TYPES = ["external.status", "external.activity
 export function phoneExternalViolation(command: { type: string } & Record<string, unknown>): string | null {
   if (!command.type.startsWith("external.")) return null;
   const fields = (PHONE_EXTERNAL_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
-  if (!fields) return "A paired phone can watch and steer an external session, but installing the hook and taking a session over are done on your computer.";
+  if (!fields) return "A paired phone can watch and steer an external session, but installing the hook, starting a session and taking one over are done on your computer.";
   return Object.keys(command).some((key) => key !== "type" && !fields.includes(key)) ? "A paired phone can answer, follow, note, prompt or stop an external session, but cannot add other fields." : null;
 }
 /** One event of the family without its profile; the service adds that when it commits. */
@@ -363,6 +363,8 @@ export const ExternalSessionCommandSchema = Type.Union([
   object({ type: Type.Literal("external.prompt.send"), id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.promptBytes }) }),
   /** Stops a Claude Code background session (`claude stop <id>`). */
   object({ type: Type.Literal("external.stop"), id }),
+  /** D158. Starts a Claude Code background session in a project's folder (`claude --bg`). Never replayed. The result's `id` is the new external session's, once it is listed. */
+  object({ type: Type.Literal("external.start"), projectId: id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.promptBytes }) }),
 ]);
 export type ExternalSessionCommand = Static<typeof ExternalSessionCommandSchema>;
 /**
