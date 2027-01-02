@@ -265,7 +265,8 @@ export async function startService(options: ServiceOptions) {
         return new ControlPlane(view, provider, options.workerPath, {
           ...platform, stateDir, profileHooks, virtualDisk: disk,
           external: { ...platform?.external, clients: platform?.external?.clients ??
-            (() => [...authenticated.values()].filter((profileId) => profileId === view.profileId).length + (phone?.connected(view.profileId) ?? 0)) },
+            (() => [...authenticated.values()].filter((profileId) => profileId === view.profileId).length + (phone?.connected(view.profileId) ?? 0)),
+            phones: platform?.external?.phones ?? (() => phone?.notifies(view.profileId) ?? false) },
           cache: { ...platform?.cache, cacheDirectory: platform?.cache?.cacheDirectory ?? join(resourceBase, "dependency-cache") },
           speech: { ...platform?.speech, modelDirectory: platform?.speech?.modelDirectory ?? (officialSpeech ? join(resourceBase, "speech-models") : undefined),
             managedModelDirectory: platform?.speech?.modelDirectory === undefined ? true : platform.speech.managedModelDirectory },

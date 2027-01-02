@@ -5,9 +5,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  defaultProjectSettings, EXTERNAL_CHAT_LIMITS, EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, EXTERNAL_LIMITS, MOGURI_HARNESS_HEADER, MoguriError, defaultClaudeAgentSettings, externalActionContext, externalApprovalWaitSeconds, externalHookPort, externalSessionActions,
-  externalProjectMatch, externalSessionsEnabled, insideHostPath, isRecord, listedSessionState, parseClaudeAgents,
-  type CommandResult, type EventInput, type ExternalAction, type ExternalActivity, type ExternalApprovalExpiry, type ExternalActivityKind, type ExternalChat, type ExternalHookEvent, type ExternalObservation, type ExternalSession, type ExternalSessionEvent,
+  defaultProjectSettings, EXTERNAL_CHAT_LIMITS, EXTERNAL_HOOK_EVENTS, EXTERNAL_HOOK_PATH, EXTERNAL_LIMITS, MOGURI_HARNESS_HEADER, MoguriError, defaultClaudeAgentSettings, externalActionContext, externalAnswerProblem, externalApprovalWaitSeconds, externalFollowed, externalHookPort, externalSessionActions,
+  externalProjectMatch, externalSessionsEnabled, insideHostPath, isRecord, listedSessionState, parseClaudeAgents, readExternalQuestions,
+  type CommandResult, type EventInput, type ExternalAction, type ExternalActivity, type ExternalApproval, type ExternalApprovalExpiry, type ExternalActivityKind, type ExternalChat, type ExternalHookEvent, type ExternalObservation, type ExternalSession, type ExternalSessionEvent,
   type ExternalSessionCommand, type ExternalSessionQuery, type ExternalSessionResponse, type ExternalSessionState, type ExternalStatus, type ExternalTranscriptEntry,
   type ExternalWatchReport, type ListedClaudeSession, type Snapshot, type StoredEvent,
 } from "../../../packages/protocol/src/index.ts";
@@ -40,6 +40,8 @@ export interface ExternalSessionsOptions {
   listTimeoutMs?: number;
   /** Connected clients of this profile; absent counts as one. */
   clients?: () => number;
+  /** Whether a paired phone of this profile gets notifications; absent means no. */
+  phones?: () => boolean;
   now?: () => number;
   /** How long a permission request waits for an answer, in place of the setting. Tests use it to wait less than the setting allows. */
   approvalWaitMs?: number;
@@ -50,18 +52,21 @@ export interface ExternalSessionsOptions {
 }
 /** One idle session's waiting hook call: 200 with a text wakes the session, 202 asks it to call again, 204 ends it. */
 interface WaitingHook { answer(status: 200 | 202 | 204, text?: string): Promise<void> }
-interface PendingApproval { settle(reply: HookReply): void; open(): boolean }
+interface PendingApproval { input: unknown; settle(reply: HookReply): void; open(): boolean }
+/** Claude Code's tool that asks the user. Its permission request is the question itself. */
+const QUESTION_TOOL = "AskUserQuestion";
 const ACTION_TIMEOUT_MS = 60_000, CONTEXT_CHARS = 9_000, WAKE_HOLD_MS = 240_000;
 /** How long after a `202` the hook may take to call again before the session no longer counts as one that wakes. */
 const WAKE_RETURN_MS = 30_000;
 const EXPIRY_REASONS: Record<ExternalApprovalExpiry, string> = { timeout: "nobody answered in time", closed: "Claude Code stopped waiting for it", restart: "Moguri restarted", disabled: "external sessions were turned off" };
 const POLL_FAST_MS = 5_000, POLL_SLOW_MS = 60_000, LIST_TIMEOUT_MS = 3_000, FAILURES_BEFORE_SLOW = 3, HOOKED_ONLY_TTL_MS = 24 * 60 * 60_000;
 const SECRET = /\b(?:sk|pk|rk|ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|AIza)[A-Za-z0-9_-]{12,}|\b[A-Za-z0-9+_-]{40,}={0,2}|((?:token|secret|password|passwd|api[_-]?key|authorization)["'\s:=]{1,4}(?:(?:bearer|basic)\s+)?|\b(?:bearer|basic)\s+)[^\s"']{6,}/gi;
+const masked = (value: string): string => value.replace(SECRET, (_match, label?: string) => `${label ?? ""}[redacted]`);
 /** One short line of untrusted text: control characters out, likely secrets masked, at most 240 characters. */
 export function externalPreview(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const line = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(SECRET, (_match, label?: string) => `${label ?? ""}[redacted]`);
-  return line ? Array.from(line).slice(0, EXTERNAL_LIMITS.preview).join("") : null;
+  const line = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return line ? Array.from(masked(line)).slice(0, EXTERNAL_LIMITS.preview).join("") : null;
 }
 const PREVIEW_KEYS = ["command", "file_path", "path", "url", "pattern", "query", "prompt", "description"];
 /** The one argument that says what a tool call does. The full input is never stored. */
@@ -78,7 +83,7 @@ function tokenMatches(value: string | undefined, expected: string): boolean {
 }
 const text = (value: unknown, limit: number): string | null => typeof value === "string" && value.length > 0 && value.length <= limit ? value : null;
 const observed = (session: ExternalSession): ExternalObservation => {
-  const { notes: _notes, adoptedSessionId: _adopted, revision: _revision, summary: _summary, lastActivityAt: _activity, firstSeenAt: _first, ...rest } = session;
+  const { notes: _notes, adoptedSessionId: _adopted, follow: _follow, revision: _revision, summary: _summary, lastActivityAt: _activity, firstSeenAt: _first, ...rest } = session;
   return rest;
 };
 const sameObservation = (a: ExternalObservation, b: ExternalObservation): boolean => isDeepStrictEqual({ ...a, lastSeenAt: "" }, { ...b, lastSeenAt: "" });
@@ -246,7 +251,8 @@ export class ExternalSessions {
     }
   }
   private observation(next: ExternalObservation, previous: ExternalSession | undefined): ExternalSessionEvent[] {
-    return previous && sameObservation(observed(previous), next) ? [] : [{ event_type: "external.session_observed", payload: { session: next } }];
+    return previous && sameObservation(observed(previous), next) ? [] :
+      [{ event_type: "external.session_observed", payload: { session: next, ...(previous && previous.state !== next.state ? { from: previous.state } : {}) } }];
   }
   /** Turns one listing into events: new and changed sessions, and listed sessions that are no longer there. Moguri's own are left out. */
   private reconcile(listed: readonly ListedClaudeSession[]): ExternalSessionEvent[] {
@@ -270,7 +276,7 @@ export class ExternalSessions {
       if (seen.has(session.id) || session.state === "gone") continue;
       const stale = !session.source.listed && this.now() - Date.parse(session.lastActivityAt ?? session.lastSeenAt) > HOOKED_ONLY_TTL_MS;
       if (session.source.listed || stale) events.push({ event_type: "external.session_observed", payload: { session: { ...observed(session), state: "gone", waitingFor: null,
-        source: { listed: false, hooked: session.source.hooked }, lastSeenAt: at } } });
+        source: { listed: false, hooked: session.source.hooked }, lastSeenAt: at }, from: session.state } });
     }
     return events;
   }
@@ -434,9 +440,12 @@ export class ExternalSessions {
         return notes ? { hookSpecificOutput: { hookEventName: event, additionalContext: notes } } : null;
       }
       case "PermissionRequest": {
-        const session = this.hooked(nativeId, payload, "waiting", "permission prompt"), preview = toolPreview(payload.tool_input);
+        const asks = payload.tool_name === QUESTION_TOOL, questions = asks ? readExternalQuestions(payload.tool_input, (value) => masked(value.replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, " "))) : null;
+        const session = this.hooked(nativeId, payload, "waiting", asks ? "your answer" : "permission prompt"), preview = questions ? externalPreview(questions[0]!.question) : toolPreview(payload.tool_input);
         this.activity(session, "permission", { tool, preview });
-        return this.requestApproval(session.id, tool ?? "A tool", preview, response, send);
+        // Questions Moguri can't show whole are answered in the terminal: allowing the call would answer nothing.
+        if (asks && !questions) return null;
+        return this.requestApproval(session.id, { tool: tool ?? "A tool", preview, ...(questions ? { questions } : {}) }, payload.tool_input, response, send);
       }
       case "Notification": {
         const kind = payload.notification_type, state = kind === "permission_prompt" ? "waiting" : kind === "idle_prompt" ? "idle" : null;
@@ -444,8 +453,11 @@ export class ExternalSessions {
         return null;
       }
       case "Stop": {
-        const known = this.state().sessions.find((session) => session.nativeId === nativeId), notes = known ? this.deliver(known.id, "stop") : null;
-        this.activity(this.hooked(nativeId, payload, notes ? "working" : "idle"), "stop", { preview: externalPreview(payload.last_assistant_message) });
+        const known = this.state().sessions.find((session) => session.nativeId === nativeId), notes = known ? this.deliver(known.id, "stop") : null, preview = externalPreview(payload.last_assistant_message);
+        // The reply comes first, so a notification about the end of the turn can show it.
+        if (known) this.activity(known, "stop", { preview });
+        const session = this.hooked(nativeId, payload, notes ? "working" : "idle");
+        if (!known) this.activity(session, "stop", { preview });
         return notes ? { decision: "block", reason: notes } : null;
       }
       case "SessionEnd": {
@@ -461,14 +473,17 @@ export class ExternalSessions {
    * ties it to this connection: the answer can go nowhere else. With nobody connected, or too many requests open, Claude Code gets no
    * decision at once and asks in its own terminal.
    */
-  private requestApproval(externalSessionId: string, tool: string, preview: string | null, response: ServerResponse, send: (reply: HookReply) => void): Promise<HookReply> {
-    if ((this.options.clients?.() ?? 1) === 0 || this.pending.size >= EXTERNAL_LIMITS.openApprovals) return Promise.resolve(null);
-    const id = randomUUID(), waitMs = this.options.approvalWaitMs ?? externalApprovalWaitSeconds(this.settings()) * 1000;
-    this.commit([{ event_type: "external.approval_requested", payload: { approval: { id, externalSessionId, tool, preview, requestedAt: this.iso(), expiresAt: new Date(this.now() + waitMs).toISOString() } } }]);
+  private requestApproval(externalSessionId: string, request: Pick<ExternalApproval, "tool" | "preview" | "questions">, input: unknown, response: ServerResponse, send: (reply: HookReply) => void): Promise<HookReply> {
+    // A followed session reaches the user's phone by notification, so nobody has to be connected, and the phone gets the longest wait.
+    const settings = this.settings(), notified = externalFollowed(this.find(externalSessionId), settings) && this.options.phones?.() === true;
+    if (!notified && (this.options.clients?.() ?? 1) === 0 || this.pending.size >= EXTERNAL_LIMITS.openApprovals) return Promise.resolve(null);
+    const seconds = notified && settings.externalSessions?.approvalWaitSeconds === undefined ? EXTERNAL_LIMITS.waitMaxSeconds : externalApprovalWaitSeconds(settings);
+    const id = randomUUID(), waitMs = this.options.approvalWaitMs ?? seconds * 1000;
+    this.commit([{ event_type: "external.approval_requested", payload: { approval: { id, externalSessionId, ...request, requestedAt: this.iso(), expiresAt: new Date(this.now() + waitMs).toISOString() } } }]);
     return new Promise((resolve) => {
       const closed = () => this.expire(id, "closed"), timer = setTimeout(() => this.expire(id, "timeout"), waitMs);
       response.once("close", closed);
-      this.pending.set(id, { open: () => !response.destroyed && !response.writableEnded, settle: (reply) => {
+      this.pending.set(id, { input, open: () => !response.destroyed && !response.writableEnded, settle: (reply) => {
         clearTimeout(timer); response.off("close", closed); this.pending.delete(id);
         if (reply) send(reply);
         resolve(null);
@@ -482,18 +497,44 @@ export class ExternalSessions {
     entry.settle(null);
     this.commit([{ event_type: "external.approval_expired", payload: { requestId: id, reason, at: this.iso() } }]);
   }
-  private respond(command: Extract<ExternalSessionCommand, { type: "external.approval.respond" }>, finish: WorkspaceFinish): CommandResult {
-    const approval = this.state().approvals.find((entry) => entry.id === command.requestId), entry = this.pending.get(command.requestId);
+  /** The request and its open hook call, or a refusal that says why nothing can be answered any more. */
+  private openApproval(requestId: string): { approval: ExternalApproval; entry: PendingApproval } {
+    const approval = this.state().approvals.find((entry) => entry.id === requestId), entry = this.pending.get(requestId);
     if (!approval) throw new MoguriError("external_approval_missing", "That permission request is not known. Nothing was answered.", 404);
     if (approval.status === "allowed" || approval.status === "denied") throw new MoguriError("external_approval_answered", "That permission request was already answered. Nothing was sent again.", 409);
     if (approval.status === "expired" || !entry || !entry.open()) {
       const reason = approval.expiry ? EXPIRY_REASONS[approval.expiry] : EXPIRY_REASONS.closed;
-      if (entry) this.expire(command.requestId, "closed");
+      if (entry) this.expire(requestId, "closed");
       else if (approval.status === "waiting") this.commit([{ event_type: "external.approval_expired", payload: { requestId: approval.id, reason: "closed", at: this.iso() } }]);
       throw new MoguriError("external_approval_expired", `That permission request is no longer waiting in Moguri: ${reason}. Answer it in the Claude Code terminal.`, 409);
     }
-    entry.settle({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: command.allow ? { behavior: "allow" } : { behavior: "deny", message: "Denied by the user from Moguri." } } });
+    return { approval, entry };
+  }
+  private respond(command: Extract<ExternalSessionCommand, { type: "external.approval.respond" }>, finish: WorkspaceFinish): CommandResult {
+    const { approval, entry } = this.openApproval(command.requestId);
+    if (approval.questions && command.allow) throw new MoguriError("external_question", "Claude Code asks you a question here. Choose an answer; nothing was sent.", 409);
+    entry.settle({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: command.allow ? { behavior: "allow" } :
+      { behavior: "deny", message: approval.questions ? "The user declined to answer from Moguri." : "Denied by the user from Moguri." } } });
     return finish([{ event_type: "external.approval_answered", profile_id: this.host.snapshot().profileId, payload: { requestId: command.requestId, allow: command.allow, actor: "user", at: this.iso() } }]);
+  }
+
+  /** Hands the user's answers back as Claude Code documents them: its own input again, with the chosen labels by question text. */
+  private answer(command: Extract<ExternalSessionCommand, { type: "external.question.answer" }>, finish: WorkspaceFinish): CommandResult {
+    const { approval, entry } = this.openApproval(command.requestId);
+    if (!approval.questions) throw new MoguriError("external_question", "This request asks for permission, not for an answer. Allow or deny it; nothing was sent.", 409);
+    const problem = externalAnswerProblem(approval.questions, command.answers);
+    if (problem) throw new MoguriError("external_question_answer", `${problem} Nothing was sent.`, 400);
+    const input = entry.input as { questions: { question: string; options?: { label: string }[] }[] };
+    const answers = Object.fromEntries(command.answers.flatMap((answer, index) => {
+      const asked = input.questions[index]!, chosen = [...[...answer.choices].sort((a, b) => a - b).map((choice) => asked.options![choice]!.label), ...(answer.text === undefined ? [] : [answer.text.trim()])];
+      return chosen.length ? [[asked.question, chosen.join(", ")]] : [];
+    }));
+    entry.settle({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow", updatedInput: { ...input, answers } } } });
+    return finish([{ event_type: "external.approval_answered", profile_id: this.host.snapshot().profileId, payload: { requestId: command.requestId, allow: true, actor: "user", at: this.iso() } }]);
+  }
+  private follow(command: Extract<ExternalSessionCommand, { type: "external.follow" }>, finish: WorkspaceFinish): CommandResult {
+    const session = this.find(command.id);
+    return finish(session.follow === command.follow ? [] : [{ event_type: "external.session_followed", profile_id: this.host.snapshot().profileId, payload: { externalSessionId: session.id, follow: command.follow, at: this.iso() } }]);
   }
 
   /**
@@ -631,6 +672,8 @@ export class ExternalSessions {
     switch (command.type) {
       case "external.hooks.install": case "external.hooks.remove": return this.changeHooks(command, finish);
       case "external.approval.respond": return this.respond(command, finish);
+      case "external.question.answer": return this.answer(command, finish);
+      case "external.follow": return this.follow(command, finish);
       case "external.note.queue": return this.queueNote(command, finish);
       case "external.note.withdraw": return this.withdrawNote(command, finish);
       case "external.prompt.send": return this.sendPrompt(command, finish);

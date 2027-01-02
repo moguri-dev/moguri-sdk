@@ -45,6 +45,13 @@ export const EXTERNAL_LIMITS = {
   transcriptEntries: 200, transcriptBytes: 2 * 1024 * 1024, transcriptText: 4000,
 } as const;
 
+/** The agents whose sessions Moguri can watch today. */
+export const EXTERNAL_AGENTS = ["claude-code"] as const;
+export type ExternalAgent = (typeof EXTERNAL_AGENTS)[number];
+export const EXTERNAL_AGENT_LABELS: Record<ExternalAgent, string> = { "claude-code": "Claude Code" };
+/** Bounds of one answered question (protocol 152, D156). A call beyond them is left to the terminal. */
+const QUESTION_LIMITS = { questions: 16, options: 16, text: 4000, label: 400, description: 1000, answer: 8 * 1024 } as const;
+
 export const ExternalSessionsSettingsSchema = object({
   /** Off by default. On starts the watcher; the hook is a separate, reviewed step. */
   enabled: Type.Boolean(),
@@ -52,6 +59,8 @@ export const ExternalSessionsSettingsSchema = object({
   approvalWaitSeconds: Type.Optional(Type.Integer({ minimum: EXTERNAL_LIMITS.waitMinSeconds, maximum: EXTERNAL_LIMITS.waitMaxSeconds })),
   /** The fixed loopback port of the hook listener. Absent means 47843. Changing it needs the hook installed again. */
   hookPort: Type.Optional(Type.Integer({ minimum: 1024, maximum: 65_535 })),
+  /** Protocol 152 (D156): agents whose sessions are all followed, so phones are notified about them. Absent means none. */
+  followAgents: Type.Optional(Type.Array(Type.Literal("claude-code"), { uniqueItems: true, maxItems: EXTERNAL_AGENTS.length })),
 });
 export type ExternalSessionsSettings = Static<typeof ExternalSessionsSettingsSchema>;
 type WithExternalSettings = { externalSessions?: ExternalSessionsSettings };
@@ -59,12 +68,16 @@ export const externalSessionsEnabled = (settings: WithExternalSettings): boolean
 export const externalApprovalWaitSeconds = (settings: WithExternalSettings): number => settings.externalSessions?.approvalWaitSeconds ?? EXTERNAL_LIMITS.waitDefaultSeconds;
 export const externalHookPort = (settings: WithExternalSettings): number => settings.externalSessions?.hookPort ?? EXTERNAL_HOOK_DEFAULT_PORT;
 
+/** Whether phones are told about this session: the user's choice for it, else the setting for its agent. Off by default. */
+export const externalFollowed = (session: Pick<ExternalSession, "agent" | "follow">, settings: WithExternalSettings): boolean =>
+  session.follow ?? settings.externalSessions?.followAgents?.includes(session.agent) ?? false;
+
 export type ExternalSessionState = "working" | "waiting" | "idle" | "done" | "failed" | "stopped" | "gone";
 export interface ExternalNote { id: string; externalSessionId: string; text: string; queuedAt: string }
 export interface ExternalSession {
   /** Moguri's id, stable across restarts. */
   id: string;
-  agent: "claude-code";
+  agent: ExternalAgent;
   /** Claude Code's full session id; null until Claude Code reports one. */
   nativeId: string | null;
   /** A background session's short id, the one `claude stop` takes. */
@@ -90,10 +103,12 @@ export interface ExternalSession {
   notes: ExternalNote[];
   /** Set after a take-over. */
   adoptedSessionId: string | null;
+  /** The user's own choice to follow this session or not (D156). Absent: the setting for its agent decides. */
+  follow?: boolean;
   revision: number;
 }
-/** What the watcher or the hook listener saw of one session. The projection keeps notes, summary and adoption. */
-export type ExternalObservation = Omit<ExternalSession, "notes" | "adoptedSessionId" | "revision" | "summary" | "lastActivityAt" | "firstSeenAt">;
+/** What the watcher or the hook listener saw of one session. The projection keeps notes, summary, adoption and following. */
+export type ExternalObservation = Omit<ExternalSession, "notes" | "adoptedSessionId" | "follow" | "revision" | "summary" | "lastActivityAt" | "firstSeenAt">;
 
 export type ExternalActivityKind = "session_start" | "prompt" | "tool" | "permission" | "notification" | "stop" | "session_end";
 export interface ExternalActivity {
@@ -103,11 +118,17 @@ export interface ExternalActivity {
   preview: string | null;
   outcome: "ok" | "failed" | null;
 }
+/** One question Claude Code asks with its question tool (D156), bounded and with likely secrets masked. */
+export interface ExternalQuestion { question: string; header: string | null; multiSelect: boolean; options: { label: string; description: string | null }[] }
+/** The user's answer to one question: option indexes, own words, or both. Neither means skipped. */
+export interface ExternalQuestionAnswer { choices: number[]; text?: string }
 export type ExternalApprovalExpiry = "timeout" | "closed" | "restart" | "disabled";
 export interface ExternalApproval {
   /** Moguri's request id, one per hook call. Claude Code's payload has none. */
   id: string; externalSessionId: string;
   tool: string; preview: string | null;
+  /** Present when Claude Code asks the user questions: they are answered, not allowed. */
+  questions?: ExternalQuestion[];
   requestedAt: string; expiresAt: string;
   status: "waiting" | "allowed" | "denied" | "expired";
   expiry: ExternalApprovalExpiry | null;
@@ -147,13 +168,17 @@ export const emptyExternalSnapshot = (): ExternalSnapshot => ({ sessions: [], ap
 
 export interface ExternalSessionEventPayloads {
   /** First sight, or a change of state, name or folder. */
-  "external.session_observed": { session: ExternalObservation };
+  "external.session_observed": { session: ExternalObservation;
+    /** Protocol 152: the state before, when this changed it. */
+    from?: ExternalSessionState };
   /** One hook payload as a bounded, redacted summary. */
   "external.activity_observed": { externalSessionId: string; activity: ExternalActivity };
-  "external.approval_requested": { approval: Pick<ExternalApproval, "id" | "externalSessionId" | "tool" | "preview" | "requestedAt" | "expiresAt"> };
+  "external.approval_requested": { approval: Pick<ExternalApproval, "id" | "externalSessionId" | "tool" | "preview" | "questions" | "requestedAt" | "expiresAt"> };
   /** The user's answer was written to that hook call's open connection. */
   "external.approval_answered": { requestId: string; allow: boolean; actor: "user"; at: string };
   "external.approval_expired": { requestId: string; reason: ExternalApprovalExpiry; at: string };
+  /** Protocol 152 (D156): the user follows one session, or not. */
+  "external.session_followed": { externalSessionId: string; follow: boolean; at: string };
   "external.note_queued": { note: ExternalNote };
   "external.note_withdrawn": { noteId: string; at: string };
   /** `stop`: at a stop, or by waking the idle session after one. `prompt`: as added context of a running turn, with a prompt or a tool result. */
@@ -166,14 +191,16 @@ export interface ExternalSessionEventPayloads {
 }
 export const externalSessionEventTypes = ["external.session_observed", "external.activity_observed", "external.approval_requested", "external.approval_answered",
   "external.approval_expired", "external.note_queued", "external.note_withdrawn", "external.note_delivered", "external.prompt_sent", "external.stop_sent",
-  "external.session_adopted", "external.hooks_recorded", "external.watch_reported"] as const;
+  "external.session_adopted", "external.hooks_recorded", "external.watch_reported", "external.session_followed"] as const;
 export type ExternalSessionEventType = (typeof externalSessionEventTypes)[number];
 /**
- * What a paired phone may do with an external session: answer one permission request, queue or withdraw a note, send a prompt to a
+ * What a paired phone may do with an external session: answer one permission request or question, follow it, queue or withdraw a note, send a prompt to a
  * background session and stop one. Installing the hook, listing on demand and taking a session over stay on the computer.
  */
 const PHONE_EXTERNAL_FIELDS = {
   "external.approval.respond": ["requestId", "allow"],
+  "external.question.answer": ["requestId", "answers"],
+  "external.follow": ["id", "follow"],
   "external.note.queue": ["id", "text"],
   "external.note.withdraw": ["noteId"],
   "external.prompt.send": ["id", "text"],
@@ -187,7 +214,7 @@ export function phoneExternalViolation(command: { type: string } & Record<string
   if (!command.type.startsWith("external.")) return null;
   const fields = (PHONE_EXTERNAL_FIELDS as Record<string, readonly string[] | undefined>)[command.type];
   if (!fields) return "A paired phone can watch and steer an external session, but installing the hook and taking a session over are done on your computer.";
-  return Object.keys(command).some((key) => key !== "type" && !fields.includes(key)) ? "A paired phone can answer, note, prompt or stop an external session, but cannot add other fields." : null;
+  return Object.keys(command).some((key) => key !== "type" && !fields.includes(key)) ? "A paired phone can answer, follow, note, prompt or stop an external session, but cannot add other fields." : null;
 }
 /** One event of the family without its profile; the service adds that when it commits. */
 export type ExternalSessionEvent = { [K in ExternalSessionEventType]: { event_type: K; payload: ExternalSessionEventPayloads[K] } }[ExternalSessionEventType];
@@ -200,6 +227,19 @@ export const hasExternalSessionHistory = (event: { event_type: string; payload?:
     (PHONE_EXTERNAL_COMMAND_TYPES as readonly unknown[]).includes((event.payload as { commandType?: unknown }).commandType) ||
   event.event_type === "settings.updated" && typeof event.payload === "object" && event.payload !== null &&
     (event.payload as { settings?: WithExternalSettings }).settings?.externalSessions !== undefined;
+
+/** What only protocol 152 understands: followed sessions, questions and the states before a change. */
+export const hasExternalFollowHistory = (event: { event_type: string; payload?: unknown }): boolean => {
+  const payload = record(event.payload);
+  switch (event.event_type) {
+    case "external.session_followed": return true;
+    case "external.session_observed": return payload?.from !== undefined;
+    case "external.approval_requested": return record(payload?.approval)?.questions !== undefined;
+    case "application.phone_command_admitted": return payload?.commandType === "external.question.answer" || payload?.commandType === "external.follow";
+    case "settings.updated": return record(record(payload?.settings)?.externalSessions)?.followAgents !== undefined;
+    default: return false;
+  }
+};
 
 /** The projection's working state. `applyExternalEvent` is the only writer. */
 export interface ExternalProjection {
@@ -227,11 +267,16 @@ export function applyExternalEvent(state: ExternalProjection, event: ExternalEve
     case "external.session_observed": {
       const seen = event.payload.session, previous = session(seen.id);
       state.sessions.set(seen.id, { ...seen, firstSeenAt: previous?.firstSeenAt ?? seen.lastSeenAt, summary: previous?.summary ?? null, lastActivityAt: previous?.lastActivityAt ?? null,
-        notes: previous?.notes ?? [], adoptedSessionId: previous?.adoptedSessionId ?? null, revision: (previous?.revision ?? -1) + 1 });
+        notes: previous?.notes ?? [], adoptedSessionId: previous?.adoptedSessionId ?? null, ...(previous?.follow === undefined ? {} : { follow: previous.follow }), revision: (previous?.revision ?? -1) + 1 });
       if (state.sessions.size > EXTERNAL_LIMITS.sessions) {
         const gone = [...state.sessions.values()].filter((entry) => entry.state === "gone" && !entry.adoptedSessionId).sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt));
         for (const entry of gone.slice(0, state.sessions.size - EXTERNAL_LIMITS.sessions)) state.sessions.delete(entry.id);
       }
+      break;
+    }
+    case "external.session_followed": {
+      const owner = session(event.payload.externalSessionId);
+      if (owner) Object.assign(owner, { follow: event.payload.follow, revision: owner.revision + 1 });
       break;
     }
     case "external.activity_observed": {
@@ -305,6 +350,12 @@ export const ExternalSessionCommandSchema = Type.Union([
   object({ type: Type.Literal("external.refresh") }),
   /** Answers one waiting permission request of an external session. The answer goes to that hook call and nowhere else. */
   object({ type: Type.Literal("external.approval.respond"), requestId: Type.String({ minLength: 1, maxLength: 64 }), allow: Type.Boolean() }),
+  /** Protocol 152 (D156). Answers the questions of one waiting request, one answer per question in their order. At least one is not skipped. */
+  object({ type: Type.Literal("external.question.answer"), requestId: Type.String({ minLength: 1, maxLength: 64 }), answers: Type.Array(object({
+    choices: Type.Array(Type.Integer({ minimum: 0, maximum: QUESTION_LIMITS.options - 1 }), { uniqueItems: true, maxItems: QUESTION_LIMITS.options }),
+    text: Type.Optional(Type.String({ minLength: 1, maxLength: QUESTION_LIMITS.answer })) }), { minItems: 1, maxItems: QUESTION_LIMITS.questions }) }),
+  /** Protocol 152 (D156). Follows one session or not, whatever the setting for its agent says. */
+  object({ type: Type.Literal("external.follow"), id, follow: Type.Boolean() }),
   /** Sends a message to a session in a terminal: it wakes an idle one, and a working one reads it after its current step. The result's `id` is the note's. */
   object({ type: Type.Literal("external.note.queue"), id, text: Type.String({ minLength: 1, maxLength: EXTERNAL_LIMITS.noteBytes }) }),
   object({ type: Type.Literal("external.note.withdraw"), noteId: id }),
@@ -421,8 +472,8 @@ export const externalStatusLine = (session: Pick<ExternalSession, "state" | "wai
   session.state === "waiting" && session.waitingFor ? `${STATE_LABELS.waiting}: ${session.waitingFor}` : STATE_LABELS[session.state];
 /** Shown in every external session view: D36 budgets do not apply here. */
 export const EXTERNAL_UNMETERED_NOTICE = "Moguri watches this session but does not own it: no budget, cap or Moguri approval rule applies to it.";
-export const externalApprovalStatusLabel = (approval: Pick<ExternalApproval, "status" | "expiry">): string => {
-  if (approval.status !== "expired") return approval.status === "waiting" ? "Waiting for your answer" : approval.status === "allowed" ? "Allowed" : "Denied";
+export const externalApprovalStatusLabel = (approval: Pick<ExternalApproval, "status" | "expiry" | "questions">): string => {
+  if (approval.status !== "expired") return approval.status === "waiting" ? "Waiting for your answer" : approval.questions ? approval.status === "allowed" ? "Answered" : "Not answered: you declined" : approval.status === "allowed" ? "Allowed" : "Denied";
   switch (approval.expiry) {
     case "timeout": return "Not answered in time; the terminal prompt took over";
     case "closed": return "Answered in the terminal or cancelled";
@@ -430,6 +481,36 @@ export const externalApprovalStatusLabel = (approval: Pick<ExternalApproval, "st
     default: return "External sessions were turned off";
   }
 };
+/**
+ * The questions of one question tool call, or null when they are not in the shape Claude Code documents or too large to show whole.
+ * `clean` masks what must not be stored; the option order is kept, so an answer names options by index.
+ */
+export function readExternalQuestions(input: unknown, clean: (text: string) => string = (text) => text): ExternalQuestion[] | null {
+  const questions = record(input)?.questions, text = (value: unknown, limit: number): string | null => typeof value === "string" && value.trim() && value.length <= limit ? clean(value.trim()) : null;
+  if (!Array.isArray(questions) || !questions.length || questions.length > QUESTION_LIMITS.questions) return null;
+  const found: ExternalQuestion[] = [], asked = new Set<unknown>();
+  for (const value of questions) {
+    const entry = record(value), question = text(entry?.question, QUESTION_LIMITS.text), options = entry?.options ?? [];
+    // Claude Code keys answers by the question's text, so two equal questions can't be told apart.
+    if (!entry || !question || asked.has(entry.question) || !Array.isArray(options) || options.length > QUESTION_LIMITS.options) return null;
+    asked.add(entry.question);
+    const offered = options.map((option) => ({ label: text(record(option)?.label, QUESTION_LIMITS.label), description: text(record(option)?.description, QUESTION_LIMITS.description) }));
+    if (!offered.every((option): option is ExternalQuestion["options"][number] => option.label !== null)) return null;
+    found.push({ question, header: text(entry.header, 120), multiSelect: entry.multiSelect === true, options: offered });
+  }
+  return found;
+}
+/** Why these answers don't fit the questions, or null. Every client checks this before it sends; the service checks it again. */
+export function externalAnswerProblem(questions: readonly ExternalQuestion[], answers: readonly ExternalQuestionAnswer[]): string | null {
+  if (answers.length !== questions.length) return "Give one answer for each question.";
+  for (const [index, answer] of answers.entries()) {
+    const question = questions[index]!;
+    if (answer.choices.some((choice) => !question.options[choice])) return "Choose one of the offered options.";
+    if (answer.text !== undefined && !answer.text.trim()) return "Write your own answer, or choose an option.";
+    if (!question.multiSelect && answer.choices.length + Number(answer.text !== undefined) > 1) return "This question takes one answer.";
+  }
+  return answers.some((answer) => answer.choices.length || answer.text !== undefined) ? null : "Answer at least one question, or decline to answer.";
+}
 export const waitingExternalApprovals = (snapshot: { external?: ExternalSnapshot }, externalSessionId?: string): ExternalApproval[] =>
   (snapshot.external?.approvals ?? []).filter((approval) => approval.status === "waiting" && (!externalSessionId || approval.externalSessionId === externalSessionId));
 

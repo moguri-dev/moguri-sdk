@@ -200,7 +200,8 @@ import type { DecisionSource } from "../../../packages/protocol/src/decisions.ts
 import type { HookBinding } from "../../../packages/protocol/src/extensions.ts";
 import { githubRootQuarantined } from "../../../packages/protocol/src/github-workflows.ts";
 import type { CandidateBinding, CandidateLaunch, CandidateTransportHost } from "./candidate-transports.ts";
-import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { canonicalPathSync, escapesRoot, pathInRoot } from "../../../packages/client/src/private-files.ts";
+import { moguriReadCommand } from "./moguri-read-command.ts";
 import { assertDiskPath, relative } from "../../../packages/client/src/host-paths.ts";
 import { isHostPath } from "../../../packages/protocol/src/core.ts";
 
@@ -7648,8 +7649,9 @@ export class ControlPlane extends EventEmitter {
     const automatic = automaticApprovalsEnabled(session.controls) && this.projection.settings.values.permissions.defaultDecision !== "deny";
     const autonomy: Authorization = { decision: "allow", ruleId: `autonomy:${session.id}`, reason: "Automatic approvals explicitly enabled by the user for this session." };
     const hostTool = harnessSessionTool(call.name);
-    if (hostTool && isAskMoguriTool(hostTool)) return isAskMoguriSession(session) ? { decision: "allow", actor: "policy", reason: "Reads redacted facts about Moguri itself." } :
+    if (hostTool && isAskMoguriTool(hostTool)) return isAskMoguriSession(session) ? { decision: "allow", actor: "policy", reason: "Reads facts about Moguri itself." } :
       { decision: "deny", actor: "policy", reason: "Only an Ask Moguri chat can use this tool." };
+    if (readOnly && isAskMoguriSession(session) && policy.command(call) !== null) return this.askMoguriCommand(session, call, policy.command(call)!, root);
     if (readOnly && !policy.readOnly(call.name)) return { decision: "deny", actor: "policy", reason: `This Moguri session is read-only. ${name} may only read, search and plan.` };
     if (harness === "claude-agent" && nativeSessionId && claudeOwnOutputRead(call, this.claudeAgent.ownOutputDirectories(nativeSessionId, root, this.runAccountEnvironment(session.id)))) {
       return { decision: "allow", actor: "policy", ruleId: `harness-output:${nativeSessionId}`, reason: `${name} may read its own task output and tool results for this session.` };
@@ -7674,6 +7676,14 @@ export class ControlPlane extends EventEmitter {
     });
     return decisions.find((entry) => entry.decision === "deny") ?? decisions.find((entry) => entry.decision === "ask" && entry.humanOnly) ??
       decisions.find((entry) => entry.decision === "ask") ?? decisions[0]!;
+  }
+  /** D155. Commands that only read and search Moguri's bundled docs and code are checked like a search of that folder; every other command is refused. */
+  private askMoguriCommand(session: Session, call: ToolCall, command: string, root: string): Authorization {
+    const cwd = typeof call.arguments.cwd === "string" ? call.arguments.cwd : ".", folder = pathInRoot(root, cwd);
+    if (escapesRoot(folder) || !moguriReadCommand(command, root)) return { decision: "deny", actor: "policy",
+      reason: "Ask Moguri is read-only. Use plain grep, rg, find, ls, cat, head, tail, wc or sed -n commands (pipes are fine) on paths inside this folder, without variables, redirections or scripts. Use the moguri_github tool for GitHub." };
+    const rule = this.projection.settings.values.permissions.commands.find((entry) => entry.command === command && entry.decision === "deny");
+    return rule ? { decision: "deny", reason: "Denied by user command policy." } : this.authorization(session, { id: call.id, name: "find_files", arguments: { path: folder || "." } }, root);
   }
   /**
    * D97. In a group chat a harness works from the group folder; a path subject is authorized as the member repository it falls in, with that
@@ -7733,7 +7743,7 @@ export class ControlPlane extends EventEmitter {
       if (run.done || run.abort.signal.aborted) throw new MoguriError("tool_stopping", "The Moguri turn is stopping. Nothing was run.", 409);
       if (isAskMoguriTool(request.tool)) {
         if (!isAskMoguriSession(session)) throw new MoguriError("ask_moguri_scope", "Only an Ask Moguri chat can use this tool.", 403);
-        reply(await this.platform.askMoguri.run(request.tool, call.arguments), false); return;
+        reply(await this.platform.askMoguri.run(request.tool, call.arguments, run.abort.signal), false); return;
       }
       if (agent.readOnly || this.toolMode(session) === "read-only") throw new MoguriError("read_only", "This session is read-only. Nothing was run.", 403);
       const authorization = this.authorization(session, { id: call.id, name: request.tool, arguments: call.arguments }, agent.root);

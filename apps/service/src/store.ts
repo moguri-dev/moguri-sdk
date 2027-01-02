@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createSecretKey, randomBytes, randomUUID, type KeyObject } from "node:crypto";
 import { prWorkflowItem } from "../../../packages/protocol/src/pr-actions.ts";
 import { hasPrAutomationHistory } from "../../../packages/protocol/src/pr-automation.ts";
-import { hasExternalSessionHistory } from "../../../packages/protocol/src/external-sessions.ts";
+import { hasExternalFollowHistory, hasExternalSessionHistory } from "../../../packages/protocol/src/external-sessions.ts";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import * as vec from "sqlite-vec";
@@ -130,6 +130,8 @@ export const protocol149SchemaMarker = "protocol_149_schema";
 export const protocol150SchemaMarker = "protocol_150_schema";
 /** Protocol 151 marker (D153): the Claude Code sign-in command. */
 export const protocol151SchemaMarker = "protocol_151_schema";
+/** Protocol 152 marker (D156): followed external sessions and their questions. */
+export const protocol152SchemaMarker = "protocol_152_schema";
 // Older table rebuilds still write the old copy column; it always equalled data.payload, which exists with or without the column.
 const legacyPayload = "json_extract(data,'$.payload')";
 const protocol124Providers = ["gemini", "vertex", "bedrock", "azure", "xai", "mistral", "groq", "deepseek"];
@@ -1149,6 +1151,14 @@ export class EventStore {
           this.db.exec("PRAGMA user_version=151; COMMIT;");
         } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
       }
+      // Protocol 152 (D156) adds one event and optional fields; no stored row changes.
+      if (version < 152) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.prepare("INSERT INTO retention_metadata(id,value) VALUES (?, '1') ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(protocol152SchemaMarker);
+          this.db.exec("PRAGMA user_version=152; COMMIT;");
+        } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error; }
+      }
       let headersThrough = checkedThrough;
       for (const row of this.db.prepare(`SELECT seq,${startupHeader} AS header,json_type(data,'$.payload') AS payload_type
         FROM events INDEXED BY events_startup_headers WHERE seq>? ORDER BY seq`).iterate(checkedThrough)) {
@@ -1559,6 +1569,11 @@ export class EventStore {
       }
       if (version >= 4 && version < 133 && this.db.prepare("SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='session.repositories_changed' LIMIT 1").get()) {
         throw new Error("Actual group chat repository changes cannot become a pre-133 lineage. Original state was preserved.");
+      }
+      if (version >= 152) require(protocol152SchemaMarker, "Protocol 152");
+      if (version >= 4 && version < 152 && this.decodeEvents(this.db.prepare("SELECT seq,data FROM events WHERE json_extract(data,'$.event_type') IN ('external.session_followed','external.session_observed','external.approval_requested','settings.updated','application.phone_command_admitted') ORDER BY seq").iterate(), true, version < 10)
+        .some(hasExternalFollowHistory)) {
+        throw new Error("Followed external sessions and their questions cannot become a pre-152 lineage. Original state was preserved.");
       }
       if (version >= 151) require(protocol151SchemaMarker, "Protocol 151");
       if (version >= 150) require(protocol150SchemaMarker, "Protocol 150");

@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { claudeSignInRefused,
   CLAUDE_AGENT_PROVIDER_ID, claudeAgentModels, claudeAgentPinnedModel, claudeFixedVersion, claudeModelRefusal, defaultClaudeAgentSettings, parseClaudeModels, isRecord, MoguriError, MOGURI_HARNESS_VARIABLE, ULTRACODE_CLAUDE_CODE_VERSION,
   type AgentAuthMethod, type ClaudeAgentSettings, type ClaudeInstallation, type ClaudeReportedModel, type ClaudeSignIn, type ClaudeUpdateResult, type Controls, type ModelOffering, type ModelProvider, type ToolCall,
 } from "../../../packages/protocol/src/index.ts";
-import { canonicalPathSync } from "../../../packages/client/src/private-files.ts";
+import { canonicalPathSync, pathInRoot } from "../../../packages/client/src/private-files.ts";
 import { OWNED_SPAWN, ownChild, signalTree } from "./process-tree.ts";
 import { findWindowsProgram, hostProgram } from "./windows-programs.ts";
 import { environmentValue, hostSessionEnvironment, hostSessionVariables } from "../../../packages/client/src/host-environment.ts";
@@ -518,19 +518,20 @@ export class ClaudeAgentProvider {
   async close(): Promise<void> { this.closed = true; this.abort.abort(); this.cancelSignIn(); clearInterval(this.recheck); clearInterval(this.watch); this.stopWaiting(); this.release(); await this.task?.catch(() => {}); }
 }
 
-const readOnlyTools = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "TodoRead", "TaskOutput", "BashOutput", "ListMcpResourcesTool", "ReadMcpResourceTool"]);
+const readOnlyTools = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "TodoRead", "ToolSearch", "TaskOutput", "BashOutput", "ListMcpResourcesTool", "ReadMcpResourceTool"]);
 const editTools = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 export const claudeReadOnlyTool = (name: string) => readOnlyTools.has(name);
 const pathArgument = (input: Record<string, unknown>) => typeof input.file_path === "string" ? input.file_path :
   typeof input.notebook_path === "string" ? input.notebook_path : typeof input.path === "string" ? input.path : undefined;
 /** Maps a Claude Code tool to the closest Moguri policy subject so existing hard denials, path scope and explicit delegations apply. */
 export function claudePolicyCall(call: ToolCall, root: string): ToolCall {
-  const input = call.arguments, path = pathArgument(input), scoped = path === undefined ? undefined : relative(root, resolve(root, path)) || ".";
+  const input = call.arguments, path = pathArgument(input), scoped = path === undefined ? undefined : pathInRoot(root, path) || ".";
   if (call.name === "Bash" && typeof input.command === "string") return { id: call.id, name: "run_command", arguments: { command: input.command } };
   if (editTools.has(call.name) && scoped !== undefined) return { id: call.id, name: "write_file", arguments: { path: scoped } };
   if (["Read", "NotebookRead"].includes(call.name) && scoped !== undefined) return { id: call.id, name: "read_file", arguments: { path: scoped } };
   if (["Glob", "Grep", "LS"].includes(call.name)) return { id: call.id, name: "find_files", arguments: scoped === undefined ? {} : { path: scoped } };
-  if (["TodoWrite", "TodoRead"].includes(call.name)) return { id: call.id, name: "task_progress", arguments: {} };
+  // ToolSearch only loads the descriptions of tools Claude Code already has; each later call is still checked.
+  if (["TodoWrite", "TodoRead", "ToolSearch"].includes(call.name)) return { id: call.id, name: "task_progress", arguments: {} };
   if (call.name === "WebFetch" && typeof input.url === "string") return { id: call.id, name: "web_fetch", arguments: { url: input.url } };
   if (call.name === "WebSearch") return { id: call.id, name: "web_search", arguments: {} };
   return { id: call.id, name: `claude:${call.name}`, arguments: input };
@@ -539,9 +540,11 @@ export const claudeEditTool = (name: string) => editTools.has(name);
 
 const nativeSessionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const canonical = (path: string) => { try { return canonicalPathSync(path); } catch { return path; } };
+/** The spelling on disk, which a program started in this folder reports as its working directory. */
+const exactCase = (path: string) => { try { return realpathSync.native(path); } catch { return path; } };
 /** Claude Code names a project folder after its working directory with every non-alphanumeric character replaced. */
 const projectSlug = (root: string) => root.replace(/[^a-zA-Z0-9]/g, "-");
-export const claudeProjectSlugs = (root: string): string[] => [...new Set([root, canonical(root)].map(projectSlug))];
+export const claudeProjectSlugs = (root: string): string[] => [...new Set([root, canonical(root), exactCase(root)].map(projectSlug))];
 /** The exact folders where Claude Code writes this native session's own background task output and spilled tool results. */
 export function claudeOwnOutputDirectories(nativeSessionId: string, root: string, environment: NodeJS.ProcessEnv, uid = process.getuid?.()): string[] {
   if (!nativeSessionPattern.test(nativeSessionId)) return [];

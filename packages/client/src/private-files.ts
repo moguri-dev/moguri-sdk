@@ -1,8 +1,9 @@
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, type BigIntStats, type Stats } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statSync, type BigIntStats, type Stats } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, rename, rm, type FileHandle } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { relative, slashed } from "./host-paths.ts";
 import { excludesOthers, trustedOwner, WRITE_RIGHTS } from "./windows-acl.ts";
 import { copyExplicitAccess, createPrivateDirectory, currentUserSid, readFileSecurity } from "./windows-native.ts";
 
@@ -123,3 +124,15 @@ export const removeTreeSync = (path: string): void => rmSync(path, REMOVE_TREE);
 
 /** The one spelling of an existing path. On Windows only the native form resolves letter case and 8.3 short names. */
 export const canonicalPathSync = (path: string): string => windows ? realpathSync.native(path) : realpathSync(path);
+
+/**
+ * `path` relative to `root`. A file system that ignores letter case can report the same folder in another spelling than the stored one
+ * (a program's own working directory, for example), so a prefix that differs only in case counts when it is the very same directory.
+ */
+export function pathInRoot(root: string, path: string): string {
+  const target = resolve(root, path), direct = relative(root, target), prefix = target.slice(0, root.length);
+  if (!escapesRoot(direct) || prefix === root || prefix.toLowerCase() !== root.toLowerCase() || target.length > root.length && target[root.length] !== sep) return direct;
+  const [stored, spelled] = [root, prefix].map((folder) => statSync(folder, { bigint: true, throwIfNoEntry: false }));
+  return stored && spelled && stored.dev === spelled.dev && stored.ino === spelled.ino ? slashed(target.slice(root.length + 1)) : direct;
+}
+export const escapesRoot = (path: string): boolean => path === ".." || path.startsWith("../") || isAbsolute(path);

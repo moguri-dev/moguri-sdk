@@ -84,7 +84,7 @@ both sides with the same per-field refusals (`phone_scope`, 403):
 | `one_chat.open` | Opens the one chat when the mode is on (D152). Turning the mode on is a setting and a standing permission to start work, so a phone cannot do it. |
 | `terminal.open`, `terminal.close` | Only with `terminals` on; the session's own folder. |
 | The pane commands | See "Session panes". |
-| `external.approval.respond`, `external.note.queue`, `external.note.withdraw`, `external.prompt.send`, `external.stop` | Only their own fields (protocol 143, D127). See "External sessions". |
+| `external.approval.respond`, `external.question.answer`, `external.follow`, `external.note.queue`, `external.note.withdraw`, `external.prompt.send`, `external.stop` | Only their own fields (protocol 143, D127). See "External sessions". |
 
 Everything else is refused, including every other settings write, the settings file's export and
 import, permissions, policy, credentials, provider login, autonomy changes
@@ -390,6 +390,8 @@ The snapshot and the events never hold the hook listener's token.
 | Command | Fields | What it does |
 |---|---|---|
 | `external.approval.respond` | `requestId`, `allow` | Answers one waiting permission request. Refused once it was answered, expired, or Claude Code stopped waiting. |
+| `external.question.answer` | `requestId`, `answers` | Protocol 152 (D156). Answers a waiting request that has `questions`. |
+| `external.follow` | `id`, `follow` | Protocol 152 (D156). Notifies phones about this session, or stops. Following every session of an agent is a setting on the computer. |
 | `external.note.queue` | `id`, `text` | Sends a message to a session open in a terminal: wakes an idle one, and a working one reads it after its current step (D138). |
 | `external.note.withdraw` | `noteId` | Takes a waiting note back. |
 | `external.prompt.send` | `id`, `text` | Continues a Claude Code background session. A terminal session refuses it with the reason. |
@@ -406,7 +408,9 @@ Reads: `external.status`, `external.activity { id, limit? }`,
 its folder: `external.chat`, `external.git`, `external.files` and `external.file`. `external.hooks.preview` is refused: its
 diff holds the listener's token.
 
-A waiting request raises a `needs-input` notification with the ID
+Only followed sessions notify (protocol 152, D156), and following is off by default.
+The end of a followed session's turn raises `finished`, `failed` or `stopped` with the
+ID `external-state:<id>`. A waiting request raises a `needs-input` notification with the ID
 `external:<requestId>`, `sessionId: null` and `externalSessionId`. Its title
 (the session's name) and body (the tool and one bounded preview) are present
 only while `notifications.previewContent` is on. An answer or an expiry

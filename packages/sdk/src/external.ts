@@ -1,11 +1,25 @@
 import { ClientError } from "../../client/src/index.ts";
-import { EXTERNAL_UNMETERED_NOTICE, externalApprovalStatusLabel, externalKindLabel, externalMessageEffect, externalMessageHint, externalSessionTitle, externalStatusLine,
-  type ExternalActionAvailability, type ExternalSession, type ExternalSnapshot, type ExternalStatus } from "../../protocol/src/index.ts";
+import { EXTERNAL_UNMETERED_NOTICE, externalAnswerProblem, externalApprovalStatusLabel, externalFollowed, externalKindLabel, externalMessageEffect, externalMessageHint, externalSessionTitle, externalStatusLine,
+  type ExternalActionAvailability, type ExternalApproval, type ExternalQuestion, type ExternalQuestionAnswer, type ExternalSession, type ExternalSnapshot, type ExternalStatus } from "../../protocol/src/index.ts";
 import type { MoguriSdk } from "./index.ts";
 
-const usage = "Use /external list, show ID, allow REQUEST, deny REQUEST, note ID TEXT, prompt ID TEXT, stop ID, adopt ID, refresh, on, off, hook status, hook install [DIGEST] or hook remove [DIGEST].";
+const usage = "Use /external list, show ID, allow REQUEST, deny REQUEST, answer REQUEST ANSWER, follow ID, unfollow ID, follow all, unfollow all, note ID TEXT, prompt ID TEXT, stop ID, adopt ID, refresh, on, off, hook status, hook install [DIGEST] or hook remove [DIGEST].";
 const short = (id: string) => id.replace(/^ext_/, "").slice(0, 8);
 const line = (session: ExternalSession) => `${short(session.id)} ${externalSessionTitle(session)} (${externalKindLabel(session)}): ${externalStatusLine(session)}${session.summary ? `. ${session.summary}` : ""}`;
+const waitingLine = (approval: ExternalApproval) => {
+  const id = approval.id.slice(0, 8), where = short(approval.externalSessionId);
+  return approval.questions ? [`Waiting: ${id} asks in ${where}:`, ...approval.questions.flatMap((question, index) => [`  ${approval.questions!.length > 1 ? `${index + 1}. ` : ""}${question.question}${question.multiSelect ? " (choose any)" : ""}`,
+    ...question.options.map((option, choice) => `    ${choice + 1}) ${option.label}${option.description ? `: ${option.description}` : ""}`)]),
+  `  Use /external answer ${id} with a number or your own words${approval.questions.length > 1 ? ", one answer per question with ; between them" : ""}, or /external deny ${id}.`].join("\n") :
+    `Waiting: ${id} wants ${approval.tool}${approval.preview ? `: ${approval.preview}` : ""} in ${where}. Use /external allow ${id} or deny.`;
+};
+/** Typed answers, one per question with `;` between them: option numbers with commas, or the user's own words. An empty one skips its question. */
+export function parseExternalAnswers(questions: readonly ExternalQuestion[], text: string): ExternalQuestionAnswer[] {
+  return (questions.length === 1 ? [text] : text.split(";")).map((part, index) => {
+    const value = part.trim(), numbers = /^\d+(\s*,\s*\d+)*$/.test(value) ? value.split(",").map((number) => Number(number) - 1) : null;
+    return numbers?.every((choice) => questions[index]?.options[choice]) ? { choices: [...new Set(numbers)] } : { choices: [], ...(value ? { text: value } : {}) };
+  });
+}
 /** A readable list of the Claude Code sessions Moguri watches and the permission requests waiting in them, shared by the TUI and CLI. */
 export function externalSummary(external: ExternalSnapshot | undefined, enabled: boolean, status?: ExternalStatus): string {
   if (!enabled) return "External sessions are off. Use /external on to watch Claude Code sessions started outside Moguri.";
@@ -14,7 +28,7 @@ export function externalSummary(external: ExternalSnapshot | undefined, enabled:
   return [
     sessions.length ? `${sessions.length} external session${sessions.length === 1 ? "" : "s"}:` : "No Claude Code session is running outside Moguri.",
     ...sessions.map(line),
-    ...waiting.map((approval) => `Waiting: ${approval.id.slice(0, 8)} wants ${approval.tool}${approval.preview ? `: ${approval.preview}` : ""} in ${short(approval.externalSessionId)}. Use /external allow ${approval.id.slice(0, 8)} or deny.`),
+    ...waiting.map(waitingLine),
     ...(external?.hooks?.installed ? [] : ["Live activity, approvals and notes need Moguri's hook in Claude Code. Use /external hook install to review the change."]),
     ...(problem ? [problem] : []),
     ...(sessions.length ? [EXTERNAL_UNMETERED_NOTICE] : []),
@@ -56,9 +70,23 @@ export async function executeExternalCommand(sdk: MoguriSdk, argument: string): 
       `To ${target === "install" ? "write" : "remove"} it, run /external hook ${target} ${preview.digest}`].join("\n");
   }
   if (!target) throw new ClientError("external_command", usage);
-  if (action === "allow" || action === "deny") {
+  if ((action === "follow" || action === "unfollow") && target === "all" && !rest.length) {
+    if (!settings) throw new ClientError("settings_unavailable", "Reconnect this profile before changing this setting.");
+    const { followAgents: _followed, ...others } = settings.values.externalSessions ?? { enabled: false };
+    await sdk.settings.update({ ...settings.values, externalSessions: { ...others, ...(action === "follow" ? { followAgents: ["claude-code"] } : {}) } }, settings.revision);
+    return action === "follow" ? "Your paired phones are notified about every Claude Code session, except those you unfollowed." : "Your paired phones are notified only about the sessions you follow.";
+  }
+  if (action === "allow" || action === "deny" || action === "answer") {
     const matches = (external?.approvals ?? []).filter((approval) => approval.status === "waiting" && approval.id.startsWith(target));
-    if (matches.length !== 1 || rest.length) throw new ClientError("external_command", "Give one waiting request ID or unique prefix from /external.");
+    if (matches.length !== 1 || rest.length && action !== "answer") throw new ClientError("external_command", "Give one waiting request ID or unique prefix from /external.");
+    if (action === "answer") {
+      const { id, questions, externalSessionId } = matches[0]!;
+      if (!questions) throw new ClientError("external_command", "That request asks for permission. Use /external allow or deny.");
+      const answers = parseExternalAnswers(questions, text), problem = externalAnswerProblem(questions, answers);
+      if (problem) throw new ClientError("external_command", problem);
+      await sdk.external.answer(id, answers);
+      return `Answered in ${short(externalSessionId)}.`;
+    }
     await sdk.external.respond(matches[0]!.id, action === "allow");
     return `${action === "allow" ? "Allowed" : "Denied"} ${matches[0]!.tool} in ${short(matches[0]!.externalSessionId)}.`;
   }
@@ -66,10 +94,14 @@ export async function executeExternalCommand(sdk: MoguriSdk, argument: string): 
   if (matches.length !== 1) throw new ClientError("external_command", "Give one external session ID or unique prefix from /external.");
   const session = matches[0]!, actions = sdk.external.actions(session.id);
   switch (action) {
+    case "follow": case "unfollow":
+      if (rest.length) throw new ClientError("external_command", usage);
+      await sdk.external.follow(session.id, action === "follow");
+      return action === "follow" ? `Your paired phones are notified about ${externalSessionTitle(session)}, when phone notifications are on.` : `Your phones are no longer notified about ${externalSessionTitle(session)}.`;
     case "show": {
       if (rest.length) throw new ClientError("external_command", usage);
       const activity = await sdk.external.activity(session.id, 20);
-      return [line(session), `Folder: ${session.cwd}`, ...session.notes.map((note) => `Note waiting: ${note.text}`),
+      return [line(session), `Folder: ${session.cwd}`, ...(settings && externalFollowed(session, settings.values) ? ["Followed: your paired phones are notified about it."] : []), ...session.notes.map((note) => `Note waiting: ${note.text}`),
         ...(external?.approvals ?? []).filter((approval) => approval.externalSessionId === session.id).slice(0, 5).map((approval) => `${approval.tool}${approval.preview ? `: ${approval.preview}` : ""}: ${externalApprovalStatusLabel(approval)}`),
         ...activity.map((entry) => `${entry.at.slice(11, 19)} ${entry.kind}${entry.tool ? ` ${entry.tool}` : ""}${entry.outcome === "failed" ? " (failed)" : ""}${entry.preview ? `: ${entry.preview}` : ""}`),
         ...Object.entries(actions ?? {}).flatMap(([name, availability]) => availability.available ? [] : [`${name}: ${availability.reason}`]), EXTERNAL_UNMETERED_NOTICE].join("\n");

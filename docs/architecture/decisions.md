@@ -5113,6 +5113,50 @@ work that grows with the history, so the work was cut and no budget changed.
   would hide the next regression. Memory-mapped reads saved about 4% and can end the
   process on a disk error.
 
+## D155. Ask Moguri can search its code and read Moguri on GitHub
+
+**Decision, 2027-01-02, requested by the project owner.** No protocol or stored data
+change. Ask Moguri answered "Moguri blocked both" when asked a question, because its
+own folder and every search were refused.
+
+- **Same folder, other spelling.** Claude Code reports its working directory as the
+  disk spells it (`moguri`), while the chat can hold another letter case (`Moguri`).
+  The path check compared text and refused every absolute path. `pathInRoot` now
+  accepts a prefix that differs only in letter case when both names are the same
+  directory on disk (device and inode). Symbolic links and other aliases are still
+  refused. This helps every chat and every harness, not only Ask Moguri.
+- **Read-only commands.** Claude Code may have no search tool of its own and then
+  searches with `grep`. An Ask Moguri chat accepts commands that
+  `moguri-read-command.ts` recognizes: an allowlist of programs and flags, on paths
+  inside the folder, without variables, substitutions, redirections or scripts.
+  Everything else is refused with a reason that says what works. Other read-only
+  chats keep refusing commands: their folders are the user's projects.
+- **`moguri_github`** reads only Moguri's public repositories, without an account or
+  token, so it works for a user who has not set up `gh`. Search qualifiers are
+  dropped, so a search can't be pointed at another repository.
+- **Loading a tool's description** (`ToolSearch`) is not an action and needs no review.
+- **Settings are unchanged (desktop app D94):** the agent proposes, and only the user's click on
+  the card changes a setting.
+- **Rejected:** letting `gh api` through, because it uses the user's account, and a
+  general read-only shell, because a list of forbidden commands always misses one.
+
+## D156. Follow an external session, and answer its questions
+
+**Decision, 2027-01-02, requested by the project owner.** Protocol 152. Extends D127.
+
+- **Phones are told only about followed sessions.** Before, every external permission
+  request notified. Following is off by default, per session or for all sessions of an
+  agent, and the choice for one session wins.
+- **The end of a turn notifies too**, with the reply when previews are on. That needs the
+  state before a change, so `external.session_observed` now carries it.
+- **Questions use the hook that is already installed.** Claude Code's documentation lets
+  a `PermissionRequest` reply hand back the question tool's input with answers.
+- **Allow is refused for a question.** It would run the tool with no answer.
+- **A followed session may wait for a phone.** Its requests are held for up to 120
+  seconds with nobody connected, but only while a phone gets notifications.
+
+Tests: `tests/external-follow.test.ts`.
+
 ## D157. Skill folders are open to every Local session
 
 **Decision, 2027-01-02, requested by the project owner.** No protocol or stored data

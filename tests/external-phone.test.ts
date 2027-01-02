@@ -17,10 +17,11 @@ import { generatedProgram } from "./fixtures/generated-program.ts";
 import { call, command, enable, errorCode, pair, query } from "./fixtures/phone.ts";
 
 test("a phone may answer, note, prompt and stop an external session, and nothing else", () => {
-  assert.deepEqual(PHONE_EXTERNAL_COMMAND_TYPES, ["external.approval.respond", "external.note.queue", "external.note.withdraw", "external.prompt.send", "external.stop"]);
+  assert.deepEqual(PHONE_EXTERNAL_COMMAND_TYPES, ["external.approval.respond", "external.question.answer", "external.follow", "external.note.queue", "external.note.withdraw", "external.prompt.send", "external.stop"]);
   assert.deepEqual(PHONE_EXTERNAL_COMMAND_TYPES.filter((type) => !PHONE_COMMAND_TYPES.includes(type)), []);
   assert.deepEqual(PHONE_COMMAND_TYPES.filter((type) => type.startsWith("external.")), PHONE_EXTERNAL_COMMAND_TYPES);
   for (const allowed of [{ type: "external.approval.respond", requestId: "r", allow: true }, { type: "external.approval.respond", requestId: "r", allow: false },
+    { type: "external.question.answer", requestId: "r", answers: [{ choices: [0] }] }, { type: "external.follow", id: "ext_a", follow: true },
     { type: "external.note.queue", id: "ext_a", text: "generated" }, { type: "external.note.withdraw", noteId: "n" }, { type: "external.prompt.send", id: "ext_a", text: "generated" },
     { type: "external.stop", id: "ext_a" }]) assert.equal(phoneScopeViolation(allowed), null, JSON.stringify(allowed));
   for (const refused of [{ type: "external.hooks.install", expectedDigest: "a".repeat(64), acknowledge: true }, { type: "external.hooks.remove", expectedDigest: "a".repeat(64), acknowledge: true },
@@ -33,7 +34,7 @@ test("a phone may answer, note, prompt and stop an external session, and nothing
   assert.ok(phoneQueryViolation({ type: "external.hooks.preview", action: "install" }), "the preview holds the listener token and stays on the computer");
 });
 
-test("a waiting external permission request notifies phones like a Moguri approval, with its content only when previews are on", async () => {
+test("a followed session's permission request notifies phones like a Moguri approval, with its content only when previews are on", async () => {
   const fixture = await externalFixture();
   try {
     fixture.runtime.start();
@@ -42,13 +43,15 @@ test("a waiting external permission request notifies phones like a Moguri approv
     const approval = await fixture.until(() => fixture.external().approvals.find((entry) => entry.status === "waiting"));
     const snapshot = (preview: boolean) => ({ ...fixture.snapshot(), settings: { values: { ...defaultSettings(), notifications: { ...defaultSettings().notifications, previewContent: preview } } } }) as unknown as Snapshot;
     const requested = fixture.events.filter((event) => event.event_type === "external.approval_requested");
+    assert.deepEqual(phoneNotices(snapshot(true), requested), [], "no session is followed until the user says so");
+    await fixture.runtime.execute({ type: "external.follow", id: approval.externalSessionId, follow: true }, fixture.finish);
     assert.deepEqual(phoneNotices(snapshot(false), requested).map((notice) => notice.notification),
       [{ id: `external:${approval.id}`, kind: "needs-input", sessionId: null, externalSessionId: approval.externalSessionId, at: approval.requestedAt }]);
     assert.deepEqual(phoneNotices(snapshot(true), requested)[0]?.notification, { id: `external:${approval.id}`, kind: "needs-input", sessionId: null, externalSessionId: approval.externalSessionId,
       at: approval.requestedAt, title: "app", body: "Bash: npm publish" });
     await fixture.runtime.execute({ type: "external.approval.respond", requestId: approval.id, allow: false }, fixture.finish);
     await held;
-    assert.deepEqual(phoneNotices(snapshot(true), fixture.events).filter((notice) => notice.dismiss).map((notice) => notice.dismiss), [[`external:${approval.id}`]]);
+    assert.deepEqual(phoneNotices(snapshot(true), fixture.events).filter((notice) => notice.dismiss?.[0]?.startsWith("external:")).map((notice) => notice.dismiss), [[`external:${approval.id}`]]);
     assert.deepEqual(phoneNotices(snapshot(true), requested), [], "an answered request no longer notifies a phone that was away");
   } finally { await fixture.close(); }
 });
