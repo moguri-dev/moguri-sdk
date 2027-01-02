@@ -5192,3 +5192,18 @@ number or stored data change: one command, `external.start`, and no new event.
 
 Details: [starting a session](external-sessions.md#starting-a-session-d158).
 Tests: `tests/external-start.test.ts`.
+
+## D159. Documents open faster
+
+**Decision, 2027-01-02.** Opening the first document took up to 2 s on a slow Mac, over
+its 1.5 s budget. The budget stays. No protocol or limit change.
+
+- **The watchdog thread has its own small source.** It used to load the whole worker,
+  parser included, before the worker loaded the same files again.
+- **The parser loads while the watchdog starts.** A document is still read only once the
+  watchdog runs.
+- **The worker's packages are in one file**, like the SSH bridge's. PDF.js stays in
+  `node_modules` and loads only for a PDF.
+
+On an Apple silicon Mac a small DOCX went from 240 ms to 74 ms (median of 20).
+Tests: `tests/documents.test.ts`, `tests/attachment-captures.test.ts`.

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
 import { DOCUMENT_LIMITS as L, type DocumentFormat } from "../packages/protocol/src/documents.ts";
 import { DocumentParsers } from "../apps/service/src/documents.ts";
+import { DOCUMENT_WATCHDOG_URL } from "../apps/service/src/document-watchdog.ts";
 import { documentPage, documentSearch } from "../apps/service/src/document-reads.ts";
 import { generatedDocx, generatedXlsx, generatedPdf, generatedZip, generatedOfficeEntries, wordNamespace, sheetNamespace } from "./fixtures/documents.ts";
 import { ciTime } from "./fixtures/time-scale.ts";
@@ -138,10 +138,9 @@ test("original, page, archive entry/count/expansion, XML depth and complete-outp
 });
 
 test("the independent in-process watchdog stops a CPU-blocked parser without relying on a parent timeout or responsive parser event loop", { timeout: ciTime(8000) }, async () => {
-  const worker = resolve("dist/document-worker.mjs");
-  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+  const child = spawn(process.execPath, ["--disallow-code-generation-from-strings", "--permission", "--allow-worker", "--input-type=module", "-e", `
     import {Worker} from "node:worker_threads";
-    const watchdog=new Worker(${JSON.stringify(worker)},{execArgv:[],workerData:{deadline:Date.now()+${ciTime(500)},rssBytes:384*1024*1024}});
+    const watchdog=new Worker(new URL(${JSON.stringify(DOCUMENT_WATCHDOG_URL)}),{workerData:{deadline:Date.now()+${ciTime(500)},rssBytes:384*1024*1024}});
     watchdog.once("message",()=>{process.stdout.write("GENERATED_WATCHDOG_READY\\n");while(true){}});
   `], { stdio: ["ignore", "pipe", "pipe"], env: {} });
   let output = "", stderr = "", emergencyUsed = false;
