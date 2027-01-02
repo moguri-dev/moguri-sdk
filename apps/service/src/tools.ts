@@ -32,6 +32,7 @@ import { languageTool } from "./language-tools.ts";
 import { runDataTask } from "./data-tools.ts";
 import { RenderHtmlSchema, ToolDeliveriesSchema } from "../../../packages/protocol/src/chat-outputs.ts";
 import type { DelegatedResult } from "./worker-protocol.ts";
+import { skillFolderCall } from "./skill-folders.ts";
 
 const path = Type.String({ minLength: 1, maxLength: 4096 });
 export const repositoryTools = new Set([...fileTools, "run_command"]);
@@ -155,10 +156,11 @@ export function validateTool(call: ToolCall): void {
     if (Buffer.byteLength(JSON.stringify(call.arguments)) > (call.name === "create_issue" ? 512 : 256) * 1024) throw new MoguriError("tool_input_limit", "Structured arguments exceed their complete byte bound. Use a smaller explicit operation.");
   }
 }
-export async function executeTool(root: string | null, call: ToolCall, signal: AbortSignal, output: (text: string) => void, started: (pid: number) => void, delegate?: (call: ToolCall, scriptSource?: NativeScriptSource) => Promise<DelegatedResult>, safety?: { mode: SessionMode; folders: FolderPolicy; pushMethod?: GitPushMethod; env?: Controls["env"]; homeRoot?: SessionHomeRoot; webAccess?: WebAccess; scriptExecution?: ScriptExecution; stainlessExecutable?: string; stainlessDefault?: boolean }, catalog?: Tool[],
+export async function executeTool(root: string | null, call: ToolCall, signal: AbortSignal, output: (text: string) => void, started: (pid: number) => void, delegate?: (call: ToolCall, scriptSource?: NativeScriptSource) => Promise<DelegatedResult>, safety?: { mode: SessionMode; folders: FolderPolicy; pushMethod?: GitPushMethod; env?: Controls["env"]; skillFolder?: true; homeRoot?: SessionHomeRoot; webAccess?: WebAccess; scriptExecution?: ScriptExecution; stainlessExecutable?: string; stainlessDefault?: boolean }, catalog?: Tool[],
   debuggerOwner?: { runtime: OwnedDebugRuntime; ended(pid: number, outcome: DebugProcessOutcome): Promise<void> }): Promise<DelegatedResult> {
   signal.throwIfAborted();
   validateTool(call);
+  if (safety?.skillFolder && root) call = skillFolderCall(root, call);
   if (safety?.homeRoot) {
     if (safety.env !== "Local" || !Value.Check(SessionHomeRootSchema, safety.homeRoot) || root !== safety.homeRoot.root) throw new MoguriError("chat_home_scope", "The approved Home identity does not match this exact Local executor/root. No other environment or directory was used.", 403);
     assertChatHome(safety.homeRoot);

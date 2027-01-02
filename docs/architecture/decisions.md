@@ -5156,3 +5156,23 @@ own folder and every search were refused.
   seconds with nobody connected, but only while a phone gets notifications.
 
 Tests: `tests/external-follow.test.ts`.
+
+## D157. Skill folders are open to every Local session
+
+**Decision, 2027-01-02, requested by the project owner.** No protocol or stored data
+change. An agent loaded a skill and then could not read the files the skill names,
+because every path outside the project was refused.
+
+- **Reading is always allowed**, whatever the kind of session, mode or default decision.
+  The user chose these folders, and Moguri already loads instructions from them.
+- **Changing a skill always asks.** A skill instructs every later session, so Autopilot
+  and remembered approvals do not cover it.
+- **A catalog in Git gets a draft pull request**, offered by the agent and opened only
+  after the user agrees. Its worktrees count as skill folders, or the change could not
+  be made there.
+- **Links are followed to where they end**, because skills are usually installed as
+  links into a catalog. Secrets and links that leave the folder stay closed.
+- **Rejected:** a setting to turn this on, and opening whole repositories.
+
+Details: [skill folders in a session](skills-tools-artifacts.md#skill-folders-in-a-session).
+Tests: `tests/skill-folders.test.ts`.

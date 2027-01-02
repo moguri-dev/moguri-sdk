@@ -200,6 +200,13 @@ async function turn(full) {
       await tool("Read", { file_path: join(tasks(sessionId), "..", "..", "..", "generated.txt") }, `toolu_${randomUUID()}`)];
     text(`msg_done_${Date.now()}`, `Generated own output reads: ${reads.join(",")}`);
     result();
+  } else if (prompt.includes("generated claude skill folder ")) {
+    const folder = JSON.parse(prompt.split("generated claude skill folder ")[1].split("\n")[0]);
+    const read = [await tool("Read", { file_path: join(folder, "SKILL.md") }, `toolu_${randomUUID()}`), await tool("Glob", { path: folder, pattern: "**/*" }, `toolu_${randomUUID()}`),
+      await tool("Read", { file_path: join(folder, ".env") }, `toolu_${randomUUID()}`), await tool("Read", { file_path: join(folder, "..", "..", "private.txt") }, `toolu_${randomUUID()}`)];
+    const edited = await tool("Edit", { file_path: join(folder, "SKILL.md"), old_string: "a", new_string: "b" }, `toolu_${randomUUID()}`);
+    text(`msg_done_${Date.now()}`, `Generated skill folder: ${read.join(",")} edit ${edited}`);
+    result();
   } else if (prompt.includes("generated claude script")) {
     const allowed = await tool("Bash", { command: "./generated-deploy.sh" }, `toolu_${Date.now()}`);
     text(`msg_done_${Date.now()}`, allowed ? "Generated script approved." : "Generated script denied.");

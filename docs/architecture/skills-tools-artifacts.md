@@ -131,6 +131,32 @@ again; results say `cached: true`. Web access policy is checked again for the
 requested and final URL on every call, cached or not. Nothing is written to
 disk or the event stream.
 
+## Skill folders in a session
+
+A session works in its project folder, but the user's skill folders are open to every
+Local session ([D157](decisions.md#d157-skill-folders-are-open-to-every-local-session)):
+project chats, chats without a project, group chats, side chats, subagents, read-only
+sessions, and both Moguri's own models and agent CLIs.
+
+- **Which folders.** Enabled local skill sources and the global folders agents read
+  (`~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.moguri/skills`). A
+  linked skill opens the catalog it lives in: its nearest parent folder named `skills`,
+  or else the skill's own folder. A link without a `SKILL.md` opens nothing. If a
+  catalog is in a Git repository, the same folder in its linked worktrees counts too.
+- **Reading never asks**, also with a default decision of Deny. A deny rule for the
+  tool without a path still wins.
+- **Changing a skill asks every time**, also in Autopilot and with a remembered
+  approval. Read-only sessions cannot change one.
+- **Git.** When the folder is in a repository, the agent is told to offer a draft pull
+  request with the improvement, and after the user agrees to make it on a new branch in
+  a worktree instead of the checkout.
+- **Never open:** `.env` files, keys, credentials, `.git`, and links that lead out of
+  the folder.
+- A shell command follows the command rules, not these. Remote and Sandbox sessions see
+  another computer's files and load skills with `use_skill`.
+
+A session that works in the skills folder itself keeps its normal project rules.
+
 ## Repeated-task tool suggestions
 
 `detectToolSuggestions` runs over the suggestion preview's already-scoped
