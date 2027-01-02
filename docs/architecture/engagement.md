@@ -126,14 +126,19 @@ model. Advisory text and detected prompt patterns never become user approval.
 ## Ask Moguri
 
 An Ask Moguri chat (D89, D108) works read-only in a copy of the docs and source
-of the installed version. Two extra tools exist only there:
+of the installed version. Commands that only read and search that copy run without
+a review (`apps/service/src/moguri-read-command.ts`, [D155](decisions.md#d155-ask-moguri-can-search-its-code-and-read-moguri-on-github));
+all others are refused. Three extra tools exist only there:
 
 - `moguri_diagnostics` reads facts about this installation. Sections:
   `versions`, `service`, `store`, `failures`, `sessions`, `providers`, `setup`.
 - `moguri_report` drafts a GitHub issue. The client shows the draft, the user
   edits it and opens GitHub's new-issue page with a click.
+- `moguri_github` reads stars, downloads, releases, issues and pull requests of
+  Moguri's own public repositories, without an account
+  (`apps/service/src/moguri-github.ts`).
 
-`apps/service/src/ask-moguri.ts` owns both. When you add a fact, return a number,
+`apps/service/src/ask-moguri.ts` owns the first two. When you add a fact, return a number,
 a switch, a version or an identifier that Moguri's code defines. Never return
 text that a user, a repository or a provider wrote, not even shortened; use
 `failureReason` to turn it into a category. `tests/ask-moguri-diagnostics.test.ts`

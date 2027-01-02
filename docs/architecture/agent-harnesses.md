@@ -257,8 +257,9 @@ through the single config key `mcp_servers.moguri_session`, ACP agents through
 always asks and is the only way a chat creates a repository and moves under it
 (protocol 137, [repository-creation.md](repository-creation.md)); the work rules
 tell the agent to use it instead of `gh repo create`. An Ask Moguri chat also gets
-`moguri_diagnostics` and `moguri_report`, even when it is read-only; no other
-chat lists them (D108).
+`moguri_diagnostics`, `moguri_report` and `moguri_github`, even when it is
+read-only, and may run commands that only read its folder; no other chat can
+(D108, D155).
 
 A call runs only after Moguri approved that exact call through the harness's
 normal permission request. The policy subject is the same as for Moguri's own
