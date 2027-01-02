@@ -179,6 +179,14 @@ export function validateSettings(settings: UserSettings): void {
   }
   if (settings.sandbox.image && !/@sha256:[a-f0-9]{64}$/.test(settings.sandbox.image)) throw new MoguriError("sandbox_image", "SendBox requires a digest-pinned workload image.");
 }
+/** D157. Reading the user's skill folders is always allowed, unless a deny rule names the tool; changing a skill always asks. */
+export function authorizeSkillFolder(settings: UserSettings, call: ToolCall, write: boolean, repository: string | null): Authorization {
+  const rules = settings.permissions.tools.filter((rule) => !rule.pathPrefix && (rule.tool === "*" || rule.tool === call.name));
+  const denial = rules.find((rule) => rule.decision === "deny");
+  if (denial) return { decision: "deny", ruleId: denial.id, reason: "Denied by user tool policy." };
+  if (!write) return { decision: "allow", actor: "policy", ruleId: "native:skill-folder", reason: "The user's skill folders are always readable." };
+  return { decision: "ask", reason: `This changes one of your skills.${repository ? ` It is in the Git repository ${repository}, so the change can become a draft pull request.` : ""}` };
+}
 export function authorizeTool(settings: UserSettings, call: ToolCall, root: string | null, context?: PermissionContext): Authorization {
   const defaultDecision = settings.permissions.defaultDecision ?? "ask";
   const unspecified: Authorization = { decision: defaultDecision, reason: defaultDecision === "deny" ? "Denied by the explicit default tool policy." : "No matching user delegation." };

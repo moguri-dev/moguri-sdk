@@ -32,11 +32,12 @@ import { DEFAULT_ACCOUNT_ID, isHarnessAccountCommand, limitAlternativeFor, limit
 import { isDeepStrictEqual } from "node:util";
 import { MOGURI_CODEX_INSTRUCTIONS } from "./codex-agent-stream.ts";
 import { unreviewedScriptCommand } from "./script-command-guard.ts";
-import { ExtraWorktrees } from "./extra-worktrees.ts";
+import { extraWorktreePattern, extraWorktreeRoot, ExtraWorktrees } from "./extra-worktrees.ts";
 import { discoverConfigSync } from "./config-discovery.ts";
 import { harnessConfigProvider } from "../../../packages/protocol/src/config-discovery.ts";
 import { agentConfigHome, mainInstructionContext } from "./project-policy.ts";
-import { ensureSessionScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
+import { skillFolderCall, skillFolderGuidance, skillFolderOf, currentSkillFolders, skillFolderTool, skillFolderWrite, type SkillFolder } from "./skill-folders.ts";
+import { ensureSessionScratch, insideScratch, removeSessionScratch, scratchGuidance } from "./session-scratch.ts";
 import { DEFAULT_STALE_WORKTREE_DAYS } from "../../../packages/protocol/src/platform.ts";
 import { SessionWatchRuntime } from "./session-watches.ts";
 import { ReviewNotes } from "./review-notes.ts";
@@ -137,7 +138,7 @@ import { continueWorkInput, isKanbanCommand } from "../../../packages/protocol/s
 import { workflowGuidance, readOnlyWorkflow, type WorkflowKind } from "../../../packages/protocol/src/workflows.ts";
 import { SessionContextSchema, SessionControlSchema, SessionMessageSchema, StartProjectSessionSchema, WaitSessionSchema, type CoordinationOrigin } from "../../../packages/protocol/src/coordination.ts";
 import { PlatformRuntime, type PlatformOptions } from "./platform.ts";
-import { approvedWebAccess, authorizeTool, rememberToolApproval, toolWebTarget, validateSettings, type Authorization } from "./permissions.ts";
+import { approvedWebAccess, authorizeSkillFolder, authorizeTool, rememberToolApproval, toolWebTarget, validateSettings, type Authorization } from "./permissions.ts";
 import type { WebAccess } from "../../../packages/protocol/src/web-policy.ts";
 import { assistantMessage, contextMessages, toolCalls, WorkerRequestSchema, isOwnedModelRequest, type OwnedModelRequest, type BoundaryReply, type ParentMessage, type WorkerRequest, type UserPlanOperation, type UserMcpOperation, type UserScriptOperation } from "./worker-protocol.ts";
 import { agentPushEnvironment, pushesOverHttps } from "./push-method.ts";
@@ -3103,7 +3104,19 @@ export class ControlPlane extends EventEmitter {
       return policy.denied.length || policy.readOnly.length;
     }));
   }
-  private toolScope(session: Session, call: ToolCall) {
+  /** D157. The user's skill folder a file tool call targets from outside it. A session that works in that folder keeps its normal rules. */
+  private skillFolder(session: Session, call: ToolCall, root: string | null): SkillFolder | null {
+    if (session.controls.env !== "Local" || !skillFolderTool(call.name) || typeof call.arguments.path !== "string" || isPasteFilePath(call.arguments.path)) return null;
+    if (!root && !isAbsolute(call.arguments.path)) return null;
+    const path = root ? resolve(root, call.arguments.path) : call.arguments.path;
+    const own = [...session.repositories?.map((binding) => binding.root.root) ?? [], ...(session.repositories || !session.projectId ? [] : [this.platform.managed.project(session, undefined)?.path]),
+      session.groupRoot?.root, session.homeRoot?.root];
+    if (own.some((entry) => entry !== undefined && insideScratch(entry, path))) return null;
+    return skillFolderOf(currentSkillFolders(this.projection.settings.values, agentConfigHome()), path);
+  }
+  private toolScope(session: Session, call: ToolCall): { project: Project | undefined; root: string | null; settings: ProjectSettings; skillFolder?: true } {
+    const skill = this.skillFolder(session, call, null);
+    if (skill) return { project: undefined, root: skill.root, settings: this.platform.sessions.projects.values(null), skillFolder: true };
     if (session.repositories && !["Local", "Sandbox"].includes(session.controls.env)) throw new MoguriError("repository_env", "Captured groups have no qualified SSH tool transport. No alternate root or Env was used.", 409);
     if (session.repositories && ["run_command", "run_script"].includes(call.name) && this.restrictedRepositories(session)) throw new MoguriError("folder_containment", "At least one captured repository has folder restrictions. A shell could cross member directories, so group shell execution stays unavailable.", 403);
     const workspace = repositoryTools.has(call.name) && !(call.name === "read_file" && typeof call.arguments.path === "string" && isPasteFilePath(call.arguments.path));
@@ -3171,6 +3184,8 @@ export class ControlPlane extends EventEmitter {
         return { decision: "deny" as const, actor: "policy" as const, reason: error.message };
       }
     }
+    const skill = this.skillFolder(session, call, root);
+    if (skill) return authorizeSkillFolder(this.projection.settings.values, call, skillFolderWrite(call.name), skill.repository);
     const context = this.permissionContext(session, call), actual = authorizeTool(this.projection.settings.values, call, root, context);
     if (actual.decision !== "deny" && session.controls.env === "Local" && typeof call.arguments.command === "string" && (call.name === "run_command" || call.name === "command_job")) this.extraWorktrees.note(session.id, call.arguments.command, this.projection.settings.values.workspace);
     if (call.name !== "review_script" || actual.decision === "deny" || typeof call.arguments.url === "string") return actual;
@@ -5963,7 +5978,7 @@ export class ControlPlane extends EventEmitter {
           finish(events);
           run.approval = undefined;
           if (command.allow) this.grantTool(run, approval.call.id, webAccess);
-          this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow: command.allow, mode, folders: folderPolicy(configuration), root: scope.root, ...this.commandPush(session, approval.call, configuration),
+          this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow: command.allow, mode, folders: folderPolicy(configuration), root: scope.root, ...("skillFolder" in scope ? { skillFolder: true as const } : {}), ...this.commandPush(session, approval.call, configuration),
             homeRoot: command.allow && homeWorkspace(session) && homeDirectoryTool(approval.call) ? session.homeRoot : undefined,
             webAccess: command.allow ? this.grantedWebAccess(session, approval.call) : undefined, scriptExecution, ...stainless } });
           return {};
@@ -7414,7 +7429,7 @@ export class ControlPlane extends EventEmitter {
       const foreign = current.controls.env === "Local" ? discoverConfigSync({ repository: root, workspace: original ? dirname(original) : null, home: agentConfigHome() }, harnessConfigProvider(harness))
         .filter((config) => config.applied).slice(0, 16).map((config) => config.path) : [];
       const configuration = foreign.length ? ` Also read and follow these instruction files before working, strongest first; AGENTS.md wins over tool-specific files: ${foreign.join(", ")}.` : "";
-      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${configuration}${this.groupGuidance(current)}${this.orchestratorGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
+      const guidance = `${readOnly ? " This Moguri session is read-only: do not change files or run commands with side effects." : ""}${scratch ? scratchGuidance(scratch) : ""}${this.skillGuidance(current, readOnly)}${configuration}${this.groupGuidance(current)}${this.orchestratorGuidance(current)}${instructions ? `\n\nUser instructions from Moguri settings:\n${instructions}` : ""}`;
       let template: Omit<AgentSessionBinding, "nativeSessionId" | "resumed">, start: AgentParentMessage, expected: { nativeSessionId: string; resumed: boolean } | null;
       const push = this.harnessPushEnvironment(current, root), offered = { ...(isAskMoguriSession(current) ? { askMoguri: true as const } : {}), ...(this.groupPrsOffered(current) ? { group: true as const } : {}) };
       if (harness === "claude-agent") {
@@ -7616,6 +7631,10 @@ export class ControlPlane extends EventEmitter {
   }
   /** The intake clock's time at this service's first continuation check, which bounds the wait for a harness model after a restart. */
   private limitWaitFrom?: number;
+  private skillGuidance(session: Session, readOnly: boolean): string {
+    return session.controls.env === "Local" ? skillFolderGuidance(currentSkillFolders(this.projection.settings.values, agentConfigHome()), readOnly,
+      extraWorktreePattern(extraWorktreeRoot(process.env, this.projection.settings.values.workspace))) : "";
+  }
   private agentPolicy(harness: AgentHarness) {
     if (isAcpHarness(harness)) return { readOnly: acpReadOnlyTool, edit: acpEditTool, calls: acpPolicyCalls, command: acpCommand };
     return harness === "claude-agent" ?
@@ -7661,7 +7680,7 @@ export class ControlPlane extends EventEmitter {
    * member's own rules. The group folder itself is checked as every member. A path in no member gets a null root, which only a review approves.
    */
   private groupSubjects(session: Session, subject: ToolCall, root: string): Array<{ subject: ToolCall; root: string | null }> {
-    if (!session.groupRoot || !session.repositories) return [{ subject, root }];
+    if (!session.groupRoot || !session.repositories || this.skillFolder(session, subject, root)) return [{ subject, root }];
     const members = session.repositories.map((binding) => ({ binding, folder: relative(root, binding.root.root) }));
     // A command or search without a path can reach any member from the group folder, so it is checked as every member (D101).
     const path = typeof subject.arguments.path === "string" ? subject.arguments.path : null;
@@ -7876,7 +7895,7 @@ export class ControlPlane extends EventEmitter {
     if (execution && (execution.workspace !== root || execution.configDigest !== frameDigest(this.projection.settings.values.remote))) throw new MoguriError("remote_changed", "Remote workspace/target changed after turn admission. No new effect was authorized in the old worker.", 409);
     const publicScript = (call.name === "run_script" || call.name === "review_script" && call.arguments.action === "review") && this.projection.scriptReviews.some((review) => review.sessionId === current.id &&
       review.id === (call.name === "run_script" ? call.arguments.reviewId : call.arguments.id) && review.source.url && review.source.path === call.arguments.path);
-    await assertSessionTool(current, root, scope.settings, publicScript ? { ...call, arguments: { ...call.arguments, path: "." } } : call, current.controls.env === "Local");
+    await assertSessionTool(current, root, scope.settings, publicScript ? { ...call, arguments: { ...call.arguments, path: "." } } : scope.skillFolder && root ? skillFolderCall(root, call) : call, current.controls.env === "Local");
     if (homeWorkspace(current) && homeDirectoryTool(call)) assertChatHome(current.homeRoot!);
     if (hook) this.platform.extensions.assertHook(this.session(current.id), hook);
     if (this.session(current.id).revision !== current.revision || configuration && this.platform.sessions.projects.configuration(configuration.projectId).revision !== configuration.revision ||
@@ -8218,7 +8237,7 @@ export class ControlPlane extends EventEmitter {
       ...(allow ? [this.event(current, "tool.started", { call }, source.parentStepId)] : [])]);
     run.approval = undefined;
     if (allow) this.grantTool(run, call.id, webAccess);
-    this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow, mode, folders: folderPolicy(scope.settings), root: scope.root, ...this.commandPush(session, approval.call, scope.settings),
+    this.reply(run, { kind: "reply", requestId: approval.requestId, value: { allow, mode, folders: folderPolicy(scope.settings), root: scope.root, ...("skillFolder" in scope ? { skillFolder: true as const } : {}), ...this.commandPush(session, approval.call, scope.settings),
       homeRoot: allow && homeWorkspace(current) && homeDirectoryTool(call) ? current.homeRoot : undefined,
       webAccess: allow ? this.grantedWebAccess(current, call) : undefined, scriptExecution, ...stainless } });
   }
@@ -9654,7 +9673,7 @@ export class ControlPlane extends EventEmitter {
           }
           this.grantTool(run, request.call.id, this.prepareWebAccess(current, request.call));
           this.commit([this.event(session, "tool.requested", { approval }, request.stepId), this.event(session, "tool.decided", { approvalId: approval.id, allow: true, actor: authorization.actor === "policy" || ["ask_user", "task_progress", "discover_tools", "clock"].includes(request.call.name) || session.kind === "metachat" && request.call.name === "moguri_config" ? "policy" : authorization.ruleId === `autonomy:${session.id}` ? "autonomy" : "delegation", ruleId: authorization.ruleId }, request.stepId), this.event(session, "tool.started", { call: request.call }, request.stepId)]);
-          this.reply(run, { kind: "reply", requestId: request.requestId, value: { allow: true, mode: session.mode, folders: folderPolicy(scope.settings), root: scope.root, ...this.commandPush(session, request.call, scope.settings),
+          this.reply(run, { kind: "reply", requestId: request.requestId, value: { allow: true, mode: session.mode, folders: folderPolicy(scope.settings), root: scope.root, ...("skillFolder" in scope ? { skillFolder: true as const } : {}), ...this.commandPush(session, request.call, scope.settings),
             homeRoot: homeWorkspace(session) && homeDirectoryTool(request.call) ? session.homeRoot : undefined, webAccess: this.grantedWebAccess(session, request.call), scriptExecution, ...stainless } });
           return;
         }
