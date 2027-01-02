@@ -2504,7 +2504,7 @@ No protocol or schema change.
   without downloading, never replaces itself and points to
   `brew upgrade --cask moguri` (replaced by
   [D117](#d117-an-app-homebrew-installed-updates-itself)). The cask and a TUI formula go to
-  `mbianchidev/homebrew-tap` after public releases.
+  `mbianchidev/homebrew-tap` (now `synctune-io/homebrew-tap`) after public releases.
 
 **Accepted gap.** Installs older than the first release containing protocol
 121 reject the redirect and the new name, so they stop updating after the
